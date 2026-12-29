@@ -69,3 +69,14 @@ test('on Windows the printed staging commands use double quotes for Git older th
   ]);
   assert.ok(commands.every((command) => !command.includes("'")), commands.join('\n'));
 });
+
+test('DH-3065: a project whose own .gitignore hides the whole state folder still gets the state files staged', () => {
+  const rules = path.join(dir, '.gitignore');
+  fs.appendFileSync(rules, '.hornbook/\n');
+  assert.deepEqual(stageSetup(dir, unstaged()).ok, true);
+  const list = staged();
+  for (const rel of ['.hornbook/.gitignore', '.hornbook/active.json', '.hornbook/ledger.json', `${release}/release.json`]) assert.ok(list.includes(rel), `${rel} is missing from ${list.join(', ')}`);
+  // Once they are in Git nothing is left to stage.
+  git(dir, 'commit', '-qm', 'setup');
+  assert.deepEqual(applySetup(dir).commands, []);
+});

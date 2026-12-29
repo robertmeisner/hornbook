@@ -446,7 +446,7 @@ test('AC 4: hb doctor lists a <vendor>-key step while the variable is missing, f
   assert.equal(missing[0].actor, 'person');
   assert.equal(missing[0].what, 'OPENAI_API_KEY is not set');
   assert.equal(missing[0].step, 'set OPENAI_API_KEY in the shell profile or the system environment, not in a file');
-  assert.equal(missing[0].check, 'hb doctor reports no openai-key');
+  assert.equal(missing[0].check, 'hb doctor --all reports no openai-key');
   assert.deepEqual(steps({ OPENAI_API_KEY: ' ' }).map((i) => i.id), ['openai-key', 'acme-key']);
   assert.deepEqual(steps({ OPENAI_API_KEY: SENTINEL }).map((i) => i.id), ['acme-key']);
   assert.deepEqual(steps({ OPENAI_API_KEY: 'k', ACME_API_KEY: 'k' }), []);

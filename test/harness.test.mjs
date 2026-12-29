@@ -522,9 +522,9 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
   const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
   const dest = statePath(b, 'releases', rel.id);
   const cli = path.join(repoRoot, 'bin/hb.mjs');
-  for (const cmd of ['sync', 'tools', 'doctor', 'run']) {
+  for (const [cmd, ...args] of [['sync'], ['tools'], ['doctor'], ['run', 'absent-workflow']]) {
     fs.rmSync(dest, { recursive: true, force: true });
-    const result = spawnSync(process.execPath, [cli, cmd, '--project', b], { encoding: 'utf8', windowsHide: true });
+    const result = spawnSync(process.execPath, [cli, cmd, ...args, '--project', b], { encoding: 'utf8', windowsHide: true });
     assert.doesNotMatch(result.stdout + result.stderr, /ENOENT/);
     assert.ok(fs.existsSync(dest), cmd);
     if (cmd === 'doctor') assert.match(result.stdout, /rebuilt successfully/);
@@ -829,7 +829,7 @@ test('own release prepares one version and remains current after its inputs are 
   const { install: installOwn } = await import(new URL(`file://${own}/src/project.mjs`));
   installOwn(own, built.dir);
   sh(own, 'add', '.'); sh(own, 'commit', '-qm', 'activate');
-  const doctorCli = spawnSync(process.execPath, [path.join(own, 'bin/hb.mjs'), 'doctor', '--project', own], { cwd: own, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'hb-home') } });
+  const doctorCli = spawnSync(process.execPath, [path.join(own, 'bin/hb.mjs'), 'doctor', '--all', '--project', own], { cwd: own, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'hb-home') } });
   assert.match(doctorCli.stdout, /versions:.*; the same/);
   const before = snapshot(own, ['harness.json', 'package.json', 'package-lock.json']);
   const result = await upgrade(own, { locked: true, bump: 'patch', validate: () => { throw new Error('unexpected validation'); } });

@@ -21,5 +21,5 @@ What doctor's warning about the `hb` on `PATH` means:
   terminal.
 
 When that `hb` does not answer in time, the line that says where the running hb
-comes from (`hb --version`, `hb start` and `hb doctor`) reads `run by path; the
+comes from (`hb --version`, `hb start` and `hb doctor --all`) reads `run by path; the
 hb on the PATH did not answer in time`.

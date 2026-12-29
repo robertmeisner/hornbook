@@ -23,7 +23,7 @@ export const worldPrompts = (project = BLANKS.project) => [
       'Tell me what you found. hb world check <folder> runs its code outside that frame, so run it only when you trust the code.',
       'In the project, run hb component add <id> worlds --git <address> with a short id, then hb upgrade.',
     ],
-    done: 'hb doctor lists the world, and Live in hb ui offers it under 3D worlds.',
+    done: 'hb doctor --all lists the world, and Live in hb ui offers it under 3D worlds.',
   }) },
   { name: 'Make a new world from a wish', text: agentPrompt({
     project, task: `make a new 3D world for Live that shows ${BLANKS.wish}.`, guide: 'ui-fun-worlds',

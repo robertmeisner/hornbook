@@ -62,7 +62,7 @@ test('hb init derives the checks from packageManager, the lockfiles or the langu
 test('hb init prints the note once, before the next steps; a second run keeps the manifest and prints no note', () => {
   const dir = project({ 'package.json': { scripts: SCRIPTS }, 'pnpm-lock.yaml': '' });
   const init = () => {
-    const r = spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(process.execPath, [CLI, 'init', '--json', '--project', dir], { encoding: 'utf8', windowsHide: true });
     assert.equal(r.error, undefined);
     assert.equal(r.status, 0, r.stderr);
     return { json: JSON.parse(r.stdout), stderr: r.stderr, notes: r.stderr.split('\n').filter((line) => line.startsWith('checks were derived')) };

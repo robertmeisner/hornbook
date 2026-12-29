@@ -16,7 +16,7 @@ to do. A probe that cannot answer is an error or a refusal and exits 1. A probe 
 record names Archon's `failed to load` reason, because the probe never reached the behaviour it checks.
 
 Every attempt appends one JSON line to `.hornbook/probe-history.jsonl` in the project. The file is local and
-gitignored (`HARNESS_GITIGNORE` in `src/util.mjs`); `hb doctor` shows the last attempt per service and, when no
+gitignored (`HARNESS_GITIGNORE` in `src/util.mjs`); `hb doctor --all` shows the last attempt per service and, when no
 successful DeepSeek observation is recorded or the last is over seven days old, a reminder. A nonempty model mapping
 that uses no DeepSeek model suppresses both its probe line and reminder; with no mapping they remain. Archon and Jev
 remain visible either way, and doctor never calls a service itself.

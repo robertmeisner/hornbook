@@ -8,13 +8,13 @@ Plain Git keeps every version of every file in every clone. That suits text, scr
 
 Large binary media belongs in Git LFS: video, audio masters, high-resolution images and model files, and any media that is regenerated often. Git then holds a short pointer text for each file, the content sits in the LFS store, and a checkout fetches only the versions it needs. Choose the file types for LFS in `.gitattributes` before the first large file is committed: files committed earlier stay in the plain Git history, and moving them out means rewriting that history, which every clone must then follow.
 
-hb works with either. In a project whose files carry the `filter=lfs` attribute, `hb doctor` prints how many there are, how large they are together, and whether each workflow run gets a full copy of them or only their pointers.
+hb works with either. In a project whose files carry the `filter=lfs` attribute, `hb doctor --all` prints how many there are, how large they are together, and whether each workflow run gets a full copy of them or only their pointers.
 
 ## Restoring only the media a check needs
 
 Every workflow run works in a worktree of its own, and by default each one checks out the content of every LFS file. With gigabytes of media that is slow, and it can take longer than a worktree is allowed to take to create. Instead, name the files the checks read in `hornbook.json`, for example `"lfs": { "needs": ["clips/checks/*.mp4"] }`: runs then get pointer files, and hb fills only the named ones before the checks. Agents in a run are told that LFS files are pointers, and which command gives the place of one they need to look at, without a copy.
 
-How to write the list, what happens when a name or its content is missing, and the `hb doctor` line that shows what the setup cost are in [Restoring only the LFS files checks need](checks.md#restoring-only-the-lfs-files-checks-need). hb fetches nothing itself: the media must already be in the LFS store of the person's own checkout (`git lfs pull` there), and the runs restore it from that store offline.
+How to write the list, what happens when a name or its content is missing, and the `hb doctor --all` line that shows what the setup cost are in [Restoring only the LFS files checks need](checks.md#restoring-only-the-lfs-files-checks-need). hb fetches nothing itself: the media must already be in the LFS store of the person's own checkout (`git lfs pull` there), and the runs restore it from that store offline.
 
 ## Keeping evidence citable
 

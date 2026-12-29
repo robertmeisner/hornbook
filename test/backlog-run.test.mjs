@@ -42,7 +42,7 @@ describe('runSync and run', () => {
     assert.equal(fs.existsSync(trace), false, 'no git process started');
     assert.deepEqual(fs.readdirSync(empty), []);
     for (const [cwd, script] of [[empty, SCRIPT], [project, '.harness/bin/task.mjs']]) {
-      const res = spawnSync(process.execPath, [script], { cwd, encoding: 'utf8', env: ENV, windowsHide: true });
+      const res = spawnSync(process.execPath, [script, 'help'], { cwd, encoding: 'utf8', env: ENV, windowsHide: true });
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stdout, /^usage: task\.mjs/);
     }
@@ -52,7 +52,7 @@ describe('runSync and run', () => {
     const { project } = fixtures.tasks(1);
     const g = writeJsonFile(tmp(), 'g.json', { findings: [] });
     const cases = [
-      [[], same, 0],
+      [['help'], same, 0],
       [['nope'], same, 1],
       [['list', '--json', '--no-fetch', ...NOW], same, 0],
       [['status', 'DH-1', '--json', '--no-fetch', ...NOW], same, 0],
@@ -67,7 +67,7 @@ describe('runSync and run', () => {
       return want;
     });
     assert.match(results[0].stdout, /^usage: task\.mjs/);
-    assert.match(results[1].stdout, /^usage: task\.mjs/);
+    assert.match(results[1].stderr, /^task: no backlog command nope; hb task help lists every command\n$/);
     assert.match(results[4].stdout, /"receipts\/DH-1\/<stamp>-grill-<hash>\.json"/, 'the dry run names the receipt it would write');
     assert.match(results[5].stderr, /^task: DH-1 is not READY/);
     assert.equal(results[6].stderr, 'task: --as needs a value\n', 'a malformed argument is a one-line error, not a stack trace');
@@ -229,8 +229,8 @@ describe('runSync and run', () => {
     const { project } = fixtures.tasks(1);
     const stderr = () => { throw new Error('writer broke'); };
     assert.throws(() => runSync(['list', '--as'], { ...at(project), stderr }), /writer broke/);
-    assert.equal(runSync([], at(project)).status, 0);
+    assert.equal(runSync(['help'], at(project)).status, 0);
     await assert.rejects(run(['list', '--as'], { ...at(project), stderr }), /writer broke/);
-    assert.equal((await run([], at(project))).status, 0);
+    assert.equal((await run(['help'], at(project))).status, 0);
   });
 });

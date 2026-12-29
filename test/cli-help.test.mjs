@@ -26,6 +26,17 @@ test('hb --help exits 0 and prints the command list without a stack trace', () =
   assert.match(result.stdout, /run <workflow> --preflight/);
 });
 
+test('DH-3065: hb alone is a short start, and hb help lists every command', () => {
+  const alone = run(), full = run('--help'), help = run('help');
+  assert.equal(alone.status, 0, alone.stderr);
+  const said = lines(alone.stdout + alone.stderr);
+  assert.ok((alone.stdout + alone.stderr).trimEnd().split(/\r?\n/).length <= 15, alone.stdout);
+  assert.ok(said.some((l) => /\bhb help\b/.test(l)), alone.stdout);
+  for (const command of ['init', 'start', 'deliver', 'doctor', 'guide']) assert.match(alone.stdout, new RegExp(`\\bhb ${command}\\b`), command);
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stdout, full.stdout);
+});
+
 test('hb <command> --help exits 0 and names that command', () => {
   for (const command of ['run', 'doctor', 'tools', 'build', 'apply', 'metrics']) {
     const result = run(command, '--help');

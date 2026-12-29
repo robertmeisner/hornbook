@@ -9,7 +9,7 @@ import { repairDue } from '../components/backlog/lib/state.mjs';
 import { groomVersion } from '../components/backlog/lib/groom.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
-import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, unsavedSetup, waitRun, workflowSignInStop, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
 import { launchFailureOf } from './launch-failure.mjs';
@@ -220,10 +220,13 @@ export async function deliver(project, id, actor, {
     // launcher repeats the check, and existing runs keep the profile they started with (DH-1171).
     const profiled = profile === undefined ? {} : { profile };
     if (overrideQuota) profiled.overrideQuota = true;
-    const profileRefusal = (state) => {
-      if (profile === undefined) return null;
-      try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
-      return null;
+    // The same for a setup that was never pushed and a program that says it is signed out (DH-3065).
+    const launchRefusal = (workflow, state) => {
+      if (profile !== undefined) try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
+      const setup = unsavedSetup(project, id);
+      if (setup) return stop(setup.line, state, { nextAction: `${setup.step}, then run hb deliver ${id} --as ${actor} again` });
+      const signIn = workflowSignInStop(project, workflow, profile);
+      return signIn && stop(signIn.message, state, { nextAction: `run ${signIn.command}, then run hb deliver ${id} --as ${actor} again` });
     };
     // Injected delivery adapters supply their own launch evidence. The CLI uses the real launcher.
     const guarded = launch === supervisedLaunch;
@@ -565,7 +568,7 @@ export async function deliver(project, id, actor, {
           }
         }
         if (!res) {
-          const refused = profileRefusal(state);
+          const refused = launchRefusal('hornbook-adjudicate', state);
           if (refused) return refused;
           const denied = admit('hornbook-adjudicate', state);
           if (denied) return denied;
@@ -654,7 +657,7 @@ export async function deliver(project, id, actor, {
       return { outcome: 'approval-required', task: id, version: state.show.version, status: state.status,
         sections: { description: sections.description ?? '', scope: sections.scope ?? '', excluded: sections.excluded ?? '', acceptance: sections.acceptance ?? '' },
         command, ...(fit && { goalFitCommand: fit }),
-        nextAction: `${fit ? `The coordinator records the goal fit first, because hb task ready refuses without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
+        nextAction: `${fit ? `The coordinator records the goal fit first, because an approval is refused without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
     };
     const afterGroom = (res) => {
       state = read();
@@ -714,7 +717,7 @@ export async function deliver(project, id, actor, {
       // A groom now would find the code a declared dependency adds missing (DH-1307); a hand-started groom is never held.
       const waits = state.status.dependencyWaits ?? [];
       if (waits.length) return stop(`${id} waits (${waits.join(', ')}); delivery starts its groom once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override ${shellArg(id)} --dependency <id> --reason <why> --as ${shellArg(actor)}; nothing launched`, state);
-      const refused = profileRefusal(state);
+      const refused = launchRefusal('hornbook-groom', state);
       if (refused) return refused;
       const fresh = await launchRows('hornbook-groom');
       if (fresh.stop) return fresh.stop;
@@ -757,7 +760,7 @@ export async function deliver(project, id, actor, {
     // the call goes on with the new claim. The claim is no launch: the build below is the call's one launch under one admission.
     // A refused claim launches nothing and gives the claim's own text; any other actor keeps the refusal below.
     if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
-      const refused = profileRefusal(state);
+      const refused = launchRefusal('hornbook-task', state);
       if (refused) return refused;
       try {
         const warning = buildQuotaStop(project, profile);
@@ -923,7 +926,7 @@ export async function deliver(project, id, actor, {
         building();
         source = await resumeSource(attempt.run);
       } else {
-        const refused = profileRefusal(state);
+        const refused = launchRefusal('hornbook-task', state);
         if (refused) return refused;
         const rows = await launchRows('hornbook-task');
         if (rows.stop) return rows.stop;

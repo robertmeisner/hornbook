@@ -79,7 +79,8 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
   };
   return { root, project, config, bin, script, codex, response, env, release, install, readCalls, push };
 }
-const cliPreflight = (f, ...args) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight', ...args], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
+// The preflight asks the program CLAUDE_BIN_PATH names first, and the runner names Node: here the fixture's own is meant (DH-3065).
+const cliPreflight = (f, ...args) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight', ...args], { cwd: f.project, env: { ...f.env, CLAUDE_BIN_PATH: '' }, encoding: 'utf8', windowsHide: true });
 function prepareFixture(f, options) {
   const old = process.env;
   try {

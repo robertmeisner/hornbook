@@ -12,7 +12,7 @@ const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-init-steps-'));
 spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
 
 function init(at = dir) {
-  const r = spawnSync(process.execPath, [HB, 'init', '--as', 'claude:setup', '--project', at], { encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(at, '.home') }, windowsHide: true });
+  const r = spawnSync(process.execPath, [HB, 'init', '--json', '--as', 'claude:setup', '--project', at], { encoding: 'utf8', env: { ...process.env, HB_HOME: path.join(at, '.home') }, windowsHide: true });
   assert.equal(r.status, 0, `status ${r.status}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   let json;
   try { json = JSON.parse(r.stdout); } catch { assert.fail(`stdout is not JSON (status ${r.status})\nstdout: ${r.stdout}\nstderr: ${r.stderr}`); }
@@ -58,4 +58,18 @@ test('a private route adds its step first, before hb apply, on an existing manif
   const steps = initNextSteps({ manifest: 'exists', route: { alias: 'hb-private' }, manifestFile: 'hornbook.json' });
   assert.deepEqual(steps.map((i) => i.id), ['init-route', 'init-apply']);
   assert.match(steps[0].step, /^before hb apply, push the known code tip to the private integration branch \(git push hb-private <branch>\)/);
+});
+
+test('DH-3065: without --json hb init answers in at most 12 lines that hold the file it wrote and every next step', () => {
+  const at = fs.mkdtempSync(path.join(TEST_TMP, 'hb-init-short-'));
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: at, windowsHide: true });
+  const env = { ...process.env, HB_HOME: path.join(at, '.home') };
+  const r = spawnSync(process.execPath, [HB, 'init', '--as', 'claude:setup', '--project', at], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(r.status, 0, r.stderr);
+  const said = r.stdout + r.stderr, lines = said.trimEnd().split(/\r?\n/);
+  assert.ok(lines.length <= 12, `${lines.length} lines\n${said}`);
+  assert.match(lines[0], /^hb init: .*hornbook\.json/);
+  assert.doesNotMatch(said, /^[{}]/m, 'no JSON document');
+  // The same answers for scripts: a second run of the same project has the same steps apart from what the first one wrote.
+  for (const step of init(at).json.nextSteps) assert.ok(said.includes(step.step), `the short form leaves out: ${step.step}\n${said}`);
 });

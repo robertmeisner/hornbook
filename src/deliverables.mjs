@@ -1,6 +1,7 @@
 // What a run makes for the project to keep (DH-1635). A step lists files in <artifacts>/deliverables.json; after a final
 // run hb copies each declared artifact into the main checkout under hb-deliverables/<task>/<run>/files/, checks its
-// sha256 and writes a manifest beside it. Files the run committed (`project` entries) are recorded, not copied. Never
+// sha256 and writes a manifest beside it. Files the run committed (`project` entries, and a `files` entry that is only on
+// the run's branch, added or changed there) are recorded, not copied. Never
 // throws to its caller and never changes a run's verdict.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -93,6 +94,17 @@ function committed(checkout, ref, rel) {
   return { sha256: sha256(run('git', ['cat-file', 'blob', entry[3]], { cwd: checkout, encoding: 'buffer' }).stdout) };
 }
 
+// A listed loose file the run put on its own branch instead (DH-3065): counted only when the branch added or changed it
+// since the run began, so a file the run merely found is still missing. Without a recorded start nothing is counted.
+function madeOnBranch(ctx, rel) {
+  if (!ctx.baseline) return null;
+  const now = committed(ctx.checkout, ctx.ref, rel);
+  if (now.gone) return ctx.prior.find((i) => i.source === 'project' && i.path === rel && i.status === 'in-project') ?? null;
+  const then = committed(ctx.checkout, ctx.baseline, rel);
+  return !now.sha256 || then.gone || now.sha256 === then.sha256 ? null
+    : { path: rel, source: 'project', status: 'in-project', location: posix(path.normalize(rel)), sha256: now.sha256 };
+}
+
 function itemOf(entry, ctx) {
   const base = { path: entry.path, source: entry.source };
   const out = (status, location = null, sum = null, error) => {
@@ -110,7 +122,7 @@ function itemOf(entry, ctx) {
       return found.status ? out(found.status) : out('in-project', posix(path.normalize(entry.path)), found.sha256);
     }
     const src = artifactBytes(ctx.artifacts, entry.path);
-    if (src.status) return out(src.status);
+    if (src.status) return (src.status === 'missing' && madeOnBranch(ctx, entry.path)) || out(src.status);
     const dest = path.join(ctx.dir, 'files', entry.path);
     return out(keep(src.bytes, dest), posix(path.relative(ctx.checkout, dest)), sha256(src.bytes));
   } catch (e) {
@@ -140,7 +152,7 @@ export function preserveDeliverables(record, { project = record?.workingPath } =
     // Nothing to keep writes nothing, unless an earlier check left a manifest to replace.
     if (entries?.length === 0 && !lstat(file)) return { run: runId, task, status: 'complete', items: [], manifest: null };
     ignoreFolder(checkout);
-    const ctx = { run: runId, checkout, dir, artifacts: record.artifacts, ref: record.provenance?.branch ?? null, prior: Array.isArray(prior?.items) ? prior.items : [] };
+    const ctx = { run: runId, checkout, dir, artifacts: record.artifacts, ref: record.provenance?.branch ?? null, baseline: record.provenance?.baseline ?? null, prior: Array.isArray(prior?.items) ? prior.items : [] };
     const items = entries ? entries.map((e) => itemOf(e, ctx))
       : [{ path: DECLARATION, source: 'artifact', status: 'unsafe', location: null, sha256: null, recovery: RECOVERY.unsafe() }];
     const next = { run: runId, task, status: items.every((i) => KEPT.includes(i.status)) ? 'complete' : 'incomplete', items };

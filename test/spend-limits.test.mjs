@@ -1248,7 +1248,7 @@ nodes:
       const missing = path.join(root, 'no-archon');
       fs.cpSync(p, missing, { recursive: true });
       writeJson(path.join(missing, '.harness/releases/test/release.json'), { id: 'test', gates: {}, components: {}, tools: { archon: { version: 'gone', bin: { [plat]: NODE } } } });
-      const cli = hb(['doctor', '--project', missing], missing);
+      const cli = hb(['doctor', '--all', '--project', missing], missing);
       assert.match(cli.stdout, /^spend unavailable: Archon is not installed; run: hb tools$/m);
       assert.equal(cli.status, 0, cli.stderr);
     });

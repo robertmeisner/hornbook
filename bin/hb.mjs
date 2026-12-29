@@ -27,9 +27,21 @@ process.stdout.on('error', (e) => {
   process.exit(process.exitCode || 1);
 });
 
+// What `hb` alone prints: where to begin. The whole list is USAGE, behind hb help and hb --help.
+const FIRST_SCREEN = `hb runs a project's tasks through AI workflows with your checks and your approval.
+
+set up      hb init, then hb apply --as <host>:<name>
+begin       hb start --as <host>:<name>
+tasks       hb task new "<title>", then hb deliver <id> --as <host>:<name>
+the state   hb brief, or hb ui in the browser
+a problem   hb doctor
+to read     hb guide
+
+every command: hb help; one command: hb help <command>`;
+
 const USAGE = `hb <command> [--project dir] [--help]
 
-  init [--local-remote] [--as <host:name>]  write the project's manifest, hornbook.json
+  init [--local-remote] [--as <host:name>] [--json]  write the project's manifest, hornbook.json, and name the next steps
   extract <folder>                      print the route that moves this project's own part of hornbook.json into a
     new domain harness folder that the project then extends; read only
   extract --into <folder> [--component <id>]... [--key <name>]... [--policy]
@@ -76,7 +88,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
     its local hb/backlog branch. --yes is refused inside a workflow run
-  doctor [--json]                       report components, drift and blockers
+  doctor [--all | --json]               say what needs repair and the next steps; --all adds the row of every component
   trust <folder>...                     print the Claude Code and Codex trust steps for each named project folder;
     performs none of them
   probe [--only <id>[,<id>]] [--paid] [--json] [--list]
@@ -167,6 +179,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
     fresh runs this call starts (default: the first); existing runs keep theirs
     --override-quota keeps the warning but skips only the local subscription stop, including before claim and in batches
+    every stop ends with its outcome and the next step in two plain lines; --json prints the whole result document
   deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]  build each task to VERIFY one
     after another, then land the built ones through one lane (hb lane prep, check, land) with one suite run
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
@@ -389,7 +402,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only;
     exits 1 when it runs cut off from the agent's chat that its environment names, so nothing was recorded
-  help [<command> | task <command>]     one command's usage and an example
+  help [<command> | task <command>]     this list, or one command's usage and an example
   changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
   suggestions [--json]                  the harness suggestions queued on this machine; read only
   intake github --label <label> --as host:name [--json]
@@ -414,9 +427,20 @@ const USAGE = `hb <command> [--project dir] [--help]
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
 
+// DH-3065: a command that cannot be meant as typed is answered before any gate runs and before anything is written.
+async function answerWrongTurn(turn) {
+  const { wrongTurn } = await import('../src/wrong-turns.mjs');
+  const lines = wrongTurn(turn);
+  if (!lines) return;
+  console.error(`hb: ${lines.join('\n')}`);
+  process.exit(1);
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
+  await answerWrongTurn({ project: path.resolve(taskAt > 2 ? process.argv[taskAt - 1] : '.'), cmd: 'task', typed: process.argv.slice(2),
+    opts: process.argv.includes('--help') || process.argv.includes('--project') ? { help: true } : {} });
   const { forwardTask } = await import('./hb-project.mjs');
   await forwardTask(taskAt);
 }
@@ -559,6 +583,7 @@ const asked = opts.help || cmd === 'help';
 const versionProbe = process.env.HB_VERSION_PROBE === '1' && process.argv.length === 3 && cmd === 'version';
 let probeBuilder;
 const probeIdentity = async () => probeBuilder ??= builderIdentity({ writeCache: false, probe: true });
+if (cmd && !asked && !versionProbe) await answerWrongTurn({ project, cmd, args, opts, typed: process.argv.slice(2) });
 const main = cmd && !asked && !versionProbe ? await import('./hb-main.mjs') : null;
 if (main && opts.startup !== undefined) {
   try {
@@ -612,7 +637,7 @@ if (!main) {
 function printHelp() {
   const helpFor = cmd === 'help' ? args[0] : cmd;
   const script = helpFor ? statePath(project, 'bin/task.mjs') : null;
-  if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
+  if (!helpFor) { console.log(cmd || opts.help ? USAGE : FIRST_SCREEN); process.exitCode = 0; }
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true }).status ?? 1;
   } else if (Object.hasOwn(HELP, helpFor)) {

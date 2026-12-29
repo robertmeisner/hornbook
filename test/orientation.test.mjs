@@ -247,7 +247,7 @@ test('a project behind this hb keeps working on its active release', () => {
     const res = hb(...args);
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }
-  const doctor = hb('doctor');
+  const doctor = hb('doctor', '--all');
   assert.match(doctor.stdout, /the project keeps working on its active release/);
   assert.match(doctor.stdout, /hb lane land can finish a checked lane through the verified active-release host/);
   assert.match(doctor.stdout, /its coordinator runs hb upgrade --bump patch when ready/);
@@ -615,7 +615,7 @@ test("the checkout check names the main worktree branch separately from the defa
   assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; checkout check.*fx-2\.0\.0 on develop.*origin\/hb\/integration/);
   assert.match(lines[1], /checkout needs fx-2\.0\.0 from develop.*git merge refs\/heads\/develop \(do not build or activate a release here/);
   assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
-  const doctor = hbIn(wt, noAgent())('doctor');
+  const doctor = hbIn(wt, noAgent())('doctor', '--all');
   assert.match(doctor.stdout, /^versions: .*git merge refs\/heads\/develop/m);
   assert.match(doctor.stdout, /^next: confirm the checkout update.*git merge refs\/heads\/develop/m);
   assert.doesNotMatch(doctor.stdout, /^next: hb upgrade --bump patch/m);

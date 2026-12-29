@@ -45,6 +45,9 @@ else console.log(JSON.stringify(fs.existsSync(path.join(dir, 'trusted')) ? [{ id
 const HOOK = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } };
 const BASE_ENV = { ...fixtureEnv(FAKE_BIN, { claude: FAKE, codex: path.join(FAKE_BIN, 'absent') }), HOME: HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '' };
 delete BASE_ENV.CLAUDE_CONFIG_DIR;
+// The runner switches the sign-in check off and names Node as the Claude program (test/run-suite.mjs); here the fake is asked.
+delete BASE_ENV.HB_SIGN_IN_CHECK;
+delete BASE_ENV.CLAUDE_BIN_PATH;
 delete BASE_ENV[HB];
 const env = (extra = {}) => ({ ...BASE_ENV, ...extra });
 const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean) : []);
@@ -178,7 +181,7 @@ test('AC 3: the preflight judges the login of the effective folder, independent 
   setFolder(WORK, bare);
   const missing = run(env({ [HB]: WORK }));
   assert.ok(missing.lines.includes('step plan: claude/opus; Claude login missing'));
-  assert.ok(missing.lines.includes(`unmet: Claude login is missing; run CLAUDE_CONFIG_DIR=${shellFolder(WORK)} claude auth login`));
+  assert.ok(missing.lines.some((l) => l.startsWith(`unmet: Sign in first: Claude Code is signed out; run CLAUDE_CONFIG_DIR=${shellFolder(WORK)} claude auth login, `)), missing.lines.join('\n'));
   assert.equal(missing.ok, false);
   assert.deepEqual([...new Set(calls())], [WORK]);
   setFolder(DEFAULT, bare);

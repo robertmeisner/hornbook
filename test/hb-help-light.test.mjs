@@ -115,7 +115,7 @@ test('help and version keep their answers without loading dashboard or benchmark
     if (cwd === root) commands.push('', 'help', 'help run', 'run --help', 'help task new', 'help nosuch');
     for (const command of commands) {
       const { stdout, stderr, status, modules, ui, bench } = trace(cwd, command ? command.split(' ') : []);
-      const expected = command === 'help task new' ? pinned : answers[command === 'run --help' ? 'help run' : command === 'help' || !command ? '--help' : command];
+      const expected = command === 'help task new' ? pinned : answers[command === 'run --help' ? 'help run' : command === 'help' ? '--help' : command];
       const expand = s => s.replaceAll('{root}', cwd).replaceAll('{version}', version).replaceAll('{revision}', cwd === root ? revision : 'unknown');
       assert.deepEqual({ status, stdout, stderr }, { status: expected.status, stdout: expand(expected.stdout), stderr: expand(expected.stderr) }, command);
       const summary = `${cwd === root ? 'checkout' : 'packed'} hb ${command}: ${modules.size} modules, ${ui} UI, ${bench} benchmark`;

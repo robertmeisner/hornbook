@@ -6,10 +6,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { git } from './backlog-helpers.mjs';
+import { git, makeReady, refine, task } from './backlog-helpers.mjs';
 import { standInBytes } from './stand-in-binary.mjs';
 import { gateWorkflow, legacyWorkflow, PLATFORM } from './release-fixture.mjs';
 import { sha256 } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -93,4 +94,81 @@ export function commitSetup(s, out, message) {
 export function saveSetup(s, out, message) {
   commitSetup(s, out, message);
   git(s.project, 'push', '-q', REMOTE, 'main');
+}
+
+// DH-3065: from hb apply until the first push the four commands name the one missing step, with the project's own remote
+// (`alias`) and branch, and after the push neither. `s` is a project where hb apply has just run; `commit` saves the setup.
+export function assertSetupSteps(s, alias, commit) {
+  const id = 'SHOP-1';
+  ok(hb(s, ['task', 'new', 'First task', '--as', COORD]));
+  refine(s.project, id, COORD);
+  task(s.project, ['save', id], { as: COORD });
+  makeReady(s.project, id);
+  const commands = [['start', '--as', COORD], ['doctor'], ['run', 'hornbook-task', '--task', id, '--as', COORD], ['deliver', id, '--as', COORD]];
+  const said = (args) => {
+    const r = hb(s, args);
+    const text = `${r.stdout}\n${r.stderr}`;
+    // hb deliver's document repeats the words inside JSON; the plain lines are the ones a person reads.
+    return { r, text, lines: text.split('\n').filter((l) => /setup is (not committed|committed)/.test(l) && !/^\s*"/.test(l)) };
+  };
+  const stopped = (args, reason, next) => {
+    const r = hb(s, args);
+    assert.equal(r.status, 1, r.stderr);
+    const result = JSON.parse(r.stdout);
+    assert.equal(result.outcome, 'blocked');
+    const said = r.stderr.trimEnd().split(/\r?\n/), last = said.slice(-2);
+    assert.match(last[0], /^hb: blocked: /);
+    assert.match(said.join('\n'), reason);
+    assert.match(last[1], next);
+  };
+  const every = (state, command, other, next) => {
+    for (const args of commands) {
+      const { r, text, lines } = said(args);
+      assert.ok(lines.length, `hb ${args[0]} names no missing step: ${text}`);
+      for (const line of lines) {
+        const step = line.slice(line.search(/the Hornbook setup is/i));
+        assert.match(step, state, `hb ${args[0]}: ${line}`);
+        assert.ok(step.includes(`${alias}/main`), `hb ${args[0]} names ${alias}/main: ${line}`);
+        assert.ok(step.split(/\s+/).length <= 40, `hb ${args[0]}: ${step.split(/\s+/).length} words: ${step}`);
+      }
+      assert.ok(text.includes(command), `hb ${args[0]} names ${command}: ${text}`);
+      assert.ok(!text.includes(other), `hb ${args[0]} names ${other}: ${text}`);
+      if (alias !== 'origin') assert.doesNotMatch(text, /git push origin/);
+      if (['run', 'deliver'].includes(args[0])) assert.equal(r.status, 1, text);
+    }
+    // A delivery that stops here ends as every other one: one document on stdout, then the outcome and the next step.
+    for (const args of [commands[3], ['deliver', '--batch', id, 'SHOP-2', '--as', COORD]]) stopped(args, state, next);
+    assert.equal(JSON.parse(ok(hb(s, ['task', 'status', id, '--json'])).stdout).stage, 'READY', 'the task stays unclaimed');
+    assert.equal(fs.existsSync(statePath(s.project, 'runs.jsonl')), false, 'no run is recorded');
+  };
+  // A release whose files were changed keeps its own message: the missing commit is not what stops it.
+  const active = JSON.parse(fs.readFileSync(statePath(s.project, 'active.json'), 'utf8')).release;
+  const file = path.join(statePath(s.project, 'releases'), active, 'release.json');
+  const bytes = fs.readFileSync(file);
+  fs.rmSync(file);
+  assert.deepEqual(said(commands[2]).lines, []);
+  fs.writeFileSync(file, bytes);
+
+  // hb apply stages nothing itself, so before the staging the step names the commands it lists.
+  every(/is not committed yet.*run hb apply and the git add commands it lists, then git commit/i, 'git commit -m "Set up Hornbook"', 'git push',
+    /^next: run hb apply and the git add commands it lists$/);
+  // A plain git add leaves out the release folder, which the state folder's own .gitignore hides: the commit alone would
+  // save half a setup, so the step still names the commands, and the report keeps both warnings about the files.
+  git(s.project, 'add', '.');
+  assert.match(said(['doctor']).lines.join('\n'), /run hb apply and the git add commands it lists, then git commit/);
+  const { warnings } = JSON.parse(hb(s, ['doctor', '--json']).stdout);
+  for (const missing of [/^the committed tree \(HEAD\) lacks /, /^Git holds active\.json but not the active release folder/]) assert.equal(warnings.filter((w) => missing.test(w)).length, 1, warnings.join('\n'));
+  assert.ok(hb(s, ['doctor']).stdout.trimEnd().split('\n').every((l) => l.length < 1000), 'the short screen lists no hundred paths');
+  commit();
+  every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit', new RegExp(`^next: (for ${id}, )?run git push ${alias} main$`));
+  // A task with an integration branch of its own is cut from that one, which has the setup.
+  git(s.project, 'push', '-q', alias, 'main:release');
+  ok(hb(s, ['task', 'new', 'Second task', '--as', COORD]));
+  refine(s.project, 'SHOP-2', COORD, { integration: 'release', baseline: 'release' });
+  task(s.project, ['save', 'SHOP-2'], { as: COORD });
+  makeReady(s.project, 'SHOP-2');
+  for (const args of [['run', 'hornbook-task', '--task', 'SHOP-2', '--preflight', '--as', COORD], ['deliver', 'SHOP-2', '--as', COORD]]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} of a task on another branch`);
+  git(s.project, 'push', '-q', alias, 'main');
+  for (const args of [...commands.slice(0, 2), [...commands[2], '--preflight']]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} after the push`);
+  stopped(['deliver', 'SHOP-99', '--as', COORD], /no task SHOP-99/, new RegExp(`^next: .*hb deliver SHOP-99 --as ${COORD}`));
 }

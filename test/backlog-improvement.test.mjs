@@ -210,7 +210,7 @@ test('the request asks the task question only with open tasks; an answer counts 
 });
 
 test('the help lists both commands', () => {
-  const help = run(tmp(), []).stdout;
+  const help = run(tmp(), ['help']).stdout;
   assert.match(help, /lesson <text> \[--task ID\]/);
   assert.match(help, /improvement --title T --body FILE --cause C/);
 });

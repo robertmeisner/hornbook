@@ -578,7 +578,7 @@ test('sizes with an invalid maxRunChars exits 1 with the budget message, even wi
 
 test('the help text lists sizes', () => {
   const p = fixtures.tasks(1);
-  assert.match(run(p.project, []).stdout, /^ {2}sizes \[--json\] +read only: estimated and delivered size of each DONE task/m);
+  assert.match(run(p.project, ['help']).stdout, /^ {2}sizes \[--json\] +read only: estimated and delivered size of each DONE task/m);
 });
 
 test('delivered counts a rename once from its new path, and a binary file as a file with no lines', () => {

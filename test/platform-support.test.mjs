@@ -39,7 +39,7 @@ test('the supported platforms come from the pinned tools and include the three w
 
 test('AC 1: hb init on a supported platform exits 0, prints the supported list on stderr and returns it as platforms', { skip: !SUPPORTED.includes(hostPlatform()) }, () => {
   const dir = repo();
-  const r = spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, [CLI, 'init', '--json', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout).platforms, SUPPORTED);
   assert.deepEqual(r.stderr.split('\n').filter((l) => l.startsWith('Supported platforms:')), [`Supported platforms: ${SUPPORTED.join(', ')}`]);

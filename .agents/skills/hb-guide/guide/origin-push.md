@@ -26,7 +26,7 @@ git fetch origin      # a push to an address does not move origin/<branch> here
 
 [What may reach origin](getting-started.md#a-private-workflow-remote) says what may be published. [hb cut](cut.md) prints its tag push in the same form while hb's address is set.
 
-**Whether it is on.** On a private route the `origin:` line of `hb doctor` says for this clone whether pushing to `origin` is off and, when it is not, why and what to do. `hb doctor --json` holds the same as `originPush` (`state`, `alias`), which is null on the default route.
+**Whether it is on.** On a private route the `origin:` line of `hb doctor --all` says for this clone whether pushing to `origin` is off and, when it is not, why and what to do. `hb doctor --json` holds the same as `originPush` (`state`, `alias`), which is null on the default route.
 
 | State | Meaning |
 |---|---|

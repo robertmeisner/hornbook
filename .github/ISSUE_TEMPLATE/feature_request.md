@@ -3,7 +3,7 @@ name: Feature request
 about: Suggest a change or a new feature for Hornbook
 ---
 
-**Before you post:** remove private paths, names and tokens from everything below, including command output. `hb --version` and `hb doctor` print folders on your machine; replace your home folder with `~` and any user or project name you do not want public with a placeholder.
+**Before you post:** remove private paths, names and tokens from everything below, including command output. `hb --version` and `hb doctor --all` print folders on your machine; replace your home folder with `~` and any user or project name you do not want public with a placeholder.
 
 ## The problem
 
@@ -24,7 +24,7 @@ Output of `hb --version`:
 ```
 ```
 
-Output of `hb doctor`:
+Output of `hb doctor --all`:
 
 ```
 ```

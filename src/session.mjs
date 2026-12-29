@@ -212,7 +212,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
     return { state: 'unknown', lines: [!me?.version
       ? `hb: this hb has no readable version (no package.json beside its bin/), so hb cannot tell whether this project's release ${rel} is older than it; nothing is refused`
       : active.builder?.version
-        ? `hb: this project's release ${rel} was built by hb ${hbId(active.builder)} and this hb is ${hbId(me)}: ${unknownWhy(me, active.builder)}, so hb cannot tell which is newer; nothing is refused (hb doctor shows the versions)`
+        ? `hb: this project's release ${rel} was built by hb ${hbId(active.builder)} and this hb is ${hbId(me)}: ${unknownWhy(me, active.builder)}, so hb cannot tell which is newer; nothing is refused (hb doctor --all shows the versions)`
         : `hb: this project's release ${rel} does not record which hb built it, so hb cannot tell whether it is older than this hb ${hbId(me)}; nothing is refused (hb upgrade --bump patch records it)`] };
   }
   const you = as || env.HB_ACTOR || '<host>:<name>';

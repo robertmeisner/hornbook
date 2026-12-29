@@ -8,10 +8,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { deliverLines } from '../src/deliver-answer.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
-import { git, setup } from './backlog-helpers.mjs';
+import { git, refine, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, PLATFORM, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -22,6 +23,7 @@ const GROOM_RUN = 'abcdef01-2345-4789-abcd-ef0123456789';
 // The stub task script of test/delivery-entry.test.mjs: every task it is asked about waits for acceptance.
 const TASK_STUB = `const kind = process.argv[2];
 if (kind === 'show') console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }));
+else if (kind === 'next-step') console.log(JSON.stringify({ ledger: 'HEAD', steps: [{ id: 'DH-1', mine: true, lines: ['check the integrated result on main, then:', 'hb task accept DH-1 --expect-version v --as codex:worker', 'or, to send it back instead:', 'hb task reject DH-1 --as codex:worker'] }] }));
 else if (kind === 'history') console.log(JSON.stringify({ ledger: 'HEAD', history: process.argv.includes('*') ? [] : [{ type: 'verify', receipt: 'receipts/DH-1/verify/01.json' }] }));
 else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
 `;
@@ -76,6 +78,10 @@ const chattyCli = (f, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin
   env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--import=${pathToFileURL(f.chatty).href}` },
 });
 
+// What a full document holds and the short one leaves out (DH-3065).
+const LARGE = ['status', 'taskDetails'];
+const lastTwo = (r) => r.stderr.trimEnd().split(/\r?\n/).slice(-2);
+
 // The one document stdout holds; a second document or a stray line fails here with the whole output.
 const oneDocument = (r) => {
   try { return JSON.parse(r.stdout); } catch (e) {
@@ -91,6 +97,25 @@ test('criterion 1: a single delivery whose step writes to stdout prints one JSON
   assert.ok(r.stderr.split(/\r?\n/).includes(NODE_LINE), r.stderr);
 });
 
+test('DH-3065: at acceptance the last two lines give the outcome and the first command of hb task next-step; only --json prints the large parts', () => {
+  const f = cliDeliveryProject();
+  const full = chattyCli(f, ['deliver', 'DH-1', '--json', '--as', 'codex:worker']);
+  const short = chattyCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  const step = JSON.parse(chattyCli(f, ['task', 'next-step', 'DH-1', '--as', 'codex:worker', '--json']).stdout).steps[0];
+  const command = step.lines.find((l) => l.startsWith('hb '));
+  for (const r of [short, full]) {
+    assert.equal(r.status, 0, r.stderr);
+    const [outcome, next] = lastTwo(r);
+    assert.match(outcome, /^hb: DH-1 .*acceptance/);
+    assert.match(next, /^next: .*(packet|check)/);
+    assert.ok(next.endsWith(command), `${next}\n${command}`);
+  }
+  const all = oneDocument(full), less = oneDocument(short);
+  assert.deepEqual(LARGE.filter((k) => k in all), LARGE);
+  assert.deepEqual(Object.keys(less), Object.keys(all).filter((k) => !LARGE.includes(k)));
+  assert.deepEqual([less.nextAction, less.packet.criteria], [all.nextAction, all.packet.criteria]);
+});
+
 test('criterion 3: a batch delivery whose step writes to stdout prints one JSON document', () => {
   const f = cliDeliveryProject();
   const r = chattyCli(f, ['deliver', '--batch', 'DH-1', 'DH-2', '--json', '--as', 'codex:worker']);
@@ -98,7 +123,10 @@ test('criterion 3: a batch delivery whose step writes to stdout prints one JSON 
   assert.equal(batch.outcome, 'blocked', r.stderr);
   assert.deepEqual(batch.left.map((l) => l.task), ['DH-1', 'DH-2']);
   assert.ok(r.stderr.split(/\r?\n/).includes(NODE_LINE), r.stderr);
-  assert.match(r.stderr.trimEnd().split(/\r?\n/).at(-1), /^hb: blocked: /);
+  assert.equal(r.stderr.split(/\r?\n/).filter((l) => l.startsWith('hb: left out ')).length, 2, r.stderr);
+  // DH-3065: the outcome and the next step are the last two lines, after the tasks left out.
+  assert.match(lastTwo(r)[0], /^hb: blocked: no task reached VERIFY/);
+  assert.match(lastTwo(r)[1], /^next: for DH-1, run hb task status DH-1 --json$/);
 });
 
 // The groom path of issue #188: a real backlog whose DH-1 is REFINING and unclaimed, an installed release with
@@ -147,4 +175,59 @@ test('criterion 2: a delivery that runs a groom prints one JSON document and its
   const notice = new RegExp(`^hb: run ${GROOM_RUN} keeps going if this command ends`, 'm');
   assert.match(r.stderr, notice);
   assert.doesNotMatch(r.stdout, /keeps going/);
+});
+
+const deliverRefined = (f, ...more) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'deliver', 'DH-1', '--as', 'claude:coord', ...more, '--project', f.project], {
+  encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--require=${JSON.stringify(f.shim.replaceAll('\\', '/'))}` },
+});
+
+test('DH-3065: the stop for approval prints at most 25 lines and ends with what to read before the command', () => {
+  const f = groomProject();
+  refine(f.project, 'DH-1', 'claude:coord');
+  const grill = path.join(f.home, 'grill.json');
+  fs.writeFileSync(grill, JSON.stringify({ findings: [] }));
+  task(f.project, ['record', 'DH-1', 'grill', '--file', grill], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  const short = deliverRefined(f), full = deliverRefined(f, '--json');
+  const answer = oneDocument(short);
+  assert.equal(answer.outcome, 'approval-required', short.stderr);
+  const lines = `${short.stdout}${short.stderr}`.trimEnd().split(/\r?\n/);
+  assert.ok(lines.length <= 25, `${lines.length} lines\n${lines.join('\n')}`);
+  for (const r of [short, full]) {
+    assert.equal(r.status, 0, r.stderr);
+    const [outcome, next] = lastTwo(r);
+    assert.match(outcome, /^hb: DH-1 .*approval/);
+    assert.match(next, new RegExp(`^next: read the sections of version ${answer.version.slice(0, 12)}.*hb task ready DH-1 `, 'i'));
+    assert.ok(next.endsWith(answer.command), next);
+  }
+  const all = oneDocument(full);
+  assert.equal(all.status.id, 'DH-1');
+  assert.deepEqual(Object.keys(answer), Object.keys(all).filter((k) => k !== 'status'));
+  assert.deepEqual([answer.sections, answer.nextAction], [all.sections, all.nextAction]);
+  // Where the goal fit is required, a batch that built nothing ends with that command, not with the reason for it.
+  task(f.project, ['set', 'goalFit', 'required', '--channel', 'test'], { as: 'human:owner' });
+  const batch = deliverRefined(f, 'DH-2', '--batch');
+  assert.match(lastTwo(batch)[1], /^next: for DH-1, .*: hb task goal-fit DH-1 yes\|partly\|no "<reason>" --as claude:coord$/, batch.stderr);
+});
+
+test('DH-3065: every other stop ends with its outcome and its first command, or with who acts', () => {
+  const said = (r, step) => deliverLines({ task: 'DH-1', ...r }, { actor: 'codex:worker', step });
+  const stop = (nextAction, more = {}) => said({ outcome: 'blocked', reason: 'why\nit stopped', nextAction, ...more });
+  // The condition before a command stays, what follows it goes, and punctuation inside quotes ends nothing.
+  assert.deepEqual(said({ outcome: 'fast-lane-proposed', nextAction: 'Inspect each criterion, then confirm with hb task fast-lane DH-1 --reason "a, b; c. d" --as codex:worker. To decline, run hb task fast-lane DH-1 --full.' }),
+    ['hb: DH-1 can take the fast lane, if you confirm it', 'next: inspect each criterion, then confirm with hb task fast-lane DH-1 --reason "a, b; c. d" --as codex:worker']);
+  assert.deepEqual(stop('hb run --check r1 --as codex:worker; hb run --check r2 --as codex:worker'), ['hb: blocked: why it stopped', 'next: run hb run --check r1 --as codex:worker']);
+  assert.equal(stop('run git push origin main, then run hb deliver DH-1 --as codex:worker again')[1], 'next: run git push origin main');
+  // An explanation in brackets belongs to its command, whatever punctuation it holds.
+  const pushed = 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first)';
+  assert.equal(stop(`${pushed}, or hb lane drop --give-up <task> --as <coordinator>`)[1], `next: run ${pushed}`);
+  // At acceptance the answer of hb task next-step stands, also where it says to wait for a timed check.
+  assert.equal(said({ outcome: 'acceptance-required', nextAction: 'record your decision with: hb task accept DH-1' }, { mine: false, lines: ['DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)'] })[1],
+    'next: DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)');
+  assert.equal(stop('Retry after the holder finishes.')[1], 'next: codex:worker acts: retry after the holder finishes.');
+  assert.match(said({ outcome: 'admission-required', nextAction: 'Assess the current active runs, then continue with hb deliver DH-1 --as codex:worker --admission "<decision>". Use existing authority.' })[1], /^next: assess .*--admission "<decision>"$/);
+  assert.match(said({ outcome: 'approval-required', version: 'a'.repeat(64), command: 'hb task ready DH-1', goalFitCommand: 'hb task goal-fit DH-1 yes "<reason>"' })[1], /^next: read the sections .*coordinator records the goal fit: hb task goal-fit DH-1 yes "<reason>"$/);
+  // A batch: the lane's own next step once something was built, and the first command of the landing.
+  assert.equal(stop('hb lane status; then hb lane land', { built: ['DH-1'], left: [{ task: 'DH-2', nextAction: 'hb run --check r1' }] })[1], 'next: run hb lane status');
+  assert.deepEqual(said({ outcome: 'landed', landed: ['DH-1'], left: [{ task: 'DH-2' }], lines: ['pushed', 'next: check the result on main, then:', 'next: hb task accept DH-1', 'next: hb task reject DH-1'] }),
+    ['hb: landed DH-1; left out DH-2', 'next: check the result on main, then: hb task accept DH-1']);
 });

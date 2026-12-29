@@ -11,6 +11,11 @@ import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { missingFromTree, rollback } from '../src/project.mjs';
+import { setupStep } from '../src/setup-saved.mjs';
+import { useArchon } from './integrate-helpers.mjs';
+import { assertSetupSteps, commitSetup, configure, COORD, hb, ok, plainProject } from './private-project-fixture.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 import { git as taskGit, makeReady, setup as taskProject, task as taskCommand } from './backlog-helpers.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -73,10 +78,13 @@ test('the first upgrade stages every release file, and a plain commit leaves the
   assert.match(text, new RegExp(`The setup is staged: ${first.setup.paths.length} path\\(s\\), ${first.setup.untracked.length} release file\\(s\\) new to Git; a plain \`git commit\` now includes it\\.`));
   assert.ok(!text.includes('Stage them with:'));
   assert.ok(!text.includes('New files Git does not track yet'));
-  // HEAD still lacks them until the staged setup is committed: the doctor and a run launch both say which.
-  // The warning names ten files and the count; the printed command carries them all, the guide's topic files among them (DH-992).
-  assert.match(headWarnings()[0], /lacks \d+ file\(s\) the active release needs.*save them: git add -f -- .*:\(literal\)\.harness\/bin\/lib\/acceptance\.mjs/);
+  // HEAD holds no activation until the staged setup is committed: the doctor and a run launch both name that one step
+  // (DH-3065), and the report keeps the list of the files.
+  assert.equal(headWarnings().length, 1);
+  const step = 'the Hornbook setup is not committed yet: run git commit -m "Set up Hornbook"';
+  assert.equal(doctor(dir, { probe: doctorProbe(dir) }).release.setup.line, step);
   assert.equal(refusal().refusal, 'release-files-unsaved');
+  assert.equal(refusal().message, step);
   // No git add first: the upgrade staged the setup, so the plain commit saves it.
   git(dir, 'commit', '-qm', 'Activate');
   assert.deepEqual(headWarnings(), []);
@@ -266,4 +274,24 @@ test('a payload taken out of Git is restored with the documented command and hb 
   assert.equal(back.id, first.release);
   assert.equal(readJson(path.join(project, '.harness/active.json')).release, first.release);
   assert.equal(fs.existsSync(path.join(project, older, 'release.json')), true);
+});
+
+test('DH-3065: a setup that is not saved yet is named as one step, the commit and then the push, until origin has it', () => {
+  const s = plainProject();
+  useArchon({});
+  importHost(root, builderIdentity(), { HB_HOME: process.env.HB_HOME });
+  ok(hb(s, ['init', '--as', COORD]));
+  configure(s);
+  const file = path.join(s.project, 'hornbook.json');
+  const { workflowRemote, ...manifest } = readJson(file);
+  writeJson(file, manifest);
+  // On the default route origin takes the pushes.
+  fs.rmSync(path.join(s.publicRepo, 'hooks/pre-receive'));
+  const applied = ok(hb(s, ['apply', '--as', COORD])).stdout;
+  assertSetupSteps(s, 'origin', () => commitSetup(s, applied, 'Set up Hornbook'));
+  // A clone whose copy of the backlog branch is missing cannot name the integration branch; a pushed setup stays pushed.
+  git(s.project, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+  assert.equal(setupStep(s.project), null);
+  git(s.project, 'switch', '-qc', 'work');
+  assert.equal(setupStep(s.project), null, 'also from another branch');
 });

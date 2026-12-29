@@ -155,7 +155,8 @@ function nextAction(model, t, d, wait) {
   if (d.stage === 'REVIEW') {
     // A claimed task owing only repair evidence for accepted findings gets its repair build (DH-1705).
     if (d.claim && repairDue(d)) return `repair: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`;
-    if (d.open.code.length || d.open.owed.length) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
+    // Findings kept over a change of hands were weighed already: they wait for the build and its review (DH-3060).
+    if (d.open.code.length || d.open.owed.some((f) => !f.kept)) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.historyFetch) return `waits: ${historyFetchText(d.historyFetch)}`;

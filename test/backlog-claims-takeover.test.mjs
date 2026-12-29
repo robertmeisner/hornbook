@@ -51,7 +51,8 @@ describe('backlog claims', () => {
     assert.deepEqual(owed(project), refs, 'owed after the new claim');
     assert.deepEqual(s.repairs.map((r) => [r.finding, r.head, r.repair]), [['B1', head, null]], 'the build run reads it from here');
     // The next step is the build and its review, as for any claimed batch nobody reviewed: there is nothing to weigh again.
-    assert.match(task(project, ['next-step', 'DH-1']), /run hornbook-task --task DH-1/);
+    const action = task(project, ['brief', '--json', '--no-fetch']).next.find((n) => n.id === 'DH-1').action;
+    assert.match(action, /^review: no review covering the batch/);
     const target = () => task(project, ['recheck-target', 'DH-1', '--subject', 'code', '--json']).findings.map((f) => `${f.receipt}#${f.finding}`);
     assert.deepEqual(target(), refs);
     // An approval that says nothing about the defect settles nothing.

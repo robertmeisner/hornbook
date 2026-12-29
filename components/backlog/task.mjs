@@ -283,7 +283,7 @@ export function newReceipt(type, taskId, fields, actor, role, at = new Date().to
   if (MASKED_TYPES.has(type)) fields = maskValue(fields);
   type = storedType(type, fields.said);
   // `caller` comes after the supplied fields, so a caller a payload names is replaced by the script's own.
-  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), caller: callerIdentity(), task: taskId, type, actor, role };
+  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), ...(type === 'release' ? { acceptedFindingsRule: 1 } : {}), caller: callerIdentity(), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;

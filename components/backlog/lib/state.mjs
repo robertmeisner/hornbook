@@ -116,6 +116,9 @@ export function validateReceipt(r) {
   if (r.type === 'evidence') problems.push(...fileListProblems(r.files));
   // The first task a claim started on, at the claim's baseline (hb task claim --on, DH-2850).
   if (r.on !== undefined && (r.type !== 'claim' || typeof r.on !== 'string' || !r.on.trim())) problems.push('on names the task a claim started on, on a claim');
+  // What an unfinished release keeps owed, and the reviewed commits a claim's branch starts without (DH-3060).
+  if (r.acceptedFindingsRule !== undefined && (r.type !== 'release' || r.acceptedFindingsRule !== 1)) problems.push('acceptedFindingsRule is 1, on a release');
+  if (r.missing !== undefined && (r.type !== 'claim' || !Array.isArray(r.missing) || !r.missing.length || r.missing.some((c) => !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(c)))) problems.push('missing lists full commit ids, on a claim');
   if (r.type === 'fixes' && (!['acceptance', 'after'].includes(r.found) || typeof r.repaired !== 'string' || r.repaired === r.task)) problems.push('a repair link names another task in repaired and found as acceptance or after');
   if (r.type === 'answer' && [r.receipt, r.finding].some((x) => typeof x !== 'string' || !x.trim())) problems.push('an answer names the finding receipt and id');
   if (r.type === 'landing') {
@@ -640,17 +643,78 @@ export function taskDecisions(model, task, derived) {
   return out;
 }
 
+const codeSource = (r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code');
+
+// --- accepted code findings kept over a change of hands (DH-3060) ---
+// An unfinished release empties `valid` of the build and its reviews. An accepted code finding nobody confirmed as repaired
+// stays owed all the same, as an entry of its own beside `valid`, so the old review never counts as a review again:
+// { source, finding, decision (the accepting adjudication), builders, gate, result (the coverage counted at the last
+// release) }. `gate` says that the VERIFY gate read the source; the others count for a direct delivery only.
+
+// The entries as they stand with the receipts counted since the release: a later rejection ends one, a later acceptance or
+// an independent answer replaces the earlier one in `latest`, and a deferral leaves it owed. Nobody who built before the
+// release, nor anyone in `implementers`, gives that answer.
+export function keptStanding(kept, valid, evidence, implementers = new Set()) {
+  const weighed = valid.filter((r) => r.type === 'adjudication' && r.subject === 'code');
+  const answers = evidence.filter(codeSource).sort((a, b) => a.order - b.order);
+  return kept.flatMap((e) => {
+    let { decision } = e;
+    for (const a of weighed) for (const d of a.dispositions ?? []) {
+      if (a.order <= e.decision.order || d.receipt !== e.source.file || d.finding !== e.finding.id) continue;
+      if (d.disposition === 'rejected') decision = null;
+      if (d.disposition === 'accepted') decision = a;
+    }
+    if (!decision) return [];
+    const latest = coverageResult(e.source, e.finding.id, answers, new Set([...e.builders, ...implementers]), decision.order, { held: valid }) ?? e.result;
+    return [{ ...e, decision, latest }];
+  });
+}
+
+// What an unfinished release leaves of `valid` in the entries: those already kept as they stand now and, under the
+// release's own rule, every accepted code finding of the period. A reviewer counts as a builder only for what they wrote
+// after they built, so the next taker changes nothing recorded before. `built` names everyone who built so far.
+function keptAfterRelease(kept, valid, legacy, built, rule) {
+  const builderThen = (r) => implementersOf(valid.filter((x) => x.order < r.order || (r.run && x.run === r.run)), legacy).has(r.actor.id);
+  const sources = valid.filter(codeSource);
+  const independent = sources.filter((r) => !builderThen(r));
+  const entries = [...kept];
+  if (rule === 1) {
+    const baseline = legacy?.claim?.baseline ?? valid.find((r) => r.type === 'claim')?.baseline;
+    const decisions = new Map();
+    for (const a of valid) if (a.type === 'adjudication' && a.subject === 'code') for (const d of a.dispositions ?? []) decisions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, by: a });
+    for (const source of sources) for (const finding of source.findings ?? []) {
+      const decision = decisions.get(`${source.file}#${finding.id}`);
+      if (!MATERIAL.has(finding.severity) || decision?.disposition !== 'accepted' || decision.by.repairEvidenceRule !== 1) continue;
+      entries.push({ source, finding, decision: decision.by, builders: new Set(), gate: independent.includes(source) && (source.type === 'recheck' || source.base === baseline), result: null });
+    }
+  }
+  return keptStanding(entries, valid, independent).map(({ latest, ...e }) => ({ ...e, result: latest, builders: new Set(built) }));
+}
+
+// The entries in the shape codeRepairs gives, `repair` null while one is owed.
+const keptRepairs = (standing) => standing.map(({ source, finding: f, latest }) => ({ receipt: source.file, hash: source.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, taskVersion: source.taskVersion ?? null,
+  repair: latest?.result === 'resolved' ? { receipt: latest.receipt.file, head: latest.receipt.head, order: latest.receipt.order, branch: latest.branch } : null }));
+
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
+// `kept` holds the accepted code findings an unfinished release left owed.
 export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null, parentHolds = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
   let closed = null;
   let rejection = null;
+  let kept = [];
+  const built = new Set();
   const ignored = [];
+  // A decision that takes the code reviews back takes the findings kept of them back as well.
+  const goBack = (from, opts) => {
+    valid = invalidate(valid, from, opts);
+    if (STAGE.REVIEW >= STAGE[from]) kept = [];
+    drop(from);
+  };
   const meta = task?.meta ?? {};
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
   // An owner decision is judged by the owner its receipt names, when it names one (ownerOf). po, coordinator and
@@ -714,7 +778,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'fast-lane' && r.attestation === 'observable' && (activeClaim(valid, legacy).claim || activeClaim(valid, legacy).released)) { skip(r, 'fast lane must be selected before the task is claimed or implemented'); continue; }
     if (['fast-lane', 'fast-lane-diff'].includes(r.type) && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     if (r.type === 'fast-lane' && r.attestation === 'full') {
-      valid = invalidate(valid, 'READY'); drop('READY');
+      goBack('READY');
     }
     // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
     if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
@@ -749,7 +813,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
       // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.
       rejection = { receipt: r.file, returnTo: r.returnTo, reason: r.reason || null };
-      valid = invalidate(valid, r.returnTo); drop(r.returnTo);
+      goBack(r.returnTo);
     } else if (r.type === 'owner-decision' && r.outcome === 'accept') {
       // Only an owner's or delegate's acceptance of the verify counting at that moment clears it; a stale or
       // unauthorized acceptance leaves the rejection standing.
@@ -757,7 +821,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       if (rejection && r.verify === verify?.file && holds('owner', r)) rejection = null;
     } else if (r.type === 'scope-change') {
       if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
-      valid = invalidate(valid, 'READY', { regrill: r.regrill }).filter((item) => item.type !== 'interpretation'); drop('READY');
+      goBack('READY', { regrill: r.regrill });
+      valid = valid.filter((item) => item.type !== 'interpretation');
     } else if (r.type === 'adjudication') {
       // Only the coordinator weighs findings; an AI proposal or an implementer's note is not a decision. Under the
       // ledger setting pumpConfirm alone, the PO (or a delegate the PO recorded) may also confirm a task adjudication
@@ -767,12 +832,17 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       const holder = activeClaim(valid, legacy).claim?.actor.id;
       if (r.actor.id !== holder && !holds('po', r) && !holds('coordinator', r)) { skip(r, `${r.actor.id} may not release`); continue; }
       if (finished(r)) { valid.push({ ...r, finished: true }); continue; }
+      for (const x of implementersOf(valid, legacy)) built.add(x);
+      kept = keptAfterRelease(kept, valid, legacy, built, r.acceptedFindingsRule);
       valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY');
+    } else if (r.type === 'claim' && r.missing && !activeClaim(valid, legacy).claim) {
+      // The branch starts without these reviewed commits, so what they were found to do wrong is not in it.
+      kept = kept.filter((e) => !r.missing.includes(e.source.head));
     } else if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true;
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy, ignored, paused, rejection, closed };
+  return { valid, legacy, ignored, paused, rejection, closed, kept };
 }
 
 // A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
@@ -1155,7 +1225,8 @@ const taskFindingDecisions = (valid) => [...valid.filter((r) => r.type === 'adju
 
 // Direct delivery also recognizes exact-range coverage of unadjudicated legacy code findings, and leaves out the Grill and
 // task recheck findings `settled(r, f)` says a later groom round settled: the READY gate's own rule, passed in (DH-1129).
-export function directGaps(task, valid, implementers = new Set(), range, settled = () => false) {
+// `kept` holds the accepted code findings an unfinished release left owed (the derived task's `kept`).
+export function directGaps(task, valid, implementers = new Set(), range, settled = () => false, kept = []) {
   const gaps = [];
   if (!task.sections.description) gaps.push('its Description is empty');
   const sources = valid.filter((r) => ['grill', 'review', 'recheck'].includes(r.type));
@@ -1170,7 +1241,8 @@ export function directGaps(task, valid, implementers = new Set(), range, settled
     ? materialUnresolved([{ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) }], taskDecisions)
     : materialUnresolved([r], adjudications).filter((e) => e.deferred || coverageResult(r, e.finding, evidence, implementers)?.result !== 'resolved'));
   if (open.length) gaps.push(`unadjudicated material findings ${openText(open)}; adjudicate them (hb run hornbook-adjudicate --task ${task.id} --as <coordinator>) or resolve code findings with no disposition through independent exact-range coverage`);
-  const owed = codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid }).filter((r) => !r.repair);
+  const owed = [...keptRepairs(keptStanding(kept, valid, code, implementers)),
+    ...codeRepairs(code, valid.filter((r) => r.type === 'adjudication' && r.subject === 'code'), code, implementers, { held: valid })].filter((r) => !r.repair);
   if (owed.length) gaps.push(`${OWED_REPAIR}: ${openText(owed)}${REPAIR_ROUTE(task.id)}`);
   return gaps;
 }
@@ -1538,7 +1610,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
+  const { valid, legacy, ignored, paused, rejection, closed, kept } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
   const roles = roleProjection(delegations, withOwner(model, task));
   const V = task.version;
@@ -1884,8 +1956,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // and record evidence at its own head never does (DH-883, DH-884).
   const laneRechecks = new Set(independentRechecks.filter((r) => !branchRechecks.includes(r) && !onIntegration(r.head)));
   const same = { held: valid, lane: laneRechecks };
-  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, same);
-  const branchRepairs = codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, same);
+  // A finding kept over a change of hands counts while the task branch holds its reviewed commit; receipts alone cannot tell,
+  // so there it counts until a claim says otherwise. Once confirmed before the release it asks nothing of the verify.
+  const keptHere = kept.filter((e) => ledgerOnly || onBranch(e.source.head, true));
+  const keptOwed = (evidence) => keptRepairs(keptStanding(keptHere.filter((e) => e.gate), valid, evidence, implementers)).filter((r) => !r.repair || valid.some((x) => x.file === r.repair.receipt));
+  const allRepairs = [...keptOwed([...reviews, ...independentRechecks]), ...codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, same)];
+  const branchRepairs = [...keptOwed([...branchSources, ...integrationRepairEvidence]), ...codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, same)];
   const repairs = allRepairs;
   // A lane candidate with an accepted finding still owed repair evidence keeps that finding applicable to every
   // integration check until the evidence exists (DH-883). Only its owed findings: its unadjudicated ones still do not
@@ -1893,7 +1969,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const owedOffIntegration = [...laneRechecks].filter((r) => allRepairs.some((x) => x.receipt === r.file && !x.repair));
   // Offer every finding still owed by either gate; off-branch coverage may resolve allRepairs but not branchRepairs.
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
-  open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true }])).values()];
+  open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true, ...(keptHere.some((k) => k.source.file === e.receipt) && { kept: true }) }])).values()];
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   if (ok) {
     const reasons = [];
@@ -2051,7 +2127,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     historicalGaps.push('missing-branch-fact');
     return [];
   };
-  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled), ...dependencyReasons(),
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled, keptHere), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...directReach()];
   const directed = directOn && !directMissing.length;
@@ -2149,6 +2225,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The approval reads this for its note, and hb pump from the status output, which names it only when there is any (DH-3012).
   Object.defineProperty(result, 'unread', { value: unread, enumerable: unread.length > 0 });
   Object.defineProperty(result, 'exactWords', { value: exactWords });
+  // The accepted findings kept over a change of hands, as they stand: a review may answer them and a direct delivery owes them.
+  Object.defineProperty(result, 'kept', { value: keptStanding(keptHere, valid, valid, implementers) });
   noteRecords(result, valid);
   stack.delete(id);
   memo.set(id, result);

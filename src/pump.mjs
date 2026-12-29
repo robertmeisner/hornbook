@@ -479,7 +479,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let s;
     try { s = io.status(r.task); } catch { return false; }
     if (s?.claim?.actor?.id !== actor || s.condition) return false;
-    return s.stage === 'IMPLEMENTING' || (s.stage === 'REVIEW' && !s.open?.code?.length && !s.open?.owed?.length
+    return s.stage === 'IMPLEMENTING' || (s.stage === 'REVIEW' && !s.open?.code?.length && !s.open?.owed?.some((f) => !f.kept)
       && !!s.gates?.find((g) => g.into === 'VERIFY')?.reasons?.[0]?.startsWith('no review covering the batch'));
   };
 
@@ -1041,7 +1041,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (fresh.stage !== n.stage || fresh.condition) continue;
       if (fresh.stage === 'REVIEW') {
         const reason = fresh.gates?.find((g) => g.into === 'VERIFY')?.reasons?.[0];
-        if (fresh.open?.code?.length || fresh.open?.owed?.length || !reason?.startsWith('no review covering the batch')) continue;
+        // Findings kept over a change of hands are what this build repairs (DH-3060).
+        if (fresh.open?.code?.length || fresh.open?.owed?.some((f) => !f.kept) || !reason?.startsWith('no review covering the batch')) continue;
       }
       const since = Date.parse(claims.get(n.id)?.since);
       if (Number.isFinite(since) && runs.some((r) => r.task === n.id && r.workflow === 'hornbook-task' && r.started >= since)) dropped(n.id, pending.at);

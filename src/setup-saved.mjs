@@ -28,10 +28,11 @@ export function setupStep(project, route = routeOf(project).route) {
   const remote = git('remote', 'get-url', route.alias).ok, name = `${route.alias}/${branch}`;
   const elsewhere = here !== branch;
   if (!committed) {
-    // hb apply stages the setup; a person who unstaged it runs hb apply again first.
+    // hb upgrade stages the setup itself; hb apply prints the git add commands, and prints them again when run again.
     const staged = git('ls-files', '--error-unmatch', '--', stateRel(project, 'active.json')).ok;
-    return { state: 'commit', command: staged ? COMMIT : 'hb apply',
-      line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `hb apply, which stages it, then ${COMMIT}`}` };
+    const stage = 'hb apply and the git add commands it lists';
+    return { state: 'commit', command: staged ? COMMIT : stage,
+      line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `${stage}, then ${COMMIT}`}` };
   }
   if (!remote) return null;
   const command = `git push ${route.alias} ${bashQuote(branch)}`;

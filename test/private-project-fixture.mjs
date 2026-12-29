@@ -137,7 +137,8 @@ export function assertSetupSteps(s, alias, commit) {
   assert.deepEqual(said(commands[2]).lines, []);
   fs.writeFileSync(file, bytes);
 
-  every(/is not committed yet/i, 'git commit -m "Set up Hornbook"', 'git push');
+  // hb apply stages nothing itself, so before the staging the step names the commands it lists.
+  every(/is not committed yet.*run hb apply and the git add commands it lists, then git commit/i, 'git commit -m "Set up Hornbook"', 'git push');
   commit();
   every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit');
   git(s.project, 'push', '-q', alias, 'main');

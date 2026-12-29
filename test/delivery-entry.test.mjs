@@ -283,6 +283,17 @@ test('an unavailable continuation never turns into a misleading fresh build comm
   }
 });
 
+test('a continuation that needs a sign-in names it and the same delivery command, as a new start does', async () => {
+  const f = fixture();
+  f.deps.continuation = () => ({ action: 'resume', run: 'stopped' });
+  f.deps.continueRun = async () => { throw Object.assign(new Error('Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.'), { signIn: 'claude auth login' }); };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /^Sign in first: /);
+  assert.equal(result.nextAction, 'run claude auth login, then run hb deliver DH-1 --as codex:worker again');
+  assert.deepEqual(f.resumed, []);
+});
+
 test('an answered coordinator stop cannot resume beside a different unsettled source attempt', async () => {
   const f = fixture({ deliveryRuns: [{ run: 'older-B', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'older-branch' } }],
     resume: { run: 'answered-A', verdict: 'passed', recorded: { delivery: { outcome: 'unchanged' } } } });

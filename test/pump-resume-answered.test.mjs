@@ -157,6 +157,37 @@ test('names a refused resume once', async () => {
   assert.ok(!p.lines.includes(RESUMED));
 });
 
+// DH-3086: a resume refused for a missing sign-in waits like a new start, keeps its one try and goes on after the sign-in.
+test('a build whose resume needs a sign-in waits for it and is then continued once', async () => {
+  const signIn = 'Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.';
+  // On a pump with a profile of its own the new starts sign in another way, so only this build waits.
+  for (const profile of [undefined, 'work']) {
+    let signedIn = false;
+    const started = [];
+    const p = fake({
+      resume(id) {
+        if (!signedIn) return pump.pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${signIn}\n` });
+        started.push(id);
+        Object.assign(p.runs[0], { status: 'running', live: true });
+        return { run: id };
+      },
+      more: { probe: () => (signedIn ? {} : { error: signIn, launchBlocked: 'sign-in' }) },
+    });
+    const cycle = () => p.cycle(1, { profile });
+    await cycle();
+    await cycle();
+    assert.deepEqual(started, []);
+    assert.ok(!p.lines.includes(RESUMED), p.lines.join('\n'));
+    signedIn = true;
+    await cycle();
+    assert.deepEqual(started, [RUN]);
+    assert.deepEqual(p.lines.filter((l) => l === RESUMED), [RESUMED]);
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    assert.ok(p.needs()[0].includes('claude auth login') && p.needs()[0].includes('by itself after the sign-in'), p.needs()[0]);
+    assert.equal(p.lines.some((l) => l.startsWith('launches resume')), profile === undefined, p.lines.join('\n'));
+  }
+});
+
 test('the real io resumes with hb run --resume under the pump actor', () => {
   assert.equal(typeof pump.resumeArgs, 'function', 'src/pump.mjs exports resumeArgs, the argument list its real io runs');
   assert.deepEqual(pump.resumeArgs(RUN, ACTOR), ['run', '--resume', RUN, '--as', ACTOR]);

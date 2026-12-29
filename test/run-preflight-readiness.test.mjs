@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -16,7 +17,8 @@ import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { hbHere } from './hb-here.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
-import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { gateWorkflow, installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { aiPrograms } from './ai-programs.mjs';
 
@@ -597,8 +599,8 @@ test('preflight reports the subject restriction and integration admission', () =
 
 const taskWorkflows = ['hornbook-task', 'hornbook-integrate', 'hornbook-adjudicate', 'hornbook-recheck'];
 
-function launchWorld(workflows, layout = WORKFLOW_LAYOUT, { texts = {}, archon } = {}) {
-  const w = makeProject();
+function launchWorld(workflows, layout = WORKFLOW_LAYOUT, { texts = {}, archon, base = makeProject } = {}) {
+  const w = base();
   w.home = path.join(w.root, 'home');
   const dir = path.join(w.project, '.harness/releases', RELEASE);
   const facts = writeWorkflows(dir, Object.fromEntries(workflows.map((name) => [name, ['done']])), texts, layout);
@@ -689,6 +691,60 @@ test('DH-3065: hb run stops in one line that names the sign-in command when a pr
   }
 });
 
+// DH-3086: a build of the claimed DH-1 that failed in its Claude step, with everything hb recorded of its launch. The Archon
+// stand-in ends a continued run at once, and hb asks the AI programs' stand-ins, never the machine's.
+function stoppedBuild() {
+  const text = gateWorkflow(['provenance', 'verify', 'final-gate'], { name: 'hornbook-task', body: '  - id: implement\n    context: fresh\n    prompt: build\n' });
+  const w = launchWorld(['hornbook-task'], WORKFLOW_LAYOUT, { texts: { 'hornbook-task': text }, base: fixtures.claimed });
+  const run = '00000000-0000-4000-8000-000000000001', branch = 'hb/hornbook-task-1';
+  const state = path.join(w.root, 'state'), engine = path.join(w.root, 'engine'), wt = path.join(w.root, 'wt'), shim = path.join(w.root, 'archon.cjs');
+  const active = JSON.parse(fs.readFileSync(path.join(w.project, '.harness/active.json'), 'utf8'));
+  const { claim, version } = task(w.project, ['status', 'DH-1', '--json']);
+  git(w.project, 'fetch', '-q', 'origin');
+  git(w.project, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
+  const baseline = git(wt, 'rev-parse', 'HEAD');
+  const message = `Backlog task DH-1 (version ${version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
+  const shared = { branch, baseline, claimBaseline: claim.baseline, release: active.release };
+  writeFile(path.join(w.project, '.harness/runs.jsonl'), JSON.stringify({ run, workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', taskBranch: 'hb/task/DH-1', actor: 'codex:w1', version,
+    claimReceipt: claim.receipt, messageHash: createHash('sha256').update(message).digest('hex'), ...shared } }) + '\n');
+  writeJson(path.join(engine, 'artifacts/runs', run, 'provenance.json'), { run, workflow: 'hornbook-task', task: message, builder: { fingerprint: active.builder.fingerprint },
+    lockFingerprint: active.lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) }, ...shared });
+  fs.mkdirSync(state, { recursive: true });
+  publishStandInState(fs, state, { runs: [{ id: run, workflow_name: 'hornbook-task', status: 'failed', user_message: message, working_path: wt, checkout_baseline: { commit: baseline },
+    transcript_path: path.join(engine, 'logs', `${run}.jsonl`), started_at: '2026-11-10T00:00:00.000Z', completed_at: '2026-11-10T01:00:00.000Z', nodes: [{ nodeId: 'implement', state: 'failed' }] }] });
+  for (const flag of ['resume.completes', 'adopt.completes']) writeFile(path.join(state, flag), '');
+  const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(w.root)}` : path.join(w.root, 'ipc');
+  writeFile(shim, standInSource({ STATE: state, PIPE: pipe, UUID: 'abcdef01-2345-4789-abcd-ef0123456789', HELLO_GRANDCHILD: '' }));
+  const journal = () => fs.readFileSync(path.join(w.project, '.harness/runs.jsonl'), 'utf8');
+  return { journal,
+    command: (mode, login, env = {}) => cli(w, [`--${mode}`, run, '--as', 'codex:w1'],
+      { HB_ACTOR: '', HB_FETCH_WINDOW: '0', ARCHON_HOME: engine, ...aiPrograms(w.root, { login, nodeOptions: `--require="${shim.replaceAll('\\', '/')}"` }), ...env }),
+    // What Archon was told to start, and the tries hb recorded.
+    started: () => fs.readFileSync(path.join(state, 'argv.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]).filter((sub) => ['resume', 'run'].includes(sub)),
+    tries: () => journal().trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.run === run && r.recovery && r.state).map((r) => [r.recovery, r.attempt, r.state]) };
+}
+
+for (const mode of ['resume', 'adopt']) {
+  test(`DH-3086: hb run --${mode} of a stopped build names the missing sign-in, records no try, and goes on after the sign-in`, () => {
+    const b = stoppedBuild();
+    const before = b.journal();
+    const out = b.command(mode, 'claude=out,codex=in');
+    assert.deepEqual([out.status, b.started()], [1, []], out.stdout + out.stderr);
+    assert.equal(b.journal(), before, 'nothing is recorded');
+    assert.match(out.stderr, /^hb: Sign in first: Claude Code is signed out; run claude auth login, then run this again\. Nothing launched\./m);
+    const again = b.command(mode, 'claude=in,codex=in');
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.deepEqual([b.started(), b.tries()], [[mode === 'resume' ? 'resume' : 'run'], [[mode, 1, 'starting'], [mode, 1, 'started']]]);
+  });
+}
+
+test('DH-3086: with HB_SIGN_IN_CHECK=off a stopped build is continued without the question', () => {
+  const b = stoppedBuild();
+  const out = b.command('resume', 'claude=out,codex=in', { HB_SIGN_IN_CHECK: 'off' });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(b.tries(), [['resume', 1, 'starting'], ['resume', 1, 'started']]);
+});
+
 test('DH-3065: a key, a provider profile, a missing program, a timeout and a workflow without that provider do not stop a run', async () => {
   const { signInStop } = await import('../src/sign-in.mjs');
   const out = { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' };
@@ -711,7 +767,7 @@ test('DH-3065: a key, a provider profile, a missing program, a timeout and a wor
 
 // DH-3065: a program answers for its own account only, so a sign-in it does not count, from any place a run reads one, lets
 // the launch go on; and the program asked is the one the engine starts, in the project whose settings it reads.
-test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or project settings does not stop a run', async () => {
+test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or project settings does not stop a run', async (t) => {
   const { signInStop } = await import('../src/sign-in.mjs');
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-sign-in-'));
   let n = 0;
@@ -739,6 +795,17 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   for (const text of ['# a text in """ quotes\nmodel_provider = "gateway"\n', 'model_provider = """gateway"""\n', "model_provider = '''gateway'''\r\n", 'notify = [\n  ["a", "]"],\n  ["b"]\n]\nmodel_provider = "gateway"\n',
     'notify = [["a"], # one\n["b"]\n]\nmodel_provider = "gateway"\n', '[[hooks]]\nname = "x"\n[profiles.work]\nmodel_provider = "gateway"\n[tools]\n[projects."/a[b]"]\n'.replace(/^/, 'profile = "work"\n')]) goesOn(codex, { '.codex/config.toml': text });
   stops(codex, { '.codex/config.toml': 'model = "m"\n[[hooks]]\nmodel_provider = "gateway"\n' });
+  // DH-3086: a provider written in a form hb does not read for certain stops nothing either.
+  const unread = {
+    'a quoted profile name with a space': 'profile = "my work"\n[profiles."my work"]\nmodel_provider = "gateway"\n',
+    'an inline table': 'profile = "work"\nprofiles = { work = { model_provider = "gateway" } }\n',
+    'a continued multi-line text': 'model_provider = """\\\n  gateway"""\n',
+    'an escaped triple quote': 'developer_instructions = """\na \\""" b\n"""\nmodel_provider = "gateway"\nnotes = """\nend\n"""\n',
+  };
+  for (const [name, text] of Object.entries(unread)) await t.test(`Codex settings with ${name}`, () => goesOn(codex, { '.codex/config.toml': text }));
+  await t.test('plain Codex settings without a provider', () => stops(codex, { '.codex/config.toml': 'model = "m"\nnotify = ["a", "b"]\n[tools]\nweb_search = true\n[projects."/a b"]\ntrust_level = "trusted"\n' }));
+  // Archon takes this switch out of its environment before a step starts, so there it is no way in.
+  await t.test('CLAUDE_CODE_USE_FOUNDRY in the environment only', () => stops(claude, {}, { CLAUDE_CODE_USE_FOUNDRY: '1' }));
   // Codex takes no provider from a profile nobody selects or from the project's config, and no key from OPENAI_API_KEY.
   stops(codex, { '.codex/config.toml': 'model = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
   stops(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\nmodel = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });

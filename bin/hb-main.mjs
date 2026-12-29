@@ -1933,6 +1933,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
       } else {
         if (err.stageChanges && opts.json) show({ activated: false, stageChanges: err.stageChanges, fingerprint: err.fingerprint, replay: err.replay });
+        if (err.acceptance && opts.json) show({ activated: false, acceptance: err.acceptance, reason: err.message });
         if (err.quotaRefusal && opts.json) show({ outcome: 'blocked', reason: err.message });
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
         const deferred = freshRun && err.launchDeferred;

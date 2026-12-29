@@ -817,16 +817,18 @@ export default {
   },
 
   // Who accepted that an upgrade moves tasks to another stage, and why (DH-3062). hb upgrade runs this with the script of the
-  // release it is about to activate, since the active one may not know the record. A repeat with the same fingerprint adds none.
+  // release it is about to activate, since the active one may not know the record. `ledger` is the commit whose stages it compared:
+  // on any other the listed facts may differ. A repeat by the same person for the same reason adds no record.
   'accept-upgrade'(opts) {
     if (typeof opts.file !== 'string') throw new Error('usage: accept-upgrade --file <what hb upgrade --accept wrote> --as <coordinator or PO>');
-    const data = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    const { ledger, ...data } = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     data.reason = scrub(data.reason).replace(/\s+/g, ' ').trim();
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
+      if (model.commit !== ledger) throw new Error('the backlog changed while the upgrade compared it; nothing was recorded or activated. Run the same command again: it stays valid while the listed changes are the same');
       const tasks = data.tasks.map(({ id }) => task(model, id));
       for (const t of tasks) if (holderOf(model, t, 'coordinator') || holderOf(model, t, 'po')) decides(model, t.id, actor, ['coordinator', 'po'], 'accept the move of');
-      if (model.receipts.get('*')?.some((r) => r.type === 'upgrade-accepted' && r.fingerprint === data.fingerprint)) return null;
+      if (model.receipts.get('*')?.some((r) => r.type === 'upgrade-accepted' && r.fingerprint === data.fingerprint && r.actor?.id === actor.id && r.reason === data.reason)) return null;
       const role = ['coordinator', 'po'].find((name) => tasks.some((t) => roleFor(model, t, name, actor.id))) ?? null;
       return { message: `Accept that ${data.to} moves ${tasks.map((t) => t.id).join(', ')}`, changes: [newReceipt('upgrade-accepted', '*', data, actor, role)] };
     });

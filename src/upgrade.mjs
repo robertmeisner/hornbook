@@ -24,9 +24,10 @@ import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
 import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
+import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { ended, STAGE } from '../components/backlog/lib/state.mjs';
-import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH, fetchLedger, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs, resolveWorkflowRoute, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 
 // Whether two folders hold the same files with the same bytes.
@@ -307,7 +308,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   const active = readActive(project);
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
-  let switched = false, switchedId = null, restorationAttempted = false;
+  let switched = false, switchedId = null, restorationAttempted = false, recorded = false;
   let probed = null; // the build under the version in force, for the advice on an edited file (DH-2387)
   const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
   const unmark = activateNow ? markUpgrade(project) : () => {};
@@ -392,6 +393,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     // The candidate's gates judge the project's recent runs again. A difference there and a task at another stage are
     // refused together, unless exactly these were accepted with a reason. Restored like a failed validation: the
     // candidate stays built.
+    // An acceptance is judged on the backlog everybody shares, not on the copy this clone last fetched.
+    if (accept) { const { route, commit } = ledgerInputs(project); if (commit) fetchLedger(project, route); }
     const moved = await checkLedger(project, active, built.dir).then(() => null, (e) => { if (!e.stageChanges || !activateNow) throw e; return e; });
     let accepted = null;
     if (activateNow) {
@@ -404,7 +407,10 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       if (!agreed && (moved || !report.ok)) {
         const wrong = !given ? '' : moved && acceptReplay ? '--accept-replay accepts no changed stage; ' : `the accepted fingerprint ${given.fingerprint} is not the current one; `;
         // The options that decide which release is built are repeated: another candidate has another fingerprint.
-        const command = `${own ? 'node bin/hb.mjs' : 'hb'} upgrade ${[...only, ...(locked ? ['--locked'] : []), ...(bump ? ['--bump', bump] : [])].join(' ')} --accept ${fingerprint} --reason "<why>" --as <name>`;
+        // So is the project when the person stands elsewhere, or the command would upgrade the one of that folder.
+        const here = path.resolve(project) === process.cwd();
+        const hb = !own ? 'hb' : `node ${here ? 'bin/hb.mjs' : bashQuote(path.resolve(project, 'bin/hb.mjs'))}`;
+        const command = `${hb} upgrade ${[...only, ...(locked ? ['--locked'] : []), ...(bump ? ['--bump', bump] : []), ...(here ? [] : ['--project', bashQuote(path.resolve(project))])].join(' ')} --accept ${fingerprint} --reason "<why>" --as <name>`;
         if (moved) {
           const next = never ?? `${wrong}if the listed changes are intended, accept exactly these: ${command}`;
           throw Object.assign(new Error([moved.message, ...(report.ok ? [] : replayText(report).split('\n').slice(0, -1)), next].join('\n')),
@@ -424,7 +430,10 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       ? workflowMigration(manifestName(project)) : [];
     const releasePlanned = projectPlan(project, built.dir, plan);
     // Before the switch, so no release is active whose moves nobody can read about; a record that cannot be written stops here.
-    if (moved) recordAcceptance(project, built.dir, { fingerprint: accept.fingerprint, reason: accept.reason, from: active.release, to: built.id, tasks: moved.stageChanges.tasks }, actor);
+    if (moved) {
+      recordAcceptance(project, built.dir, { ledger: moved.stageChanges.ledger, fingerprint: accept.fingerprint, reason: accept.reason, from: active.release, to: built.id, tasks: moved.stageChanges.tasks }, actor);
+      recorded = true;
+    }
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     // Machine-local and ignored like runs.jsonl; one line per accepted upgrade, never trimmed.
     if (accepted) fs.appendFileSync(statePath(project, 'replay-accepted.jsonl'), `${JSON.stringify({ ...accepted, release: built.id, actor: actor ?? null, at: new Date().toISOString() })}\n`);
@@ -455,6 +464,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (!switched && probed && /\n {2}modified: /.test(err.message) && forceTaken(project, probed)) {
       const files = [...err.message.matchAll(/\n {2}modified: (\S+) was edited/g)].map((m) => m[1]).join(', ');
       err = new Error(`${err.message}\n  ${bumpThenForce(files, stateRel(project, 'replaced'), probed.id)}`, { cause: err });
+    }
+    // The activation speaks for the project's files only; the backlog already holds the acceptance.
+    if (recorded && !switched) {
+      err = Object.assign(new Error(`${err.message.replace(/nothing (?:was )?written/, 'no project file was written')}\nThe acceptance is already recorded in the backlog. When the cause above is solved, run the same command again; it adds no second record.`, { cause: err }),
+        { acceptance: { recorded: true, fingerprint: accept.fingerprint } });
     }
     releaseFailure(project, saved, switched, switchedId, err);
   } finally { unmark(); }

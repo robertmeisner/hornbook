@@ -550,7 +550,7 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   const file = path.join(p, '.git/objects', object.slice(0, 2), object.slice(2));
   fs.renameSync(file, file + '.absent');
   assert.equal(JSON.parse(cli(p, args, 1)).reason, declined + 'remote.origin.promisor');
-  assert.equal(JSON.parse(cli(p, args, 1, p, { GIT_EXTERNAL_DIFF: helper })).reason, declined + 'GIT_EXTERNAL_DIFF');
+  for (const name of ['GIT_DIR', 'GIT_EXTERNAL_DIFF']) assert.equal(JSON.parse(cli(p, args, 1, p, { [name]: helper })).reason, declined + name);
   assert.ok(!fs.existsSync(sentinel));
   git(p, 'config', '--unset', 'remote.origin.promisor');
   assert.equal((await previewUpgrade(p)).status, 'unavailable');

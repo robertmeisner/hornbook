@@ -74,9 +74,9 @@ export async function previewUpgrade(project, opts = {}) {
         else report.status = report.changes.length ? 'changes' : 'agreement';
       });
     });
-  } catch {
+  } catch (error) {
     report.status = 'unavailable';
-    report.reason = reason;
+    report.reason = error.setting ? `${reason}: ${error.setting}` : reason;
   }
   return report;
 }

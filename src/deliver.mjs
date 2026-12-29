@@ -223,7 +223,7 @@ export async function deliver(project, id, actor, {
     // The same for a setup that was never pushed and a program that says it is signed out (DH-3065).
     const launchRefusal = (workflow, state) => {
       if (profile !== undefined) try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
-      const setup = unsavedSetup(project);
+      const setup = unsavedSetup(project, id);
       if (setup) return stop(setup.line, state, { nextAction: `${setup.step}, then run hb deliver ${id} --as ${actor} again` });
       const signIn = workflowSignInStop(project, workflow, profile);
       return signIn && stop(signIn.message, state, { nextAction: `run ${signIn.command}, then run hb deliver ${id} --as ${actor} again` });
@@ -657,7 +657,7 @@ export async function deliver(project, id, actor, {
       return { outcome: 'approval-required', task: id, version: state.show.version, status: state.status,
         sections: { description: sections.description ?? '', scope: sections.scope ?? '', excluded: sections.excluded ?? '', acceptance: sections.acceptance ?? '' },
         command, ...(fit && { goalFitCommand: fit }),
-        nextAction: `${fit ? `The coordinator records the goal fit first, because hb task ready refuses without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
+        nextAction: `${fit ? `The coordinator records the goal fit first, because an approval is refused without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
     };
     const afterGroom = (res) => {
       state = read();

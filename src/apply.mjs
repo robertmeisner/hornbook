@@ -138,7 +138,7 @@ export function applySetup(project, { platform = process.platform, version = git
   const id = readActive(project).release;
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
-  const ignored = new Set(ignoredOwned(project, owned));
+  const ignored = new Set(ignoredOwned(project, [...owned, ...setupState(project)]));
   // A source checkout's own upgrade prepares these version records (prepareSource), so the setup stages them too (DH-1224).
   const records = ownCheckout(project) ? sourceVersionRecords : [];
   const paths = new Set([...owned, manifestName(project), lockName(project), ...setupState(project), ...records].filter((rel) => changed.has(rel)));

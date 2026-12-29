@@ -6,17 +6,19 @@ const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 export const shortResult = ({ status, taskDetails, ...rest }) => rest;
 
 // A next action up to the end of its first command, so the condition before it stays and later steps go; the whole text
-// when it holds no command. A command ends at punctuation before a space, outside quotes.
+// when it holds no command. A command ends at punctuation before a space, outside quotes and brackets.
 export function firstStep(text) {
   const all = flat(text);
   const at = /(?<![\w"'.-])(?:hb|git|claude|codex) (?=[a-z-])/.exec(all);
   if (!at) return { text: all, command: null };
-  let end = at.index, quote = null;
+  let end = at.index, quote = null, open = 0;
   for (; end < all.length; end++) {
     const c = all[end];
     if (quote) { if (c === quote) quote = null; continue; }
     if (c === '"' || (c === "'" && all[end - 1] === ' ')) quote = c;
-    else if (/[;,.:]/.test(c) && (end + 1 === all.length || all[end + 1] === ' ')) break;
+    else if (c === '(') open++;
+    else if (c === ')') open--;
+    else if (open < 1 && /[;,.:]/.test(c) && (end + 1 === all.length || all[end + 1] === ' ')) break;
   }
   return { text: `${at.index ? '' : 'run '}${all.slice(0, end)}`, command: all.slice(at.index, end) };
 }
@@ -54,7 +56,7 @@ export function deliverLines(r, { actor, step } = {}) {
   if (r.outcome === 'approval-required') return [`hb: ${r.task} ${OUTCOME[r.outcome](r)}`, `next: read the sections of version ${r.version.slice(0, 12)}; ${r.goalFitCommand
     ? `then, before the approval, the coordinator records the goal fit: ${r.goalFitCommand}` : `if you approve exactly them: ${r.command}`}`];
   if (r.outcome !== 'blocked') return [`hb: ${r.task} ${(OUTCOME[r.outcome] ?? (() => `stopped at ${r.outcome}`))(r)}`,
-    `next: ${step?.mine && step.lines.length ? ownStep(step.lines) : next(r.nextAction, actor)}`];
+    `next: ${step?.lines?.length ? ownStep(step.lines) : next(r.nextAction, actor)}`];
   // A batch in which nothing was built has only its tasks' own steps.
   const first = !r.built?.length && r.left?.find((l) => l.nextAction);
   return [`hb: blocked: ${flat(r.reason)}`, `next: ${first ? `for ${first.task}, ` : ''}${next(first ? first.nextAction : r.nextAction, actor)}`];

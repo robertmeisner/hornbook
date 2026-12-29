@@ -30,7 +30,8 @@ export function setupStep(project, route = routeOf(project).route) {
   const elsewhere = here !== branch;
   if (!committed) {
     // hb upgrade stages the setup itself; hb apply prints the git add commands, and prints them again when run again.
-    const staged = git('ls-files', '--error-unmatch', '--', stateRel(project, 'active.json')).ok;
+    // A plain `git add .` leaves out the release folder, which the state folder's own .gitignore hides.
+    const staged = ['active.json', `releases/${release}/release.json`].every((file) => git('ls-files', '--error-unmatch', '--', stateRel(project, file)).ok);
     const step = `${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `hb apply and the git add commands it lists, then ${COMMIT}`}`;
     return { state: 'uncommitted', step, line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${step}` };
   }

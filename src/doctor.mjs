@@ -882,7 +882,6 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
   if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
-  const uncommitted = report.release?.setup?.state === 'uncommitted';
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -933,7 +932,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const tracked = trackedReleasesWarning(project, active.release);
   if (tracked) keyWarning(report, tracked, 'tracked inactive releases');
   const unheld = untrackedActiveWarning(project, active.release);
-  if (unheld && !uncommitted) keyWarning(report, unheld, 'active release not in Git');
+  if (unheld) keyWarning(report, unheld, 'active release not in Git');
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -1001,7 +1000,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     if (copies.length) report.warnings.push(`${copies.length} harness file(s) differ from the active release's copy only in line endings, first ${copies[0][0]}; drift ignores line endings, and hb apply rewrites them with the release's bytes`);
   } catch {}
   const unsaved = missingFromTree(project, 'HEAD');
-  if (unsaved.length && !uncommitted) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
+  if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
   // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
   if (pointer) report.pointerMissing = pointer;

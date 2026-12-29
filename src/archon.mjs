@@ -2651,7 +2651,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   // other worktree run is cut from this checkout's commit.
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   // A run cut from this checkout needs the commit only; one cut from the workflow remote needs the push too.
-  const setup = noWorktree ? null : ownBase ? unsavedSetup(project, route) : setupStep(project, route);
+  const setup = noWorktree ? null : ownBase ? unsavedSetup(project, task, route) : setupStep(project, route);
   if (setup?.state === 'uncommitted') throw Object.assign(refused(setup.line, 'release-files-unsaved'), { oneLine: true, setupStep: true });
   if (setup && ownBase) throw Object.assign(deferredLaunch(setup.line), { oneLine: true });
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
@@ -3554,10 +3554,14 @@ export function buildQuotaStop(project, profile, env = process.env) {
 }
 
 // The step a setup never pushed still needs before a run is cut from the workflow remote, or null (DH-3065). Another
-// checkout may have pushed it, so the branch is fetched before a push is asked for.
-export function unsavedSetup(project, route = routeOf(project).route) {
+// checkout may have pushed it, so the branch is fetched before a push is asked for. A task with an integration branch of
+// its own is cut from that one, so a setup it holds is enough.
+export function unsavedSetup(project, task, route = routeOf(project).route) {
   const step = setupStep(project, route);
-  if (step?.state !== 'unpushed') return step;
+  if (!step) return null;
+  const own = task && taskScript(project, ['show', task, '--json']).meta?.integration;
+  if (own && committedState(project, route.ref(own), 'active.json').ok) return null;
+  if (step.state !== 'unpushed') return step;
   fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
   return setupStep(project, route);
 }

@@ -131,6 +131,28 @@ test('doctor validates responses and preserves verification problems', () => {
   assert.deepEqual(doctor(project).backlog, { state: 'unavailable', reason: 'first line' });
 });
 
+// DH-3080: a write between two reads is no fault. The script answers `who` with another tip in as many readings as named.
+test('doctor reads a backlog that changed meanwhile once more, and still names one it cannot read', () => {
+  for (const [moving, last, expected] of [
+    [1, {}, { state: 'ok' }],
+    [2, {}, { state: 'unavailable', reason: 'backlog ledger tips differ' }],
+    [1, { list: '{' }, { state: 'unavailable', reason: 'invalid JSON from list' }],
+  ]) {
+    const { project } = snapshot('project', makeProject);
+    const log = path.join(project, '.git/readings');
+    const answers = (tip) => ({ list: { ledger: 'new', tasks: [] }, who: { ledger: tip, claims: [] }, verify: { ledger: 'new', ok: true, problems: [], warnings: [] } });
+    fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
+const [command] = process.argv.slice(2), log = ${JSON.stringify(log)};
+fs.appendFileSync(log, command + '\\n');
+const reading = fs.readFileSync(log, 'utf8').split('\\n').filter((line) => line === command).length;
+const answer = (reading > ${moving} ? ${JSON.stringify({ ...answers('new'), ...last })} : ${JSON.stringify(answers('old'))})[command];
+console.log(typeof answer === 'string' ? answer : JSON.stringify(answer));`);
+    const { state, reason } = doctor(project).backlog;
+    assert.deepEqual({ state, ...(reason && { reason }) }, expected);
+    assert.equal(fs.readFileSync(log, 'utf8').split('\n').filter((line) => line === 'list').length, 2, 'two readings, never more');
+  }
+});
+
 test('doctor reports an unreadable task instead of healthy counts', () => {
   const { project } = setup(1);
   const wt = path.join(project, 'backlog');

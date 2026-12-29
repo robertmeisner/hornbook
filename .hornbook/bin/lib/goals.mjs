@@ -1,11 +1,11 @@
 // Goal questions and their reviews. No I/O, like lib/optimisation.mjs.
 // The questions are the `## Goal questions` section of docs/goals.md, one line each:
-// `- Q<n>.<m> <question> (check: <how it is checked>)`, n 0 for the head goal and 1 to 5 for G1 to G5.
+// `- Q<n>.<m> <question> (check: <how it is checked>)`, n 0 for the head goal and 1 to 6 for G1 to G6.
 // The reviews are goal-reviews.jsonl at the ledger root, one JSON line per review, appended by hb task goals review.
 export const REVIEW_FILE = 'goal-reviews.jsonl';
 export const ANSWERS = ['yes', 'partly', 'no'];
 const HEADING = '## Goal questions';
-const LINE = /^- (Q([0-5])\.([1-9]\d*)) (.+?) \(check: (.+)\)$/;
+const LINE = /^- (Q([0-6])\.([1-9]\d*)) (.+?) \(check: (.+)\)$/;
 
 // The questions in file order; a line in the section that starts like a question but does not parse is refused.
 export function parseQuestions(text) {

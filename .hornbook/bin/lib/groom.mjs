@@ -6,7 +6,7 @@ import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskAims, taskSize, taskCh
 import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, liveBranch, versionContinues } from './state.mjs';
 import { git } from './ledger.mjs';
 import { workflowRef } from './remotes.mjs';
-import { SETTINGS_FILES, prospectiveRealpath, statePath, within } from './names.mjs';
+import { SETTINGS_FILES, currentWorkflow, prospectiveRealpath, statePath, within } from './names.mjs';
 import { sequencesOf } from './sequences.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -494,8 +494,9 @@ export function runRows(text) {
       return;
     }
     if (intent) intents.delete(intent);
-    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false, paused: false };
+    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false, paused: false, workflow: null, verdict: null, artifacts: null };
     runs.set(row.run, st);
+    if (typeof row.workflow === 'string') st.workflow = currentWorkflow(row.workflow);
     if (typeof task === 'string' && task) st.task = task;
     const at = Date.parse(row.at);
     if (Number.isFinite(at) && !(at <= st.at)) st.at = at;
@@ -512,8 +513,8 @@ export function runRows(text) {
     // retirement line (a nonblank reason and actor and a time, as settledRunLine in src/archon.mjs reads it) ends it too,
     // such as a paused run of an older task version that hb cleared (DH-2315).
     if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
-    if (row.retired === true && typeof row.reason === 'string' && row.reason.trim() && typeof row.by === 'string' && row.by.trim() && row.retiredAt != null) st.ended = true;
-    if (typeof row.verdict === 'string') st.paused = row.verdict === 'paused';
+    if (typeof row.verdict === 'string') Object.assign(st, { paused: row.verdict === 'paused', verdict: row.verdict, artifacts: row.artifacts ?? null });
+    if (row.retired === true && typeof row.reason === 'string' && row.reason.trim() && typeof row.by === 'string' && row.by.trim() && row.retiredAt != null) Object.assign(st, { ended: true, verdict: 'retired' });
   });
   return { runs, intents };
 }
@@ -530,18 +531,29 @@ export function taskRuns(project, task) {
   return [...unnamed, ...[...runs].filter(([, st]) => st.task === task && st.started && !st.ended).map(([run, st]) => ({ run, paused: st.paused }))];
 }
 
-// The paused runs of every task, as taskRuns reads them, from one read of runs.jsonl: Map(task -> [run id]). A paused
-// run puts off every new start of its task (matchingTaskRun in src/task-launch.mjs), so the task command and its next
-// step name its cancel (DH-2382). A missing or unreadable journal gives none.
-export function pausedRuns(project) {
-  let text;
-  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return new Map(); }
+// The runs of runs.jsonl (runRows), for pausedRuns and groomFailed; a missing or unreadable journal gives none.
+export function journalRuns(project) {
+  try { return runRows(fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8')).runs; } catch { return new Map(); }
+}
+
+// The paused runs of every task, as taskRuns reads them: Map(task -> [run id]). A paused run puts off every new start of
+// its task (matchingTaskRun in src/task-launch.mjs), so the task command and its next step name its cancel (DH-2382).
+export function pausedRuns(runs) {
   const byTask = new Map();
-  for (const [run, st] of runRows(text).runs) {
+  for (const [run, st] of runs) {
     if (st.task && st.started && !st.ended && st.paused) byTask.set(st.task, [...(byTask.get(st.task) ?? []), run]);
   }
   return byTask;
 }
+
+// The version a groom run loaded, from its artifacts' task.json; null when it cannot be read.
+export const groomVersion = (artifacts) => {
+  try { return JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')).version ?? null; } catch { return null; }
+};
+
+// Whether a recorded groom of the task ended without passing on this version: hb deliver starts no second one (DH-3064).
+export const groomFailed = (runs, id, version) => [...runs.values()].some((st) => st.task === id && st.workflow === 'hornbook-groom'
+  && st.ended && st.verdict && !['passed', 'retired'].includes(st.verdict) && groomVersion(st.artifacts) === version);
 
 // Who holds a build place (DH-383). A claim is ownership; a place is taken by work in progress. An expired lease keeps
 // its paths but holds no place. `records` is runningTasks' answer: when it is null every unexpired claim holds a

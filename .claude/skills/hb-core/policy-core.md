@@ -19,7 +19,7 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 
 For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.
 
-- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.
+- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, G6 Simple to use, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.
 
 - Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost.
 

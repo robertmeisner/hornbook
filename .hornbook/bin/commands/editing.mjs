@@ -357,7 +357,7 @@ export default {
       ] };
     });
     printCreated(opts, res.after, { id: res.result, ledger: res.commit }, applied);
-    printNext(opts, [res.result], actor, res.after);
+    printNext(opts, [res.result], actor, res.after, { close: false });
   },
 
   // A settled groom run's last-round split drafts become child tasks in one ledger write.

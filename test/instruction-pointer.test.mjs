@@ -154,7 +154,7 @@ test('hb brief --as names the role from the ledger: the coordinator, no role, an
   installSkills(project);
   assert.deepEqual(you(project, 'claude:coord').slice(0, 3), ['you',
     '  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load (required for your role): hb-guide, hb-coordinator, hb-implementer',
-    '  next, for DH-1: hb task claim DH-1 --as claude:coord']);
+    '  next, for DH-1: hb deliver DH-1 --as claude:coord']);
   assert.deepEqual(you(project, 'human:visitor').slice(1, 3), ['  human:visitor: you hold no role here; load hb-guide first',
     `  ask the person you work for whether you are to coordinate, build or both. ${RECORDING} hb start --as <host>:<name> prints the lines`]);
   assert.deepEqual(you(project, null).slice(1, 4), [`  not named: run hb brief --as <host>:<name>. ${NAMES} The backlog names: coordinator claude:coord; po human:robert; owner human:robert; implementer pool:agents.`,

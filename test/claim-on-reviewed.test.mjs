@@ -68,12 +68,12 @@ const lineOf = (prep, id = NEXT) => {
   assert.equal(lines.length, 1, prep.lines.join('\n'));
   return lines[0];
 };
-const land = (p, ids) => {
+const land = (p, ids, actor = COORD) => {
   const prep = lanePrep(p.project, ids);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const checked = laneCheck(p.project);
   assert.equal(checked.ok, true, checked.lines.join('\n'));
-  laneLand(p.project, { actor: COORD });
+  laneLand(p.project, { actor });
   return prep;
 };
 
@@ -131,20 +131,29 @@ test('each start that is not allowed is refused with its own cause and leaves no
       return ['DH-4', NEXT];
     }, /DH-3 was itself started on DH-1, which has not landed/],
     ['a task that is no dependency', () => [NEXT, 'DH-2'], /DH-2 is no dependency of DH-3/],
-    ['another harness release', (p) => { commitFiles(p, FIRST, { '.harness/ledger.json': '{"release":"rel-0","files":{}}\n' }); review(p, FIRST, W1); }, /harness release rel-0.*main/],
+    ['another harness release', (p) => { commitFiles(p, FIRST, { '.harness/ledger.json': '{"release":"rel-0","files":{}}\n' }); review(p, FIRST, W1); }, /harness release rel-0.*main/, (p, refused) => {
+      // The commands it names, for the first task's coordinator and then for the claimant, work as printed (DH-3087).
+      const printed = (command) => new RegExp(`^ *hb ${command}$`, 'm').exec(refused)?.[1] ?? assert.fail(`no line hb ${command} in: ${refused}`);
+      assert.match(refused, /claude:coord, the coordinator of DH-1/);
+      printed('lane (check)');
+      land(p, printed('lane prep (.+)').split(' '), printed('lane land --as (\\S+)'));
+      task(p.project, printed('task (claim DH-3 --as codex:w3)').split(' '));
+      assert.deepEqual([status(p).claim.actor.id, status(p).stage], [W3, 'IMPLEMENTING']);
+    }],
     ['another integration branch', (p) => {
       git(p.project, 'push', '-q', 'origin', 'main:refs/heads/release');
       ready(p, 'DH-4', { dependencies: '[DH-1]', baseline: 'release', integration: 'release' });
       return ['DH-4', FIRST];
     }, /DH-1 lands on main and DH-4 on release/],
   ];
-  for (const [name, change, cause] of rows) {
+  for (const [name, change, cause, goOn] of rows) {
     const p = waiting();
     const [id, first] = change(p) ?? [NEXT, FIRST];
     const refused = claimOn(p, id, first, { fail: true });
     assert.match(refused, cause, name);
     assert.match(refused, /nothing was claimed/, name);
     assert.deepEqual([status(p, id).claim, branchHead(p, id)], [null, null], name);
+    goOn?.(p, refused);
   }
 });
 

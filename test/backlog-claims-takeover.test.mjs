@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { advance, clone, commitOnTaskBranch, fixtures, gate, git, importCommits, makeReady, receiptFile, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, commitOnTaskBranch, fixtures, gate, git, importCommits, makeReady, receiptFile, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { activeClaim } from '../components/backlog/lib/state.mjs';
 
 // An accepted code finding outlives an unfinished release (DH-3060). Each returns or takes the names hb prints.
@@ -24,6 +24,23 @@ const owed = (project) => status(project).open.owed.map((e) => `${e.receipt}#${e
 const approval = (project, receipt, result, { ids = ['B1'], as = 'claude:second' } = {}) => {
   git(project, 'fetch', '-q', 'origin');
   return record(project, 'review', { head: git(project, 'rev-parse', 'origin/hb/task/DH-1'), verdict: 'approve', findings: [], ...(result && { coverage: ids.map((finding) => ({ receipt, finding, result })) }) }, as);
+};
+// DH-1 built twice and released as finished work: only the confirmation of the defect kept from the first change of hands
+// is missing (DH-3087). `refs` names that defect.
+const released = () => snapshot('kept-defect-released', () => {
+  const p = fixtures.claimed(), { refs } = defects(p.project);
+  release(p.project);
+  claimAgain(p.project);
+  commitOnTaskBranch(p.project, 'DH-1');
+  approval(p.project);
+  release(p.project);
+  return { ...p, refs };
+});
+// Everything a command prints, notes included.
+const answer = (project, args, as) => {
+  const r = run(project, args, { as });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout + r.stderr;
 };
 
 describe('backlog claims', () => {
@@ -82,6 +99,54 @@ describe('backlog claims', () => {
     task(project, ['claim', 'DH-1'], { as: 'codex:w3' });
     assert.deepEqual([status(project).stage, owed(project)], ['REVIEW', refs]);
     assert.throws(() => approval(project, receipt, 'resolved', { as: 'codex:w2' }), /independent of the implementer/);
+  });
+
+  test('a released task that lacks only the confirmation of a kept defect is offered to whoever may claim it', () => {
+    const { project, refs } = released();
+    assert.deepEqual([status(project).stage, owed(project)], ['REVIEW', refs]);
+    // A proposal for several builds, which the pump and hb deliver read, stays at READY tasks.
+    assert.deepEqual(task(project, ['next', '--parallel', '1', '--json'], { as: 'codex:w3' }).tasks, []);
+    // Whoever takes it is sent to the independent check, by hb task next and by the command of the start screen.
+    const check = new RegExp(`next: DH-1 needs an independent review .*${refs[0]}`);
+    assert.match(task(project, ['next'], { as: 'codex:w3' }), check);
+    assert.deepEqual([status(project).claim.actor.id, status(project).stage, owed(project)], ['codex:w3', 'REVIEW', refs]);
+    const { project: other } = released();
+    const start = task(other, ['start'], { as: 'codex:w3' });
+    const [, command] = /^ *hb task (claim DH-1 --as codex:w3)$/m.exec(start) ?? assert.fail(start);
+    assert.equal(task(other, ['start', '--json'], { as: 'codex:w3' }).roles.takeOver, 1);
+    assert.match(task(other, command.split(' ')), check);
+  });
+
+  test('a released task with other work left, a paused one and one the actor may not build are not offered', () => {
+    const rows = [
+      ['a new commit after the review', (p) => commitOnTaskBranch(p, 'DH-1', 'src/later.txt'), 'codex:w3'],
+      ['a pause', (p) => task(p, ['pause', 'DH-1', '--reason', 'wait'], { as: 'claude:coord' }), 'codex:w3'],
+      ['a person, for a task agents build', () => {}, 'human:sam'],
+    ];
+    for (const [name, change, as] of rows) {
+      const { project } = released();
+      change(project);
+      assert.match(task(project, ['next'], { as, fail: true }), /no task is available for this actor/, name);
+      assert.doesNotMatch(answer(project, ['start'], as), /hb task claim DH-1/, name);
+      assert.equal(status(project).claim, null, name);
+    }
+  });
+
+  test('a scope change and a rejection name each accepted defect they take back, and say nothing without one', () => {
+    const file = writeJsonFile(tmp(), 'scope.json', { reason: 'other scope' });
+    const rows = [
+      ['scope-change', ['scope-change', 'DH-1', '--reason', 'other scope']],
+      ['record scope-change', ['record', 'DH-1', 'scope-change', '--file', file]],
+      ['reject', ['reject', 'DH-1', '--to', 'READY', '--reason', 'not this', '--channel', 'chat: no']],
+    ];
+    for (const [name, args] of rows) {
+      const { project, refs } = released();
+      const said = answer(project, args, 'human:robert');
+      assert.equal(said.split(refs[0]).length - 1, 1, `${name}: ${said}`);
+      assert.match(said, /B1 breaks/, name);
+      assert.deepEqual(owed(project), [], name);
+      assert.doesNotMatch(answer(fixtures.claimed().project, args, 'human:robert'), /defect/, `${name} without a defect`);
+    }
   });
 
   test('an accepted defect stays owed whoever reviewed it, whenever the work began and wherever the reviewed commit went', () => {

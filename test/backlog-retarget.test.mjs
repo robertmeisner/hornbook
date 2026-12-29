@@ -7,7 +7,7 @@ import { setField } from '../components/backlog/lib/format.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { appendRunsLine } from '../src/archon.mjs';
 import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
-import { fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';
 import { groomRun } from './groom-split-fixture.mjs';
 import { privateRoute } from './private-route-fixture.mjs';
@@ -175,6 +175,23 @@ test('retarget back to a fast-lane version still requires independent review', (
   task(project, ready, { as: po });
   assert.equal(status().stage, 'READY');
   assert.deepEqual(task(project, ['verify', '--json']).problems, []);
+});
+
+test('a retarget names the accepted defect it takes back with the reviews', () => {
+  // The reviewed commit was merged by hand, so the released task holds no unfinished work and may move (DH-3087).
+  const { project, remote, root } = fixtures.claimed(), id = 'DH-1';
+  destination(remote);
+  const record = (type, fields, as) => task(project, ['record', id, type, '--file', writeJsonFile(root, 'record.json', fields), '--json'], { as }).receipt;
+  const head = commitOnTaskBranch(project, id);
+  const receipt = record('review', { head, findings: [{ id: 'B1', severity: 'blocker', text: 'B1 breaks' }] }, 'claude:reviewer');
+  record('adjudication', { subject: 'code', dispositions: [{ receipt, finding: 'B1', disposition: 'accepted' }] }, coord);
+  git(project, 'push', '-q', 'origin', `${head}:refs/heads/main`);
+  task(project, ['release', id, '--reason', 'reassigned'], { as: coord });
+  const spec = args(ledgerTip(remote), [id]);
+  const moved = run(project, confirm(spec, preview(project, spec).digest), { as: po, env });
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.ok(moved.stderr.includes(`${receipt}#B1`), moved.stderr);
+  assert.equal(JSON.parse(moved.stdout).tasks[0].move, true);
 });
 
 test('linked worktree reads primary paused groom and leaves an unnamed launch intact', () => {

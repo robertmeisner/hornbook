@@ -5,18 +5,19 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, makeProject, setup, task } from './backlog-helpers.mjs';
+import { clone, git, makeProject, setup, task, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { shellArg } from '../components/backlog/lib/format.mjs';
 import { statePath, stateRel, workflowFile } from '../src/names.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
-const { project } = setup(1);
+const { root, remote, project } = setup(1);
 const sub = path.join(project, 'docs', 'deep');
 fs.mkdirSync(sub, { recursive: true });
 // The settings, a workflow and the record of what the release installed, so hb trusts the task script and answers through it.
-function install(dir) {
-  writeJson(path.join(dir, 'hornbook.json'), { name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
+function install(dir, more = {}) {
+  writeJson(path.join(dir, 'hornbook.json'), { ...more, name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
   writeFile(workflowFile(dir, 'hornbook-task', 'installed'), 'name: hornbook-task\n');
   const installed = [...walk(statePath(dir, 'bin')).map((f) => `${stateRel(dir, 'bin')}/${f}`), path.relative(dir, workflowFile(dir, 'hornbook-task', 'installed')).split(path.sep).join('/')];
   writeJson(statePath(dir, 'ledger.json'), { release: 'test', files: Object.fromEntries(installed.map((f) => [f, hashFile(path.join(dir, f))])), preexisting: {}, reused: {} });
@@ -25,9 +26,9 @@ install(project);
 const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'home') };
 
 // Every file of the project and its refs: an answer to a wrong turn writes none of them.
-const contents = () => fs.readdirSync(project, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes(`${path.sep}.git`))
+const contents = (dir = project) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.includes(`${path.sep}.git`))
   .map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${fs.readFileSync(f, 'base64')}`)
-  .concat(git(project, 'for-each-ref', '--format=%(refname) %(objectname)'));
+  .concat(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)'));
 
 const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env, windowsHide: true });
 const ROOT = new RegExp(`--project ["']?${fs.realpathSync(project).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}["']?`);
@@ -43,16 +44,21 @@ const TURNS = [
   [['task', 'shwo', 'DH-1'], /\bhb task show DH-1\b/],
   [['task', 'show'], /\bhb task show <id>/],
   [['task', 'show', 'dh-1'], /\bhb task show DH-1\b/],
+  // The answer repeats every typed option; a message, which can be long, stays the person's to repeat.
+  [['run', 'hornbook-task', '--task', 'dh-1', '--as', 'claude:me', 'run', 'it'], /run the same command with --task DH-1$/],
+  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--json'], /run hb task claim DH-1 --as claude:me --json$/],
+  [['task', 'claim', 'dh-1', '--as', 'claude:me', '--project', fs.realpathSync(project)], new RegExp(`run hb task claim DH-1 --as claude:me ${ROOT.source}$`), sub],
+  [['deliver', 'DH-1', 'DH-2', '--as', 'claude:me'], /run hb deliver --batch DH-1 DH-2 --as claude:me$/],
+  [['--as', 'claude:me', 'deliver', 'dh-1', 'DH-2'], /run hb --as claude:me deliver --batch DH-1 DH-2$/],
+  [['deliver', 'dh-1', 'dh-2'], /run hb deliver --batch DH-1 DH-2 --as <host>:<name>$/],
+  // A message is no second task.
+  [['deliver', 'DH-1', 'run', 'it', '--as', 'claude:me'], /^(?!.*--batch)/s],
   [['lane', 'prp'], /\bhb lane prep\b/],
   [['component', 'enable'], /\bhb component enable <id>/],
   [['component', 'set'], /\bhb component set <id> <key> <json>/],
   // `core` is two letters from `nope`: hb names no component to switch off or remove, only the ones there are.
   [['component', 'disable', 'nope'], /'nope'.*its components: core, mine; run hb component disable <id>$/],
   [['component', 'remove', 'nope'], /'nope'.*its components: core, mine; run hb component remove <id>$/],
-  [['init'], ROOT, sub],
-  [['doctor'], ROOT, sub],
-  [['brief'], ROOT, sub],
-  [['task', 'list'], ROOT, sub],
 ];
 
 test('each wrong turn is answered in at most two lines with the right command, and the project stays as it was', () => {
@@ -80,6 +86,38 @@ test('a project named with --project, and a folder of its own Git checkout, are 
   }
 });
 
+// A clone holds the ledger only as a ref of its workflow remote, and hb reads no remote to correct an id.
+test('every copy of a project names the id as the project writes it, also with its backlog on a private remote', () => {
+  const PRIVATE = 'hb-private', as = 'claude:coord', copies = [];
+  const copy = clone(root, remote, 'copy');
+  install(copy);
+  copies.push(copy);
+  const own = makeProject(), privateRepo = path.join(own.root, 'private.git');
+  git(own.root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
+  for (const key of ['maintenance.auto', 'receive.autoGc']) git(privateRepo, 'config', key, 'false');
+  git(own.project, 'remote', 'add', PRIVATE, privateRepo);
+  git(own.project, 'push', '-q', PRIVATE, 'main');
+  writeJsonFile(own.project, 'hornbook.json', { name: 'shop', version: '1.0.0', checks: 'none', workflowRemote: PRIVATE });
+  task(own.project, ['init', '--prefix', 'DH'], { as });
+  task(own.project, ['new', 'Task 1'], { as });
+  const other = clone(own.root, own.remote, 'other');
+  git(other, 'remote', 'add', PRIVATE, privateRepo);
+  install(other, { workflowRemote: PRIVATE });
+  const list = hb(['task', 'list'], other);
+  assert.equal(list.status, 0, list.stderr);
+  copies.push(other);
+  // The remotes move on, so a fetch would show in the refs.
+  task(own.project, ['new', 'Task 2'], { as });
+  task(project, ['new', 'Task 2'], { as });
+  const wrong = [];
+  for (const dir of copies) for (const args of [['deliver', 'dh-1'], ['task', 'show', 'dh-1']]) {
+    const before = contents(dir), r = hb(args, dir), where = `${path.basename(dir)}: hb ${args.join(' ')}`;
+    if (r.status !== 1 || !r.stderr.includes(`run hb ${args.join(' ').replace('dh-1', 'DH-1')}`)) wrong.push(`${where}: ${r.status} ${r.stderr.trim()}`);
+    if (contents(dir).join('\n') !== before.join('\n')) wrong.push(`${where}: changed the copy`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 // The project's own prefix says how an id is written: hb task init takes a lower-case and a mixed one too.
 test('a project whose task prefix is not in capitals reads, runs and delivers its tasks under their own ids', () => {
   const wrong = [];
@@ -104,7 +142,7 @@ test('a project whose task prefix is not in capitals reads, runs and delivers it
   assert.deepEqual(wrong, []);
 });
 
-test('a command that needs no project works in a subfolder, and a task file named there is printed with its whole path', () => {
+test('a command that needs no project works in a subfolder', () => {
   // An address hb does not take is refused before any page opens or any remote is read.
   for (const args of [['store', 'verify'], ['probe', '--list'], ['shape'], ['doctor', '--pointer'], ['ui', '--remote', 'http://git.example/shop.git']]) {
     const r = hb(args, sub);
@@ -114,11 +152,33 @@ test('a command that needs no project works in a subfolder, and a task file name
   // Each of these reaches its own check of what was typed; port 0 stops the page look before any browser starts.
   for (const [args, own] of [[['ui', 'inspect', '/', '--port', '0'], /usage: hb ui inspect/], [['ablate', 'report'], /ablate report needs --full/],
     [['bench-replay', 'report', '--work', 'none'], /bench-replay report: .* holds no cards folder/]]) assert.match(hb(args, sub).stderr, own);
-  const file = path.join(fs.realpathSync(sub), 'notes.json');
-  writeFile(file, '{}\n');
-  for (const named of [['--file', 'notes.json'], ['--file=notes.json']]) {
-    const said = hb(['task', 'edit', 'DH-1', ...named], sub).stderr;
-    assert.ok(said.includes(file), said);
-    assert.match(said, ROOT);
+});
+
+// A path in the command counts from the folder it is typed in, and hb cannot tell one from a title: it changes no word.
+test('in a subfolder hb names the top folder and repeats no word of the command', () => {
+  fs.mkdirSync(path.join(sub, 'web'));
+  writeFile(path.join(sub, 'notes.json'), '{}\n');
+  const top = fs.realpathSync(project), wrong = [];
+  for (const args of [['doctor'], ['init'], ['task', 'paths', 'DH-1', 'notes.json'], ['task', 'answer', 'DH-2', '--question', '1', '--decision', 'web'], ['task', 'new', 'dh-1'],
+    ['task', 'direct', 'DH-7', '--repo', '../../../sibling'], ['deliver', 'dh-1', 'dh-2'], ['component', 'add', 'own', 'skills', '--local', '../own']]) {
+    const before = contents(), r = hb(args, sub), where = `hb ${args.join(' ')}`;
+    const own = args[0] === 'init' ? '. For a project of its own in this folder, add --project . instead' : '';
+    const said = `hb: this folder lies inside the project ${top}; hb works from its top folder, and nothing was read or written\nnext: run cd ${shellArg(top)}, then the same command again; a file or folder in it then counts from there${own}\n`;
+    if (r.status !== 1 || r.stdout + r.stderr !== said) wrong.push(`${where}: ${r.status} ${r.stdout}${r.stderr}`);
+    if (contents().join('\n') !== before.join('\n')) wrong.push(`${where}: changed the project`);
   }
+  assert.deepEqual(wrong, []);
+});
+
+// Without a word in the wrong case each of these says only that there is no such task.
+test('every hb task command that finds no task under an id names the one the project writes', () => {
+  const as = ['--as', 'claude:coord'], wrong = [];
+  for (const args of [['paths', 'dh-1', 'a.md', ...as], ['path-ownership', 'dh-1', 'a.md'], ['next-step', 'dh-1', ...as], ['goal-fit', 'dh-1', 'yes', 'G6', ...as], ['lesson', 'a lesson', '--task', 'dh-1', ...as],
+    ['history', '--task', 'dh-1'], ['direct', '--preflight', 'dh-1', ...as], ['landed', 'dh-1', '--on', 'main', '--commit', git(project, 'rev-parse', 'origin/main'), '--channel', 'chat', ...as], ['land-yes', `dh-1@${'a'.repeat(40)}`, ...as]]) {
+    const r = hb(['task', ...args], project);
+    if (r.status === 0 || !/this project writes (it|the task id) DH-1\b/.test(r.stdout + r.stderr)) wrong.push(`hb task ${args.join(' ')}: ${r.status} ${r.stdout}${r.stderr}`);
+  }
+  assert.deepEqual(wrong, []);
+  // No task under the id in any letters: nothing to correct.
+  assert.doesNotMatch(hb(['task', 'history', '--task', 'dh-99'], project).stderr, /this project writes/);
 });

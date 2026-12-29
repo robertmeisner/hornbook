@@ -220,6 +220,10 @@ test('DH-3065: every other stop ends with its outcome and its first command, or 
   // An explanation in brackets belongs to its command, whatever punctuation it holds.
   const pushed = 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first)';
   assert.equal(stop(`${pushed}, or hb lane drop --give-up <task> --as <coordinator>`)[1], `next: run ${pushed}`);
+  // The three dots of a form belong to the command.
+  const lane = 'hb lane prep <task>... (if no other task is to join it, remove it with hb lane drop)';
+  assert.equal(stop(lane)[1], `next: run ${lane}`);
+  assert.equal(stop(`${lane}. Then land it.`)[1], `next: run ${lane}`);
   // At acceptance the answer of hb task next-step stands, also where it says to wait for a timed check.
   assert.equal(said({ outcome: 'acceptance-required', nextAction: 'record your decision with: hb task accept DH-1' }, { mine: false, lines: ['DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)'] })[1],
     'next: DH-1 waits: the check after the landing is due; acceptance follows that check (hb task show DH-1)');

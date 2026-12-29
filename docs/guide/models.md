@@ -266,7 +266,7 @@ A vendor Pi ships (openai, openrouter and others) reads its own fixed variable, 
 **The Pi route.** To run a step on an OpenAI model through the API:
 - Set `OPENAI_API_KEY` in your environment, not in a file, and not with `archon ai key set openai`: a stored openai key would also be handed to Codex, which would move Codex steps onto that key.
 - Add `pi` to `hornbook.json` `agents` and map the steps, for example `default: pi/openai/gpt-6.1-terra` with `pi/openai/gpt-6.2-sol xhigh` on the review steps of `mix`.
-- Check the model and its prices with `hb doctor`. Updating a global Pi command-line tool does not refresh the list embedded in Archon. To supply a model locally, add it with prices to Pi's `models.json` as described under [What guards a Pi step](#what-guards-a-pi-step).
+- Check the model and its prices with `hb doctor --all`. Updating a global Pi command-line tool does not refresh the list embedded in Archon. To supply a model locally, add it with prices to Pi's `models.json` as described under [What guards a Pi step](#what-guards-a-pi-step).
 - Switch with `hb upgrade`, which registers `pi` with `archon provider add pi` before it checks the new release, or with `hb build --bump patch` and then `hb apply`. A running Archon UI server keeps the providers it loaded at start, so restart it after the first switch; `hb apply` also prints a line to restart it: it names the live `hb ui` console recorded in `.hornbook/ui.json` for that engine's home, or, with none recorded there, says to restart any running Archon UI server for that home, one hb did not start included (`archon serve`, a service).
 - Check the first run's `bindings` and cost against the vendor's own usage page.
 

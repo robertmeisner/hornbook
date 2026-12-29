@@ -657,7 +657,8 @@ test('DH-3065: hb run stops in one line that names the sign-in command when a pr
     for (const env of [{}, { [provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: gone }]) {
       const out = start(login, [], env);
       assert.equal(out.status, 1, out.stdout + out.stderr);
-      const said = out.stderr.trim().split(/\r?\n/);
+      // Where hb cannot read a process table, on Windows and macOS, its reminder to run hb start stands beside the refusal.
+      const said = out.stderr.trim().split(/\r?\n/).filter((line) => !line.includes('cannot tell which agent session calls it here'));
       assert.equal(said.length, 1, out.stderr);
       assert.match(said[0], /^hb: Sign in first: .* signed out/);
       assert.ok(said[0].includes(command), said[0]);
@@ -733,6 +734,17 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   goesOn(codex, { 'elsewhere/config.toml': "model_provider='gateway'\n" }, { CODEX_HOME: path.join(root, String(n + 1), 'elsewhere') });
   goesOn(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\n  model_provider = "gateway"\n' });
   stops(codex, { '.codex/config.toml': 'model_provider = "openai"\n# model_provider = "gateway"\n[model_providers.gateway]\nname = "x"\n' });
+  goesOn(codex, { '.codex/config.toml': 'developer_instructions = """\n[rules]\n"""\nmodel_provider = "gateway"\n' });
+  // However the file around it is written: a comment that holds quotes, triple quotes, and lists over several lines.
+  for (const text of ['# a text in """ quotes\nmodel_provider = "gateway"\n', 'model_provider = """gateway"""\n', "model_provider = '''gateway'''\r\n", 'notify = [\n  ["a", "]"],\n  ["b"]\n]\nmodel_provider = "gateway"\n',
+    'notify = [["a"], # one\n["b"]\n]\nmodel_provider = "gateway"\n', '[[hooks]]\nname = "x"\n[profiles.work]\nmodel_provider = "gateway"\n[tools]\n[projects."/a[b]"]\n'.replace(/^/, 'profile = "work"\n')]) goesOn(codex, { '.codex/config.toml': text });
+  stops(codex, { '.codex/config.toml': 'model = "m"\n[[hooks]]\nmodel_provider = "gateway"\n' });
+  // Codex takes no provider from a profile nobody selects or from the project's config, and no key from OPENAI_API_KEY.
+  stops(codex, { '.codex/config.toml': 'model = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
+  stops(codex, { '.codex/config.toml': 'profile = "work"\n[profiles.work]\nmodel = "m"\n[profiles.old]\nmodel_provider = "gateway"\n' });
+  stops(codex, { 'project/.codex/config.toml': 'model_provider = "gateway"\n' });
+  stops(codex, { 'engine/.env': 'OPENAI_API_KEY=key\n' }, { OPENAI_API_KEY: 'key' });
+  goesOn(codex, {}, { CODEX_API_KEY: 'key' });
   // A key in one of Archon's own .env files reaches every step.
   goesOn(claude, { 'engine/.env': 'ANTHROPIC_API_KEY=key\n' });
   goesOn(claude, { 'project/.archon/.env': 'export CLAUDE_CODE_OAUTH_TOKEN="key"\n' });
@@ -743,9 +755,19 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
   stops(claude, {}, { ANTHROPIC_CUSTOM_HEADERS: 'x-team: shop' });
   const settings = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_AUTH_TOKEN: 'key' } });
   goesOn(claude, { 'project/.claude/settings.json': settings });
-  goesOn(claude, { 'project/.claude/settings.local.json': settings });
+  // A step reads the user's and the project's settings only, and a switch set to 0 or false is off.
+  stops(claude, { 'project/.claude/settings.local.json': settings });
+  goesOn(claude, {}, { CLAUDE_CODE_USE_BEDROCK: '1' });
+  for (const off of ['0', 'false']) stops(claude, {}, { CLAUDE_CODE_USE_BEDROCK: off });
   goesOn(claude, { '.claude/settings.json': JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://gateway.example', ANTHROPIC_CUSTOM_HEADERS: 'x-key: key' } }) });
   stops(claude, { 'project/.claude/settings.json': '{ not json' });
+  // Where places contradict each other the later one wins: the environment, Archon's .env files, the user's settings, the project's.
+  const bedrock = (value) => JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: value } });
+  stops(claude, { '.claude/settings.json': bedrock('1'), 'project/.claude/settings.json': bedrock('0') });
+  stops(claude, { '.claude/settings.json': bedrock('0') }, { CLAUDE_CODE_USE_BEDROCK: '1' });
+  stops(claude, { 'project/.claude/settings.json': bedrock('') }, { CLAUDE_CODE_USE_BEDROCK: '1' });
+  goesOn(claude, { '.claude/settings.json': bedrock('0'), 'project/.claude/settings.json': bedrock('1') });
+  goesOn(claude, { 'project/.claude/settings.json': JSON.stringify({ env: { OTHER: '1' } }) }, { CLAUDE_CODE_USE_BEDROCK: '1' });
   // The program the engine starts is asked, in the project's folder.
   const named = path.join(root, 'own', 'claude');
   assert.deepEqual(ask(claude, {}, { CLAUDE_BIN_PATH: named }).asked.map(([cmd]) => cmd), [named]);

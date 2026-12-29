@@ -329,7 +329,7 @@ For a Codex review step, provision a separate Codex sign-in outside the checkout
 CODEX_HOME=/absolute/path/to/review-profile /absolute/path/to/codex login
 export HB_STEP_BOUNDARY_CODEX_HOME=/absolute/path/to/review-profile
 export HB_STEP_BOUNDARY_CODEX_BIN=/absolute/path/to/codex
-hb doctor
+hb doctor --all
 hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --preflight
 hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as human:maintainer
 ```
@@ -340,7 +340,7 @@ The reviewer sees a fresh worktree cut from the trusted launch commit, the selec
 
 Inspect with `hb run --check <run-id> --as human:maintainer` or `hb run --wait <run-id> --as human:maintainer`. The host checks a bounded artifact snapshot against the launch selection and fetches the authoritative ledger before it shows a proposal digest. Confirm with `hb run --check <run-id> --as human:maintainer --digest <sha256>`. Changed artifacts or a stale selection require another inspection or a fresh protected review, as the refusal directs. The receipt transaction checks freshness for a new confirmation and returns the original receipt on an identical retry.
 
-`hb run --cancel <run-id>` uses the supervisor to terminate the run's PID namespace and mark the run cancelled. `hb uninstall --all --yes` refuses while a protected review is active so its cancellation records remain available. The reviewer cannot change file permissions or ACLs. If provider token usage for a protected run is missing, daily spend is unavailable and new launches are refused while that run's usage is unknown for the current day. Resume and adoption are unavailable. Fix the reason shown by launch, preflight or `hb doctor`, then start a fresh protected run with the flag. Unsupported providers, hosts and launch forms or a failed enforcement check refuse before any workflow step starts. Ordinary launches, including console starts, run outside this boundary.
+`hb run --cancel <run-id>` uses the supervisor to terminate the run's PID namespace and mark the run cancelled. `hb uninstall --all --yes` refuses while a protected review is active so its cancellation records remain available. The reviewer cannot change file permissions or ACLs. If provider token usage for a protected run is missing, daily spend is unavailable and new launches are refused while that run's usage is unknown for the current day. Resume and adoption are unavailable. Fix the reason shown by launch, preflight or `hb doctor --all`, then start a fresh protected run with the flag. Unsupported providers, hosts and launch forms or a failed enforcement check refuse before any workflow step starts. Ordinary launches, including console starts, run outside this boundary.
 
 ### Long run messages and the message file
 

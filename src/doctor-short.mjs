@@ -3,6 +3,7 @@
 import { doctorNext } from './doctor.mjs';
 import { warningLines } from './doctor-warnings.mjs';
 import { originPushLine } from './origin-push.mjs';
+import { named } from './release-damage.mjs';
 import { comparisonLine } from './release-target.mjs';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -13,11 +14,14 @@ function unread(r) {
   const archon = (r.components ?? []).some((c) => c.id === 'archon' && c.installed === true);
   return [
     r.backlog?.state === 'unavailable' && ['the backlog cannot be read', `backlog unavailable: ${r.backlog.reason}`],
-    r.damaged && ['the active release is damaged', `release ${r.active} is damaged: some of its files are changed or missing`],
+    r.damaged && ['the active release is damaged', `release ${r.active} is damaged: ${damageText(r.damage)}`],
     r.remotes?.unavailable && ['the remotes cannot be read', `remotes unavailable: ${r.remotes.unavailable}`],
     archon && r.archonProjects?.unavailable && ["Archon's project list cannot be read", `archon projects unavailable: ${r.archonProjects.unavailable}`],
     archon && r.spend?.unavailable && ["today's spend cannot be read", `spend unavailable: ${r.spend.unavailable}`],
   ].filter(Boolean);
+}
+function damageText({ changed = true, added = [] } = {}) {
+  return [changed && 'some of its files are changed or missing', added.length && `files that are not part of it were added: ${named(added)}`].filter(Boolean).join('; ');
 }
 const failedPlugins = (r) => (r.components ?? []).filter((c) => String(c.active).startsWith('error: '));
 const mismatches = (r) => (r.backlog?.state === 'ok' && r.backlog.mismatches) || [];
@@ -33,7 +37,8 @@ function releaseState({ release, versions }) {
     versions?.merge ? 'this checkout is behind a newer release'
       : versions?.integrationError ? 'the integration branch cannot be read'
         : versions?.order === 'older' ? 'this hb is older than the release'
-          : !release?.setup && release?.next && 'the active release is not confirmed on the integration branch',
+          : !release?.setup && release?.next && (release.short ? 'the active release cannot be compared, because this clone holds only part of the history'
+            : 'the active release is not confirmed on the integration branch'),
   ];
 }
 

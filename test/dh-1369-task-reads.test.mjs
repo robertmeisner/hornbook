@@ -107,7 +107,7 @@ test('doctor', () => {
     answer(['verify', '--ref', 'refs/remotes/origin/hb/backlog', '--json'], { ledger: 'b2', ok: true, problems: [], warnings: [] }),
   ] }));
   assert.deepEqual(doctor(project).backlog, { state: 'unavailable', reason: 'backlog ledger tips differ' });
-  assert.deepEqual(log.starts().map((a) => a[0]), ['reads']);
+  assert.deepEqual(log.starts().map((a) => a[0]), ['reads', 'reads'], 'read once more, since a write meanwhile looks the same');
 });
 
 test('fallback', () => {

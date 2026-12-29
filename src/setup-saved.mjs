@@ -3,8 +3,9 @@
 import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { committedState } from './committed-state.mjs';
 import { stateRel } from './names.mjs';
-import { missingFromTree, readActive, readRelease } from './project.mjs';
+import { missingFromTree, printedArg, readActive, readRelease } from './project.mjs';
 import { localGit, releaseTarget, routeOf } from './release-target.mjs';
+import { changedPaths, setupFiles } from './setup-files.mjs';
 
 const COMMIT = 'git commit -m "Set up Hornbook"';
 
@@ -37,5 +38,48 @@ export function setupStep(project, route = routeOf(project).route) {
   }
   if (!remote) return null;
   const step = `${elsewhere ? `bring the setup commit to ${branch}, then ` : ''}run git push ${route.alias} ${bashQuote(branch)}`;
+  return { state: 'unpushed', step, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${step}` };
+}
+
+// The commands that bring a commit made here to `branch` on the workflow remote, whose last fetched commit is `tip`.
+// A push alone is refused once somebody else pushed, so what they pushed comes first. None without a remote.
+export function pushCommands(project, route, branch, tip) {
+  const git = localGit(project);
+  if (!git('remote', 'get-url', route.alias).ok) return [];
+  const to = `${route.alias} ${bashQuote(branch)}`;
+  const behind = tip && git('merge-base', '--is-ancestor', tip, 'HEAD').status === 1;
+  return [...(behind ? [`git pull --no-rebase --no-edit ${to}`] : []), `git push ${to}`];
+}
+
+// Whether HEAD is on `branch`, where its commits go to the remote with one push.
+export const onBranch = (project, branch) => localGit(project)('branch', '--show-current').stdout.trim() === branch;
+
+// A path as an argument of a printed git command. Only a name Git could read as a pattern gets the literal form.
+const gitPath = (rel) => printedArg(/[*?[\]\\]|^:/.test(rel) ? `:(literal)${rel}` : rel);
+
+const NAMED = 10; // more files than this are left to the command that lists them
+
+// The same step for an activation after the first push, as hb apply --force and hb activate leave one (DH-3080); setupStep
+// answers until then. `target` is where runs start from, as releaseComparison read it. null when nothing is left to save, and
+// when `target` got another activation meanwhile: then the coordinator compares the two.
+export function activationStep(project, target, route) {
+  const git = localGit(project), { release } = readActive(project);
+  const name = target.tip ? target.name : target.fallback?.name, tip = target.tip ?? target.fallback?.tip;
+  if (!route || !release || !tip || !committedState(project, 'HEAD', 'active.json').ok) return null;
+  const files = ['active.json', 'ledger.json', `releases/${release}`].map((file) => stateRel(project, file));
+  const differs = (...range) => git('diff', '--quiet', ...range, '--', ...files).status === 1;
+  if (git('diff', '--quiet', `HEAD...${tip}`, '--', files[0]).status !== 0) return null;
+  const branch = name.slice(route.alias.length + 1), here = onBranch(project, branch), push = pushCommands(project, route, branch, tip);
+  const away = push.length ? `; then bring that commit to ${branch} and push it` : '';
+  if (differs('HEAD')) {
+    const left = setupFiles(project, new Map([...changedPaths(project)].filter(([, xy]) => xy[1] !== ' ')));
+    const add = [...left.addable, ...left.ignored, ...(left.release ? [left.release] : [])], older = left.olderReleases;
+    const stage = add.length + older.length > NAMED ? [`hb activate ${release} and the git add commands it lists`]
+      : [add.length && `git add -f -- ${add.map(gitPath).join(' ')}`, older.length && `git rm -r -q --cached -- ${older.map(gitPath).join(' ')}`].filter(Boolean);
+    const step = `run ${[...stage, 'git commit -m "Save the Hornbook release"', ...(here ? push : [])].join(', then ')}${here ? '' : away}`;
+    return { state: 'uncommitted', step, line: `the Hornbook setup has changes that are not committed yet${push.length ? `, and ${name} needs them` : ''}: ${step}` };
+  }
+  if (!push.length || !differs(`${tip}...HEAD`) || !differs(tip, 'HEAD')) return null;
+  const step = here ? `run ${push.join(', then ')}` : `bring the setup commit to ${branch}, then run ${push.at(-1)}`;
   return { state: 'unpushed', step, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${step}` };
 }

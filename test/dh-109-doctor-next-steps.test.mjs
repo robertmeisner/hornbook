@@ -265,7 +265,8 @@ test('hb doctor calls the active release damaged when one of its workflow files 
   const file = path.join(at, 'archon/hornbook/hornbook-task/hornbook-task.yaml');
   writeFile(file, 'name: hornbook-task\n');
   writeJson(path.join(at, 'release.json'), release({ content: releaseContent(at) }));
-  const step = () => doctorNext(report(dir)).find((l) => l.startsWith('git checkout -- .harness/releases/fixture-1.0.0 '));
+  // Without Git nothing holds another copy; test/doctor-repair-ends.test.mjs follows the steps of a project in Git.
+  const step = () => doctorNext(report(dir)).find((l) => l.endsWith('remove that folder; hb doctor then builds it again'));
   assert.equal(report(dir).damaged, false);
   assert.equal(step(), undefined);
   for (const damage of [() => fs.appendFileSync(file, '# more\n'), () => fs.rmSync(file)]) {

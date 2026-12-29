@@ -42,6 +42,9 @@ describe('backlog claims', () => {
     assert.match(task(project, ['release', 'DH-1', '--reason', 'x'], { as: 'codex:w9', fail: true }), /may not release/);
     release(project);
     assert.deepEqual(owed(project), refs, 'owed after the release');
+    // The plain text names it once, also while an earlier gate is the one that waits.
+    const said = () => task(project, ['status', 'DH-1']).split(refs[0]).length - 1;
+    assert.equal(said(), 1);
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w2', fail: true }), /not READY/);
     claimAgain(project);
     const s = status(project);
@@ -49,6 +52,7 @@ describe('backlog claims', () => {
     assert.equal(s.claim.baseline, baseline);
     assert.equal(s.stage, 'REVIEW');
     assert.deepEqual(owed(project), refs, 'owed after the new claim');
+    assert.equal(said(), 1);
     assert.deepEqual(s.repairs.map((r) => [r.finding, r.head, r.repair]), [['B1', head, null]], 'the build run reads it from here');
     // The next step is the build and its review, as for any claimed batch nobody reviewed: there is nothing to weigh again.
     const action = task(project, ['brief', '--json', '--no-fetch']).next.find((n) => n.id === 'DH-1').action;
@@ -57,7 +61,7 @@ describe('backlog claims', () => {
     assert.deepEqual(target(), refs);
     // An approval that says nothing about the defect settles nothing.
     approval(project);
-    assert.equal(status(project).stage, 'REVIEW');
+    assert.deepEqual([status(project).stage, said()], ['REVIEW', 1]);
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join('\n'), new RegExp(`accepted findings need independent repair evidence: ${refs[0]}`));
     // Whoever built before the release confirms nothing about it; somebody else does.
     commitOnTaskBranch(project, 'DH-1');

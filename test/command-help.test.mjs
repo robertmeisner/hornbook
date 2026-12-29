@@ -41,7 +41,7 @@ test('hb release --help prints its usage', () => {
 });
 
 test('the CLI exposes admission only for delivery', () => {
-  const usage = hb();
+  const usage = hb('--help');
   assert.equal(usage.status, 0, usage.stderr);
   assert.match(usage.stdout, /--admission/);
   assert.match(usage.stdout, /Admission defaults to auto below parallel\.max/);

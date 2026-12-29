@@ -38,7 +38,7 @@ test('AC 3: hb init prints one models: line on stderr and the JSON carries model
   const dir = fresh();
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
   // The CLI cannot inject a probe, so assert the shape, not the machine's choice.
-  const r = spawnSync(process.execPath, [HB, 'init', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, [HB, 'init', '--json', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stderr.split('\n').filter((l) => l.startsWith('models: '));
   assert.equal(lines.length, 1);
@@ -68,7 +68,7 @@ test('DH-2560: hb init names the building and reviewing model and recommends cod
   // Empty account folders and no credential variables: nothing is signed in, so init ends on the Codex default everywhere.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC|CLAUDE|CODEX|OPENAI)/i.test(k)));
   Object.assign(env, { CLAUDE_CONFIG_DIR: fresh(), CODEX_HOME: codexHome({ models: [TERRA, ASTRA] }) });
-  const r = spawnSync(process.execPath, [HB, 'init', '--project', dir], { encoding: 'utf8', windowsHide: true, env });
+  const r = spawnSync(process.execPath, [HB, 'init', '--json', '--project', dir], { encoding: 'utf8', windowsHide: true, env });
   assert.equal(r.status, 0, r.stderr);
   const line = r.stderr.split('\n').find((l) => l.startsWith('models: '));
   assert.match(line, DEFAULT);

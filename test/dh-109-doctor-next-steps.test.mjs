@@ -112,7 +112,7 @@ test('AC 1: next steps have exactly the documented keys, unique ids and non-empt
   assert.ok(out.includes('check: codex --version'));
   assert.ok(out.includes('tool-rtk — pinned tool rtk is not installed — the release pins rtk and its runs use it'));
   assert.ok(out.includes('agent: hb tools'));
-  assert.ok(out.includes('check: rtk row says installed=true'));
+  assert.ok(out.includes('check: the rtk row of hb doctor --all says installed=true'));
 
   const satisfiedReport = report(world());
   assert.deepEqual(satisfiedReport.nextSteps, []);

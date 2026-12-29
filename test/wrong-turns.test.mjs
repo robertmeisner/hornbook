@@ -26,7 +26,7 @@ const contents = () => fs.readdirSync(project, { recursive: true, withFileTypes:
   .map((e) => path.join(e.parentPath, e.name)).sort().map((f) => `${f} ${fs.readFileSync(f, 'base64')}`)
   .concat(git(project, 'for-each-ref', '--format=%(refname) %(objectname)'));
 
-const ROOT = new RegExp(`--project "?${fs.realpathSync(project).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}"?`);
+const ROOT = new RegExp(`--project ["']?${fs.realpathSync(project).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}["']?`);
 const TURNS = [
   [['taks'], /\bhb task\b|did you mean task\?/],
   [['run'], /\bhb run hornbook-task --task <id>/],

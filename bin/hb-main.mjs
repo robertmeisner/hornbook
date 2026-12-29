@@ -63,6 +63,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide, readGuidePage } from '../src/guide.mjs';
+import { LANE_WORDS } from '../src/wrong-turns.mjs';
+import { nearest } from '../components/backlog/lib/nearest.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, hornbookSource, outdatedReport } from '../src/outdated.mjs';
@@ -689,7 +691,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
       catch (e) { routeWarning = `warn: ${e.message}; fix the remote or workflowRemote before hb apply`; route = false; }
       const own = initNextSteps({ manifest: result.manifest, checks: result.checks, route, manifestFile: manifestName(project) });
-      show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
+      if (opts.json) show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
+      else console.log(`hb init: ${result.manifest === 'created' ? `wrote ${manifestName(project)}` : `${manifestName(project)} exists already and stays as it is`}`);
       if (routeWarning) toStderr(routeWarning);
       const printStep = (i) => toStderr(`next: ${i.step}`);
       if (route) {
@@ -709,8 +712,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (result.manifest === 'created') {
         toStderr(newProjectLimitsLine(project));
       }
-      printNextSteps(items, note, toStderr);
-      // After the JSON, so a clipped screen still shows them.
+      if (opts.json) printNextSteps(items, note, toStderr);
+      else {
+        if (note) toStderr(note);
+        for (const i of items) toStderr(`${i.actor === 'person' ? 'you' : 'next'}: ${i.step}`);
+      }
+      // Last, so a clipped screen still shows them.
       own.filter((i) => i.id !== 'init-route').forEach(printStep);
     },
     extract() {
@@ -830,7 +837,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       await checkForceTaken(project, r);
       const unsaved = noteWarnings(project, r, { json: opts.json });
       if (opts.json) show(r);
-      else printDoctor(r);
+      else if (opts.all) printDoctor(r);
+      else for (const line of (await import('../src/doctor-short.mjs')).shortDoctorLines(r)) console.log(line);
       if (unsaved) console.log(`warnings record not saved: ${unsaved}`);
       if (r.drift.length) process.exitCode = 1;
     },
@@ -1127,7 +1135,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {
       const [sub, ...tasks] = args;
-      if ((opts.detach && sub !== 'check') || !['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep') || (opts['before-yes'] !== undefined && !(sub === 'drop' || (sub === 'prep' && opts['by-pump'])))) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+      if ((opts.detach && sub !== 'check') || !LANE_WORDS.includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep') || (opts['before-yes'] !== undefined && !(sub === 'drop' || (sub === 'prep' && opts['by-pump'])))) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1727,20 +1735,6 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),
   };
 
-  // The command within edit distance 2 of a mistyped one (a transposition counts as one edit; a prefix of a command counts as one), or none.
-  function nearest(word, names) {
-    const dist = (a, b) => {
-      const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-      for (let j = 1; j <= b.length; j++) d[0][j] = j;
-      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
-        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-      }
-      return b.startsWith(a) ? Math.min(1, d[a.length][b.length]) : d[a.length][b.length];
-    };
-    const [best] = names.map((n) => [n, dist(word, n)]).sort((x, y) => x[1] - y[1] || x[0].length - y[0].length);
-    return best && best[1] <= 2 && best[1] < word.length ? best[0] : null;
-  }
   const handler = opts.version ? printVersion : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
   if (!handler) {
     const near = nearest(cmd, Object.keys(HELP));

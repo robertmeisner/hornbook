@@ -28,7 +28,7 @@ export function componentNext(action, id, { kind, source }, manifest) {
     `${manifest} updated: ${id} is ${DONE[action]}. This takes effect with the next release.`,
     ...(kind === 'worlds' && source?.type === 'git' && !off ? ['next: before the upgrade, clone the world into an empty folder and look at it: hb world look <folder>; once you trust its code: hb world check <folder>'] : []),
     'next: put it into use: hb upgrade',
-    `next: check it: hb doctor, ${CHECK[action] ?? 'which lists it'}`,
+    `next: check it: hb doctor --all, ${CHECK[action] ?? 'which lists it'}`,
     `next: ${off ? 'see that it is gone or off' : 'see it'}: ${see}${off ? '' : more}`,
     `next: read more: hb guide ${guide}`,
   ];

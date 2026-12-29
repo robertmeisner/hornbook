@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { exists, treeHash } from './util.mjs';
+import { nearest } from '../components/backlog/lib/nearest.mjs';
 import { builderRoot } from './identity.mjs';
 import { guideSection } from './guide-index.mjs';
 
@@ -111,7 +112,7 @@ function renderMap(facts) {
     '### Commands',
     '',
     // The usage text is not copied: the guide would grow with every command, and `hb help` prints the release's own.
-    '`hb` with no arguments lists every command. `hb help <command>` prints one command\'s usage and an example, `hb help task <command>` one backlog command\'s, and `hb task help` every backlog command.',
+    '`hb help` lists every command. `hb help <command>` prints one command\'s usage and an example, `hb help task <command>` one backlog command\'s, and `hb task help` every backlog command.',
   );
   return out.join('\n');
 }
@@ -160,7 +161,10 @@ export function readGuidePage(name, releaseDir) {
       if (fs.existsSync(path.join(root, rel))) pages.set(path.basename(rel, '.md'), path.join(root, rel));
     }
   }
-  if (!pages.has(page)) throw new Error(`the guide has no page '${page}'; its pages: ${[...pages.keys()].sort().join(', ')}`);
+  if (!pages.has(page)) {
+    const near = nearest(page, [...pages.keys()]);
+    throw Object.assign(new Error(`the guide has no page '${page}'; ${near ? `run hb guide ${near}` : `its pages: ${[...pages.keys()].sort().join(', ')}`}`), { oneLine: true });
+  }
   const text = fs.readFileSync(pages.get(page), 'utf8');
   return guideSection(text, rest.join('#')) ?? text;
 }

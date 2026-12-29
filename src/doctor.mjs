@@ -710,7 +710,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
   const unsupported = platformStep(release.tools ?? {}, probe);
   if (unsupported) items.push(unsupported);
   for (const [id, tool] of unsupported ? [] : tools) {
-    if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `${id} row says installed=true`));
+    if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `the ${id} row of hb doctor --all says installed=true`));
   }
   // An installed Archon whose engine home lacks a provider the release binds: a run refuses until hb tools registers it.
   const gap = !unsupported && probe.providerGap?.(release);
@@ -733,7 +733,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
       // `rtk init` installs the hook; `rtk hook claude` is only the command the installed hook then runs.
       const init = `${probe.onPath('rtk') ? 'rtk' : pinned} init -g --auto-patch`;
       const step = claude.named ? `CLAUDE_CONFIG_DIR=${shellFolder(claude.named)} ${init}, then check that ${path.join(claude.named, 'settings.json')} holds the hook (if rtk wrote the default Claude settings instead, move the hook entry into that file)` : init;
-      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row no longer says "claude: no hook" and names the installed rtk'));
+      items.push(nextStep('claude-rtk-hook', 'the Claude Code user hook for RTK is missing', 'the release pins RTK and expects Claude commands to run through it', 'person', step, 'the rtk row of hb doctor --all no longer says "claude: no hook" and names the installed rtk'));
     } else if (rtk.version && hook.version !== rtk.version) {
       // An unreadable version gets the same step, so the warning that names "the hook command doctor names" is true.
       items.push(nextStep('claude-rtk-version', `the Claude Code user hook runs rtk ${hook.version ?? 'of unknown version'}, not the pinned ${rtk.version}`, 'the release pins RTK, and Claude commands should run through that version', 'person', `in the user Claude settings (${claude.named ? path.join(claude.named, 'settings.json') : '.claude/settings.json in your home folder'}) change the RTK hook command to: ${pinned} hook claude (written inside a JSON string, each quote is \\")`, 'hb doctor no longer warns that the Claude hook runs another rtk'));
@@ -743,7 +743,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     // hb sync never writes a file the project tracks, so there the step is the project's own edit, and the check
     // passes once the tracked file holds the entry.
     const tracked = probe.codexHookTracked?.() ?? null;
-    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row says "codex: project hook"'));
+    if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row of hb doctor --all says "codex: project hook"'));
     else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
@@ -1189,6 +1189,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   return report;
 }
 
+// Every row, for hb doctor --all; the short screen is src/doctor-short.mjs.
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   if (r.release) console.log(comparisonLine(r.release));

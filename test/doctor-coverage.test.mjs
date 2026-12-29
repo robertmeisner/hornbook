@@ -109,7 +109,7 @@ for (const method of ['openSync', 'readFileSync']) {
   };
 }`);
 function cli(json) {
-  const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', ...(json ? ['--json'] : [])], { cwd: root, env, encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', json ? '--json' : '--all'], { cwd: root, env, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr || r.stdout.slice(-500));
   assert.doesNotMatch(r.stdout, /private-(session|command|prompt|output)/);
   return json ? JSON.parse(r.stdout) : r.stdout;

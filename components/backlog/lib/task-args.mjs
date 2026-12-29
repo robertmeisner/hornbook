@@ -108,6 +108,18 @@ export function checkTaskArgs(opts) {
   if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}${wayOn(name, most, words)}`);
 }
 
+// The commands that work on the one task named first; without a usage line of their own they would look for a task
+// `undefined`. The words of the others may be free text, a file or nothing.
+const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
+
+// Refuses a missing task id, and a lower-case one with the command that works, before the ledger is read (DH-3065).
+export function checkTaskId([cmd, id]) {
+  if (id === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
+  if (/^[a-z][a-z0-9]*-\d+(\.\d+)*$/.test(id ?? '') && Object.hasOwn(READS, cmd) && READS[cmd][0] === 1) {
+    throw new Error(`a task id is written in capitals: hb task ${cmd} ${id.toUpperCase()}`);
+  }
+}
+
 const LEDGER_WRITES = new Set([
   'accept', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
   'delegate', 'direct', 'edit', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',

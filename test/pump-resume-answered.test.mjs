@@ -2,9 +2,12 @@
 // pump as the same run, once, by the rule hb task next-step and hb deliver use (stoppedContinuation); every other stop
 // keeps today's request line. The cycles use a fake io, as test/pump.test.mjs does.
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 // A namespace import, so the cases before the helper existed fail on their assertions rather than on the import.
 import * as pump from '../src/pump.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const MIN = 60000;
@@ -157,7 +160,54 @@ test('names a refused resume once', async () => {
   assert.ok(!p.lines.includes(RESUMED));
 });
 
-test('the real io resumes with hb run --resume under the pump actor', () => {
+// DH-3086: a resume refused for a missing sign-in waits like a new start, keeps its one try and goes on after the sign-in.
+test('a build whose resume needs a sign-in waits for it and is then continued once', async () => {
+  const signIn = 'Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.';
+  let signedIn = false;
+  const started = [];
+  const p = fake({
+    resume(id) {
+      if (!signedIn) return pump.pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${signIn}\n` });
+      started.push(id);
+      Object.assign(p.runs[0], { status: 'running', live: true });
+      return { run: id };
+    },
+    more: { probe: () => (signedIn ? {} : { error: signIn, launchBlocked: 'sign-in' }) },
+  });
+  const { cycle } = p;
+  await cycle();
+  await cycle();
+  assert.deepEqual(started, []);
+  assert.ok(!p.lines.includes(RESUMED), p.lines.join('\n'));
+  signedIn = true;
+  await cycle();
+  assert.deepEqual(started, [RUN]);
+  assert.deepEqual(p.lines.filter((l) => l === RESUMED), [RESUMED]);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes('claude auth login') && p.needs()[0].includes('by itself after the sign-in'), p.needs()[0]);
+  assert.ok(p.lines.some((l) => l.startsWith('launches resume')), p.lines.join('\n'));
+});
+
+test('the real io resumes with hb run --resume under the pump actor', async (t) => {
   assert.equal(typeof pump.resumeArgs, 'function', 'src/pump.mjs exports resumeArgs, the argument list its real io runs');
   assert.deepEqual(pump.resumeArgs(RUN, ACTOR), ['run', '--resume', RUN, '--as', ACTOR]);
+  // DH-3086: what it makes of the command's reply: a missing sign-in is an answer, every other refusal is thrown.
+  const reply = (status, stdout, stderr) => {
+    t.mock.method(ChildProcess.prototype, 'spawn', function ({ args }) {
+      assert.deepEqual(args.slice(2, 7), pump.resumeArgs(RUN, ACTOR));
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      queueMicrotask(() => {
+        this.stdout.end(stdout);
+        this.stderr.end(stderr);
+        this.emit('exit', status, null);
+        this.emit('close', status, null);
+      });
+      return 0;
+    }, { times: 1 });
+    return pump.projectIo(TEST_TMP, ACTOR).resume(RUN);
+  };
+  assert.deepEqual(await reply(0, JSON.stringify({ run: RUN, mode: 'resume' }), ''), { run: RUN, mode: 'resume' });
+  assert.deepEqual(await reply(1, '', 'hb: Sign in first: Claude Code is signed out.\n'), { error: 'Sign in first: Claude Code is signed out.', launchBlocked: 'sign-in' });
+  await assert.rejects(reply(1, '', 'hb: the claim moved\n'), /^Error: the claim moved$/);
 });

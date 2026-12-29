@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, giveUpInstead, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, leftoversIn, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, recordedHere, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, continuedSignInStop, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, giveUpInstead, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, leftoversIn, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, recordedHere, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { cleanFinished } from './clean-finished.mjs';
 import { retireRun } from './clean.mjs';
@@ -519,6 +519,9 @@ async function recordLastTry(project, runId, actor) {
 // release, claim and provenance stay exactly as the launch recorded them.
 export async function recoverRun(project, { mode, runId, actor, timing: overrides = {} } = {}) {
   const first = prepareRecovery(project, { mode, runId, actor });
+  // Before the lock, so a missing sign-in records nothing and uses up no try; hb deliver reads the command (DH-3086).
+  const signIn = continuedSignInStop(project, first);
+  if (signIn) throw Object.assign(new Error(signIn.message), { signIn: signIn.command });
   const timing = { ...TIMING, ...overrides };
   let locked = false;
   return withRecordLock(project, runId, async () => {

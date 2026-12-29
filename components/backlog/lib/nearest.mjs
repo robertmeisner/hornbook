@@ -36,3 +36,16 @@ export function nearest(word, names) {
   const [best] = names.map((n) => [n, dist(word, n)]).sort((x, y) => x[1] - y[1] || x[0].length - y[0].length);
   return best && best[1] <= 2 && best[1] < word.length ? best[0] : null;
 }
+
+// The command that adds a line to a task, to paste, for a word people type for it; null for any other word (DH-3094).
+// `words` are the typed words after it: the task's id stands first, or last behind one quoted text.
+export function noteCommand(word, words, { task, as, project }) {
+  if (!['note', 'comment', 'log', 'remark'].includes(word)) return null;
+  const isId = (w) => /^[a-z][a-z0-9]*-\d+(\.\d+)*$/i.test(w);
+  const [id, ...rest] = task ? [task, ...words] : isId(words[0]) ? words
+    : words.length === 2 && isId(words[1]) ? words.toReversed() : [null, ...words];
+  const text = rest.join(' ').trim();
+  const options = `--task ${id ? shellArg(id) : '<id>'} --as ${as ? shellArg(as) : '<host>:<name>'}${project ? ` --project ${shellArg(project)}` : ''}`;
+  // A text that begins with dashes is read as an option unless it follows a separate --.
+  return `hb task lesson ${text.startsWith('--') ? `${options} -- ${shellArg(text)}` : `${text ? shellArg(text) : '"<text>"'} ${options}`}`;
+}

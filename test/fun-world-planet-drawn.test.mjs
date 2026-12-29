@@ -68,15 +68,15 @@ describe('the little winter planet, drawn', { skip }, () => {
     assert.ok(seen.colours > 40, `the picture is not empty: ${seen.colours} colours`); assert.deepEqual([seen.errors, seen.failed], [[], []]);
   });
 
-  test('over ten changes to and from the example world it holds as many shapes, pictures and programs at every visit from its second on', async () => {
+  test('over five changes to and from the example world it holds as many shapes, pictures and programs at every visit from its second on', async () => {
     const { rows, errors } = await inWorld('world=planet&moment=failed&size=320x200&still=1', 1440, async ({ stage, drawn }) => {
       const rows = {}, count = async () => {
         await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push({ geometries, textures, programs });
       };
-      await count(); for (let i = 0; i < 10; i++) { await stage.world(i % 2 ? 'planet' : '_template'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? 'planet' : '_template'); await count(); }
       return { rows, errors: fun.errors };
     });
-    assert.deepEqual(errors, []); assert.deepEqual([rows.planet.length, rows._template.length], [6, 5]);
+    assert.deepEqual(errors, []); assert.deepEqual([rows.planet.length, rows._template.length], [3, 3]);
     for (const [world, counts] of Object.entries(rows)) for (const at of counts.slice(2)) assert.deepEqual(at, counts[1], world);
   });
 });

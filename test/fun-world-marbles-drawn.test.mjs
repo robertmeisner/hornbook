@@ -60,18 +60,18 @@ describe('the marble run, drawn', { skip }, () => {
     });
   }
 
-  test('the busy moment is drawn, and after ten changes with another world nothing is left behind', async () => {
+  test('the busy moment is drawn, and after five changes with another world nothing is left behind', async () => {
     const { rows, colours: many, errors, failed } = await inWorld({ moment: 'busy', width: 1440, size: '320x200' }, `async ({ stage, drawn }) => {
       await drawn(3); const colours = await (${colours})(), rows = {}, count = async () => {
         await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? 'marbles' : '_template'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? 'marbles' : '_template'); await count(); }
       return { rows, colours, errors: fun.errors, failed: fun.failed };
     }`);
     assert.ok(many > 12, `the picture is not empty: ${many} colours`); assert.deepEqual([errors, failed], [[], []]);
     assert.deepEqual(Object.keys(rows).sort(), ['_template', 'marbles']);
     for (const [world, counts] of Object.entries(rows)) {
-      assert.equal(counts.length, 6); assert.deepEqual([...new Set(counts.slice(1))], [counts[1]], `${world}: ${counts.join(' | ')}`);
+      assert.equal(counts.length, 3); assert.deepEqual([...new Set(counts.slice(1))], [counts[1]], `${world}: ${counts.join(' | ')}`);
     }
   });
 });

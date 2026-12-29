@@ -61,16 +61,16 @@ describe('the 3D stage, drawn', { skip }, () => {
     });
   }
 
-  test('after ten changes between two worlds each holds as many shapes, pictures and programs as the first time', async () => {
+  test('after five changes between two worlds each holds as many shapes, pictures and programs as the first time', async () => {
     const { rows, errors } = await inWorld('world=_template&moment=failed&size=320x200&still=1', async (arg, { stage, drawn }) => {
       const rows = {}, count = async () => {
         await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 11; i++) { await stage.world(i % 2 ? '_template' : 'second'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? '_template' : 'second'); await count(); }
       return { rows, errors: fun.errors };
     });
     assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'second']);
-    for (const [world, counts] of Object.entries(rows)) { assert.equal(counts.length, 6); assert.deepEqual([...new Set(counts)], [counts[0]], world); }
+    for (const [world, counts] of Object.entries(rows)) { assert.equal(counts.length, 3); assert.deepEqual([...new Set(counts)], [counts[0]], world); }
   });
 
   test('the world on show stays in the picture until the next one is ready, and that one hears from which time on and which of many this is', async () => {

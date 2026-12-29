@@ -39,7 +39,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   build [--bump patch|minor|major | --dry-run]  build a candidate release; activates nothing
     --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing,
     and lists what setup would add, change and remove; writes nothing in the project
-  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept <fingerprint> --reason <text>] [--as host:name]
     refresh pins (keep external pins with --locked), build, validate and check stages. Activation also replays recent runs
     --no-activate installs a checked candidate without replay, readiness or probes. It can write files and download tools
   upgrade --preview [--candidate <release-id>] [--json]
@@ -439,7 +439,7 @@ try {
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
     version: { type: 'boolean' }, 'validation-only': { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, size: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
+    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, accept: { type: 'string' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' }, ref: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'override-quota': { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },

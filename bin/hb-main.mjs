@@ -745,8 +745,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     async upgrade() {
       const { formatUpgrade, upgrade, upgradeExitCode } = await import('../src/upgrade.mjs');
       refuseShared(project, 'upgrade', retryArgs());
-      const acceptReplay = opts['accept-replay'] !== undefined || opts.reason !== undefined ? { fingerprint: opts['accept-replay'], reason: opts.reason } : null;
-      const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR, acceptReplay });
+      const given = (fingerprint) => ({ fingerprint, reason: opts.reason });
+      const acceptReplay = opts['accept-replay'] !== undefined ? given(opts['accept-replay']) : null;
+      const accept = opts.accept !== undefined || (opts.reason !== undefined && !acceptReplay) ? given(opts.accept) : null;
+      const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR, acceptReplay, accept });
       const print = opts.json ? toStderr : (line) => console.log(line);
       const failed = upgradeExitCode(r);
       // What the release changed comes first, so the result ends the output with the next step; it is printed in any case.
@@ -766,7 +768,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       refuseShared(project, 'release', retryArgs());
       // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
       if (args.length) throw new Error('hb release takes no arguments; nothing written');
-      for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to', 'accept-replay', 'reason']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
+      for (const key of ['no-activate', 'locked', 'no-probe', 'force', 'to', 'accept', 'accept-replay', 'reason']) if (opts[key] !== undefined) throw new Error(`--${key} does not apply to hb release; nothing written`);
       const steps = await releaseProject(project, { actor: opts.as, bump: opts.bump ?? 'patch', push: !opts['no-push'], acceptReleaseCommands: opts['accept-release-commands'] === true });
       const failed = steps.some((s) => s.status === 'failed');
       if (opts.json) show({ ok: !failed, steps }); else console.log(formatRelease(steps));
@@ -1930,7 +1932,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
       } else {
-        if (err.stageChanges && opts.json) show({ activated: false, stageChanges: err.stageChanges });
+        if (err.stageChanges && opts.json) show({ activated: false, stageChanges: err.stageChanges, fingerprint: err.fingerprint, replay: err.replay });
         if (err.quotaRefusal && opts.json) show({ outcome: 'blocked', reason: err.message });
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
         const deferred = freshRun && err.launchDeferred;

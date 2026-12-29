@@ -19,13 +19,13 @@ import { manifestName, OLD_WORKFLOW_LAYOUT, stateRel, WORKFLOW_LAYOUT, workflowL
 import { syncOriginPush } from './origin-push.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { enabledTools, installMissing, providerPlan, releaseProviders, toolPath } from './tools.mjs';
-import { exists, git, readJson, run, treeHash } from './util.mjs';
+import { exists, git, readJson, run, sha256, treeHash } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
 import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
-import { STAGE } from '../components/backlog/lib/state.mjs';
+import { ended, STAGE } from '../components/backlog/lib/state.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs, resolveWorkflowRoute, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 
@@ -260,21 +260,50 @@ function registerEngine(project, built, dir, exec) {
   }
 }
 
+// What nobody may accept of the moves { id, active, candidate }: a task that would finish or open again, or that one
+// release cannot read. Returns the sentence that says so, or null.
+export function neverAccepted(moves) {
+  const ids = moves.filter((t) => !t.active || !t.candidate || ended(t.active) || ended(t.candidate)).map((t) => t.id);
+  return ids.length ? `This cannot be accepted: ${ids.join(', ')} would finish or open again, or cannot be read by one of the releases.` : null;
+}
+
+// What an acceptance covers (DH-3062): the candidate, the facts of each moved task the refusal lists, and the replay's
+// changes. Nothing else of the backlog is in it, so an unrelated write leaves it valid; sorted, as a renamed file moves its task.
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const acceptanceOf = (candidate, tasks, report) => sha256(JSON.stringify([
+  candidate.id, candidate.content, report.fingerprint,
+  tasks.map((t) => ({ ...t, noLongerBlocking: t.noLongerBlocking && [...t.noLongerBlocking].sort(byText) })).sort((a, b) => byText(a.id, b.id)),
+]));
+
+// Written by the candidate's own task script: the installed one is still the old release and may not know the record.
+function recordAcceptance(project, dir, record, actor) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-upgrade-'));
+  try {
+    const file = path.join(folder, 'accepted.json');
+    fs.writeFileSync(file, JSON.stringify(record));
+    taskScript(project, ['accept-upgrade', '--file', file, '--as', actor], { script: path.join(dir, 'bin/task.mjs') });
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+}
+
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
-// acceptReplay ({ fingerprint, reason }, the --accept-replay and --reason pair) lets an activation through whose replay of
-// recent runs (DH-1269) differs with exactly that fingerprint; build and replay stand in for buildRelease and replayRuns.
+// accept ({ fingerprint, reason }, the --accept and --reason pair, by `actor`) lets an activation through whose moved tasks
+// and replay of recent runs (DH-1269) are exactly those of that fingerprint; acceptReplay, with the replay's own
+// fingerprint, only one that moves no task. build and replay stand in for buildRelease and replayRuns.
 // fetchTools: before the checks, download the tools the new release pins and register its engine's providers (DH-2674);
 // exec stands in for that engine.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true, fetchTools = true, exec = run } = {}) {
-  if (acceptReplay) {
-    if (!acceptReplay.fingerprint || acceptReplay.reason === undefined) throw new Error('--accept-replay <fingerprint> and --reason <text> go together; nothing written');
-    if (typeof acceptReplay.reason !== 'string' || !acceptReplay.reason.trim()) throw new Error('--reason must say why the replay difference is accepted; nothing written');
-    if (!activateNow) throw new Error('--accept-replay cannot be combined with --no-activate, which replays nothing; nothing written');
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, accept = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true, fetchTools = true, exec = run } = {}) {
+  if (accept && acceptReplay) throw new Error('--accept cannot be combined with --accept-replay; nothing written');
+  const given = accept ?? acceptReplay, option = accept ? '--accept' : '--accept-replay';
+  if (given) {
+    if (!given.fingerprint || given.reason === undefined) throw new Error(`${option} <fingerprint> and --reason <text> go together; nothing written`);
+    if (typeof given.reason !== 'string' || !given.reason.trim()) throw new Error('--reason must say why the difference is accepted; nothing written');
+    if (!activateNow) throw new Error(`${option} cannot be combined with --no-activate, which activates nothing; nothing written`);
   }
+  if (accept && !actor?.trim()) throw new Error('--accept needs a name: --as <host:name> or HB_ACTOR; nothing written');
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
-  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(acceptReplay ? ['--accept-replay', acceptReplay.fingerprint, '--reason', acceptReplay.reason] : []), ...(actor ? ['--as', actor] : [])]);
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(given ? [option, given.fingerprint, '--reason', given.reason] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
@@ -360,20 +389,32 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     }
     const validation = await validate(built.dir);
     if (!validation.ok) return await stopped(`${built.id} failed validation`, validation.results?.filter((r) => !r.ok) ?? []);
-    await checkLedger(project, active, built.dir);
-    // The candidate's gates judge the project's recent runs again; a difference stops the activation unless its exact
-    // fingerprint was accepted with a reason. Restored like a failed validation: the candidate stays built.
+    // The candidate's gates judge the project's recent runs again. A difference there and a task at another stage are
+    // refused together, unless exactly these were accepted with a reason. Restored like a failed validation: the
+    // candidate stays built.
+    const moved = await checkLedger(project, active, built.dir).then(() => null, (e) => { if (!e.stageChanges || !activateNow) throw e; return e; });
     let accepted = null;
     if (activateNow) {
       const report = replay(project, { limit: 20, release: candidate });
-      if (!report.ok && report.fingerprint === acceptReplay?.fingerprint) accepted = { fingerprint: report.fingerprint, reason: acceptReplay.reason };
-      else if (!report.ok) {
+      const tasks = moved?.stageChanges.tasks ?? [];
+      const never = neverAccepted(tasks);
+      const fingerprint = never || (!moved && report.ok) ? null : acceptanceOf(candidate, tasks, report);
+      const agreed = fingerprint && (accept ? accept.fingerprint === fingerprint : !moved && acceptReplay?.fingerprint === report.fingerprint);
+      if (agreed && !report.ok) accepted = { fingerprint: report.fingerprint, reason: given.reason };
+      if (!agreed && (moved || !report.ok)) {
+        const wrong = !given ? '' : moved && acceptReplay ? '--accept-replay accepts no changed stage; ' : `the accepted fingerprint ${given.fingerprint} is not the current one; `;
+        // The options that decide which release is built are repeated: another candidate has another fingerprint.
+        const command = `${own ? 'node bin/hb.mjs' : 'hb'} upgrade ${[...only, ...(locked ? ['--locked'] : []), ...(bump ? ['--bump', bump] : [])].join(' ')} --accept ${fingerprint} --reason "<why>" --as <name>`;
+        if (moved) {
+          const next = never ?? `${wrong}if the listed changes are intended, accept exactly these: ${command}`;
+          throw Object.assign(new Error([moved.message, ...(report.ok ? [] : replayText(report).split('\n').slice(0, -1)), next].join('\n')),
+            { stageChanges: moved.stageChanges, fingerprint, ...(!report.ok && { replay: report }) });
+        }
         const runs = new Set(report.changes.map((c) => c.run)).size;
-        const wrong = acceptReplay ? `the accepted fingerprint ${acceptReplay.fingerprint} is not the current one; ` : '';
         restore(new Error(`${built.id} replay differs: fingerprint ${report.fingerprint}`));
         const ui = await observeUi(project, { health });
-        return { release: built.id, lockDiff: diff, activated: false, replay: report, active: ui.active, pin: ui.pin, ui, base: baseOf(built.dir),
-          message: `${replaced}${wrong}${built.id} judges recent runs differently (replay fingerprint ${report.fingerprint}: ${report.changes.length} change(s) in ${runs} run(s)); nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built. If the difference is intended, run: hb upgrade --accept-replay ${report.fingerprint} --reason "<why>"` };
+        return { release: built.id, lockDiff: diff, activated: false, replay: report, fingerprint, active: ui.active, pin: ui.pin, ui, base: baseOf(built.dir),
+          message: `${replaced}${wrong}${built.id} judges recent runs differently (replay fingerprint ${report.fingerprint}: ${report.changes.length} change(s) in ${runs} run(s)); nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built. If the difference is intended, run: ${command}` };
       }
     }
     const pluginMigrations = guardPluginMigrations(project, active.release, candidate, activateNow);
@@ -382,6 +423,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       workflowLayout(built.dir) === WORKFLOW_LAYOUT && exists(path.join(built.dir, WORKFLOW_LAYOUT.release))
       ? workflowMigration(manifestName(project)) : [];
     const releasePlanned = projectPlan(project, built.dir, plan);
+    // Before the switch, so no release is active whose moves nobody can read about; a record that cannot be written stops here.
+    if (moved) recordAcceptance(project, built.dir, { fingerprint: accept.fingerprint, reason: accept.reason, from: active.release, to: built.id, tasks: moved.stageChanges.tasks }, actor);
     const result = install(project, built.dir, { activateNow, ignoreUnreadableRuns, onSwitch: (id) => { switched = true; switchedId = id; } });
     // Machine-local and ignored like runs.jsonl; one line per accepted upgrade, never trimmed.
     if (accepted) fs.appendFileSync(statePath(project, 'replay-accepted.jsonl'), `${JSON.stringify({ ...accepted, release: built.id, actor: actor ?? null, at: new Date().toISOString() })}\n`);
@@ -391,7 +434,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       ...(releasePlanned && { plan: releasePlanned }), base: baseOf(built.dir),
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
-        ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes. hb rollback returns to ${active.release ?? 'nothing'}.`
+        ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}${moved ? `${accepted ? ' and' : ' with'} ${moved.stageChanges.tasks.length} accepted task move(s), recorded in the backlog` : ''}. Review the changes. hb rollback returns to ${active.release ?? 'nothing'}.`
         : `${replaced}${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
       ...(pluginMigrations.length && { pluginMigrations }),
       ...(workflowMigrations.length && { workflowMigrations }),

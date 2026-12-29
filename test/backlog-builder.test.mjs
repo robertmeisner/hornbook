@@ -8,7 +8,7 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { advance, clone, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -700,6 +700,7 @@ test('an accepted change of stage activates the release and leaves a record; any
   assert.match(both.message, /r1 hornbook-task verdict: passed -> blocked/);
   assert.match(both.message, /hb upgrade --locked --bump patch --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
   assert.equal(both.message.match(/--accept ([0-9a-f]{64})/)[1], both.fingerprint);
+  assert.equal(new Set(both.message.match(/\b[0-9a-f]{64}\b/g)).size, 1, 'one fingerprint');
   assert.doesNotMatch(both.message, /--accept-replay/);
   const planned = await refused({ activateNow: false });
   assert.match(planned.message, /at another stage/);
@@ -726,10 +727,11 @@ test('an accepted change of stage activates the release and leaves a record; any
   assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /claude:stand-in may not accept the move of DH-1/);
   for (const id of ['DH-1', 'DH-2']) task(p, ['delegate', id, '--role', 'po', '--delegate', 'claude:stand-in', '--channel', 'chat: decide for me'], { as: 'human:robert' });
   assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /claude:stand-in may not accept the move of DH-3/);
-  task(p, ['delegate', 'DH-3', '--role', 'coordinator', '--delegate', 'claude:stand-in', '--channel', 'chat: decide for me'], { as: 'claude:coord' });
+  task(p, ['delegate', 'DH-3', '--role', 'po', '--delegate', 'claude:stand-in', '--channel', 'chat: decide for me'], { as: 'human:robert' });
 
   // A second clone that still has the old release.
-  const other = clone(path.dirname(p), remote, 'second'), state = path.dirname(statePath(p, 'active.json'));
+  git(path.dirname(p), 'clone', '-q', remote, 'second');
+  const other = path.join(path.dirname(p), 'second'), state = path.dirname(statePath(p, 'active.json'));
   const give = () => { fs.rmSync(path.join(other, path.basename(state)), { recursive: true, force: true }); fs.cpSync(state, path.join(other, path.basename(state)), { recursive: true }); };
   const there = (...args) => run(other, args, { cli: true, env: { HB_FETCH_WINDOW: '0' } });
   const stages = () => ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => JSON.parse(there('status', id, '--json').stdout).stage);
@@ -738,28 +740,34 @@ test('an accepted change of stage activates the release and leaves a record; any
   const before = stages();
   assert.deepEqual(before, ['REVIEW', 'REVIEW', 'REVIEW', 'IDEA']);
 
+  // The command of the refusal with both differences, exactly as printed.
+  const last = await refused({ locked: true, replay });
+  const [, lock, bump, fingerprint] = last.message.match(/hb upgrade --(locked) --bump (\S+) --accept (\S+) --reason/);
+  const printed = { ...options, replay, locked: lock === 'locked', bump, ...accept(fingerprint, 'claude:stand-in') };
+
   // A ledger that refuses the record keeps the old release active.
   const hook = path.join(remote, 'hooks/pre-receive');
   writeFile(hook, '#!/bin/sh\nexit 1\n');
   fs.chmodSync(hook, 0o755);
-  assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /accept-upgrade/);
+  assert.match((await refused(printed)).message, /accept-upgrade/);
   fs.rmSync(hook);
 
   // An activation that fails after the record keeps the old release, and the next try writes no second record.
-  const managed = path.join(p, 'AGENTS.md'), text = fs.readFileSync(managed, 'utf8'), unrecorded = tip();
-  fs.writeFileSync(managed, text.replace(/(<!-- [^\n]*\n)/, '$1edited by hand\n'));
-  const stopped = await outcome(upgrade(p, { ...options, ...accept(third.fingerprint, 'claude:stand-in') }));
-  assert.match(stopped.message, /modified: AGENTS\.md/);
+  const foreign = statePath(p, 'bin/foreign.txt'), unrecorded = tip();
+  fs.writeFileSync(foreign, 'not from a release\n');
+  const stopped = await outcome(upgrade(p, printed));
+  assert.match(stopped.message, /collision: \S+foreign\.txt/);
   assert.equal(readActive(p).release, first.release);
-  fs.writeFileSync(managed, text);
+  fs.rmSync(foreign);
   const recorded = tip();
   assert.equal(git(remote, 'rev-parse', `${recorded}^`), unrecorded, 'one record');
 
-  const { result, message } = await outcome(upgrade(p, { ...options, ...accept(third.fingerprint, 'claude:stand-in') }));
+  const { result, message } = await outcome(upgrade(p, printed));
   assert.equal(result?.activated, true, message);
   assert.equal(readActive(p).release, result.release);
   assert.equal(tip(), recorded, 'no second record');
-  assert.equal(fs.existsSync(statePath(p, 'replay-accepted.jsonl')), false, 'no replay differed');
+  const local = JSON.parse(fs.readFileSync(statePath(p, 'replay-accepted.jsonl'), 'utf8'));
+  assert.deepEqual([local.fingerprint, local.reason, local.release], ['f'.repeat(64), 'findings are advice now', result.release]);
   const now = (id) => JSON.parse(run(p, ['status', id, '--json'], { cli: true }).stdout);
   assert.deepEqual(['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => now(id).stage), ['VERIFY', 'VERIFY', 'VERIFY', 'IDEA']);
   assert.equal(now('DH-1').claim.actor.id, 'codex:w1');
@@ -792,10 +800,10 @@ test('an accepted change of stage activates the release and leaves a record; any
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.policy = { append: ['A changed policy.'] };
   writeJson(path.join(p, 'harness.json'), m);
-  const last = tip();
+  const settled = tip();
   const clean = await outcome(upgrade(p, { ...options, ...accept(idea.error.fingerprint) }));
   assert.equal(clean.result?.activated, true, clean.message);
-  assert.equal(tip(), last);
+  assert.equal(tip(), settled);
 });
 
 test('an upgrade never opens a finished task again, whatever is accepted', async () => {

@@ -59,6 +59,8 @@ function markOf(r) {
     // The receipt is written once the change is on the integration branch and holds no outcome of its own.
     case 'verify': return { text: !outcome || outcome === 'passed' ? 'Landed' : `Landing check: ${outcome}` };
     case 'direct': return { text: 'Landed' };
+    // A record of the whole ledger, which moves the task by no receipt of its own.
+    case 'upgrade-accepted': return { text: 'Move by an upgrade accepted', why: true };
     default: return null;
   }
 }

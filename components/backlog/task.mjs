@@ -82,6 +82,8 @@ export const readMark = (dir = HERE) => filesHash(dir, ['lib/fast-lane.mjs', 'li
 
 export function harness() {
   let release = 'unknown';
+  // The script inside a release folder is that release's, active or not; the installed script has no such file beside it.
+  try { return { release: JSON.parse(fs.readFileSync(path.join(HERE, '../release.json'), 'utf8')).id, scriptHash: scriptHash() }; } catch {}
   try { release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release ?? 'unknown'; } catch {}
   return { release, scriptHash: scriptHash() };
 }
@@ -1183,6 +1185,8 @@ const HELP = `usage: task.mjs <command> [args]
   still-waits <id> --reason "<one sentence>"
                                        the coordinator or PO records that they checked why a paused or held task waits and
                                        that it still holds: hb brief names the task again after a week; nothing else changes
+  accept-upgrade --file <file>         hb upgrade --accept runs this: one record of who accepted that the new release moves
+                                       tasks to another stage, and why; the coordinator or PO of each moved task may
   land-yes <id>@<commit>...            the coordinator says that they read the reviewed change of each named task, so that
                                        hb pump --land may land it where pump.landAfterYes in hornbook.json is true; it counts
                                        for that commit only, accepts nothing and changes no gate

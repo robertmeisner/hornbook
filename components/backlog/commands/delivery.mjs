@@ -816,6 +816,23 @@ export default {
     print(opts, { id, type: 'still-waits', reason }, `recorded that ${id} still waits (${reason}); hb brief names it again after a week`);
   },
 
+  // Who accepted that an upgrade moves tasks to another stage, and why (DH-3062). hb upgrade runs this with the script of the
+  // release it is about to activate, since the active one may not know the record. A repeat with the same fingerprint adds none.
+  'accept-upgrade'(opts) {
+    if (typeof opts.file !== 'string') throw new Error('usage: accept-upgrade --file <what hb upgrade --accept wrote> --as <coordinator or PO>');
+    const data = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    data.reason = scrub(data.reason).replace(/\s+/g, ' ').trim();
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const tasks = data.tasks.map(({ id }) => task(model, id));
+      for (const t of tasks) if (holderOf(model, t, 'coordinator') || holderOf(model, t, 'po')) decides(model, t.id, actor, ['coordinator', 'po'], 'accept the move of');
+      if (model.receipts.get('*')?.some((r) => r.type === 'upgrade-accepted' && r.fingerprint === data.fingerprint)) return null;
+      const role = ['coordinator', 'po'].find((name) => tasks.some((t) => roleFor(model, t, name, actor.id))) ?? null;
+      return { message: `Accept that ${data.to} moves ${tasks.map((t) => t.id).join(', ')}`, changes: [newReceipt('upgrade-accepted', '*', data, actor, role)] };
+    });
+    print(opts, { type: 'upgrade-accepted', ...data }, res.unchanged ? 'already recorded' : `recorded that ${actor.id} accepted ${data.tasks.length} moved task(s)`);
+  },
+
   // Prepare an object only; the host pushes it together with the integration ref under leases.
   'integration-fence'(opts) {
     guardWrite();

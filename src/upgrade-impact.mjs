@@ -9,7 +9,7 @@ import { targetBranch } from './release-target.mjs';
 import { releaseGate } from './session.mjs';
 import { refuseShared } from './source-release.mjs';
 import { exists, run, sha256, userHome } from './util.mjs';
-import { checkLedger, ledgerInputs } from './upgrade.mjs';
+import { checkLedger, ledgerInputs, neverAccepted } from './upgrade.mjs';
 import { checkConversions, previewGit, readerScratch } from './upgrade-preview-git.mjs';
 import { installedReader, prospectiveReader } from './upgrade-readers.mjs';
 
@@ -89,11 +89,19 @@ export function formatImpact(r) {
   return [
     'Upgrade preview — ' + r.status + (r.reason ? ' (' + r.reason + ')' : ''),
     r.changes && formatChanges(r.changes),
+    r.changes && howToAccept(r.changes),
     ...r.gaps.map(g => `${g.id} ${g.reason}\n  before ${describe(g.before)}\n  after ${describe(g.after)}`),
     'Active ' + reader(r.active), 'Candidate ' + reader(r.candidate),
     'Local route ' + (r.route ?? 'unknown'), 'Ledger ' + (r.ledger ?? 'unavailable'),
     'Integration ' + (r.integration ?? 'unavailable'), 'Refs ' + (r.refsDigest ?? 'unavailable'),
   ].filter(Boolean).join('\n');
+}
+
+// The preview builds no candidate, so it knows no fingerprint; the refusal of hb upgrade prints the whole command.
+function howToAccept(changes) {
+  const moves = changes.filter((c) => c.before.stage !== c.after.stage).map((c) => ({ id: c.id, active: c.before.stage, candidate: c.after.stage }));
+  if (!moves.length) return null;
+  return neverAccepted(moves) ?? 'hb upgrade stops on a changed stage. Settle the tasks first, or accept the change with the command it prints: hb upgrade --accept <fingerprint> --reason "<why>" --as <coordinator or PO>';
 }
 
 function describe(facts) {

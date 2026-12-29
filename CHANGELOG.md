@@ -6,6 +6,69 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.862] - 2026-12-29
+
+### Before you update
+
+Update hb first. A build that waits at a usage limit, has failed or was cut off cannot go on after the upgrade, so continue it or give it up now. Then run `hb upgrade --bump patch` once in the main folder of each project, and commit and push what it changes. If `hb ui` is open, start it again. On your other computers, update hb too, pull and run `hb sync`. [Updating](docs/guide/updating.md).
+
+In a project that nobody has upgraded yet, `hb doctor` and `hb init` already answer the new way, `hb deliver`, `hb run` and `hb task` work mostly as before, and `hb run hornbook-tryout` is refused.
+
+**If a script reads the output of hb, look at three commands.** Version 0.12.855 already accepts these options, so you can add them before you update:
+
+| Your script reads | Add |
+| --- | --- |
+| the output of `hb init` | `--json` |
+| a row of `hb doctor`, such as `drift none` | `--all` |
+| `status` or `taskDetails` from the output of `hb deliver` | `--json` |
+
+### Start with three answers
+
+- When an agent sets hb up for you, it starts with three questions: what the project is for, what should get better first, and under what name you accept the work. In the same message it says how it will do the rest, and it installs or pushes nothing before your yes. Later it asks only when it finds something you must decide, and always before the first AI run. The [README](README.md#quickstart) has the prompt.
+- `hb deliver` is the one command to remember: it has a task refined, built, reviewed and merged, and stops when somebody must decide. The hints of `hb task new`, `hb task goal-fit` and `hb task next-step` now name it to the task's coordinator instead of several separate commands. Projects that want a decision before each start (`admission` set to `declared`) still get the separate ones.
+- `hb start` no longer prints the rules of a role when it also lists their file to read. After an update it lists only the files that changed.
+
+### Get a short answer and the one next step
+
+- `hb doctor` starts with a verdict, every warning and the next steps. `hb init` says what it wrote and what comes next, and `hb` alone names the few commands you need most. `hb doctor --all`, `hb init --json` and `hb help` print the rest.
+- `hb deliver` ends each stop with two plain lines on the error output (stderr): what happened, and what to do next. The normal output is still one JSON document, without its two largest parts.
+- While Claude Code or Codex says that it is signed out, `hb run` and `hb deliver` start no new run that needs it and claim no task; they name the sign-in command instead. `hb pump` starts nothing either and goes on by itself after the sign-in. A run that you resume, or that uses a provider profile, is not checked this way. If you sign in another way and hb stops you by mistake, set `HB_SIGN_IN_CHECK=off` where you start hb.
+- Until your first push, hb names the one step that is missing: the commit or the push. After a later upgrade or repair, `hb doctor` names what is still to be saved or pushed.
+- `hb doctor` now notices when files in the folder of the active release were changed, added or lost, and names the commands that restore it. They delete added files, so it first tells you which ones to move out.
+- A mistyped command, or `hb deliver` or `hb task` without the task ID it needs, gets an answer in one or two lines, with the right command where hb can tell which one you meant. A task ID in small letters is answered with the right one. In a subfolder of the project hb names the folder to run the command from.
+
+[Short answers and the next step](docs/guide/short-answers.md) shows each form.
+
+### Accept what an upgrade changes, with a reason
+
+A new version can read the same backlog differently, for example count a review finding only as advice from then on. An upgrade that would move tasks to another stage stops, lists them and now also prints the command that accepts exactly these changes. The same command accepts recent runs that the new version judges differently, for example as blocked instead of passed. Copy it as printed and fill in only the reason and your name in the form `<host>:<name>`.
+
+To accept moved tasks you need to be the coordinator or product owner of each of them, or their delegate. The history of each task then says who accepted the change, when and why. If the listed changes are different by then, the upgrade stops again and shows the new list. A task that would finish, close or open again cannot be accepted: settle it first or stay on the version you have. [How it works](docs/guide/updating.md#when-the-new-release-reads-a-task-at-another-stage).
+
+`hb upgrade --preview` shows the changes to your tasks beforehand, but not those to your recent runs. It now also works in a project that keeps large files in Git LFS, and on Windows when Git wrote some files of hb with Windows line endings.
+
+### Let somebody use a change before you accept it
+
+`hb run hornbook-tryout --task <id> --as <you>` sends two or three agents to use a reviewed change the way its users will. Another agent repeats every fault they report, and you get a list of those that held up, each with its steps, its severity and, where one was found, a tried repair. It works for texts and pictures too. The list is advice: nothing waits for it and nothing is applied.
+
+It takes about as long as a large build. The first one here took 65 minutes, cost about 10 dollars at list price, and found nine smaller faults after the tests and the review had passed: four came with the change, five were older. If you pay for Claude by API key, look at `limits.runUsd` in your `hornbook.json` first: a new project stops a run at 10 dollars. A higher limit counts only after `hb upgrade --bump patch`. [When it is worth it](docs/guide/tryout.md).
+
+### See a project that is worked on from another computer
+
+Live, the first page of `hb ui`, now says when a project is in remote mode and how old its reading of the backlog is. A project is in remote mode when the newest record of its backlog came from another computer and is more than a day newer than the last run or backlog change on yours. Tasks, stages and finished work show as for any project. What hb cannot watch from here, the runs and landings, is marked as switched off. The mode ends by itself when you start a run, open a landing or change a task here. [What it shows](docs/guide/ui-fun-mode.md#what-it-shows).
+
+### Trust what hb says is still open
+
+- A defect that a code review found and that was accepted for repair stays open when a task passes to another worker, until an independent review confirms the repair or the finding is rejected. Before, giving the task back could make it disappear; what was lost that way does not come back. Take care when you change the scope of such a task, reject its result or rebase its branch: hb can then drop the defect, even if the fault is still there. [What is kept and what ends it](docs/guide/findings.md#a-defect-accepted-before-a-change-of-hands).
+- `hb run --wait` shows how a run ended also when saving its result takes long, as it can on Windows. Before, it could give up after the first minute although the run had passed.
+- `hb task direct --preflight`, which says who may record work done without hb's workflows, judges open findings and dependencies by the same rules as the record itself.
+- `hb clean` works again in a project with a long history. Before, it stopped once the records of the backlog were larger than 256 MB, and the folders of finished runs stayed on the disk.
+- An idea that hb files about a slow step says in its title what grew and by how much.
+
+### Keep your own Codex conversations apart
+
+New Codex sessions that hb's workflow steps open stay out of the chat list of the Codex app. They are still saved, so a run can resume them and you can read their logs. If Codex refuses to hide one, or hb cannot prepare this on your computer, the run goes on and hb says that the session will show in the list. Sessions from before the update stay in the list. [What is hidden and how to go on](docs/guide/codex-chat-list.md).
+
 ## [0.12.855] - 2026-12-29
 
 ### See what an upgrade would do to your tasks before you start it

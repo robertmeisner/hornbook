@@ -132,7 +132,7 @@ figure { min-width: 0; }
 img { max-width: 100%; height: auto; }
 figure img { display: block; width: 100%; border: 1px solid rgba(255, 255, 255, .14); border-radius: 14px; background: var(--panel); box-shadow: var(--elev-3), var(--glow); }
 figcaption { margin-top: 1rem; }
-figure:not(.wide) { max-width: 48rem; }
+figcaption b { color: var(--text); }
 
 /* Start */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem clamp(2rem, 4vw, 4rem); margin-top: 1.75rem; }
@@ -174,9 +174,6 @@ dd { max-width: 48rem; color: var(--soft); }
 
 footer { margin-top: clamp(4rem, 8vw, 7rem); padding-block: 1.75rem 2.5rem; color: var(--muted); font-size: .9375rem; }
 
-@media (min-width: 40.0625rem) and (max-width: 63.99rem) {
-  .look .wide img { aspect-ratio: 1040 / 554; object-fit: cover; object-position: 100% 0; }
-}
 @media (min-width: 46rem) {
   .top { position: sticky; top: 0; z-index: 2; }
   .register, .parts > div { padding: 1.75rem; }
@@ -194,9 +191,7 @@ footer { margin-top: clamp(4rem, 8vw, 7rem); padding-block: 1.75rem 2.5rem; colo
   .cols { grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); align-items: start; }
   h1 { font-size: clamp(3.25rem, 1.2rem + 3.3vw, 4.125rem); }
   code { white-space: nowrap; } /* a command stays in one piece, and the comma after it with it */
-  .look { grid-template-columns: minmax(0, 1.35fr) minmax(0, .965fr); }
-  .look figure:last-of-type img { aspect-ratio: 552 / 572; object-fit: cover; }
-  .look > h2, .look > p, .look .wide { grid-column: 1 / -1; }
+  figure:not(.wide) { display: grid; grid-template-columns: minmax(0, 1fr) 14rem; gap: 2rem; }
   .own dl > div { grid-template-columns: 8rem minmax(0, 4fr) minmax(0, 7fr); align-items: start; }
   .own dd + dd { grid-column: 3; }
   .own pre { margin-top: 0; }

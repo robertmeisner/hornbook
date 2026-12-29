@@ -12,7 +12,7 @@ Whether an agent that knows nothing can work at once from what hb gives it. Run 
 
 The chain of README's "Start here", which the agent follows with only that text. Expected commands, in order:
 
-First the agent asks the person, in one place, everything the setup needs, and installs nothing before the answers: whether hb is to be central (one `hb` for the machine) or kept per project (`npm install --save-dev`, run as `npx hb`); the name the agent uses for itself; "Under what name do you accept the work?" for the owner; whether the AI steps run on Claude Code only or on Codex too; what the project is for and what should get better first (the goal and the first task); and whether the main branch goes live by itself or takes changes only by pull request, because hb then needs another branch to merge into. Either way the skills, workflows, policy, hooks and task script are installed into the project by its release and pinned by it; only hb itself is shared or per project. For the central answer:
+First the agent asks the person three questions: what the project is for, what should get better first (the goal and the first task), and "Under what name do you accept the work?" for the owner. With them it sends one message with what it proposes for the rest, and installs and pushes nothing before the person says yes or corrects it: one `hb` for the whole computer; the name the agent uses for itself; the tool it found signed in for the AI steps; the branch hb merges finished work into without a pull request, to be corrected when that branch goes live by itself or takes changes only by pull request; and the full route for small changes too. A person who wants hb kept per project gets `npm install --save-dev`, run as `npx hb`. Either way the skills, workflows, policy, hooks and task script are installed into the project by its release and pinned by it; only hb itself is shared or per project. The questions about a remote others can read, unfinished work, commits not pushed yet and secrets Git does not ignore come later, each only when the agent finds the case. After a yes without a correction:
 
 ```sh
 node --version; git --version
@@ -25,8 +25,8 @@ git status -sb                                    # the person's own unfinished 
 git check-ignore <each file with keys or passwords>   # prints nothing: offer to add the file to .gitignore
 hb init                                           # ends with: next: hb apply --as <host>:<name>
 # Before hb apply: when others can read origin, ask whether the tasks go to a second, private remote, and wait for the answer.
-hb apply --as <host>:<name>                       # your own name; records you as coordinator and product owner; then the two commands under "Setup files to save"
-hb start --as <host>:<name>                       # your roles and, with no task yet, how to make the first one; writes refuse before it
+hb apply --as <host>:<name>                       # the name the person said yes to; records you as coordinator and product owner; then the two commands under "Setup files to save"
+hb start --as <host>:<name>                       # your roles, your next step and the files to read in full; writes refuse before it
 hb task role-default owner=human:<name> --channel "<their words>" --as <host>:<name>   # the owner the person named
 hb doctor --pointer >> AGENTS.md                  # optional: only for a host that reads nothing but AGENTS.md
 git commit -m "Add Hornbook" --pathspec-from-file=<the list hb apply names> --pathspec-file-nul
@@ -34,7 +34,7 @@ git commit -m "Add the Hornbook release" -- <the release folder hb apply names> 
 git push                                          # with a private workflow remote to that one, never to origin
 ```
 
-By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. A person changes any role with one command, as themselves; the agent never runs a command under a person's name, never invents a person's words and never picks its own name.
+By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. A person changes any role with one command, as themselves; the agent never runs a command under a person's name, never invents a person's words and never picks its own name: the person's yes gives it the name the message proposes.
 
 Then the agent writes the goal the person gave it at the head of `docs/goals.md`, commits that file by name and pushes it, makes the first task (`hb task new`, `hb task goal-fit`) and runs `hb doctor` (exit 0, `drift none`, its `next:` lines done, its `you:` lines passed on). It stops before the first AI run: it says which tool and model run, with the person's rights and under which limits, and starts `hb deliver <id> --as <its name>`, which refines the task, only after a yes. On a no the task stays as it is. It ends with `hb brief --as <its name>`.
 

@@ -6,6 +6,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 - **0.12.719:** a row that ends with this number was read or tried in version 0.12.719 on 22 December 2026, and its line numbers belong to that version.
 - **Third round:** a row that ends with these words was read on 22 December 2026 in the files as the third round of this page leaves them, after version 0.12.719. The setup texts changed in that round, so its line numbers belong to that state.
 - **Fourth round:** a row that ends with these words was read on 23 December 2026 in the files as the fourth round leaves them, after version 0.12.720. The setup texts changed again.
+- **Fifth round:** a row that ends with these words was read on 29 December 2026 in the files as the fifth round leaves them, after version 0.12.856. The setup asks fewer questions, and the commands install `hb` once.
 - **Trial:** version 0.12.719, set up in an empty home folder on Linux x64, in a project with one commit on the branch `master`, with real downloads and without Claude Code or Codex on the PATH.
 - **Record:** the demo project Postcard, branch `hb/backlog` at `b3d032c08d39`, folder `receipts/POST-2/`. All names there start with `20261222T`. Their times are UTC. The project is a demo that is not public, with real work on it. The makers of the page keep it.
 
@@ -73,7 +74,7 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | The branch that hb should merge into, normally the main branch, or another one such as `staging` | `docs/readme-reference.md:21` (hb merges into the branch that is checked out at the setup), `docs/guide/landing.md:48`, `docs/guide/landing.md:65`. Fourth round |
 | Put your own unfinished changes away, or commit them on another branch, because the setup pushes every commit of the branch you are on. Check that Git ignores files with passwords | `docs/guide/getting-started.md:151`, `docs/readme-reference.md:22`, `docs/readme-reference.md:31`, `README.md:88`. Two readers' trials of version 0.12.719: the setup of that version pushed an unfinished change, an unignored `.env` and private notes. The coordinator's trial of the third round: a commit that had not been pushed went along. Fourth round |
 | The agents that hb starts have your rights and run commands without asking you | The row about the agents' rights under "What it does not do" |
-| 1. Checks Node.js and Git, asks once: where hb is kept, which names it and you use in the records, what the project is for, and whether the AI steps run on Claude Code or on Codex | `docs/readme-reference.md:7-14`, `README.md:79-80`. Fourth round |
+| 1. Checks Node.js and Git, asks three questions (what the project is for, what should get better first, under what name you accept the work), says in one message how it does the rest, installs nothing before the yes | `docs/readme-reference.md`, "Start here", steps 1 and 2. `README.md`, "Quickstart". `test/readme-start.test.mjs` counts the questions. Fifth round |
 | 2. Sets up, shows the test commands, asks you what to do if others can read your Git remote | `docs/readme-reference.md:24`, `README.md:81`. Fourth round |
 | 2. Then it commits the files that hb made and pushes your branch | `docs/readme-reference.md:26`. The coordinator's trial of the third round: 783 files in the commit, no unfinished change, no draft and no `.env` on the remote. A commit that had not been pushed went along. Third round |
 | 3. You do what only you can do. The message tells it to ask before the first AI run and before anything costs money, hb itself does not ask | `README.md:82`, `README.md:74`. A reader's trial: `hb deliver` started a run without a question about money. Third round |
@@ -81,7 +82,8 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | 4. Other agents then refine the task, and this first AI run alone can use millions of tokens | `docs/readme-reference.md:27`, `docs/guide/getting-started.md:485` (two measured first runs: 7.2 and 4.3 million tokens). 0.12.719 |
 | 4. The coordinator approves the refined task and has it built, you decide about the finished work | `docs/readme-reference.md:27-28`, `README.md:84`. Third round |
 | 5. On another day, open a new chat in the same folder and ask it to go on as your coordinator | `docs/readme-reference.md:35`. Third round |
-| The commands, their order, and that they start no AI workflow | `README.md:101-116`. `test/site.test.mjs` compares the clone command. Third round |
+| The commands, their order, and that they start no AI workflow | `README.md`, "Quickstart", up to `hb doctor`: only its last line, `hb deliver`, starts AI work, and the page leaves that one out. `test/site.test.mjs` compares the clone command. The implementer ran the README's block as written, without `hb deliver`, in a throwaway project: every line ended with exit code 0. Fifth round |
+| `npm install` makes `hb` a command for every project on this computer. It runs from the folder `hornbook`, which has to stay | `docs/readme-reference.md`, "Start here", step 3. Fifth round |
 | `codex:builder` is the name under which hb records your coordinator, `claude:` or `codex:` and a word of your choice | `docs/readme-reference.md:10`, `docs/readme-reference.md:22`. Third round |
 | If `modelSet` is missing, the AI steps run on Codex | `docs/readme-reference.md:20`, `docs/guide/getting-started.md:144`. The reviewer of this page saw it missing in a new project |
 | `"modelSet": "sonnet-only"` runs them on Claude Code only | `docs/guide/models.md:87`, `docs/readme-reference.md:12`. Third round |
@@ -89,7 +91,7 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | `--local-remote` makes a Git remote on your own computer and renames the only branch to `main`, leave it out if there is a remote | `docs/readme-reference.md:23`, `docs/guide/getting-started.md:38`. The trial: `master` became `main`. Fourth round |
 | Find out who can read your Git remote, because `apply` puts the list of tasks there. A second, private remote is set up first | `README.md:114`, `docs/readme-reference.md:24`, `docs/guide/getting-started.md:286-299`. Fourth round |
 | Workflows see only what has been pushed, `apply` prints the commands that stage exactly these files | `docs/guide/getting-started.md:44`, `docs/guide/getting-started.md:48`, `docs/readme-reference.md:22`. Third round |
-| `hb` stands for the path of the clone | `docs/guide/getting-started.md:108` |
+| The README goes on to a first task | `README.md`, "Quickstart", from `hb task new` on. Fifth round |
 
 ## What it changes
 
@@ -160,7 +162,6 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | A workflow, a staging release as example, with its command | `docs/guide/operational-workflows.md:3`, `docs/guide/operational-workflows.md:80` |
 | It commits and pushes the changed files | `docs/guide/operational-workflows.md:84`, `docs/guide/getting-started.md:48`. 0.12.719 |
 | `hb upgrade` puts it in force, `hb rollback` goes back | `docs/guide/customising.md:9`, `docs/readme-reference.md:53`, `docs/readme-reference.md:317` |
-| Here `hb` stands for the path of the clone | `docs/guide/getting-started.md:108`, `README.md:97-104` |
 | Another field can keep its own set in a Git repository | `docs/guide/customising.md:13`, `docs/guide/customising.md:148` |
 
 ## Read on

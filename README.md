@@ -77,7 +77,7 @@ Set up Hornbook in this project from https://github.com/robertmeisner/hornbook. 
 To use a copy of your own, put its address or folder in place of the one above. What the agent does next:
 
 - It checks that Node and Git are installed and asks you to install what is missing.
-- Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, what the project is for and what should get better first, whether the AI steps run on Claude Code or on Codex, and whether small changes may take a shorter, cheaper route.
+- Before it installs anything, it asks you three questions: what the project is for, what should get better first, and under what name you accept the work. In one message it says how it will do the rest, such as where hb is installed, which tool runs the AI steps and which branch hb merges into without a pull request. You say yes or correct it.
 - It installs hb, sets up the project, shows you the checks it found (a project of texts needs one too, and a link check is enough) and asks you what to do if others can read your Git remote. It saves the setup files and helps you get them onto the branch new tasks will use, with your permission.
 - It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt. The message tells it to ask you before the first AI run and before anything costs money; hb itself does not ask.
 - It offers to open the Hornbook UI, so you can watch the work.
@@ -98,26 +98,36 @@ To run hb yourself instead, you need:
 - An existing Git project with at least one commit and a check: a command that fails when the work is wrong, such as your tests. For a project of texts [a link check](docs/guide/checks.md#a-link-check-for-texts) is enough. Set hb up in its top folder, not in a subfolder.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
-From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`. The first command takes the newest published version. This setup does not run an AI workflow.
+From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`, and `alex` with your own name. The first command takes the newest published version. Only the last command starts AI work; the block works from top to bottom, and one step in it is marked, because you copy it from what hb prints.
 
 ```sh
 git clone https://github.com/robertmeisner/hornbook hornbook \
   && git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"
 cd your-project
-node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
-# Review checks and modelSet in hornbook.json.
-# Check who can access origin's push destinations before applying.
-node ../hornbook/bin/hb.mjs apply --as codex:builder
-node ../hornbook/bin/hb.mjs start --as codex:builder
-# Save the listed setup and deliver it to the recorded branch as described below.
-node ../hornbook/bin/hb.mjs doctor
+npm install -g ../hornbook
+hb init --local-remote --as codex:builder
+# Look at checks and modelSet in hornbook.json, and at who can read your Git remote: the next line sends the task list there.
+hb apply --as codex:builder
+# COPY THIS STEP: run the two `git add` commands that hb apply printed under "Setup files to save".
+# The two commits below take only the files those commands name, so other files you had staged stay out.
+git commit -m "Add Hornbook" --pathspec-from-file="$(git rev-parse --git-path hb-setup-paths)" --pathspec-file-nul
+git commit -m "Add the Hornbook release" -- .hornbook/releases
+git push origin HEAD
+hb start --as codex:builder
+hb doctor
+hb task role-default owner=human:alex --channel "I accept the finished work" --as codex:builder
+hb task init --prefix APP --as codex:builder
+hb task new "Say in one line what should get better first" --as codex:builder
+hb task goal-fit APP-1 yes "Say why this helps the project" --as codex:builder
+# The next line starts AI work, which can cost money: agents refine the task.
+hb deliver APP-1 --as codex:builder
 ```
 
-Use `--local-remote` only when the project has no remote yet. Before `apply`, review `checks`, `modelSet` and who can read the remote. Choose [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote) first if the ledger and task branches must stay off `origin`.
+`hb deliver` stops when it needs a decision and prints the command for it. The same line then goes on: it has the task built, reviewed, checked and merged, and you accept or send back the result.
 
-[Choose a writable integration branch](docs/guide/overview.md#where-work-goes-branches-and-releases). Use `main` directly if permitted. If it requires a pull request, use a separate branch such as `hb/integration`. `apply` reports the ledger default on creation. `integration.allow` controls who may land there.
+Leave out `--local-remote` when the project has a Git remote already. If others can read that remote, set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote) before `hb apply`. The folder `hornbook` is the program itself, so do not move or delete it. If the second `git add` command names a file with a list instead of a folder, [commit by that list](docs/guide/getting-started.md#commit-and-push).
 
-[Save only the listed setup](docs/guide/getting-started.md#commit-and-push) and get it onto that target under your project's rules. A push of `work` alone can leave new tasks on an older release. Check the target with `doctor`. The owner accepts verified work on integration before any [later pull request to protected `main`](docs/guide/landing.md#landing-on-a-protected-branch).
+Be on the branch hb should merge into, normally `main`. If that one goes live by itself or takes changes only by pull request, [choose another branch](docs/guide/overview.md#where-work-goes-branches-and-releases) first.
 
 Then choose a workflow with [which workflow for which job](docs/guide/runs.md#which-workflow-for-which-job), and see what each one does in the [workflow reference](docs/workflows.md).
 

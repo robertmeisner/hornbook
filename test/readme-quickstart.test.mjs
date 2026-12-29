@@ -4,14 +4,28 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+const block = readme.split('## Quickstart')[1].split('```sh\n')[1].split('```')[0];
 test('quickstart hb commands exist', () => {
-  const block = readme.split('## Quickstart')[1].split('```sh\n')[1].split('```')[0];
-  const commands = [...block.matchAll(/node \.\.\/hornbook\/bin\/hb\.mjs (\w+)/g)].map(match => match[1]);
-  assert.ok(commands.length);
+  const commands = [...new Set([...block.matchAll(/^hb (\w+)/gm)].map(match => match[1]))];
+  assert.deepEqual(commands, ['init', 'apply', 'start', 'doctor', 'task', 'deliver']);
   for (const command of commands) {
     const result = spawnSync(process.execPath, ['bin/hb.mjs', command, '--help'], { encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, `${command}: ${result.stderr}`);
   }
+});
+
+// DH-3064: a person who sets hb up by hand follows the lines from top to bottom and ends with a first task.
+test('the quickstart block works from top to bottom up to a first task', () => {
+  assert.equal(block.match(/^npm install /gm)?.length, 1, 'one install');
+  assert.doesNotMatch(block, /bin\/hb\.mjs/, 'plain hb after the install');
+  const order = [/^npm install -g /m, /^hb init /m, /^hb apply /m, /^# COPY THIS STEP[^\n]*Setup files to save/m, /^git commit /m, /^git push /m,
+    /^hb task init --prefix APP /m, /^hb task new /m, /^hb task goal-fit APP-1 yes /m, /^#[^\n]*starts AI work[^\n]*\nhb deliver APP-1 --as \S+\n$/m];
+  const at = order.map((line) => block.search(line));
+  assert.ok(at.every((i) => i >= 0), order.filter((_, i) => at[i] < 0).join(', '));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'steps in order');
+  assert.equal(block.match(/^# COPY/gm).length, 1, 'one step is copied');
+  // Each commit goes by names, so nothing else the person had staged is pushed with it.
+  for (const commit of block.match(/^git commit .*$/gm)) assert.match(commit, /--pathspec-from-file=| -- /, commit);
 });
 
 // DH-2261: a person in a coding chat pastes one prompt that points the agent at the Start here script.

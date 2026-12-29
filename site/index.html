@@ -120,7 +120,7 @@
       <p id="copy" hidden><button type="button">Copy the message</button> <span role="status"></span></p>
     </div>
     <ol class="then">
-      <li>The agent checks that Node.js and Git are installed. Then it asks you once where to keep hb, which names it and you use in the records, what the project is for, and whether the AI steps run on Claude Code or on Codex.</li>
+      <li>The agent checks that Node.js and Git are installed. Then it asks you three questions: what the project is for, what should get better first, and under what name you accept the work. In one message it says how it will do the rest, for example which tool runs the AI steps and which branch hb merges into. It installs nothing before you say yes.</li>
       <li>It sets up the project, shows you the test commands it found, and asks you what to do if others can read your Git remote. Then it commits the files that hb made and pushes your branch.</li>
       <li>You do what only you can do, such as signing in. The message tells the agent to ask you before the first AI run and before anything costs money. hb itself does not ask.</li>
       <li>It writes down the goal and a first task, and offers to open the app. Other agents then refine the task: this first AI run alone can use millions of tokens. The coordinator approves the refined task and has it built. You decide about the finished work.</li>
@@ -129,16 +129,17 @@
   </div>
   <details>
     <summary>Run the commands yourself</summary>
-    <p>Start in the parent folder of your project. The first command takes the newest published version of hb. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and renames the project’s only branch to <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
+    <p>Start in the parent folder of your project. The first command takes the newest published version of hb. <code>npm install</code> makes <code>hb</code> a command for every project on this computer. It runs from the folder <code>hornbook</code>, so do not move or delete that folder. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and renames the project’s only branch to <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
     <pre tabindex="0" role="region" aria-label="Commands, first part">git clone https://github.com/robertmeisner/hornbook hornbook \
   &amp;&amp; git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"
 cd your-project
-node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder</pre>
+npm install -g ../hornbook
+hb init --local-remote --as codex:builder</pre>
     <p>Now open <code>hornbook.json</code>. Look at the commands under <code>checks</code> and at the choice of models under <code>modelSet</code>. If that line is missing, the AI steps run on Codex. To run them on Claude Code only, write <code>"modelSet": "sonnet-only"</code>. If hb should merge into a branch that is not called <code>main</code>, put its name in place of <code>main</code> in the line with <code>"target"</code>. Also find out who can read your Git remote, because <code>apply</code> puts the list of tasks there. For a second, private remote, follow <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md#a-private-workflow-remote">the steps in the guide</a> first.</p>
-    <pre tabindex="0" role="region" aria-label="Commands, second part">node ../hornbook/bin/hb.mjs apply --as codex:builder
-node ../hornbook/bin/hb.mjs start --as codex:builder
-node ../hornbook/bin/hb.mjs doctor</pre>
-    <p>Commit the new files and push them, because workflows see only what has been pushed. <code>apply</code> prints the commands that stage exactly these files. Where this page says <code>hb</code>, type <code>node ../hornbook/bin/hb.mjs</code>. The guide has <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md">every step in detail</a>.</p>
+    <pre tabindex="0" role="region" aria-label="Commands, second part">hb apply --as codex:builder
+hb start --as codex:builder
+hb doctor</pre>
+    <p>Commit the new files and push them, because workflows see only what has been pushed. <code>apply</code> prints the commands that stage exactly these files. The <a href="https://github.com/robertmeisner/hornbook#quickstart">README</a> goes on from there to a first task, and the guide has <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md">every step in detail</a>.</p>
   </details>
 </section>
 
@@ -179,7 +180,7 @@ node ../hornbook/bin/hb.mjs doctor</pre>
 
 <section class="own" aria-labelledby="own-title">
   <h2 id="own-title">Add your own rules, skills and workflows</h2>
-  <p>Tell the coordinator what is missing. It adds one of these to your project, puts it in force with <code>hb upgrade</code>, and commits and pushes the changed files. <code>hb rollback</code> goes back. Here <code>hb</code> stands for <code>node ../hornbook/bin/hb.mjs</code>, the clone beside your project.</p>
+  <p>Tell the coordinator what is missing. It adds one of these to your project, puts it in force with <code>hb upgrade</code>, and commits and pushes the changed files. <code>hb rollback</code> goes back.</p>
   <dl>
     <div><dt>A rule</dt><dd>For every agent and every step of a workflow, in <code>hornbook.json</code>.</dd><dd><pre>"policy": { "append": ["Database migrations need a rollback script."] }</pre></dd></div>
     <div><dt>A skill</dt><dd>Instructions that an agent loads for one kind of work.</dd><dd><pre>hb component add my-skills skills <span>--local</span> <span>./harness/my-skills</span></pre></dd></div>

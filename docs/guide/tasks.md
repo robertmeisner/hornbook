@@ -278,7 +278,7 @@ The coordinator sets priority at creation and reviews it before each batch and a
 
    The task's description must open with two to four plain sentences saying what it achieves and why. READY needs the fields and sections listed under [The fields of a task](#the-fields-of-a-task). Check current role holders and put section text between the marker lines.
 
-3. **Refine.** One call drafts the task and stops where the product owner must approve it. The task's coordinator or PO runs:
+3. **Refine.** One call drafts the task and stops where the product owner must approve it. `hb task new`, `hb task goal-fit`, `hb task next-step` and `hb start` name this command to the task's coordinator, also when a person is the owner (where `admission` is `auto`, the default). The task's coordinator or PO runs:
 
    ```bash
    hb deliver APP-1 --as claude:me
@@ -286,7 +286,7 @@ The coordinator sets priority at creation and reviews it before each batch and a
 
    Delivery and `hb pump` read the project's runs from both known Archon engine homes, so a run started before a cutover still counts and holds its place; a home that cannot be read makes the inventory unavailable and starts nothing. See [Archon engines and their homes](models.md#engines-and-their-homes).
 
-   For a task nobody has claimed at IDEA or REFINING, the call returns `fast-lane-proposed` with the confirmation and decline commands if an eligible task would otherwise be groomed. On the ordinary groom route, the call launches `hornbook-groom`, waits for it and records its result. When only PO approval remains, `approval-required` carries the Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4. See [the trial driver section](maintainers.md#trial-driver) for the decision order and each stop. The workflow is also the by-hand route (the form for a task someone holds, with `--claimed`, and for a run-local message):
+   For a task nobody has claimed at IDEA or REFINING, the call returns `fast-lane-proposed` with the confirmation and decline commands if an eligible task would otherwise be groomed. On the ordinary groom route, the call launches `hornbook-groom`, waits for it and records its result. When only PO approval remains, `approval-required` carries the Description, Scope, Excluded and Acceptance Criteria and the exact `hb task ready` command of step 4. See [the trial driver section](maintainers.md#trial-driver) for the decision order and each stop. Start the workflow yourself only for what the call does not do: a task someone holds, with `--claimed`, or a run-local message:
 
    ```bash
    hb run hornbook-groom --task APP-1 --as claude:me

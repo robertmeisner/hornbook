@@ -84,6 +84,14 @@ test('each value point under Why a team uses it ends with its source and date, a
   }
 });
 
+// DH-3064: who may land on the branch is a setting the agent makes; a person who reads the README chooses the branch only.
+test('the README leaves integration.allow and the ledger default to step 4 of Start here', () => {
+  assert.doesNotMatch(README, /integration\.allow|ledger default/);
+  const step = read('docs/readme-reference.md').match(/^4\. [\s\S]*?(?=^5\. )/m)[0];
+  assert.match(step, /`integration\.allow`/);
+  assert.match(step, /Integration branch recorded/);
+});
+
 // DH-1536 rework: at 1440x900 the note, the logo and the 740-px hero filled the first screen and pushed the promise, the
 // value points and the How it works picture one and two screens down, so the README leads with them and the hero follows.
 test('the promise, the value points and a short How it works picture come before the hero and the For AI agents note', () => {

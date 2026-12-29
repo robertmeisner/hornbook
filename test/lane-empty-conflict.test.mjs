@@ -78,7 +78,7 @@ test('a new lane that every task was left out of names its inspection, its drop 
   assert.equal(single.createdEmpty, true);
   assert.match(single.lines.at(-1), /hb lane drop/);
   // The lane is saved empty before its first task is merged, so a prep still at work reads the same: it is waited for.
-  assert.match(laneStatus(p.project).next, /^hb lane drop, once no hb lane prep is running/);
+  assert.match(laneStatus(p.project).next, /^hb lane drop once no hb lane prep is running/);
   for (const said of [single.lines.at(-1), laneStatus(p.project).next]) assert.doesNotMatch(said, /hb lane prep </);
   assert.equal(laneDrop(p.project).ok, true);
 

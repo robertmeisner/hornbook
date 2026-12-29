@@ -2652,7 +2652,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
   // A run cut from this checkout needs the commit only; one cut from the workflow remote needs the push too.
   const setup = noWorktree ? null : ownBase ? unsavedSetup(project, route) : setupStep(project, route);
-  if (setup?.state === 'commit') throw Object.assign(refused(setup.line, 'release-files-unsaved'), { oneLine: true, setupStep: true });
+  if (setup?.state === 'uncommitted') throw Object.assign(refused(setup.line, 'release-files-unsaved'), { oneLine: true, setupStep: true });
   if (setup && ownBase) throw Object.assign(deferredLaunch(setup.line), { oneLine: true });
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
@@ -3552,7 +3552,7 @@ export function buildQuotaStop(project, profile, env = process.env) {
 // checkout may have pushed it, so the branch is fetched before a push is asked for.
 export function unsavedSetup(project, route = routeOf(project).route) {
   const step = setupStep(project, route);
-  if (step?.state !== 'push') return step;
+  if (step?.state !== 'unpushed') return step;
   fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
   return setupStep(project, route);
 }

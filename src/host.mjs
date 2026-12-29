@@ -285,7 +285,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
     const result = committedState(project, anchor, `${file}.json`);
     // Before the first commit there is nothing to restore: the person's next step is that commit (DH-3065).
     const setup = !result.ok && anchor === 'HEAD' && setupStep(project);
-    if (setup?.state === 'commit') throw Object.assign(new Error(setup.line), { oneLine: true });
+    if (setup?.state === 'uncommitted') throw Object.assign(new Error(setup.line), { oneLine: true });
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };

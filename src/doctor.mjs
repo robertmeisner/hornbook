@@ -882,7 +882,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
   if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
-  const uncommitted = report.release?.setup?.state === 'commit';
+  const uncommitted = report.release?.setup?.state === 'uncommitted';
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).

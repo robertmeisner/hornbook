@@ -130,7 +130,7 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
       assert.deepEqual([after('--tools'), after('--effort'), call.args.includes('--strict-mcp-config'), call.args.includes('--safe-mode')], ['', 'low', true, true]);
     } else {
       assert.deepEqual(call.args.filter((_, i) => call.args[i - 1] === '--disable'), ['shell_tool', 'view_image'], 'every tool this version knows and has on');
-      assert.deepEqual([after('--sandbox'), call.args.includes('model_reasoning_effort="low"'), call.args.includes('web_search="disabled"'), call.args.includes('--ignore-user-config')], ['read-only', true, true, true]);
+      assert.deepEqual([after('--sandbox'), call.args.includes('approval_policy="never"'), call.args.includes('model_reasoning_effort="low"'), call.args.includes('web_search="disabled"'), call.args.includes('--ignore-user-config')], ['read-only', true, true, true, true]);
     }
     const answer = await read(art, 1);
     assert.match(answer, /It is a cloakroom\./);

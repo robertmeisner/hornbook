@@ -68,7 +68,7 @@ const claude = {
 
 const codex = {
   args: (model, pictures, off) => ['exec', ...pictures.map(({ file }) => `--image=${file}`), '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-    '--sandbox', 'read-only', '--model', model, '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'agents.enabled=false',
+    '--sandbox', 'read-only', '-c', 'approval_policy="never"', '--model', model, '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'agents.enabled=false',
     '-c', 'skills.include_instructions=false', ...off.flatMap((name) => ['--disable', name]), '-'],
   input: (text) => `${SYSTEM}\n\n${text}`,
   read(events) {

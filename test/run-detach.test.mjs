@@ -999,7 +999,8 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     const r = await launch();
     await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
     const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
-    assert.ok(line.endsWith(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
+    // On a loaded machine Archon may still report the run as running here, and hb's advice for such a run then follows.
+    assert.ok(line.includes(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
     assert.ok(alive(stray.pid));
   });
 

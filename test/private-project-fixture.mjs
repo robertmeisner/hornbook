@@ -6,10 +6,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { git } from './backlog-helpers.mjs';
+import { git, makeReady, refine, task } from './backlog-helpers.mjs';
 import { standInBytes } from './stand-in-binary.mjs';
 import { gateWorkflow, legacyWorkflow, PLATFORM } from './release-fixture.mjs';
 import { sha256 } from '../src/util.mjs';
+import { statePath } from '../src/names.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -93,4 +94,52 @@ export function commitSetup(s, out, message) {
 export function saveSetup(s, out, message) {
   commitSetup(s, out, message);
   git(s.project, 'push', '-q', REMOTE, 'main');
+}
+
+// DH-3065: from hb apply until the first push the four commands name the one missing step, with the project's own remote
+// (`alias`) and branch, and after the push neither. `s` is a project where hb apply has just run; `commit` saves the setup.
+export function assertSetupSteps(s, alias, commit) {
+  const id = 'SHOP-1';
+  ok(hb(s, ['task', 'new', 'First task', '--as', COORD]));
+  refine(s.project, id, COORD);
+  task(s.project, ['save', id], { as: COORD });
+  makeReady(s.project, id);
+  const commands = [['start', '--as', COORD], ['doctor'], ['run', 'hornbook-task', '--task', id, '--as', COORD], ['deliver', id, '--as', COORD]];
+  const said = (args) => {
+    const r = hb(s, args);
+    const text = `${r.stdout}\n${r.stderr}`;
+    // hb deliver's document repeats the words inside JSON; the plain lines are the ones a person reads.
+    return { r, text, lines: text.split('\n').filter((l) => /setup is (not committed|committed)/.test(l) && !/^\s*"/.test(l)) };
+  };
+  const every = (state, command, other) => {
+    for (const args of commands) {
+      const { r, text, lines } = said(args);
+      assert.ok(lines.length, `hb ${args[0]} names no missing step: ${text}`);
+      for (const line of lines) {
+        const step = line.slice(line.search(/the Hornbook setup is/i));
+        assert.match(step, state, `hb ${args[0]}: ${line}`);
+        assert.ok(step.includes(`${alias}/main`), `hb ${args[0]} names ${alias}/main: ${line}`);
+        assert.ok(step.split(/\s+/).length <= 40, `hb ${args[0]}: ${step.split(/\s+/).length} words: ${step}`);
+      }
+      assert.ok(text.includes(command), `hb ${args[0]} names ${command}: ${text}`);
+      assert.ok(!text.includes(other), `hb ${args[0]} names ${other}: ${text}`);
+      if (alias !== 'origin') assert.doesNotMatch(text, /git push origin/);
+      if (['run', 'deliver'].includes(args[0])) assert.equal(r.status, 1, text);
+    }
+    assert.equal(JSON.parse(ok(hb(s, ['task', 'status', id, '--json'])).stdout).stage, 'READY', 'the task stays unclaimed');
+    assert.equal(fs.existsSync(statePath(s.project, 'runs.jsonl')), false, 'no run is recorded');
+  };
+  // A release whose files were changed keeps its own message: the missing commit is not what stops it.
+  const active = JSON.parse(fs.readFileSync(statePath(s.project, 'active.json'), 'utf8')).release;
+  const file = path.join(statePath(s.project, 'releases'), active, 'release.json');
+  const bytes = fs.readFileSync(file);
+  fs.rmSync(file);
+  assert.deepEqual(said(commands[2]).lines, []);
+  fs.writeFileSync(file, bytes);
+
+  every(/is not committed yet/i, 'git commit -m "Set up Hornbook"', 'git push');
+  commit();
+  every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit');
+  git(s.project, 'push', '-q', alias, 'main');
+  for (const args of [...commands.slice(0, 2), [...commands[2], '--preflight']]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} after the push`);
 }

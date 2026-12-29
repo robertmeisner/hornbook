@@ -72,6 +72,29 @@ test('private and versioned', () => {
   assert.equal(git(s.p, 'status', '--porcelain', '--untracked-files=all'), '');
 });
 
+test('DH-3065: a loose file the run committed on its branch counts as kept in the project', () => {
+  const s = setup({ files: ['docs/plan.md', 'README.md', 'LICENSE', 'nowhere.md'] });
+  fs.writeFileSync(path.join(s.p, 'LICENSE'), 'old\n');
+  git(s.p, 'add', 'LICENSE');
+  git(s.p, 'commit', '-q', '-m', 'license');
+  const baseline = git(s.p, 'rev-parse', 'HEAD'), wt = path.join(s.root, 'wt');
+  git(s.p, 'worktree', 'add', '-q', '-b', BRANCH, wt);
+  fs.mkdirSync(path.join(wt, 'docs'));
+  fs.writeFileSync(path.join(wt, 'docs/plan.md'), 'plan\n');
+  fs.writeFileSync(path.join(wt, 'LICENSE'), 'new\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-q', '-m', 'plan');
+  const record = { ...s.record, provenance: { ...s.record.provenance, baseline } };
+  const kept = (p, text) => ({ path: p, source: 'project', status: 'in-project', location: p, sha256: sha256(text) });
+  const missing = (p) => ({ path: p, source: 'artifact', status: 'missing', location: null, sha256: null, recovery: MISSING });
+  const expected = [kept('docs/plan.md', 'plan\n'), missing('README.md'), kept('LICENSE', 'new\n'), missing('nowhere.md')];
+  // README.md is on the branch, but only as the run found it.
+  assert.deepEqual(preserveDeliverables(record, { project: s.p }).items, expected);
+  git(s.p, 'worktree', 'remove', '--force', wt);
+  git(s.p, 'branch', '-q', '-D', BRANCH);
+  assert.deepEqual(preserveDeliverables(record, { project: s.p }).items, expected, 'a later check without the branch keeps the result');
+});
+
 const MISSING = 'the run did not write this file; start a new run of the task to make it';
 const UNSAFE = "correct the step's declaration in a new run; a re-check of this run gives the same result";
 test('failures', () => {

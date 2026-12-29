@@ -11,7 +11,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
-import { git, setup } from './backlog-helpers.mjs';
+import { git, refine, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, PLATFORM, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -22,6 +22,7 @@ const GROOM_RUN = 'abcdef01-2345-4789-abcd-ef0123456789';
 // The stub task script of test/delivery-entry.test.mjs: every task it is asked about waits for acceptance.
 const TASK_STUB = `const kind = process.argv[2];
 if (kind === 'show') console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', meta: { coordinator: 'codex:worker', po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }));
+else if (kind === 'next-step') console.log(JSON.stringify({ ledger: 'HEAD', steps: [{ id: 'DH-1', mine: true, lines: ['check the integrated result on main, then:', 'hb task accept DH-1 --expect-version v --as codex:worker', 'or, to send it back instead:', 'hb task reject DH-1 --as codex:worker'] }] }));
 else if (kind === 'history') console.log(JSON.stringify({ ledger: 'HEAD', history: process.argv.includes('*') ? [] : [{ type: 'verify', receipt: 'receipts/DH-1/verify/01.json' }] }));
 else console.log(JSON.stringify({ ledger: 'HEAD', version: 'v', stage: 'ACCEPTANCE', claim: { actor: { id: 'codex:worker' } }, open: { task: [], code: [] }, children: [] }));
 `;
@@ -76,6 +77,10 @@ const chattyCli = (f, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin
   env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--import=${pathToFileURL(f.chatty).href}` },
 });
 
+// What a full document holds and the short one leaves out (DH-3065).
+const LARGE = ['status', 'taskDetails'];
+const lastTwo = (r) => r.stderr.trimEnd().split(/\r?\n/).slice(-2);
+
 // The one document stdout holds; a second document or a stray line fails here with the whole output.
 const oneDocument = (r) => {
   try { return JSON.parse(r.stdout); } catch (e) {
@@ -91,6 +96,25 @@ test('criterion 1: a single delivery whose step writes to stdout prints one JSON
   assert.ok(r.stderr.split(/\r?\n/).includes(NODE_LINE), r.stderr);
 });
 
+test('DH-3065: at acceptance the last two lines give the outcome and the first command of hb task next-step; only --json prints the large parts', () => {
+  const f = cliDeliveryProject();
+  const full = chattyCli(f, ['deliver', 'DH-1', '--json', '--as', 'codex:worker']);
+  const short = chattyCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
+  const step = JSON.parse(chattyCli(f, ['task', 'next-step', 'DH-1', '--as', 'codex:worker', '--json']).stdout).steps[0];
+  const command = step.lines.find((l) => l.startsWith('hb '));
+  for (const r of [short, full]) {
+    assert.equal(r.status, 0, r.stderr);
+    const [outcome, next] = lastTwo(r);
+    assert.match(outcome, /^hb: DH-1 .*acceptance/);
+    assert.match(next, /^next: .*(packet|check)/);
+    assert.ok(next.endsWith(command), `${next}\n${command}`);
+  }
+  const all = oneDocument(full), less = oneDocument(short);
+  assert.deepEqual(LARGE.filter((k) => k in all), LARGE);
+  assert.deepEqual(Object.keys(less), Object.keys(all).filter((k) => !LARGE.includes(k)));
+  assert.deepEqual([less.nextAction, less.packet.criteria], [all.nextAction, all.packet.criteria]);
+});
+
 test('criterion 3: a batch delivery whose step writes to stdout prints one JSON document', () => {
   const f = cliDeliveryProject();
   const r = chattyCli(f, ['deliver', '--batch', 'DH-1', 'DH-2', '--json', '--as', 'codex:worker']);
@@ -98,7 +122,10 @@ test('criterion 3: a batch delivery whose step writes to stdout prints one JSON 
   assert.equal(batch.outcome, 'blocked', r.stderr);
   assert.deepEqual(batch.left.map((l) => l.task), ['DH-1', 'DH-2']);
   assert.ok(r.stderr.split(/\r?\n/).includes(NODE_LINE), r.stderr);
-  assert.match(r.stderr.trimEnd().split(/\r?\n/).at(-1), /^hb: blocked: /);
+  assert.equal(r.stderr.split(/\r?\n/).filter((l) => l.startsWith('hb: left out ')).length, 2, r.stderr);
+  // DH-3065: the outcome and the next step are the last two lines, after the tasks left out.
+  assert.match(lastTwo(r)[0], /^hb: blocked: no task reached VERIFY/);
+  assert.match(lastTwo(r)[1], /^next: for DH-1, run hb task status DH-1 --json$/);
 });
 
 // The groom path of issue #188: a real backlog whose DH-1 is REFINING and unclaimed, an installed release with
@@ -147,4 +174,32 @@ test('criterion 2: a delivery that runs a groom prints one JSON document and its
   const notice = new RegExp(`^hb: run ${GROOM_RUN} keeps going if this command ends`, 'm');
   assert.match(r.stderr, notice);
   assert.doesNotMatch(r.stdout, /keeps going/);
+});
+
+const deliverRefined = (f, ...more) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'deliver', 'DH-1', '--as', 'claude:coord', ...more, '--project', f.project], {
+  encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--require=${JSON.stringify(f.shim.replaceAll('\\', '/'))}` },
+});
+
+test('DH-3065: the stop for approval prints at most 25 lines and ends with what to read before the command', () => {
+  const f = groomProject();
+  refine(f.project, 'DH-1', 'claude:coord');
+  const grill = path.join(f.home, 'grill.json');
+  fs.writeFileSync(grill, JSON.stringify({ findings: [] }));
+  task(f.project, ['record', 'DH-1', 'grill', '--file', grill], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  const short = deliverRefined(f), full = deliverRefined(f, '--json');
+  const answer = oneDocument(short);
+  assert.equal(answer.outcome, 'approval-required', short.stderr);
+  const lines = `${short.stdout}${short.stderr}`.trimEnd().split(/\r?\n/);
+  assert.ok(lines.length <= 25, `${lines.length} lines\n${lines.join('\n')}`);
+  for (const r of [short, full]) {
+    assert.equal(r.status, 0, r.stderr);
+    const [outcome, next] = lastTwo(r);
+    assert.match(outcome, /^hb: DH-1 .*approval/);
+    assert.match(next, new RegExp(`^next: read the sections of version ${answer.version.slice(0, 12)}.*hb task ready DH-1 `, 'i'));
+    assert.ok(next.endsWith(answer.command), next);
+  }
+  const all = oneDocument(full);
+  assert.equal(all.status.id, 'DH-1');
+  assert.deepEqual(Object.keys(answer), Object.keys(all).filter((k) => k !== 'status'));
+  assert.deepEqual([answer.sections, answer.nextAction], [all.sections, all.nextAction]);
 });

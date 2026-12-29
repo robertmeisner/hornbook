@@ -1,3 +1,4 @@
+import { aiPrograms } from './ai-programs.mjs';
 import { noHbPath } from './path-tools.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -171,6 +172,36 @@ test('AC 2: the report and the text agree, and doctor --json carries both fields
   assert.equal(json.nextStepsNote, r.nextStepsNote);
 });
 
+const hbDoctor = (dir, env, ...args) => {
+  const r = spawnSync(process.execPath, [CLI, 'doctor', ...args, '--project', dir], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(r.error, undefined);
+  return { status: r.status, lines: r.stdout.trimEnd().split(/\r?\n/) };
+};
+
+test('DH-3065: hb doctor puts the verdict, every warning and every next step in a short screen, and hb doctor --all shows the rows', () => {
+  // A project with an open step for the person, one for an agent, warnings and drift.
+  const open = world(release({
+    components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
+    tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } },
+  }));
+  writeJson(path.join(open, 'harness.json'), { name: 'fixture', version: '1.0.0', components: {} });
+  const all = hbDoctor(open, ENV, '--all'), short = hbDoctor(open, ENV);
+  assert.equal(short.status, all.status, 'the exit code stays');
+  assert.match(short.lines[0], /^hb doctor: /, 'the verdict comes first');
+  assert.ok(short.lines.length < all.lines.length, `${short.lines.length} lines beside ${all.lines.length}`);
+  const said = short.lines.join('\n');
+  const kept = all.lines.filter((l) => /^(warn |drift (?!none)|you: |next: )/.test(l)).map((l) => l.replace(/^warn +(\(new\) )?|^drift |^you: |^next: /, ''));
+  assert.ok(all.lines.some((l) => l.startsWith('warn ')) && all.lines.some((l) => l.startsWith('you: ')), all.lines.join('\n'));
+  for (const text of kept) assert.ok(said.includes(text), `the short screen leaves out: ${text}\n${said}`);
+  assert.match(said, /hb doctor --all/);
+  assert.doesNotMatch(said, /exercised=|check: /);
+
+  // Nothing open: both programs are there and signed in.
+  const fine = hbDoctor(world(), { ...ENV, ...aiPrograms(path.join(TEST_TMP, 'dh109-ai'), { login: 'claude=in,codex=in' }), PATH: `${path.join(TEST_TMP, 'dh109-ai', 'ai-bin')}${path.delimiter}${gitPath}` });
+  assert.ok(fine.lines.length <= 25, `${fine.lines.length} lines\n${fine.lines.join('\n')}`);
+  assert.match(fine.lines[0], /^hb doctor: /);
+});
+
 test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {
   const claudeMissing = report(world(), probe({ onPath: (cmd) => cmd !== 'claude' }));
   assert.deepEqual(ids(claudeMissing), ['claude-cli']);
@@ -304,12 +335,12 @@ test('AC 8: the note says what still works and what fails when no required provi
   assert.equal(report(dir, probe({ onPath: (cmd) => cmd === 'claude' })).nextStepsNote, null);
 });
 
-test('AC 9: hb init keeps JSON on stdout and prints only the pre-release list on stderr', () => {
+test('AC 9: hb init --json keeps JSON on stdout and prints only the pre-release list on stderr', () => {
   const dir = path.join(TEST_TMP, 'init-project');
   fs.mkdirSync(dir, { recursive: true });
   const git = spawnSync('git', ['init', '-q', '-b', 'main', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(git.status, 0);
-  const cli = spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  const cli = spawnSync(process.execPath, [CLI, 'init', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0);
   const json = JSON.parse(cli.stdout);

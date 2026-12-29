@@ -25,6 +25,9 @@ import { clearRefs, fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { git as importedGit, importCommits, refine, run as runTask, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { aiPrograms } from './ai-programs.mjs';
+import { project as profileProject } from './profile-run-fixture.mjs';
+import { restoreEnv } from './restore-env.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -1923,7 +1926,7 @@ function cliDeliveryProject() {
 
 const runCli = (f, args, extraEnv = {}) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', f.project],
   { encoding: 'utf8', env: { ...process.env, HB_HOME: f.home, ...extraEnv }, windowsHide: true });
-const lastLine = (text) => text.trimEnd().split(/\r?\n/).at(-1);
+const lastTwo = (text) => text.trimEnd().split(/\r?\n/).slice(-2);
 
 test('a CLI lock refusal exits nonzero and its last line names the stop and the next command', () => {
   const f = cliDeliveryProject();
@@ -1931,8 +1934,10 @@ test('a CLI lock refusal exits nonzero and its last line names the stop and the 
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
-  assert.match(lastLine(result.stderr), /^hb: blocked: the delivery lock .* belongs to host another-host .*; next: inspect /);
-  assert.doesNotMatch(lastLine(result.stderr), /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
+  const [stop, next] = lastTwo(result.stderr);
+  assert.match(stop, /^hb: blocked: the delivery lock .* belongs to host another-host /);
+  assert.match(next, /^next: inspect .* and hb task status DH-1 --json$/);
+  assert.doesNotMatch(`${stop} ${next}`, /end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
 });
 
 test('a CLI refusal for a running delivery exits nonzero and its last line says to wait or inspect', { skip: process.platform !== 'linux' }, () => {
@@ -1942,7 +1947,8 @@ test('a CLI refusal for a running delivery exits nonzero and its last line says 
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker']);
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
-  assert.equal(lastLine(result.stderr), `hb: blocked: delivery lock held by process ${process.pid} on ${os.hostname()} for task DH-9; inspect it with hb task status DH-9 --json; next: wait for that delivery to finish, or inspect it with hb task status DH-9 --json; then run hb deliver DH-1 --as codex:worker again`);
+  assert.deepEqual(lastTwo(result.stderr), [`hb: blocked: delivery lock held by process ${process.pid} on ${os.hostname()} for task DH-9; inspect it with hb task status DH-9 --json`,
+    'next: wait for that delivery to finish, or inspect it with hb task status DH-9 --json']);
 });
 
 test('a CLI task-state refusal exits nonzero and its last line names the stop and the next command', () => {
@@ -1950,7 +1956,48 @@ test('a CLI task-state refusal exits nonzero and its last line names the stop an
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker'], { STUB_PAUSED: '1' });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'blocked');
-  assert.equal(lastLine(result.stderr), 'hb: blocked: task is paused; next: run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+  assert.deepEqual(lastTwo(result.stderr), ['hb: blocked: task is paused', 'next: run hb task status DH-1 --json']);
+  // The whole next action stays in the document.
+  assert.equal(JSON.parse(result.stdout).nextAction, 'run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+});
+
+// DH-3065: the login is asked before the claim, so a person signs in and repeats the command with nothing to undo.
+test('hb deliver stops at a signed-out program before it claims a READY task or starts a build', async (t) => {
+  const { p, root } = profileProject({ workflow: 'hornbook-task' });
+  fs.mkdirSync(path.join(p, '.git'));
+  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', archon: { provider: 'claude' } });
+  const actor = 'codex:worker';
+  const calls = [];
+  const run = async (login, stage) => {
+    const ai = aiPrograms(root, { login, nodeOptions: process.env.NODE_OPTIONS });
+    const back = restoreEnv(...Object.keys(ai));
+    Object.assign(process.env, ai);
+    calls.length = 0;
+    try {
+      return await deliver(p, 'DH-1', actor, {
+        admission: 'confirmed capacity', recordAdmission() {}, sayAdmission() {}, refreshRefs: () => ({ ok: true }),
+        runs: () => ({ runs: [], total: 0 }), readJournals: () => [], deliveryRuns: () => [],
+        task: (_, [cmd]) => {
+          if (cmd === 'claim') calls.push(cmd);
+          const base = { ledger: 'l', version: 'v' };
+          if (cmd === 'history') return { ...base, history: [] };
+          if (cmd === 'show') return { ...base, meta: { coordinator: actor }, sections: {} };
+          const held = stage !== 'READY' || calls.length;
+          return { ...base, stage: held ? 'IMPLEMENTING' : 'READY', claim: held ? { actor: { id: actor } } : null, open: { task: [], code: [] }, children: [] };
+        },
+        launch: (_, workflow) => { calls.push(workflow); return { verdict: 'blocked' }; },
+      });
+    } finally { back(); }
+  };
+  for (const stage of ['READY', 'IMPLEMENTING']) {
+    const stopped = await run('claude=out', stage);
+    assert.deepEqual(calls, [], `${stage}: nothing claimed or started`);
+    assert.equal(stopped.outcome, 'blocked');
+    assert.match(stopped.reason, /signed out/);
+    assert.match(stopped.nextAction, /claude auth login/);
+    await run('claude=in', stage);
+    assert.deepEqual(calls, stage === 'READY' ? ['claim', 'hornbook-task'] : ['hornbook-task']);
+  }
 });
 
 test('the CLI keeps exit zero for a delivery that hands off with acceptance-required', () => {
@@ -1959,6 +2006,9 @@ test('the CLI keeps exit zero for a delivery that hands off with acceptance-requ
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).outcome, 'acceptance-required');
   assert.doesNotMatch(result.stderr, /hb: blocked:/);
+  // DH-3065: codex:worker does not decide this task, so the last line names who must act and offers no command of its own.
+  assert.match(lastTwo(result.stderr)[0], /^hb: DH-1 .*acceptance/);
+  assert.match(lastTwo(result.stderr)[1], /^next: .*human:owner/);
 });
 
 test('the CLI reports an already complete task successfully without admission', () => {
@@ -1970,6 +2020,7 @@ test('the CLI reports an already complete task successfully without admission', 
     assert.equal(answer.outcome, 'complete');
     assert.equal(answer.task, 'DH-1');
     assert.match(answer.reason, /already complete/i);
+    assert.deepEqual(lastTwo(result.stderr), ['hb: task DH-1 is already complete', 'next: nothing is left to do']);
   }
 });
 

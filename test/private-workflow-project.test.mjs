@@ -11,7 +11,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, refine, task } from './backlog-helpers.mjs';
 import { useArchon } from './integrate-helpers.mjs';
-import { commitSetup, configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, refused, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
+import { assertSetupSteps, commitSetup, configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, refused, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { doctor } from '../src/doctor.mjs';
@@ -247,6 +247,18 @@ test('documented private setup, delivery, activation and landing keep every Horn
     .map(async (args) => refused(await hbStarted(s, args), /workflowRemote routing refused: the retained host lacks the workflow push guard or the split-routing marker/)));
   check();
   assert.equal(fs.existsSync(s.log), false);
+});
+
+test('DH-3065: on a private route the missing commit, then the missing push, is named for that remote and never for origin', () => {
+  const s = plainProject();
+  useArchon({});
+  importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
+  ok(hb(s, ['init', '--as', COORD]));
+  configure(s);
+  git(s.project, 'push', '-q', REMOTE, 'main');
+  const applied = ok(hb(s, ['apply', '--as', COORD])).stdout;
+  assertSetupSteps(s, REMOTE, () => commitSetup(s, applied, 'Set up Hornbook'));
+  assert.deepEqual(publicPushes(s), []);
 });
 
 test('hb apply refuses an unmarked installed task script once a private route is set, even when the rebuild changes nothing', () => {

@@ -114,10 +114,8 @@ const TURNS = [
   [['run', 'hornbook-task', '--preflight'], /no active harness in this project/],
   // A workflow this hb ships and the release of the project does not have yet.
   [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], /no workflow 'hornbook-tryout' yet.*run (hb upgrade --bump patch --as claude:me),/, older, /local component not found/],
-  // Settings without the workflows component get none from an upgrade; hb run answers for itself, as it does for a renamed
-  // workflow, which hb run names anew.
+  // Settings without the workflows component get none from an upgrade, so hb run answers for itself.
   [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], GATED],
-  [['run', 'harness-task'], GATED],
 ];
 // The words of a printed command, each <...> filled in.
 const FILL = { '<id>': 'DH-1', '<host>:<name>': 'claude:coord', '<digest>': 'a'.repeat(64), '<what to build>': 'a page' };
@@ -145,6 +143,15 @@ test('each wrong turn is answered in at most two lines with the right command, a
     }
   }
   assert.deepEqual(wrong, []);
+});
+
+// The rename notice is longer than the two lines of a wrong turn, and none of those answers may stand in its place (DH-3085).
+test('a renamed workflow gets its new name, also without a message or with a plain id in the wrong case', () => {
+  for (const [args, now] of [[['harness-task'], 'hornbook-task'], [['harness-groom', 'dh-1'], 'hornbook-groom']]) {
+    const r = hb(['run', ...args], project);
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.startsWith(`hb: Workflow ${args[0]} was renamed. Run hb run ${now} with the same arguments.`), r.stderr);
+  }
 });
 
 // Each other cause of the missing workflow has an answer of its own, which hb upgrade would hide (DH-3085).

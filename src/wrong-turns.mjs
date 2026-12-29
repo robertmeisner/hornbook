@@ -6,6 +6,7 @@ import path from 'node:path';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { nearest, retype, rightId, writesIds } from '../components/backlog/lib/nearest.mjs';
 import { noHarnessProject } from '../components/backlog/lib/no-harness.mjs';
+import { hostRelease } from './host.mjs';
 import { loadManifest, readProjectManifest } from './manifest.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -85,12 +86,13 @@ const idsAt = (project, typed, places) => Object.fromEntries(places.map((i) => [
 const command = (typed, tokens, at, more = '') => `hb ${retype(typed, more ? { ...at, ...Object.fromEntries(tokens.filter((t) => t.kind === 'option-terminator').map((t) => [t.index, null])) } : at)}${more}`;
 const asOption = (opts) => (opts.as ? '' : ' --as <host>:<name>');
 
-// A project whose settings leave some shipped workflows out gets none of them from an upgrade.
+// An upgrade brings the workflow only where the settings take every shipped one and the release itself lacks it. A release
+// hb run refuses, as a damaged one, gets that refusal, and one that holds the workflow gets the answer of hb run.
 function shippedLater(project, workflow) {
   if (!fs.existsSync(path.join(import.meta.dirname, '../components/workflows', workflow, `${workflow}.yaml`))) return false;
   try {
-    const { include, enabled } = loadManifest(project, { locked: true, offline: true }).components.workflows ?? {};
-    return !include && enabled !== false;
+    const { workflows } = loadManifest(project, { locked: true, offline: true }).components;
+    return Boolean(workflows) && workflows.enabled !== false && !workflows.include && !fs.existsSync(workflowFile(hostRelease(project).dir, workflow));
   } catch { return false; }
 }
 
@@ -100,13 +102,14 @@ function runWorkflow(project, [workflow, ...rest], opts, typed, tokens) {
   const id = idHere(project, opts.task), message = rest.join(' ').trim();
   // A message can be long, so the answer then names only the id to correct.
   if (id) return [`${writesIds([id])}; run ${rest.length ? `the same command with --task ${id}` : command(typed, tokens, idsAt(project, typed, valuesAt(tokens, 'task')), asOption(opts))}`];
+  // Only a current name gets the next two answers: hb run answers a renamed workflow with its new name.
   // A refinement also takes its task as the first word of the message (groomRunTarget in archon.mjs).
-  if (!opts.task && currentWorkflow(workflow) === 'hornbook-groom') {
+  if (!opts.task && workflow === 'hornbook-groom') {
     const [word] = message.split(/\s/), own = idHere(project, word);
     if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }, asOption(opts)) : `the same command with ${own} in place of ${word}`}`];
   }
   // A build of nothing would only cost money. An empty --task, as from a variable that is not set, names no task either.
-  if (currentWorkflow(workflow) === 'hornbook-task' && !opts.task && !message && opts['message-file'] === undefined && !opts.preflight) {
+  if (workflow === 'hornbook-task' && !opts.task && !message && opts['message-file'] === undefined && !opts.preflight) {
     const empty = tokens.flatMap((t) => (t.kind === 'positional' && !t.value.trim() ? [t.index] : t.kind === 'option' && t.name === 'task' ? [t.index, ...(t.inlineValue ? [] : [t.index + 1])] : []));
     const form = (more) => command(typed, tokens, Object.fromEntries(empty.map((i) => [i, null])), more);
     return [`hb run ${workflow} needs a task or an instruction, and nothing was started; for a task of the backlog run ${form(` --task <id>${asOption(opts)}`)}`,

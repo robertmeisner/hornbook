@@ -1,10 +1,12 @@
 # Hornbook guide: Which release will a new task use?
 
-Read the release line in `hb brief`, the plain `hb start` screen or `hb doctor --all`; plain `hb doctor` prints it only when somebody has to act on it. For example, suppose you activated release B on `work` and pushed it to `origin/work`. The remote default is `main`, but the backlog ledger names `hb/integration` for new tasks.
+Read the release line in `hb brief`, the plain `hb start` screen or `hb doctor --all`. For example, suppose you activated release B on `work` and pushed it to `origin/work`. The remote default is `main`, but the backlog ledger names `hb/integration` for new tasks.
 
 ```text
 work B (committed, pushed on origin/work). Default task (cached) origin/hb/integration A at 61ad3f0123, activation absent, remote default origin/main. Next: ask the coordinator to compare the activation with origin/hb/integration before updating it
 ```
+
+Plain `hb doctor` prints the line only when somebody has to act on it.
 
 A new task without an override would read **A** at that tip. The coordinator can check the history of `origin/hb/integration` for the activation before deciding whether to bring B there. A launch can still stop because the checkout holds B. Existing tasks can have their own base and runs in progress keep their release.
 

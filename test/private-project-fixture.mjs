@@ -111,7 +111,17 @@ export function assertSetupSteps(s, alias, commit) {
     // hb deliver's document repeats the words inside JSON; the plain lines are the ones a person reads.
     return { r, text, lines: text.split('\n').filter((l) => /setup is (not committed|committed)/.test(l) && !/^\s*"/.test(l)) };
   };
-  const every = (state, command, other) => {
+  const stopped = (args, reason, next) => {
+    const r = hb(s, args);
+    assert.equal(r.status, 1, r.stderr);
+    const result = JSON.parse(r.stdout);
+    assert.equal(result.outcome, 'blocked');
+    const said = r.stderr.trimEnd().split(/\r?\n/), last = said.slice(-2);
+    assert.match(last[0], /^hb: blocked: /);
+    assert.match(said.join('\n'), reason);
+    assert.match(last[1], next);
+  };
+  const every = (state, command, other, next) => {
     for (const args of commands) {
       const { r, text, lines } = said(args);
       assert.ok(lines.length, `hb ${args[0]} names no missing step: ${text}`);
@@ -126,6 +136,8 @@ export function assertSetupSteps(s, alias, commit) {
       if (alias !== 'origin') assert.doesNotMatch(text, /git push origin/);
       if (['run', 'deliver'].includes(args[0])) assert.equal(r.status, 1, text);
     }
+    // A delivery that stops here ends as every other one: one document on stdout, then the outcome and the next step.
+    for (const args of [commands[3], ['deliver', '--batch', id, 'SHOP-2', '--as', COORD]]) stopped(args, state, next);
     assert.equal(JSON.parse(ok(hb(s, ['task', 'status', id, '--json'])).stdout).stage, 'READY', 'the task stays unclaimed');
     assert.equal(fs.existsSync(statePath(s.project, 'runs.jsonl')), false, 'no run is recorded');
   };
@@ -138,9 +150,11 @@ export function assertSetupSteps(s, alias, commit) {
   fs.writeFileSync(file, bytes);
 
   // hb apply stages nothing itself, so before the staging the step names the commands it lists.
-  every(/is not committed yet.*run hb apply and the git add commands it lists, then git commit/i, 'git commit -m "Set up Hornbook"', 'git push');
+  every(/is not committed yet.*run hb apply and the git add commands it lists, then git commit/i, 'git commit -m "Set up Hornbook"', 'git push',
+    /^next: run hb apply and the git add commands it lists$/);
   commit();
-  every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit');
+  every(/is committed but not pushed/i, `git push ${alias} main`, 'git commit', new RegExp(`^next: (for ${id}, )?run git push ${alias} main$`));
   git(s.project, 'push', '-q', alias, 'main');
   for (const args of [...commands.slice(0, 2), [...commands[2], '--preflight']]) assert.deepEqual(said(args).lines, [], `hb ${args[0]} after the push`);
+  stopped(['deliver', 'SHOP-99', '--as', COORD], /no task SHOP-99/, new RegExp(`^next: .*hb deliver SHOP-99 --as ${COORD}`));
 }

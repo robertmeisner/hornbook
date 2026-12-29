@@ -9,7 +9,7 @@ import { localGit, releaseTarget, routeOf } from './release-target.mjs';
 const COMMIT = 'git commit -m "Set up Hornbook"';
 
 // null when the setup is saved, or when something else is wrong and has its own message: no readable release, or a commit
-// that lacks some of its files. Else { state: 'uncommitted' | 'unpushed', command, line }. Only local refs are read.
+// that lacks some of its files. Else { state: 'uncommitted' | 'unpushed', step, line }: `line` ends with `step`. Only local refs are read.
 export function setupStep(project, route = routeOf(project).route) {
   const git = localGit(project);
   const { release } = readActive(project);
@@ -31,11 +31,10 @@ export function setupStep(project, route = routeOf(project).route) {
   if (!committed) {
     // hb upgrade stages the setup itself; hb apply prints the git add commands, and prints them again when run again.
     const staged = git('ls-files', '--error-unmatch', '--', stateRel(project, 'active.json')).ok;
-    const stage = 'hb apply and the git add commands it lists';
-    return { state: 'uncommitted', command: staged ? COMMIT : stage,
-      line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `${stage}, then ${COMMIT}`}` };
+    const step = `${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `hb apply and the git add commands it lists, then ${COMMIT}`}`;
+    return { state: 'uncommitted', step, line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${step}` };
   }
   if (!remote) return null;
-  const command = `git push ${route.alias} ${bashQuote(branch)}`;
-  return { state: 'unpushed', command, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${elsewhere ? `bring the setup commit to ${branch}, then ` : ''}run ${command}` };
+  const step = `${elsewhere ? `bring the setup commit to ${branch}, then ` : ''}run git push ${route.alias} ${bashQuote(branch)}`;
+  return { state: 'unpushed', step, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${step}` };
 }

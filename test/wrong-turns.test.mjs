@@ -14,7 +14,7 @@ const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const { project } = setup(1);
 const sub = path.join(project, 'docs', 'deep');
 fs.mkdirSync(sub, { recursive: true });
-writeJson(path.join(project, 'hornbook.json'), { name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: { mine: { kind: 'skills', source: { type: 'local', path: './own' } } } });
+writeJson(path.join(project, 'hornbook.json'), { name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
 writeFile(workflowFile(project, 'hornbook-task', 'installed'), 'name: hornbook-task\n');
 // The record of what the release installed, so hb trusts the task script and answers through it.
 const installed = [...walk(statePath(project, 'bin')).map((f) => `${stateRel(project, 'bin')}/${f}`), path.relative(project, workflowFile(project, 'hornbook-task', 'installed')).split(path.sep).join('/')];
@@ -42,8 +42,9 @@ const TURNS = [
   [['lane', 'prp'], /\bhb lane prep\b/],
   [['component', 'enable'], /\bhb component enable <id>/],
   [['component', 'set'], /\bhb component set <id> <key> <json>/],
-  [['component', 'disable', 'nope'], /\bnope\b.*\bmine\b/],
-  [['component', 'remove', 'nope'], /\bnope\b.*\bmine\b/],
+  // `core` is two letters from `nope`: hb names no component to switch off or remove, only the ones there are.
+  [['component', 'disable', 'nope'], /'nope'.*its components: core, mine; run hb component disable <id>$/],
+  [['component', 'remove', 'nope'], /'nope'.*its components: core, mine; run hb component remove <id>$/],
   [['init'], ROOT, sub],
   [['doctor'], ROOT, sub],
   [['brief'], ROOT, sub],

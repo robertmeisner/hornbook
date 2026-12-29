@@ -224,7 +224,7 @@ export async function deliver(project, id, actor, {
     const launchRefusal = (workflow, state) => {
       if (profile !== undefined) try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
       const setup = unsavedSetup(project);
-      if (setup) return stop(setup.line, state, { nextAction: `run ${setup.command}, then run hb deliver ${id} --as ${actor} again` });
+      if (setup) return stop(setup.line, state, { nextAction: `${setup.step}, then run hb deliver ${id} --as ${actor} again` });
       const signIn = workflowSignInStop(project, workflow, profile);
       return signIn && stop(signIn.message, state, { nextAction: `run ${signIn.command}, then run hb deliver ${id} --as ${actor} again` });
     };

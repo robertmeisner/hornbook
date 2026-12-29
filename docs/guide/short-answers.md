@@ -27,6 +27,8 @@ next: read the sections of version 3f0c2a9d81b4; if you approve exactly them: hb
 - A finished delivery says that nothing is left to do.
 - At acceptance the command is the first one `hb task next-step <id>` gives the same person or agent.
 - In a batch, the lines about tasks left out come before the two.
+- A refusal before the delivery starts, such as a setup nobody has committed or an id no task has, ends in the same way.
+- Two refusals come before all of this and print plain lines without a document: a command that cannot work as typed ([wrong turns](#wrong-turns)), and a session that has to run `hb start` first.
 
 Stdout is always exactly one JSON document. Without `--json` it leaves out the task's full `status` and, at acceptance, `taskDetails`; `hb task status <id>` and `hb task show <id>` print those. The sections to approve, the acceptance packet and the whole `nextAction` are in both forms. A script that reads `status` or `taskDetails` passes `--json`.
 
@@ -69,4 +71,4 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb doctor` in a subfolder of the project | the same command with `--project <top folder>` |
 | `hb init` in a subfolder of the project | the same, and `--project .` for a project of its own there |
 
-hb proposes a name only when one is close to what you typed.
+hb proposes a name only when one is close to what you typed. For a component it never guesses, because following a wrong guess would switch off or remove another one; it lists the components instead.

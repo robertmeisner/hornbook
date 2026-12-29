@@ -60,8 +60,8 @@ function component(project, [sub, id, key, value]) {
     if (active) for (const name of Object.keys(readJson(path.join(releasePath(project, active), 'release.json'), {}).components ?? {})) known.add(name);
   } catch { return null; }
   if (known.has(id)) return null;
-  const near = nearest(id, [...known]);
-  return [`this project has no component '${id}', and nothing was changed; ${near ? `run hb component ${sub} ${near}` : `its components: ${[...known].sort().join(', ') || 'none'}; run hb component ${sub} <id>`}`];
+  // No guess here: the guessed command would switch off or remove a component nobody named.
+  return [`this project has no component '${id}', and nothing was changed; its components: ${[...known].sort().join(', ') || 'none'}; run hb component ${sub} <id>`];
 }
 
 function runWorkflow(project, [workflow, ...rest], opts) {

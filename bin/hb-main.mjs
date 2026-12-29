@@ -160,6 +160,21 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     if (!opts.json) console.error(`hb: blocked: ${r.reason}\nnext: ${r.nextAction}`);
     process.exitCode = 1;
   }
+  // Every end of hb deliver (DH-3065): the one document on stdout, then the outcome and the next step on stderr.
+  async function showDelivery(result) {
+    const { deliverLines, shortResult } = await import('../src/deliver-answer.mjs');
+    const actor = opts.as ?? process.env.HB_ACTOR;
+    show(opts.json ? result : shortResult(result));
+    for (const l of result.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
+    if (result.outcome === 'blocked') {
+      process.exitCode = 1;
+      result.nextAction ??= `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`;
+    }
+    // At acceptance the start screen and this stop give one command: hb task next-step is asked for the same actor.
+    let step;
+    if (result.outcome === 'acceptance-required') try { step = taskScript(project, ['next-step', result.task, '--no-fetch', '--as', actor, '--json']).steps?.[0]; } catch { /* the document's own next action */ }
+    for (const line of deliverLines(result, { actor, step })) console.error(line);
+  }
   const toStderr = (line) => console.error(line);
   const unreadOk = opts['ignore-unreadable-runs'] === true;
 
@@ -1117,19 +1132,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       const actor = opts.as ?? process.env.HB_ACTOR;
-      const { deliverLines, shortResult } = await import('../src/deliver-answer.mjs');
       const options = { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile };
       const result = await onStderr(() => (opts.batch ? deliverBatch(project, args, actor, options) : deliver(project, args[0], actor, { ...options, digest: opts.digest })));
-      show(opts.json ? result : shortResult(result));
-      for (const l of result.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
-      if (result.outcome === 'blocked') {
-        process.exitCode = 1;
-        result.nextAction ??= `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`;
-      }
-      // At acceptance the start screen and this stop give one command: hb task next-step is asked for the same actor.
-      let step;
-      if (result.outcome === 'acceptance-required') try { step = taskScript(project, ['next-step', result.task, '--no-fetch', '--as', actor, '--json']).steps?.[0]; } catch { /* the document's own next action */ }
-      for (const line of deliverLines(result, { actor, step })) console.error(line);
+      await showDelivery(result);
     },
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {
@@ -1740,9 +1745,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
     process.exitCode = 2;
   } else {
-    let freshRun = false;
+    let freshRun = false, delivering = false;
     try {
       validateOptions();
+      delivering = cmd === 'deliver' && (opts.batch || args.length === 1);
       const dispatchRun = handler === commands.run;
       let positionalHint;
       // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
@@ -1922,6 +1928,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (opts.json) show(err.recordedResult);
         else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
+      } else if (delivering) {
+        // A refusal before the delivery could return a result, such as a setup nobody committed or an unknown task, ends the same way.
+        const again = `run hb deliver ${args.join(' ')}${opts.batch ? ' --batch' : ''} --as ${opts.as ?? process.env.HB_ACTOR ?? '<host>:<name>'} again`;
+        await showDelivery({ outcome: 'blocked', ...(!opts.batch && { task: args[0] }), reason: err.message, nextAction: `${err.step ?? 'correct what the line above names'}, then ${again}` });
+        process.exitCode = err.exitCode ?? 1;
       } else {
         if (err.stageChanges && opts.json) show({ activated: false, stageChanges: err.stageChanges });
         if (err.quotaRefusal && opts.json) show({ outcome: 'blocked', reason: err.message });

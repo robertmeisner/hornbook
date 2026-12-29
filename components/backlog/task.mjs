@@ -207,7 +207,10 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead) : cache());
-  model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  // A store that holds the backlog without the code (hb ui --remote) asks Git nothing about it: the card names the stage.
+  model.recorded = process.env.HB_RECORDED === '1';
+  if (model.recorded) model.ask = { ...Object.fromEntries(Object.entries(model.ask).map(([k, v]) => [k, typeof v === 'function' ? () => null : v])), hasCommit: () => false, shallow: () => true };
+  model.derived = (id) => deriveTask(model, id, { repo: model.recorded ? undefined : call.project, memo, historical: model.recorded });
   // The memo derived() writes to, which the view of finished tasks (lib/brief-ended.mjs) layers its stored entries over (DH-2294).
   model.memo = memo;
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).

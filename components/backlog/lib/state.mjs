@@ -975,9 +975,10 @@ function handoverSelectionHolds(model, r) {
   const list = r.selection.list;
   const key = list === undefined ? selectionText(r.selection) : `${list}:${r.selection.ledger}`;
   try {
-    if (r.commit && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
+    if (r.commit && !model.recorded && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
     const stored = list === undefined ? null : storedList(model, list);
     if (list !== undefined && !stored?.set.has(r.task)) return false;
+    if (model.recorded) return true; // the older revision is not here; the script that wrote it checked it
     const tasks = stored?.tasks ?? r.selection.tasks;
     if (!cache.has(key)) {
       if (model.point) pointRead(model, tasks.map((id) => ({ kind: 'v', commit: r.selection.ledger, id, file: model.tasks.get(id)?.file })), true);
@@ -2149,7 +2150,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled, keptHere), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...directReach()];
-  const directed = directOn && !directMissing.length;
+  // Without the code the card names the stage: the gates up to it were passed where the code is.
+  const carded = model.recorded && task.meta.status in STAGE ? task.meta.status : null;
+  const directed = directOn && (!directMissing.length || STAGE[carded] >= STAGE.VERIFY);
   // The record counted the review of its own range as repair evidence for every accepted finding.
   if (directed) open.owed = [];
   if (directOn) gates.length = 0;
@@ -2168,13 +2171,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     gates.push({ into: 'DONE', ok: !reasons.length, reasons, direct: true });
   }
 
+  if (carded) for (const g of gates) if (STAGE[g.into] <= STAGE[carded]) Object.assign(g, { ok: true, reasons: [] });
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   // Changing role holders, or holding the groom or checking its reason, is administrative and does not start refinement of an idea; nor does
   // the draft receipt that filing a complete card writes (`filed`), or hb pump would groom it before its goal fit.
   const firstWork = list.find((r) => !['migrated', 'handover', 'role-change', 'groom-hold', 'still-waits'].includes(r.type) && !(r.type === 'draft' && r.filed === true));
   const imported = !!legacy && legacy.legacyStage !== 'IDEA';
   const worked = !!firstWork || imported;
-  const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
+  const stage = carded ?? (passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA');
   let fastLane = null;
   const laneSettings = selectedLane(model.hb, selected);
   if (!historical && selected?.attestation === 'observable' && laneSettings.enabled) {

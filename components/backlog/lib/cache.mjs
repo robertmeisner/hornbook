@@ -260,11 +260,13 @@ const MARK_FILE = 'answers-code';
 const READ_FILE = 'read-code';
 const markOf = (dir, file) => attempt(() => fs.readFileSync(path.join(dir, file), 'utf8'), null);
 const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
+// A cut-off history can be completed later, which would change an answer. A recorded store (task.mjs, wrap) stays as it is.
+const cutOff = (common) => process.env.HB_RECORDED !== '1' && fs.existsSync(path.join(common, 'shallow'));
 // The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
 // take the most recently used sibling's reusable answers, skipping stores that have none; its `o` and `v` answers too
 // when its mark file equals `mark`, and its `d` answers when its read-code file equals `readMark`.
 const storedAnswers = (common, dir, mark, readMark) => {
-  if (!dir || fs.existsSync(path.join(common, 'shallow'))) return new Map();
+  if (!dir || cutOff(common)) return new Map();
   const file = path.join(dir, 'answers.json');
   if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
   const root = path.dirname(dir);
@@ -542,7 +544,7 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
   const added = new Map();
   const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark, readMark));
 
-  const shallow = () => fs.existsSync(path.join(common, 'shallow'));
+  const shallow = () => cutOff(common);
   const saves = () => !!dir && !readOnly && !shallow();
   const flush = () => {
     if (!saves()) return;

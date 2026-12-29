@@ -8,7 +8,7 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { advance, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -604,8 +604,10 @@ test('upgrade checks an existing ledger with both release readers and restores f
   // Every task that would change stage is named, with its claim, in the text and as data bound to what was compared.
   task(p, ['new', 'Another task'], { as: 'claude:coord' });
   task(p, ['pause', 'DH-2', '--reason', 'waiting'], { as: 'human:robert' });
-  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), (e) => {
-    assert.match(e.message, /^backlog task DH-1: active stage REVIEW, candidate stage DONE; claimed by codex:w1; findings that would no longer block: receipts\/DH-1\/\S+#B2, receipts\/DH-1\/\S+#B1\nbacklog task DH-2: active stage REFINING, candidate stage DONE; paused: a person must resume it before a decision on it counts\n.*nothing was activated/);
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }), actor: 'claude:coord', accept: { fingerprint: 'a'.repeat(64), reason: 'whatever' } }), (e) => {
+    assert.match(e.message, /^backlog task DH-1: active stage REVIEW, candidate stage DONE; claimed by codex:w1; findings that would no longer block: receipts\/DH-1\/\S+#B2, receipts\/DH-1\/\S+#B1\nbacklog task DH-2: active stage REFINING, candidate stage DONE; paused: a person must resume it before a decision on it counts\n.*nothing was activated.*\nThis cannot be accepted: DH-1, DH-2 would finish or open again/);
+    assert.doesNotMatch(e.message, /--accept/);
+    assert.equal(e.fingerprint, null);
     const { ledger, active: from, candidate, tasks } = e.stageChanges;
     assert.match(ledger, /^[0-9a-f]{40}$/);
     assert.equal(from, second.release);
@@ -630,6 +632,188 @@ test('upgrade checks an existing ledger with both release readers and restores f
   assert.equal(readActive(p).release, second.release);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+});
+
+// DH-3062. A copy of the backlog component whose reader sees the stage `stage` (an expression over the derived task `d`)
+// and lists no finding of a task it moves; `edit` changes its files first.
+function movingReader(p, name, stage, edit = () => {}) {
+  const dir = path.join(p, name);
+  fs.cpSync(components('backlog'), dir, { recursive: true });
+  edit(dir);
+  const file = path.join(dir, 'lib/state.mjs');
+  fs.writeFileSync(file, `${fs.readFileSync(file, 'utf8').replace('export function deriveTask(', 'function originalDeriveTask(')}
+export function deriveTask(...args) { const d = originalDeriveTask(...args), stage = ${stage}; return stage === d.stage ? d : { ...d, stage, open: { task: [], code: [], owed: [] } }; }\n`);
+  return dir;
+}
+// The release before this kind of record: it knows neither the receipt nor the command that writes it.
+const beforeRecord = (dir) => {
+  for (const file of ['lib/state.mjs', 'commands/delivery.mjs']) {
+    const f = path.join(dir, file);
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(", 'upgrade-accepted']);", ']);').replace("'accept-upgrade'(opts)", "'not-yet'(opts)"));
+  }
+};
+const useReader = (p, dir) => {
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.components.backlog.source.path = dir;
+  writeJson(path.join(p, 'harness.json'), m);
+};
+const outcome = async (promise) => { try { return { result: await promise, message: '' }; } catch (error) { return { error, message: error.message }; } };
+
+test('an accepted change of stage activates the release and leaves a record; anything else the person did not read is refused', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject(), remote = path.join(path.dirname(p), 'remote.git');
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  useReader(p, movingReader(p, 'reader-old', 'd.stage', beforeRecord));
+  // stageSetup: a staged setup would go into the first commit on a task branch and leave with it.
+  const options = { validate: () => ({ ok: true, results: [] }), replay: () => ({ ok: true, changes: [], fingerprint: null }), bump: 'patch', stageSetup: false };
+  const first = await upgrade(p, options);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
+    task(p, ['new', `Task ${id}`], { as: 'claude:coord' });
+    refine(p, id, 'claude:coord');
+    makeReady(p, id);
+    task(p, ['claim', id], { as: 'codex:w1' });
+    advance(p, id, id === 'DH-3' ? 'IMPLEMENTING' : 'REVIEW');
+  }
+  const base = task(p, ['status', 'DH-1', '--json']).batchBaseline;
+  const review = (finding) => task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head: git(p, 'rev-parse', 'origin/hb/task/DH-1'), verdict: 'request changes', findings: [{ id: finding, severity: 'blocker', text: 'breaks' }] })], { as: 'claude:reviewer' });
+  review('B1');
+  task(p, ['pause', 'DH-2', '--reason', 'waiting'], { as: 'human:robert' });
+  const candidate = movingReader(p, 'reader-new', "d.stage === 'REVIEW' ? 'VERIFY' : d.stage");
+  useReader(p, candidate);
+  const tip = () => git(remote, 'rev-parse', 'hb/backlog');
+  // Every refusal below leaves the ledger and the active release as they were.
+  const refused = async (extra) => {
+    const before = tip();
+    const { message, error } = await outcome(upgrade(p, { ...options, ...extra }));
+    assert.equal(readActive(p).release, first.release, message);
+    assert.equal(tip(), before, message);
+    return { message, fingerprint: error?.fingerprint, stageChanges: error?.stageChanges };
+  };
+  const accept = (fingerprint, actor = 'claude:coord') => ({ actor, accept: { fingerprint, reason: 'findings are advice now' } });
+
+  // A changed stage and a changed replay, started as hb release does: one refusal, one fingerprint, one command.
+  const replay = () => ({ release: null, limit: 20, replayed: ['r1'], skipped: [], ok: false, fingerprint: 'f'.repeat(64), changes: [{ run: 'r1', workflow: 'hornbook-task', kind: 'verdict', recorded: 'passed', derived: 'blocked' }] });
+  const both = await refused({ locked: true, replay });
+  assert.match(both.message, /^backlog task DH-1: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; findings that would no longer block: \S+#B1\nbacklog task DH-2: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; paused/);
+  assert.match(both.message, /r1 hornbook-task verdict: passed -> blocked/);
+  assert.match(both.message, /hb upgrade --locked --bump patch --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
+  assert.equal(both.message.match(/--accept ([0-9a-f]{64})/)[1], both.fingerprint);
+  assert.doesNotMatch(both.message, /--accept-replay/);
+  const planned = await refused({ activateNow: false });
+  assert.match(planned.message, /at another stage/);
+  assert.doesNotMatch(planned.message, /--accept/);
+
+  // The fingerprint names what was read: without the replay difference it is another one, and so it is with one more
+  // finding or one more task. The replay's own fingerprint accepts no changed stage.
+  const stage = await refused({});
+  assert.notEqual(stage.fingerprint, both.fingerprint);
+  for (const extra of [accept('a'.repeat(64)), accept(both.fingerprint)]) {
+    const wrong = await refused(extra);
+    assert.match(wrong.message, new RegExp(`the accepted fingerprint ${extra.accept.fingerprint} is not the current one.*--accept ${stage.fingerprint} `));
+  }
+  const old = await refused({ replay, acceptReplay: { fingerprint: 'f'.repeat(64), reason: 'intended' } });
+  assert.match(old.message, new RegExp(`^backlog task DH-1[^]*--accept-replay accepts no changed stage.*--accept ${both.fingerprint} `));
+  review('B2');
+  const finding = await refused(accept(stage.fingerprint));
+  assert.match(finding.message, /#B2/);
+  advance(p, 'DH-3', 'REVIEW');
+  const third = await refused(accept(finding.fingerprint));
+  assert.match(third.message, new RegExp(`backlog task DH-3: active stage REVIEW[^]*--accept ${third.fingerprint} `));
+
+  // Whoever accepts decides about every task that moves; a delegation changes none of the listed facts.
+  assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /claude:stand-in may not accept the move of DH-1/);
+  for (const id of ['DH-1', 'DH-2']) task(p, ['delegate', id, '--role', 'po', '--delegate', 'claude:stand-in', '--channel', 'chat: decide for me'], { as: 'human:robert' });
+  assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /claude:stand-in may not accept the move of DH-3/);
+  task(p, ['delegate', 'DH-3', '--role', 'coordinator', '--delegate', 'claude:stand-in', '--channel', 'chat: decide for me'], { as: 'claude:coord' });
+
+  // A second clone that still has the old release.
+  const other = clone(path.dirname(p), remote, 'second'), state = path.dirname(statePath(p, 'active.json'));
+  const give = () => { fs.rmSync(path.join(other, path.basename(state)), { recursive: true, force: true }); fs.cpSync(state, path.join(other, path.basename(state)), { recursive: true }); };
+  const there = (...args) => run(other, args, { cli: true, env: { HB_FETCH_WINDOW: '0' } });
+  const stages = () => ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => JSON.parse(there('status', id, '--json').stdout).stage);
+  task(p, ['new', 'An idea'], { as: 'claude:coord' });
+  give();
+  const before = stages();
+  assert.deepEqual(before, ['REVIEW', 'REVIEW', 'REVIEW', 'IDEA']);
+
+  // A ledger that refuses the record keeps the old release active.
+  const hook = path.join(remote, 'hooks/pre-receive');
+  writeFile(hook, '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(hook, 0o755);
+  assert.match((await refused(accept(third.fingerprint, 'claude:stand-in'))).message, /accept-upgrade/);
+  fs.rmSync(hook);
+
+  // An activation that fails after the record keeps the old release, and the next try writes no second record.
+  const managed = path.join(p, 'AGENTS.md'), text = fs.readFileSync(managed, 'utf8'), unrecorded = tip();
+  fs.writeFileSync(managed, text.replace(/(<!-- [^\n]*\n)/, '$1edited by hand\n'));
+  const stopped = await outcome(upgrade(p, { ...options, ...accept(third.fingerprint, 'claude:stand-in') }));
+  assert.match(stopped.message, /modified: AGENTS\.md/);
+  assert.equal(readActive(p).release, first.release);
+  fs.writeFileSync(managed, text);
+  const recorded = tip();
+  assert.equal(git(remote, 'rev-parse', `${recorded}^`), unrecorded, 'one record');
+
+  const { result, message } = await outcome(upgrade(p, { ...options, ...accept(third.fingerprint, 'claude:stand-in') }));
+  assert.equal(result?.activated, true, message);
+  assert.equal(readActive(p).release, result.release);
+  assert.equal(tip(), recorded, 'no second record');
+  assert.equal(fs.existsSync(statePath(p, 'replay-accepted.jsonl')), false, 'no replay differed');
+  const now = (id) => JSON.parse(run(p, ['status', id, '--json'], { cli: true }).stdout);
+  assert.deepEqual(['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((id) => now(id).stage), ['VERIFY', 'VERIFY', 'VERIFY', 'IDEA']);
+  assert.equal(now('DH-1').claim.actor.id, 'codex:w1');
+  assert.equal(now('DH-2').condition, 'PAUSED');
+
+  // The old release reads the same stages and names the record and its commit only as warnings.
+  assert.deepEqual(stages(), before);
+  const about = (r) => `${r.stdout}${r.stderr}`.split('\n').filter((line) => line.includes('upgrade-accepted') || line.includes(recorded.slice(0, 12)));
+  const warned = about(there('verify'));
+  assert.equal(warned.length, 2, warned.join('\n'));
+  for (const line of warned) assert.match(line, /^\s*warn /);
+  give();
+  assert.deepEqual(about(there('verify')), []);
+  for (const [id, was] of [['DH-1', true], ['DH-2', true], ['DH-3', true], ['DH-4', false]]) {
+    const lines = there('history', id).stdout.split('\n').filter((line) => line.includes('upgrade-accepted'));
+    assert.equal(lines.length, was ? 1 : 0, id);
+    if (was) for (const said of ['claude:stand-in', 'findings are advice now', 'REVIEW -> VERIFY', first.release, result.release]) assert.ok(lines[0].includes(said), `${said}: ${lines[0]}`);
+    const row = JSON.parse(there('history', id, '--json').stdout).history.find((r) => r.type === 'upgrade-accepted');
+    if (was) assert.deepEqual([row.actor.id, row.reason, row.from, row.to, row.moves.map((m) => m.id)], ['claude:stand-in', 'findings are advice now', first.release, result.release, ['DH-1', 'DH-2', 'DH-3']]);
+  }
+
+  // DH-4 names neither coordinator nor PO, so anyone may accept its move.
+  useReader(p, movingReader(p, 'reader-idea', "d.stage === 'REVIEW' ? 'VERIFY' : d.stage === 'IDEA' ? 'REFINING' : d.stage"));
+  const idea = await outcome(upgrade(p, options));
+  assert.match(idea.message, /^backlog task DH-4: active stage IDEA, candidate stage REFINING\n/);
+  const taken = await outcome(upgrade(p, { ...options, ...accept(idea.error.fingerprint, 'claude:anyone') }));
+  assert.equal(taken.result?.activated, true, taken.message);
+
+  // Nothing differs any more: an acceptance from before lets the upgrade go on and records nothing.
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.policy = { append: ['A changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), m);
+  const last = tip();
+  const clean = await outcome(upgrade(p, { ...options, ...accept(idea.error.fingerprint) }));
+  assert.equal(clean.result?.activated, true, clean.message);
+  assert.equal(tip(), last);
+});
+
+test('an upgrade never opens a finished task again, whatever is accepted', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  useReader(p, movingReader(p, 'reader-done', "'DONE'"));
+  const options = { validate: () => ({ ok: true, results: [] }), actor: 'claude:coord', accept: { fingerprint: 'a'.repeat(64), reason: 'whatever' } };
+  const first = await upgrade(p, options);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  useReader(p, components('backlog'));
+  const { message, error } = await outcome(upgrade(p, options));
+  assert.match(message, /^backlog task DH-1: active stage DONE, candidate stage IDEA\n[^]*\nThis cannot be accepted: DH-1 would finish or open again/);
+  assert.doesNotMatch(message, /--accept/);
+  assert.equal(error.fingerprint, null);
+  assert.equal(readActive(p).release, first.release);
 });
 
 test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {

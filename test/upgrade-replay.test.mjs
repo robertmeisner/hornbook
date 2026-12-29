@@ -69,13 +69,15 @@ test('AC 1: the activation path replays once under the candidate, and a differen
   assert.equal(r.activated, false);
   assert.deepEqual(r.replay, differs());
   assert.match(r.message, new RegExp(`fingerprint ${F}: 1 change\\(s\\) in 1 run\\(s\\)`));
-  assert.ok(r.message.includes(`hb upgrade --accept-replay ${F} --reason "<why>"`), r.message);
+  assert.match(r.fingerprint, /^[0-9a-f]{64}$/);
+  assert.notEqual(r.fingerprint, F, 'it covers the candidate too');
+  assert.ok(r.message.endsWith(`hb upgrade --bump minor --accept ${r.fingerprint} --reason "<why>" --as <name>`), r.message);
   assert.equal(readActive(dir).release, was, 'the previous release stays active');
   assert.deepEqual(snap(dir), before, 'manifest, lock, package files and active.json are byte-equal');
   assert.ok(fs.existsSync(statePath(dir, 'build', r.release)), 'the candidate stays built');
   const text = up.formatUpgrade(r);
   assert.match(text, /r1 hornbook-task verdict: passed -> blocked/);
-  assert.ok(text.includes(`--accept-replay ${F} --reason`));
+  assert.ok(text.includes(`--accept ${r.fingerprint} --reason`));
 });
 
 test('AC 2: a clean replay activates; the up-to-date path, --no-activate and a failed validation replay nothing', async () => {
@@ -144,7 +146,7 @@ test('AC 4: an accepted fingerprint appends one record line; a different one is 
   const wrong = await up.upgrade(dir, { validate: pass, replay: replayer(differs()).replay, acceptReplay: { fingerprint: 'a'.repeat(64), reason: 'old' } });
   assert.equal(wrong.activated, false);
   assert.ok(wrong.message.includes(`the accepted fingerprint ${'a'.repeat(64)} is not the current one`), wrong.message);
-  assert.ok(wrong.message.includes(`--accept-replay ${F} --reason`), wrong.message);
+  assert.ok(wrong.message.includes(`--accept ${wrong.fingerprint} --reason`), wrong.message);
   assert.equal(fs.existsSync(accepted(dir)), false);
 
   const r = await up.upgrade(dir, { validate: pass, replay: replayer(differs()).replay, actor: 'claude:tester', acceptReplay: { fingerprint: F, reason: 'intended' } });
@@ -156,6 +158,16 @@ test('AC 4: an accepted fingerprint appends one record line; a different one is 
   assert.deepEqual({ ...line, at: null }, { fingerprint: F, reason: 'intended', release: r.release, actor: 'claude:tester', at: null });
   assert.ok(!Number.isNaN(Date.parse(line.at)));
   assert.match(fs.readFileSync(statePath(dir, '.gitignore'), 'utf8'), /^replay-accepted\.jsonl$/m, 'the record is machine-local and ignored');
+
+  // --accept takes the printed fingerprint, and asks no role for a replay alone; the record names the replay's own.
+  const other = project();
+  const accept = { fingerprint: wrong.fingerprint, reason: 'intended' };
+  const stale = await up.upgrade(other, { validate: pass, replay: replayer({ ...differs('e'.repeat(64)), changes: [] }).replay, actor: 'claude:tester', accept });
+  assert.equal(stale.activated, false);
+  assert.ok(stale.message.includes(`the accepted fingerprint ${wrong.fingerprint} is not the current one`), stale.message);
+  const now = await up.upgrade(other, { validate: pass, replay: replayer(differs()).replay, actor: 'claude:tester', accept });
+  assert.equal(now.activated, true, now.message);
+  assert.deepEqual({ ...JSON.parse(fs.readFileSync(accepted(other), 'utf8')), at: null }, { ...line, at: null });
 });
 
 test('AC 5: a misused accept pair is a usage error before anything is built or validated', async () => {
@@ -173,6 +185,15 @@ test('AC 5: a misused accept pair is a usage error before anything is built or v
   for (const [acceptReplay, activateNow, error] of cases) {
     await assert.rejects(up.upgrade(dir, { ...stubs, acceptReplay, activateNow }), error, JSON.stringify([acceptReplay, activateNow]));
   }
+  const good = { fingerprint: F, reason: 'why' };
+  for (const [options, error] of [
+    [{ accept: { fingerprint: F } }, /--accept <fingerprint> and --reason <text> go together/],
+    [{ accept: { reason: 'why' } }, /--accept <fingerprint> and --reason <text> go together/],
+    [{ accept: { fingerprint: F, reason: '  ' } }, /--reason must say why/],
+    [{ accept: good, actor: null }, /--accept needs a name: --as <host:name> or HB_ACTOR/],
+    [{ accept: good, activateNow: false }, /--accept cannot be combined with --no-activate/],
+    [{ accept: good, acceptReplay: good }, /--accept cannot be combined with --accept-replay/],
+  ]) await assert.rejects(up.upgrade(dir, { ...stubs, actor: 'claude:tester', ...options }), error, JSON.stringify(options));
   assert.equal(calls, 0);
   assert.equal(fs.existsSync(dir), false);
 });

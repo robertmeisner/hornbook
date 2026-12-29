@@ -6,7 +6,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
-import { groomVersion } from '../components/backlog/lib/groom.mjs';
+import { groomVersion, refineCommand, refinementLeft } from '../components/backlog/lib/groom.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, unsavedSetup, waitRun, workflowSignInStop, writeDeliveryLine } from './archon.mjs';
@@ -640,10 +640,10 @@ export async function deliver(project, id, actor, {
       return listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-groom' && taskIdInRun(r.user_message) === id)
         .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0)).map((r) => ({ id: r.id, status: r.status, ...done.get(r.id) }));
     };
-    // The recorded groom run that produced the current version: its draft receipt names that version.
-    const producedBy = () => {
+    // The draft receipt of the current version; its run is the recorded groom that produced that version.
+    const draftReceipt = () => {
       const h = history();
-      return h.history.filter((r) => r.type === 'draft').map((r) => receipt(h.ledger, r)).filter((r) => r.taskVersion === state.show.version).at(-1)?.run ?? null;
+      return h.history.filter((r) => r.type === 'draft').map((r) => receipt(h.ledger, r)).filter((r) => r.taskVersion === state.show.version).at(-1) ?? null;
     };
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
@@ -660,12 +660,13 @@ export async function deliver(project, id, actor, {
         command, ...(fit && { goalFitCommand: fit }),
         nextAction: `${fit ? `The coordinator records the goal fit first, because an approval is refused without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
     };
+    const refineAgain = refineCommand(shellArg(id), shellArg(actor));
     const afterGroom = (res) => {
       state = read();
       const run = res?.run;
       const check = run ? `hb run --check ${run} --as ${actor}` : `hb task status ${id} --json`;
       const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
-      if (res?.verdict !== 'passed') return blocked(`${goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}`);
+      if (res?.verdict !== 'passed') return blocked(`${goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}${['failed', 'blocked', 'unsettled'].includes(res?.verdict) && !state.status.groomHold ? `: once the cause is fixed, refine it again with ${refineAgain}` : ''}`);
       if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
       // A stored passed verdict (readOnly) is a run the pump already recorded, possibly after retiring its worktree: the
       // ledger state below, not the re-read, says whether its proposal was applied (DH-1020).
@@ -684,15 +685,20 @@ export async function deliver(project, id, actor, {
       return afterGroom(await resumeRun(run.id, 'groom run'));
     };
     const refine = async (rows) => {
-      let made;
-      try { made = producedBy(); } catch (e) { return stop(`cannot read the draft receipts of ${id}: ${e.message}; nothing launched`, state); }
-      const by = made && rows.find((r) => r.id === made);
+      let draft;
+      try { draft = draftReceipt(); } catch (e) { return stop(`cannot read the draft receipts of ${id}: ${e.message}; nothing launched`, state); }
+      const made = draft?.run, by = made && rows.find((r) => r.id === made);
       if (onlyApproval(state)) return (by && splitStop(made, by.artifacts)) || approval();
-      // The version came from a recorded groom: the groom cannot say more, so the READY gate's own reasons stop the call.
-      if (made) return stop(`${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'} (its current version came from groom run ${made})`, state, { run: made });
-      // A recorded groom that failed or was blocked on this very version: another groom would repeat it.
-      const failed = rows.find((r) => r.verdict && !['passed', 'retired'].includes(r.verdict) && groomVersion(r.artifacts) === state.show.version);
-      if (failed) return stop(`groom run ${failed.id} of this version of ${id} was recorded ${failed.verdict}; delivery starts no second groom for an unchanged version: read the run with hb run --check ${failed.id} --as ${actor}, then edit the task or start the groom by hand`, state, { run: failed.id, nextAction: `hb run --check ${failed.id} --as ${actor}` });
+      // A recorded groom that failed or was blocked on this very version: another groom could repeat it, so a person starts it.
+      const failed = !made && rows.find((r) => r.verdict && !['passed', 'retired'].includes(r.verdict) && groomVersion(r.artifacts) === state.show.version);
+      const left = refinementLeft({ draft, declined: state.status.declined, regrill: state.status.regrill, failed });
+      const hold = state.status.groomHold;
+      if (left && !(left === 'again' && hold)) {
+        // A refined version the PO sent back, or one that waits for something a groom does not settle: the READY gate's own reasons stop the call.
+        const why = made ? `${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'} (its current version came from groom run ${made})`
+          : `groom run ${failed.id} of this version of ${id} was recorded ${failed.verdict}; delivery starts no second groom for an unchanged version: read the run with hb run --check ${failed.id} --as ${actor}, then edit the task or refine this text again`;
+        return stop(why, state, { run: made ?? failed.id, ...(left === 'again' && { nextAction: refineAgain }) });
+      }
       // The pump grooms REFINING tasks in its own cycle, and may have started this one after the rows above were read. A
       // groom it started is adopted here, immediately before this call would fire, never launched beside it (DH-1020):
       // two grooms of one version make the second one's record-batch refuse.
@@ -700,8 +706,7 @@ export async function deliver(project, id, actor, {
       try { adopted = await inFlight(groomRuns()); } catch (e) { return stop(`cannot read the groom runs of ${id}: ${e.message}; nothing launched`, state); }
       if (adopted) return adopted;
       // A groom hold (DH-1627) stops before the fast lane, which can record a selection, and before any groom.
-      const hold = state.status.groomHold;
-      if (hold) return stop(`${id} is held from grooming (${hold.reason}); delivery starts its groom once hb task groom-hold ${shellArg(id)} --clear --reason <why> --as ${shellArg(actor)} is recorded; nothing launched`, state);
+      if (hold) return stop(`${id} is held from grooming (${hold.reason}); ${left ? 'it is refined again' : 'delivery starts its groom'} once hb task groom-hold ${shellArg(id)} --clear --reason <why> --as ${shellArg(actor)} is recorded; nothing launched`, state);
       const proposal = state.status.fastLaneProposal;
       if (proposal?.eligible) {
         if (proposal.auto === true) {

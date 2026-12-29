@@ -3653,6 +3653,8 @@ test('a groom that failed, was blocked, left the task unsettled or applied nothi
     assert.match(result.reason, cause);
     assert.equal(result.run, 'groom-new');
     assert.equal(result.nextAction, check);
+    // DH-3083: a refinement that ended without passing names the command that refines the text again.
+    assert.equal(result.reason.includes('hb run hornbook-groom --task DH-1 --as codex:worker'), ['blocked', 'failed'].includes(groom.verdict), result.reason);
     assert.deepEqual(f.calls, ['hornbook-groom']);
   }
 });
@@ -3695,8 +3697,14 @@ test('a recorded groom that failed on this very version stops with its run named
     const result = await unreadyCall(f);
     assert.equal(result.outcome, 'blocked', verdict);
     assert.match(result.reason, new RegExp(`groom run groom-bad of this version of DH-1 was recorded ${verdict}; delivery starts no second groom`));
-    assert.equal(result.nextAction, 'hb run --check groom-bad --as codex:worker');
+    assert.ok(result.reason.includes('hb run --check groom-bad --as codex:worker'), result.reason);
+    assert.equal(result.nextAction, 'hb run hornbook-groom --task DH-1 --as codex:worker');
     assert.deepEqual([f.calls, f.entries], [[], []]);
+    // A hold keeps back a refinement by hand too, so it is named instead.
+    const held = unready({ runs: [groomRun('groom-bad', 'failed')], journal: [recordedRun('groom-bad', verdict, groomArtifacts({ version: 'v' }))], setting: { groomHold: { reason: 'waits for the diary project' } } });
+    const stopped = await unreadyCall(held);
+    assert.match(stopped.reason, /held from grooming \(waits for the diary project\); it is refined again once hb task groom-hold DH-1 --clear/);
+    assert.ok(!JSON.stringify(stopped).includes('hornbook-groom'), JSON.stringify(stopped));
   }
   // The task was edited after that groom, or the run's evidence cannot be read: it names another version, so one new groom runs.
   for (const artifacts of [groomArtifacts({ version: 'older' }), null]) {

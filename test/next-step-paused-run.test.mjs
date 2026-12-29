@@ -81,6 +81,10 @@ test('a groomed version the product owner sends back names the groom command, an
   assert.match(run(project, ['start'], { as: coord }).stdout, /\n {2}hb run hornbook-groom --task DH-1 /, 'the start screen too');
   task(project, ['scope-change', 'DH-1', '--reason', 'think again', '--regrill'], { as: PO });
   refinesWith(project, 'DH-1', GROOM('DH-1'), 'sent back for another groom without a new text');
+  // DH-3083: the refinement it asked for ran, so what the text waits for now is named and no refinement is.
+  task(project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(tmp(), 'r.json', { taskVersion: version, run: 'groom-2' })], { as: coord });
+  const settled = nextLines(project, ['DH-1'], coord);
+  assert.ok(settled.some((l) => l.includes('no grill receipt')) && !settled.includes(GROOM('DH-1')) && !settled.includes(DELIVER('DH-1')), settled.join('\n'));
   refine(project, 'DH-1', coord, { description: 'Another text.' });
   refinesWith(project, 'DH-1', DELIVER('DH-1'), 'a new version');
 });

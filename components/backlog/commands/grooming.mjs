@@ -11,7 +11,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, journalRuns, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, takenBack, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -322,8 +322,10 @@ export default {
     if (lost) throw refuse(`${id} ${type}: ${lost}; nothing recorded`);
     let note = '';
     let filled = false;
+    let owed = [];
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      if (type === 'scope-change') ({ owed } = model.derived(id).open);
       // The two types that are another role's decision take the same check as their own command, so record is no way round it.
       if (type === 'scope-change') decides(model, id, actor, ['po'], 'change the scope of');
       if (type === 'dependency-override') decides(model, id, actor, ['coordinator', 'po'], 'override');
@@ -355,6 +357,7 @@ export default {
     const receipt = res.result;
     print(opts, { id, type, ledger: res.commit, ...(note && { note }), receipt },
       `recorded ${type} for ${id}${note && `${filled ? ':' : ', but'} ${note}`}\nreceipt: ${receipt}`);
+    out('stderr', takenBack(id, owed, res.after));
     printNext(opts, [id], actor, res.after);
   },
 
@@ -978,7 +981,15 @@ export default {
     printNext(opts, [id], actor, res.after);
   },
 
-  'scope-change'(opts) { control(opts, 'scope-change', (model, id, actor) => { decides(model, id, actor, ['po'], 'change the scope of'); return { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }; }); },
+  'scope-change'(opts) {
+    let owed, lost;
+    control(opts, 'scope-change', (model, id, actor) => {
+      decides(model, id, actor, ['po'], 'change the scope of');
+      owed = model.derived(id).open.owed;
+      return { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel };
+    }, undefined, (after, id) => { lost = takenBack(id, owed, after); });
+    out('stderr', lost);
+  },
 
   'groom-hold'(opts) {
     const id = opts._[0];

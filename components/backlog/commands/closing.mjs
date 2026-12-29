@@ -6,7 +6,7 @@ import { STATUSES, canonical } from '../lib/format.mjs';
 import { refuse } from '../lib/groom.mjs';
 import { buildSplits, splitWarning } from '../lib/build-split.mjs';
 import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, CLOSE_KINDS, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, noOwner, ownerOf, ownerWide, quotesForm, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, noOwner, ownerOf, ownerWide, quotesForm, quotesProblem, takenBack, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { CHANNEL_SUMMARY, wordsForm } from '../lib/next-step.mjs';
 import { call, chatForm, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, saidLimits, task, write } from '../task.mjs';
@@ -240,12 +240,15 @@ export default {
     const actor = makeActor(opts, call.env);
     if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     const said = chatWords(opts);
-    write(opts, actor, (model) => {
+    let owed;
+    const res = write(opts, actor, (model) => {
       chatLimits(model, id, actor, said, 'owner', 'reject');
       decides(model, id, decider({ actor, said }), ['owner'], 'reject');
       const t = task(model, id);
+      ({ owed } = model.derived(id).open);
       return { message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel ?? said?.source, ...ownerInForce(model, t), ...(said && { said }) }, actor, 'owner')] };
     });
+    out('stderr', takenBack(id, owed, res.after));
     commands.status({ ...opts, _: [id], noFetch: true });
     printNext(opts, [id], actor);
   },

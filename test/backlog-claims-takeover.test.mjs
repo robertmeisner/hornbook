@@ -113,6 +113,7 @@ describe('backlog claims', () => {
     const { project: other } = released();
     const start = task(other, ['start'], { as: 'codex:w3' });
     const [, command] = /^ *hb task (claim DH-1 --as codex:w3)$/m.exec(start) ?? assert.fail(start);
+    assert.equal(task(other, ['start', '--json'], { as: 'codex:w3' }).roles.takeOver, 1);
     assert.match(task(other, command.split(' ')), check);
   });
 

@@ -8,9 +8,9 @@ import { BRANCH, fetchLedger, git } from '../lib/ledger.mjs';
 import { MANIFEST_NAMES, statePath } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { countedReceipts, liveBranch, makeActor, versionContinues } from '../lib/state.mjs';
+import { countedReceipts, liveBranch, makeActor, takenBack, versionContinues } from '../lib/state.mjs';
 import { ownershipOverlap } from './editing.mjs';
-import { assertTaskTarget, call, decides, LEDGER_COMMIT, listedHeads, load, newReceipt, print, remoteGit, task, write } from '../task.mjs';
+import { assertTaskTarget, call, decides, LEDGER_COMMIT, listedHeads, load, newReceipt, out, print, remoteGit, task, write } from '../task.mjs';
 
 // Follow the handoff from reservation to attempt to named run without settling any of them.
 function activity(ids) {
@@ -217,11 +217,12 @@ export default {
       for (const row of report.tasks) if (row.blocker) throw new Error(`${row.id} ${row.blocker}, preview again`);
       return report;
     };
-    let report;
+    let report, owed = [];
     const result = write(opts, actor, model => {
       report = checked(model);
       const moves = report.tasks.filter(t => t.move);
       if (!moves.length) return null;
+      owed = moves.map(({ id }) => [id, model.derived(id).open.owed]);
       return {
         message: `Retarget ${moves.map(t => t.id).join(', ')} from ${from} to ${to}`,
         changes: moves.flatMap(row => changesFor(model, row, actor, reason)),
@@ -234,5 +235,6 @@ export default {
     });
     if (!result.unchanged) report.commit = result.commit;
     print(opts, report, describe);
+    for (const [id, was] of owed) out('stderr', takenBack(id, was, result.after));
   },
 };

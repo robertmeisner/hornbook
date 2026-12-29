@@ -1235,6 +1235,17 @@ export const repairDue = (status) => {
   return status?.stage === 'REVIEW' && !status.open?.task?.length && !status.open?.code?.length
     && reasons.length > 0 && reasons.every((r) => r.startsWith(`${OWED_REPAIR}: `));
 };
+// A released task whose finished work lacks only the confirmation of a defect kept from an earlier change of hands: an
+// agent may take it over like a READY one, and its next step is the independent check (DH-3087).
+export const confirmationDue = (d) => !d.claim && d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.every((e) => e.kept);
+
+// One note per accepted finding of `owed`, the task's open.owed before a write, that the model `after` it no longer asks
+// a repair for: a scope change and a rejection take findings back with their reviews (DH-3087).
+export const takenBack = (id, owed, after) => {
+  const left = new Set(after.derived(id).open.owed.map((e) => `${e.receipt}#${e.finding}`));
+  return owed.filter((e) => !left.has(`${e.receipt}#${e.finding}`))
+    .map((e) => `note: ${id} loses the accepted defect ${e.receipt}#${e.finding} (${e.severity}) with its reviews, and hb no longer asks for its repair; if it still holds, name it to whoever builds and reviews next: ${e.text.replace(/\s+/g, ' ').trim()}\n`).join('');
+};
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 

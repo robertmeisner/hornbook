@@ -6,14 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
 import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, refuse, taskRuns, withId } from '../lib/groom.mjs';
-import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, STAGE, activeClaim, approves, confirmationDue, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
+import { nextStep } from '../lib/next-step.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -206,7 +207,7 @@ function earlyStartFault(model, id, on) {
 
 // Where a claim with --on starts: the commit, and the push that brings the task branch there. A branch that already
 // holds this start and later work keeps both. Reads the branches from the workflow remote.
-function earlyStart(model, id, on, base, prior) {
+function earlyStart(model, id, on, base, prior, actor) {
   const refused = (why) => refuse(`${id} cannot start on ${on}: ${why}; nothing was claimed`);
   const [branch, firstBranch] = [`hb/task/${id}`, `hb/task/${on}`];
   const own = model.refs.get(workflowRef(model, branch)) ?? null;
@@ -230,7 +231,14 @@ function earlyStart(model, id, on, base, prior) {
   const reviewed = model.derived(on).inputs.taskBranch;
   if (start !== reviewed) throw new Error(`${firstBranch} moved from ${reviewed.slice(0, 12)} to ${start.slice(0, 12)} while ${id} was claimed; nothing was claimed. Run the command again.`);
   const [release, baseRelease] = [releaseAt(start), releaseAt(baseSha)];
-  if (release !== baseRelease) throw refused(`${firstBranch} holds harness release ${release ?? 'none'} and ${base} holds ${baseRelease ?? 'none'}; land ${on} first`);
+  if (release !== baseRelease) {
+    // The way on: the landing hb names to the first task's coordinator, then the plain claim (DH-3087).
+    const [lander] = effectiveRoles(model, task(model, on)).coordinator.actors;
+    const { lines } = nextStep(stepView(model, on, lander ? makeActor({ as: lander }, {}) : null));
+    throw refuse([refused(`${firstBranch} holds harness release ${release ?? 'none'} and ${base} holds ${baseRelease ?? 'none'}; land ${on} first`).message,
+      lander ? `${lander}, the coordinator of ${on}, lands it:` : `nobody coordinates ${on} yet:`, ...lines.map((l) => `  ${l}`),
+      `then claim ${id} without --on:`, `  hb task claim ${id} --as ${actor.id}`].join('\n'));
+  }
   if (!taskSha) return { baseline: start, extraRefs: [`${start}:refs/heads/${branch}`], leases: [`refs/heads/${branch}:`] };
   if (taskSha === start) return { baseline: start };
   // A paused or live build started from the branch's head, so that head stays (DH-2327).
@@ -279,7 +287,7 @@ function claimPlan(model, id, actor, settings, { on, hint } = {}) {
   if (current) {
     if (on !== undefined && current.on !== on) throw refuse(`${id} cannot start on ${on}: ${current.actor.id} already holds it from ${current.baseline.slice(0, 12)}; nothing was claimed`);
     ({ baseline, on: startedOn } = current);
-  } else if (on !== undefined) ({ baseline, extraRefs = [], leases = [], restart } = earlyStart(model, id, on, base, priorClaims));
+  } else if (on !== undefined) ({ baseline, extraRefs = [], leases = [], restart } = earlyStart(model, id, on, base, priorClaims, actor));
   else if (remoteBranch) {
     // A released claim can leave the task branch on an older integration head. Read both heads, then move the
     // branch only when it has no commit of its own. A missing origin/<base> fails here, as it does on a first
@@ -363,7 +371,7 @@ export default {
       const refused = new Map();
       for (const { task: t } of proposalOrder(model)) {
         const d = model.derived(t.id);
-        if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
+        if (d.claim || (STAGE[d.stage] > STAGE.READY && !confirmationDue(d))) continue;
         if (d.startHold) continue; // passedOver names the hold
         try {
           const plan = claimPlan(model, t.id, actor, settings);

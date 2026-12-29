@@ -716,9 +716,11 @@ function stoppedBuild() {
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(w.root)}` : path.join(w.root, 'ipc');
   writeFile(shim, standInSource({ STATE: state, PIPE: pipe, UUID: 'abcdef01-2345-4789-abcd-ef0123456789', HELLO_GRANDCHILD: '' }));
   const journal = () => fs.readFileSync(path.join(w.project, '.harness/runs.jsonl'), 'utf8');
+  const programs = (login) => aiPrograms(w.root, { login, nodeOptions: `--require="${shim.replaceAll('\\', '/')}"` });
   return { journal,
-    command: (mode, login, env = {}) => cli(w, [`--${mode}`, run, '--as', 'codex:w1'],
-      { HB_ACTOR: '', HB_FETCH_WINDOW: '0', ARCHON_HOME: engine, ...aiPrograms(w.root, { login, nodeOptions: `--require="${shim.replaceAll('\\', '/')}"` }), ...env }),
+    command: (mode, login, env = {}) => cli(w, [`--${mode}`, run, '--as', 'codex:w1'], { HB_ACTOR: '', HB_FETCH_WINDOW: '0', ARCHON_HOME: engine, ...programs(login), ...env }),
+    // The printed command, as a person types it, with the stand-ins alone on PATH: never the machine's own program.
+    type: (line) => spawnSync(line, { shell: true, cwd: w.root, encoding: 'utf8', windowsHide: true, env: { ...process.env, ...programs(''), PATH: path.join(w.root, 'ai-bin') } }),
     // What Archon was told to start, and the tries hb recorded.
     started: () => fs.readFileSync(path.join(state, 'argv.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]).filter((sub) => ['resume', 'run'].includes(sub)),
     tries: () => journal().trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.run === run && r.recovery && r.state).map((r) => [r.recovery, r.attempt, r.state]) };
@@ -732,7 +734,9 @@ for (const mode of ['resume', 'adopt']) {
     assert.deepEqual([out.status, b.started()], [1, []], out.stdout + out.stderr);
     assert.equal(b.journal(), before, 'nothing is recorded');
     assert.match(out.stderr, /^hb: Sign in first: Claude Code is signed out; run claude auth login, then run this again\. Nothing launched\./m);
-    const again = b.command(mode, 'claude=in,codex=in');
+    const login = b.type(/; run (.+?), then run this again/.exec(out.stderr)[1]);
+    assert.equal(login.status, 0, login.stdout + login.stderr);
+    const again = b.command(mode, 'claude=out,codex=in');
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.deepEqual([b.started(), b.tries()], [[mode === 'resume' ? 'resume' : 'run'], [[mode, 1, 'starting'], [mode, 1, 'started']]]);
   });
@@ -803,6 +807,8 @@ test('DH-3065: a sign-in from a gateway, a Codex model provider, an .env file or
     'an escaped triple quote': 'developer_instructions = """\na \\""" b\n"""\nmodel_provider = "gateway"\nnotes = """\nend\n"""\n',
   };
   for (const [name, text] of Object.entries(unread)) await t.test(`Codex settings with ${name}`, () => goesOn(codex, { '.codex/config.toml': text }));
+  // A folder in the file's place: there, and unreadable on every system.
+  await t.test('Codex settings that cannot be read', () => goesOn(codex, { '.codex/config.toml/x': '' }));
   await t.test('plain Codex settings without a provider', () => stops(codex, { '.codex/config.toml': 'model = "m"\nnotify = ["a", "b"]\n[tools]\nweb_search = true\n[projects."/a b"]\ntrust_level = "trusted"\n' }));
   // Archon takes this switch out of its environment before a step starts, so there it is no way in.
   await t.test('CLAUDE_CODE_USE_FOUNDRY in the environment only', () => stops(claude, {}, { CLAUDE_CODE_USE_FOUNDRY: '1' }));

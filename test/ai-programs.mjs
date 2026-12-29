@@ -1,6 +1,7 @@
 // Stand-ins for the two AI programs hb asks whether they are signed in: `claude auth status` and `codex login status`.
 // Each is this Node executable under the program's name, first on PATH, and answers what HB_TEST_LOGIN names for it, so
-// a test of the sign-in stop never asks the machine's real programs and runs the same where they are absent.
+// a test of the sign-in stop never asks the machine's real programs and runs the same where they are absent. After
+// `claude auth login` or `codex login` the stand-in says signed in, whatever HB_TEST_LOGIN names.
 import path from 'node:path';
 import { writeFile } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -14,7 +15,9 @@ if (name === 'claude' || name === 'codex') {
   if (process.env.HB_TEST_ASKED) fs.appendFileSync(process.env.HB_TEST_ASKED, asked + '\\n');
   // A launch asks its version first; any one hb accepts will do.
   if (asked.endsWith(' --version')) { fs.writeSync(1, '9.9.9\\n'); process.exit(0); }
-  const answer = Object.fromEntries((process.env.HB_TEST_LOGIN || '').split(',').map((a) => a.split('=')))[name];
+  const signedIn = process.execPath + '.signed-in';
+  if (asked.endsWith(' login')) { fs.writeFileSync(signedIn, ''); process.exit(0); }
+  const answer = fs.existsSync(signedIn) ? 'in' : Object.fromEntries((process.env.HB_TEST_LOGIN || '').split(',').map((a) => a.split('=')))[name];
   const say = { claude: { in: '{"loggedIn":true}', out: '{"loggedIn":false}' }, codex: { in: 'Logged in using ChatGPT', out: 'Not logged in' } }[name];
   fs.writeSync(1, (say[answer] ?? 'an answer nobody can read') + '\\n');
   process.exit(answer === 'in' ? 0 : 1);

@@ -45,7 +45,7 @@ Stdout is always exactly one JSON document. Without `--json` it leaves out the t
 
 ## Sign in first
 
-`hb run` and `hb deliver` start no new run while a program that the run's AI steps need says that it is signed out:
+`hb run` and `hb deliver` start no run, and continue no stopped build, while a program that the run's AI steps need says that it is signed out:
 
 ```
 hb: Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched. If it signs in another way, set HB_SIGN_IN_CHECK=off.
@@ -53,18 +53,23 @@ hb: Sign in first: Claude Code is signed out; run claude auth login, then run th
 
 `hb deliver` stops before it claims a READY task. hb asks the program the run would start, in the project's folder, and only that program's own answer stops a launch: when hb cannot tell, the launch goes on. hb does not ask when the sign-in comes from somewhere else:
 
-- a key, or a gateway address with its own header, in the environment, in Archon's `.env` file, in the project's `.archon/.env`, or in the `env` part of your own or the project's Claude Code `settings.json`;
-- a cloud switch such as `CLAUDE_CODE_USE_BEDROCK=1` in one of the same places; `0`, `false`, `no` and `off` mean off;
-- a `model_provider` of your own in the `config.toml` of your Codex folder, at the top or in the profile that file selects;
+- a key, or a gateway address with its own header, in the environment, in one of the two `.env` files below, or in the `env` part of your own or the project's Claude Code `settings.json`;
+- a cloud switch such as `CLAUDE_CODE_USE_BEDROCK=1` in one of the same places; `0`, `false`, `no` and `off` mean off. `CLAUDE_CODE_USE_FOUNDRY` in the environment does not count, because Archon removes it before a step starts; in the other places it does;
+- a `model_provider` of your own in the `config.toml` of your Codex folder, at the top or in the profile that file selects. When hb cannot read that file with certainty and it may name a provider, hb does not ask either;
 - a provider profile, or a step that names its own key.
 
-When several of these places set the same name, the last one counts, in this order: the environment, Archon's `.env`, the project's `.archon/.env`, your own `settings.json`, the project's `settings.json`. So `CLAUDE_CODE_USE_BEDROCK=0` in the project switches off a `1` of your own.
+The two `.env` files are:
+
+- **Archon's own:** the `.env` in the folder of the Archon version your project uses, `~/.archon/hornbook-engines/<version>/.env`. When you set `ARCHON_HOME`, that folder takes the place of `~/.archon`. A `.env` directly in `~/.archon` counts only for a project that still uses Archon 0.14.0 ([engines and their homes](models.md#choosing-the-model-for-each-step)).
+- **The project's:** `.archon/.env` in your project's folder.
+
+When several of these places set the same name, the last one counts, in this order: the environment, Archon's own `.env`, the project's `.archon/.env`, your own `settings.json`, the project's `settings.json`. So `CLAUDE_CODE_USE_BEDROCK=0` in the project switches off a `1` of your own.
 
 These do not count, because a run's steps do not sign in with them: `OPENAI_API_KEY` for Codex (`CODEX_API_KEY` does count), anything in `.claude/settings.local.json`, a provider in a Codex profile that is not selected, and a provider in the project's own `.codex/config.toml`.
 
 If hb still stops a launch that would work, set `HB_SIGN_IN_CHECK=off` in the environment of `hb run`, `hb deliver` or `hb pump`. The check is then left out, and a program that really is signed out fails in its first step.
 
-The check covers a new start only. A run that is resumed or adopted continues without it, and a missing sign-in then shows up as the failure of its next AI step. The pump waits for the sign-in and then goes on by itself ([when a refused launch stops every pump start](pump-plugin-refusal.md)).
+A stopped build gets the same answer when you continue it with `hb run --resume`, `hb run --adopt` or `hb deliver`. Nothing is started or recorded as a try, so after the sign-in you run the same command again and the build goes on. The pump waits for the sign-in and then goes on by itself ([when a refused launch stops every pump start](pump-plugin-refusal.md)).
 
 ## Until the setup is pushed
 

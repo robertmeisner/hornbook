@@ -55,10 +55,11 @@ function installedSource(dir, release) {
 function activeProblem(project, id, integration) {
   const folder = stateRel(project, `releases/${id}`), state = path.dirname(path.dirname(folder));
   if (!exists(releasePath(project, id))) return `the folder of the active release is missing: ${folder}; run hb doctor, which builds it again`;
-  const differs = (...paths) => git(project, 'diff', '--name-only', '--relative', '-z', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...paths).stdout.split('\0')[0];
+  // hb upgrade and hb apply stage a new release before it is committed: a file HEAD never had is not a changed one.
+  const differs = (...paths) => git(project, 'diff', '--name-only', '--relative', '-z', '--no-ext-diff', '--no-textconv', '--diff-filter=a', 'HEAD', '--', ...paths).stdout.split('\0')[0];
   let changed = differs(folder);
   if (!changed) {
-    // Git may not hold the folder. The record of what the release installed then tells which of its copies changed.
+    // HEAD may not hold the folder. The record of what the release installed then tells which of its copies changed.
     const dir = releasePath(project, id), ledger = readLedger(project);
     const [copy] = ledger.release === id ? ledgerProblems(readJson(path.join(dir, 'release.json')), dir, ledger, project) : [];
     if (copy) changed = `${folder}, its copy of ${copy}`;

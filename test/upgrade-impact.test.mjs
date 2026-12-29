@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
+import { stageSetup } from '../src/apply.mjs';
 import { activate, install, readActive, releasePath } from '../src/project.mjs';
 import { sha256, treeHash, walk, writeJson } from '../src/util.mjs';
 import { commitOnTaskBranch, fixtures, git, importCommits, receiptFile, snapshot, task, taskFile, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -668,6 +669,21 @@ test('a preview names the activation that is not committed and the commit that s
   const said = activeReason(p);
   assert.match(said, /^the activation of the active release is not committed: \.harness\/active\.json; run git add -f -- \.harness\/active\.json, then git commit -m "Save the Hornbook release", then git push origin main$/);
   runPrinted(p, said.split('; run ')[1].split(', then ').join(' && '));
+  previewWorks(p);
+  // A new release as hb upgrade leaves it: active, its files staged and none of them in a commit yet.
+  manifest(p, '1.1.0');
+  await lockProject(p);
+  install(p, (await buildRelease(p)).dir);
+  assert.equal(stageSetup(p).ok, true);
+  const folder = `.harness/releases/${readActive(p).release}`;
+  assert.match(git(p, 'diff', '--cached', '--name-only', '--', folder), /release\.json/);
+  const staged = activeReason(p);
+  assert.match(staged, /^the activation of the active release is not committed: \.harness\/active\.json; run git commit -m "Save the Hornbook release", then git push origin main$/);
+  const bin = path.join(p, folder, 'bin/lib/state.mjs'), bytes = fs.readFileSync(bin);
+  fs.appendFileSync(bin, '// edited\n');
+  assert.match(activeReason(p), /^a file of the active release was changed: .*its copy of \.harness\/bin\/lib\/state\.mjs; /);
+  fs.writeFileSync(bin, bytes);
+  runPrinted(p, staged.split('; run ')[1].split(', then ').join(' && '));
   previewWorks(p);
 });
 

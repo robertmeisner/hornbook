@@ -2,7 +2,7 @@
 
 `<store>` is the [selected user store](guide/overview.md#user-store), separate from project state.
 
-The harness ships ten workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships eleven workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 On a release compiled from a `providerProfiles` policy, a fresh run of a model-bearing workflow selects one approved account and model with `hb run <workflow> --profile <id>`; an omitted option takes the first allowed profile. The run executes that profile's compiled variant, and its settlement and continuation stay bound to it. A roster-only release, a model-free workflow and a protected recheck refuse an explicit profile. See [provider profiles](guide/models.md#provider-profiles).
 
@@ -299,6 +299,11 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `hornbook-retro.report` | the retrospective report and its proposals, which the coordinator reads | agent | prose |
 | `hornbook-maintain.report` | draft maintenance proposals and source-fix task proposals, which the guard checks and the report quotes | agent | prose |
 | `hornbook-judge.judge` | a verdict and the evidence it saw for each acceptance criterion no test checks, which a person checks line by line | agent | prose read from the landed change |
+| `hornbook-tryout.choose` | two or three points of view from which to use the change | agent | prose |
+| `hornbook-tryout.search-1` | the faults it met while using the change, each with steps | agent | prose, and it uses the result |
+| `hornbook-tryout.search-2` | the faults it met while using the change, each with steps | agent | prose, and it uses the result |
+| `hornbook-tryout.search-3` | the faults it met while using the change, each with steps | agent | prose, and it uses the result |
+| `hornbook-tryout.refute` | a verdict per finding with its own steps, the corrected severity and a tried repair | agent | prose and code, and it uses the result |
 | `hornbook-adjudicate.propose` | one disposition and its cited evidence references per finding | Jev | a choice and yes/no questions over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the task, the summary and each criterion's evidence |
@@ -917,6 +922,90 @@ In the run's artifacts folder: `provenance.json`, `evidence.json` and `answer.js
 ### Time and tokens
 
 Not yet measured: no `hornbook-judge` run has been recorded in a release that contains it.
+
+## `hornbook-tryout`: Use a reviewed change as its users do
+
+### What it is for
+
+A review reads a change; its users use it. This workflow takes one task whose change passed its review, lets two or three agents use the result, each from another point of view, and lets one more agent try to refute what they report. What holds up becomes a list with steps, severity and a tried repair. It works for a document, a picture or a recording as for code: there the users are the readers, viewers or listeners. It is advice and never a gate. The [tryout page](guide/tryout.md) says when it is worth its cost.
+
+### Commands
+
+```bash
+hb run hornbook-tryout --task DH-12 --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+### Checks before it starts
+
+- `--task` is given (`hornbook-tryout needs --task`).
+- The task is at VERIFY or ACCEPTANCE. Before that `hb run` refuses with `<task> has no reviewed change yet`, and for a DONE or CLOSED task with `<task> is finished`; both say what to do.
+- The general ones: an active release, Archon installed, and a sign-in or key for the model steps.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> load["load<br/>the change, its base and its aim"]
+  load --> choose["choose<br/>model, fresh"]
+  choose --> viewpoints["viewpoints<br/>two or three"]
+  viewpoints --> s1["search-1<br/>model, fresh"] --> k1["save-search-1"]
+  viewpoints --> s2["search-2<br/>model, fresh"] --> k2["save-search-2"]
+  viewpoints -.->|"only with three"| s3["search-3<br/>model, fresh"] --> k3["save-search-3"]
+  k1 --> collect["collect<br/>all findings"]
+  k2 --> collect
+  k3 --> collect
+  collect -->|"findings"| refute["refute<br/>model, fresh"] --> keep["save-refute"] --> save["save-proposal<br/>proposal.json"]
+  collect -.->|"none"| save
+  save --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
+| `load` | script | Reads the task and writes `change.json`: the reviewed commit, the commit before the change, the files between them, and the task's title, description and criteria. It stops with the reason when the task has no reviewed change. |
+| `choose` | model | One fresh agent reads the change and names two or three points of view, each with what that user would do. |
+| `viewpoints` | script | Saves them as `viewpoints.json` and refuses any other number. |
+| `search-1` | model | A fresh agent uses the result in throwaway copies from the first point of view and reports each fault with its steps, what was expected and what happened. |
+| `save-search-1` | script | Keeps its answer as `searches/1.json`. |
+| `search-2` | model | The same from the second point of view, without knowing what the others found. |
+| `save-search-2` | script | Keeps its answer as `searches/2.json`. |
+| `search-3` | model | The same from the third point of view; skipped when two were chosen. |
+| `save-search-3` | script | Keeps its answer as `searches/3.json`. |
+| `collect` | script | Runs also when a searcher failed. Puts all findings into `findings.json` and names each searcher that did not finish. It stops when none finished. |
+| `refute` | model | One fresh agent tries to refute each finding with steps of its own, corrects the severity, looks whether the base has the fault too, and tries the smallest repair. Skipped when nothing was found. |
+| `save-refute` | script | Keeps its answers as `refutation.json`. |
+| `save-proposal` | script | Writes `proposal.json`: the confirmed faults, and every other finding with the reason it is left out. |
+| `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, a checkout the run left as it was, and that each listed fault has all its parts and each patch its hash. |
+
+### What it reads
+
+The task as the ledger holds it, the git history from the commit before the change to the reviewed commit, and the project's files at both. The model steps may not change the checkout; they work in copies in the system's temporary folder.
+
+### What it records
+
+Nothing on the ledger and nothing on a remote. The result is the files in the run's artifacts.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | `hb run --check` prints the list, which may be empty. | Decide which faults to repair; try a patch before you use it. |
+| A searcher or the refuter failed | The run is not passed, but `final-gate` completed and the list is printed. It names the searcher that did not finish; without the refuter every finding is left out as unanswered. | Use what is there, or run it again. |
+| Stopped: nothing to try out | `load` failed with `tryout: <task> is at <stage>`, `has no recorded review that names its change` or `the reviewed change of <task> touches no file`. | Nothing to do for that task. |
+| No searcher finished | `collect` failed with `no searcher finished, so this tryout says nothing about the change`. | Read the failed node's log in hb ui, fix the cause, and run again. |
+| Refused: the project changed | `final-gate` failed with `this run changed the project, which a tryout may only read`. | Look at the run's worktree and do not use the list. |
+| Refused: incomplete list | `final-gate` failed with `fault <id> lacks ...` or `finding <id> is missing`. | Run it again; if it repeats, report it as a fault of hb. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `change.json`, `viewpoints.json`, `searches/`, `findings.json`, `refutation.json`, `repairs/` with one patch per tried repair, and `proposal.json`. In hb ui the run is listed as `Tryout`.
+
+### Time and tokens
+
+Not yet measured as a workflow. Four tryouts made by hand took 23 to 65 minutes each.
 
 ## `hornbook-task`: Implement and review a task
 

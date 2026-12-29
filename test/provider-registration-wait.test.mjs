@@ -209,6 +209,12 @@ async function leftover(s, change = (record) => record) {
   return file;
 }
 
+// The names of the records of this setup's home.
+function records(s) {
+  const { dir, name } = path.parse(newRecord(s.home));
+  return fs.readdirSync(dir).filter((other) => other.startsWith(name.split('-')[0])).sort();
+}
+
 for (const [name, prepare] of [
   ['a record of another computer', (s) => leftover(s, (record) => ({ ...record, host: `${os.hostname()}-2` }))],
   ['a record from a container, whose process ids are its own', (s) => leftover(s, (record) => ({ ...record, processes: 'pid:[1]' }))],
@@ -219,7 +225,9 @@ for (const [name, prepare] of [
   const s = setup();
   s.hold();
   await prepare(s);
+  const before = records(s);
   waitsToTheEnd(s);
+  assert.deepEqual(records(s), before);
 });
 
 test('a registration that ends while another waits for it is gone on with', async () => {
@@ -254,6 +262,5 @@ test('an Archon that is killed under a running hb is on record for the next comm
   assert.ok(fs.existsSync(s.lock));
   s.register({ asleep: () => assert.fail('waits for a command that has ended') });
   assert.deepEqual(s.calls.at(-1), ['codex', 'pi']);
-  const record = path.parse(newRecord(s.home)), home = record.name.split('-')[0];
-  assert.deepEqual(fs.readdirSync(record.dir).filter((name) => name.startsWith(home)), [], 'a finished registration leaves no record');
+  assert.deepEqual(records(s), []);
 });

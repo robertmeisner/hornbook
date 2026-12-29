@@ -257,6 +257,9 @@ const AUTO_TABLE = [
   ['IDEA without a goal fit', { ...AUTO, stage: 'IDEA', goalFit: false }, true, [FIT, ONE]],
   ['REFINING, also the product owner', { ...AUTO, stage: 'REFINING', po: 'claude:coord', roles: ['coordinator', 'po'] }, true, [ONE, ...CLOSE('claude:coord')]],
   ['REFINING with open grill findings, which hb deliver weighs', { ...AUTO, stage: 'REFINING', openTask: true }, true, [ONE]],
+  // hb deliver starts no groom of a version a recorded groom produced or failed on, or while a dependency has not landed.
+  ['REFINING, a version hb deliver would not groom: the groom command', { ...AUTO, stage: 'REFINING', byHand: true, goalFit: false }, true, [FIT, ...GROOM('claude:coord')]],
+  ['REFINING, such a version with open grill findings, which hb deliver still weighs', { ...AUTO, stage: 'REFINING', byHand: true, openTask: true }, true, [ONE]],
   // A groom with --claimed leaves the claim standing, and hb deliver refines only a task nobody holds.
   ['REFINING, another actor holds the claim: as before', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', goalFit: false }, true, [FIT, ...GROOM('claude:coord')]],
   ['REFINING with open grill findings, another actor holds the claim: the weighing lines', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', openTask: true }, true, ADJUDICATE('task')],

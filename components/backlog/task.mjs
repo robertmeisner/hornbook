@@ -11,8 +11,8 @@ import { maskValue, privateEmails } from './lib/private-email.mjs';
 import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskSize, BUILD_MODEL } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse, runningTasks } from './lib/groom.mjs';
-import { admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse, runningTasks } from './lib/groom.mjs';
+import { admissionSetting, asker, buildModel, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -734,7 +734,16 @@ export function mainCheckout() {
 
 // The paused runs of each task in hb's run journal (DH-2382), read once per loaded model, so a command that shows many
 // tasks reads the journal once.
-export const pausedRunsOf = (model) => (model.pausedRuns ??= pausedRuns(mainCheckout()));
+const journalOf = (model) => (model.journalRuns ??= journalRuns(mainCheckout()));
+const pausedRunsOf = (model) => (model.pausedRuns ??= pausedRuns(journalOf(model)));
+
+// Whether hb deliver would stop before a groom of the task's current version (refine in src/deliver.mjs): a recorded groom
+// produced or failed on that version, or a declared dependency has not landed. hb run hornbook-groom refines it then.
+export function groomsByHand(model, id) {
+  const { version } = model.derived(id);
+  return !!(model.receipts.get(id) ?? []).filter((r) => r.type === 'draft' && r.taskVersion === version).at(-1)?.run
+    || dependencyWaits(model, id).length > 0 || groomFailed(journalOf(model), id, version);
+}
 
 // Both next --parallel and DONE advice count live runs from the main checkout, never from the environment.
 export function parallelProposal(model, actor, n, places) {
@@ -795,7 +804,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, pausedRuns: pausedRunIds, byHand: ['IDEA', 'REFINING'].includes(d.stage) && groomsByHand(model, id), groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
         stage: d.stage, taskHead: d.inputs.taskBranch }) : null,

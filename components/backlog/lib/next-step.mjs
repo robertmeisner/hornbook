@@ -14,7 +14,8 @@
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the proposal for this actor or, unnamed, a pool agent (null if none, undefined if unavailable),
 //   actorKind: an explicit --kind to keep in the suggested command, pausedRuns: [run id] (the task's paused runs in
-//   hb's run journal, read at IDEA and REFINING), groomHold, startHold (the task's hold in force, or undefined),
+//   hb's run journal, read at IDEA and REFINING), byHand: whether hb deliver would start no groom of this version
+//   (task.mjs groomsByHand), so hb run hornbook-groom refines it, groomHold, startHold (the task's hold in force, or undefined),
 //   historyFetch (the fetch a clone with cut-off history needs before a recorded landing can be confirmed, or undefined),
 //   form: how a person's decision is recorded here, 'words' (also when unset) or 'summary' (state.mjs quotesForm),
 //   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
@@ -228,8 +229,9 @@ function stepFor(v) {
       // The hold keeps back the refining alone: open findings are still weighed and a groomed text still approved.
       if (v.groomHold && !v.openTask && !v.onlyPo) return held(groomHoldLine(id, v.groomHold));
       // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too. It refuses a task whose
-      // claim stands from before a claimed groom, so that one keeps the separate steps.
-      if (!v.claimant && (solo(v) || drives(v)) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), ...(solo(v) || v.goalFit ? [] : [goalFitLine(v, as)]), deliver(v, as));
+      // claim stands from before a claimed groom, so that one keeps the separate steps, and so does a version it starts no
+      // groom for (byHand).
+      if (!v.claimant && (solo(v) || drives(v)) && (v.openTask || (!v.onlyPo && !v.byHand))) return mine(...cancelLines(id, v.pausedRuns, as), ...(solo(v) || v.goalFit ? [] : [goalFitLine(v, as)]), deliver(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);

@@ -315,7 +315,7 @@ It turns a rough task into one that is ready to build. A drafter fills in the ta
 
 ### Commands
 
-The normal way is `hb deliver APP-1 --as claude:me` by the task's coordinator or PO: it starts this workflow, waits for it, records it and stops where the PO approves. The commands below run the workflow alone, for a task someone holds (`--claimed`) or a run-local message:
+The normal way is `hb deliver APP-1 --as claude:me` by the task's coordinator or PO: it starts this workflow, waits for it, records it and stops where the PO approves. The commands below run the workflow alone, for a task someone holds (`--claimed`), a run-local message, a text that was groomed already and is declined, sent back or failed, or a task that waits for a dependency:
 
 ```bash
 hb run hornbook-groom --task APP-1 --as claude:me

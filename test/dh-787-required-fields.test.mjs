@@ -35,7 +35,7 @@ test('hb task ready on a task never refined names hb deliver and its coordinator
   const ready = () => task(project, ['ready', id, ...CH], { as: coordinator, fail: true });
   const tip = ledgerTip(remote);
   const text = ready();
-  assert.ok(text.includes(`${id} is not READY: it was never refined`) && text.includes(`hb deliver ${id} --as ${coordinator} `) && text.includes(`hb task status ${id} `), text);
+  assert.ok(text.includes(`${id} is not READY: it was never refined`) && text.includes(`Its coordinator (${coordinator}) runs hb deliver ${id} --as ${coordinator} `) && text.includes(`hb task status ${id} `), text);
   assert.doesNotMatch(text, /is empty|hb task save/);
   assert.equal(ledgerTip(remote), tip);
   assert.match(task(project, ['status', id]), /field paths is empty/, 'the status still lists what is missing');
@@ -44,6 +44,13 @@ test('hb task ready on a task never refined names hb deliver and its coordinator
   task(project, ['groom-hold', id, '--reason', 'waits'], { as: coordinator });
   listed();
   task(project, ['groom-hold', id, '--clear', '--reason', 'goes on'], { as: coordinator });
+  assert.match(ready(), /never refined/);
+  // Nor does it groom a task whose dependency has not landed.
+  const other = task(project, ['new', 'First', '--json'], { as: coordinator }).id, file = taskPath(project, id), text0 = fs.readFileSync(file, 'utf8');
+  const save = (text) => { fs.writeFileSync(file, text); task(project, ['save', id], { as: coordinator }); };
+  save(text0.replace(/^dependencies:.*$/m, `dependencies: [${other}]`));
+  listed();
+  save(text0);
   assert.match(ready(), /never refined/);
   task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: PO });
   listed();

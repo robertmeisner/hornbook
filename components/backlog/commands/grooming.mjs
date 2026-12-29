@@ -8,7 +8,7 @@ import { HANDOVER_TYPES } from '../lib/handover.mjs';
 import { maskValue } from '../lib/private-email.mjs';
 import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, proposalRoleProblem, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
-import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
+import { expectedChildren, journalRuns, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
 import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
@@ -19,7 +19,7 @@ import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '..
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
-import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -231,12 +231,13 @@ const notReady = (id, reasons) => hasHints(reasons)
   : `${id} is not READY: ${reasons.join('; ')}`;
 
 // A task nobody refined yet: hb deliver writes and grills its text, so no list of fields to fill in by hand (DH-3064).
-// Null where that command would stop at once: no single coordinator, declared admission, or a groom hold.
+// Null where that command would stop at once: no single coordinator, declared admission, a groom hold, or a version it
+// starts no groom for (groomsByHand).
 function neverRefined(model, id, reasons) {
   if (!hasHints(reasons) || (model.receipts.get(id) ?? []).some((r) => r.type === 'grill')) return null;
   const coordinator = holderOf(model, task(model, id), 'coordinator');
-  if (!coordinator || /,|^pool:/.test(coordinator) || admissionSetting(model).value !== 'auto' || model.derived(id).groomHold) return null;
-  return `${id} is not READY: it was never refined. hb deliver ${id} --as ${coordinator} writes its text, has it checked and stops when it is ready to approve; hb task status ${id} lists what is missing`;
+  if (!coordinator || /,|^pool:/.test(coordinator) || admissionSetting(model).value !== 'auto' || model.derived(id).groomHold || groomsByHand(model, id)) return null;
+  return `${id} is not READY: it was never refined. Its coordinator (${coordinator}) runs hb deliver ${id} --as ${coordinator} to write its text, have it checked and stop when it is ready to approve; hb task status ${id} lists what is missing`;
 }
 
 const emptyLines = (model, id) => model.derived(id).gates.find((g) => g.into === 'READY').reasons.filter((r) => hasHints([r])).map((r) => `\n  - ${withHint(r)}`).join('');
@@ -712,7 +713,7 @@ export default {
       }, actor, 'coordinator')] };
     });
     // A paused run of the task puts off the groom this route needs, so its cancel comes first (DH-2382).
-    const paused = opts.full ? pausedRuns(mainCheckout()).get(id) ?? [] : [];
+    const paused = opts.full ? pausedRuns(journalRuns(mainCheckout())).get(id) ?? [] : [];
     const cancel = paused.map((run) => `run ${run} of ${id} is paused, and hb puts off every new start of ${id} while it stands; cancel it first (its commits stay on the task branch): hb run --cancel ${run} --as ${actor.id}; then `).join('');
     print(opts, { id, ledger: res.commit, ...(paused.length && { pausedRuns: paused }) }, opts.full ? `Full route selected for ${id}; ${cancel}run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },

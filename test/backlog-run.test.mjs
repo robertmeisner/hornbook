@@ -83,6 +83,42 @@ describe('runSync and run', () => {
     assert.deepEqual(runSync(['verify', '--json', '--no-fetch'], at(v)), want);
   });
 
+  test('a plain word for a note is answered with the command that adds it, ready to run', () => {
+    const { project } = fixtures.tasks(1);
+    const text = `it's "slow" for $HOME`;
+    const calls = [
+      ['note', 'DH-1', `note ${text}`, '--as', 'claude:w1'],
+      ['comment', '--task=DH-1', '--as', 'claude:w1', 'comment', ...text.split(' ')],
+      ['log', `log ${text}`, 'DH-1', '--as=claude:w1'],
+      ['remark', 'DH-1', '--as', 'claude:w1', '--project', project, '--', `--remark ${text}`],
+    ];
+    const printed = calls.map((args) => {
+      // hb takes --project off the line and hands it on beside it.
+      const flag = args.indexOf('--project');
+      const res = flag < 0 ? runSync(args, at(project)) : runSync(args.toSpliced(flag, 2), at(project, { HB_TYPED_PROJECT: project }));
+      assert.equal(res.status, 1);
+      const [, command] = /^task: no backlog command \w+; run (hb task lesson .+); hb task help lists every command\n$/.exec(res.stderr) ?? assert.fail(res.stderr);
+      assert.equal(command.includes('--project'), flag >= 0, command);
+      return command;
+    });
+    // A real shell reads the printed commands; each word comes back on a line of its own.
+    const shell = spawnSync('sh', ['-c', `hb() { printf '%s\\n' "$@" .; }\n${printed.join('\n')}`], { encoding: 'utf8', windowsHide: true });
+    assert.equal(shell.status, 0, shell.stderr);
+    const read = shell.stdout.split('\n.\n').slice(0, -1).map((words) => words.split('\n'));
+    for (const [cmd, ...args] of read) {
+      assert.equal(cmd, 'task');
+      const flag = args.indexOf('--project');
+      const res = runSync(flag < 0 ? args : args.toSpliced(flag, 2), at(project));
+      assert.equal(res.status, 0, res.stderr);
+    }
+    const notes = runSync(['show', 'DH-1'], at(project)).stdout;
+    for (const line of [`note ${text}`, `comment ${text}`, `log ${text}`, `--remark ${text}`]) assert.ok(notes.includes(`: ${line}\n`), `${line}\n${notes}`);
+
+    for (const word of ['note', 'comment', 'log', 'remark']) {
+      assert.equal(runSync([word], at(project)).stderr, `task: no backlog command ${word}; run hb task lesson "<text>" --task <id> --as <host>:<name>; hb task help lists every command\n`);
+    }
+  });
+
   test('run gives what runSync gives; groom runs through run as through the program, and runSync refuses it', async () => {
     const { project } = fixtures.tasks(1);
     const g = writeJsonFile(tmp(), 'g.json', { findings: [] });

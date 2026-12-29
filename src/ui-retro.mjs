@@ -9,6 +9,7 @@ import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
 import { manifestName } from './names.mjs';
 import { journalRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { retroList } from './retro-file.mjs';
+import { ONLY_THERE } from './ui-assets/fun/now.mjs';
 import { chip, escapeHtml as esc, howLink, panel, problems } from './ui-components.mjs';
 import { runHref } from './ui-workflows.mjs';
 
@@ -38,6 +39,7 @@ function reportArgs(project, f) {
 
 // What the view's route reads before the page renders, so rendering itself starts no process.
 export function retroReads(project) {
+  if (project.remote) return [];
   try { const args = reportArgs(project, facts(project)); return args ? [args] : []; } catch { return []; }
 }
 
@@ -59,6 +61,7 @@ function nextDue(setting, due) {
 }
 
 export function retroSection(project, { read, now = Date.now() }) {
+  if (project.remote) return panel('Delivery retrospective', `${howLink(project.key, 'improvements', 'delivery-retrospective')}<p class="empty">${ONLY_THERE}</p>`, 'imp-card imp-retro');
   const f = facts(project);
   // DH-1832: the Workflows run page reads the whole journal, so it opens a retrospective older than the newest 50 rows.
   const last = f.run ? `${esc(when(f.lastRetro))} · <a href="${runHref(project, f.run)}" title="${esc(f.run)}">${RETRO}</a>` : f.problems.some((p) => p.startsWith('the run journal')) ? dash('The run journal cannot be read') : 'Never run';

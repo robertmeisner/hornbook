@@ -18,6 +18,8 @@ import { readJournal, usualFigures } from './ui-workflows.mjs';
 const MINUTE = 60000;
 // A page looks at the results of this many runs of a task.
 const RUNS = 16;
+// DH-3071: only the newest revision of such a project is here.
+const NO_PACE = 'Its pace and where work piles up are not known here: that needs the whole history of the backlog.';
 const NO_RUNS = { verdicts: [], launches: new Map() };
 
 // The runs of each task that ended, newest first.
@@ -65,9 +67,10 @@ export function projectFacts(state, project, now) {
     },
     open: (attempts, tasks) => settle(attempts, tasks).filter((a) => !a.later).length,
     // Where work piles up, null while the history of the project is still being read.
-    pile(tasks) { const rows = tasks && state.history(project); return rows ? keptPile(rows, tasks, now()) : null; },
+    pile(tasks) { const rows = tasks && !project.remote && state.history(project); return rows ? keptPile(rows, tasks, now()) : null; },
     // The sentences on the pace; none while the history is not read. The days they count move with the time, so a minute is new.
     flow(tasks) {
+      if (project.remote) return [NO_PACE];
       const rows = tasks && state.history(project);
       if (!rows) return [];
       if (flow?.rows !== rows || flow.tasks !== tasks || Math.abs(now() - flow.at) >= MINUTE) flow = { rows, tasks, at: now(), said: flowSentences(flowFacts(rows, tasks, new Date(now()).toISOString())) };

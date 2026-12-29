@@ -164,12 +164,13 @@ export async function fetchBacklog(project, options = {}) {
 }
 
 // Brings what the pages show beside the tasks: the runs the backlog recorded, then the documents of the default branch at
-// `code`. Of the code only its list of files comes along.
+// `code`. Of the code only its list of files comes along. Answers for each of the two why it is not there, or null.
 export async function fetchBeside(project, code, options = {}) {
   const { ask, bytes, fetch, has } = storeGit(project, options), { dir } = project;
-  await said('The recorded runs could not be read.', () => writeRecordedRuns(dir, bytes, LEDGER));
-  if (!code || await has('HEAD') === code) return;
-  await said('Git could not fetch the documents of the default branch.', async () => {
+  const failure = (words, work) => said(words, work).then(() => null, (e) => e.message);
+  const runs = await failure('The recorded runs could not be read.', () => writeRecordedRuns(dir, bytes, LEDGER));
+  if (!code || await has('HEAD') === code) return { runs, documents: null };
+  const documents = await failure('Git could not fetch the documents of the default branch.', async () => {
     await fetch(['--depth=1', '--filter=blob:none'], [`+HEAD:${CODE}`]);
     const at = await has(CODE), wanted = wantedDocuments(await ask(['ls-tree', '-r', '-z', at]));
     const held = await ask(['cat-file', '--batch-check=%(objectname) %(objecttype)'], `${wanted.join('\n')}\n`);
@@ -177,4 +178,5 @@ export async function fetchBeside(project, code, options = {}) {
     if (missing.length) await fetch(['--depth=1', '--filter=blob:none', '--stdin'], [], `${missing.join('\n')}\n`);
     await ask(['update-ref', '--no-deref', 'HEAD', at]);
   });
+  return { runs, documents };
 }

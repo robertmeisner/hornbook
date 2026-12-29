@@ -4,7 +4,7 @@
 // of their project (inProject() in world-facts.mjs) and lead there; a station leads to the numbers of all.
 import { escape, folded, landingPage, minutes, page, taskPage } from './draw.mjs';
 import { clockOf } from './flow.mjs';
-import { SWITCHED_OFF } from './now.mjs';
+import { ONLY_THERE } from './now.mjs';
 
 const SHOWN = 8;
 const STAGE = { idea: 'IDEA', refine: 'REFINING', ready: 'READY', build: 'IMPLEMENTING', review: 'REVIEW', waiting: 'VERIFY', landing: 'VERIFY', accept: 'ACCEPTANCE', done: 'DONE' };
@@ -49,7 +49,7 @@ const ABOUT = {
     const went = (from) => flows.filter((f) => f[from ? 'to' : 'from'] === id).map((f) => `${f.count} ${from ? 'from' : 'to'} ${nameOf(state, from ? f.from : f.to)}`).join(', '), here = state.agents.filter((a) => a.station === id);
     return {
       name: s.name, title: s.about, href: id === 'version' ? setup(project) : id === 'landing' && state.landing ? landingPage(...own(project, state.landing.key)) : board(project, id), tone: '',
-      status: id === 'version' ? state.project.release ?? (project === null ? 'No version that all projects use' : 'No version known') : s.known ? count(s.count, 'task') : id === 'landing' ? SWITCHED_OFF : 'Not on record for this hour',
+      status: id === 'version' ? state.project.release ?? (project === null ? 'No version that all projects use' : 'No version known') : s.known ? count(s.count, 'task') : id === 'landing' ? ONLY_THERE : 'Not on record for this hour',
       lines: [['Came in the last hour', went(true)], ['Went on', went(false)]],
       links: [...here.sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((a) => ({ id: a.id, words: `${a.stopped ? 'Stopped agent' : 'Agent'}${a.task ? ` on ${a.task}` : ''}` })), ...taskLinks(s.tasks)],
     };

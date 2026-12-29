@@ -4,7 +4,7 @@
 // What cannot be read is null and named in `unknown`; no log text, path, error text or cost is answered.
 import { heavyCheckSettings, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
-import { ONLY_HERE, UNREADABLE } from './ui-assets/fun/now.mjs';
+import { ONLY_HERE, UNREADABLE, isAway } from './ui-assets/fun/now.mjs';
 import { listArgs, needsText } from './ui-backlog.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
 import { landingReader } from './ui-fun-landing.mjs';
@@ -40,7 +40,7 @@ export function nowReader(state) {
   };
   const placesNow = () => {
     if (!places || Math.abs(now() - places.at) >= KEPT_MS) {
-      const { limit } = heavyCheckSettings(process.env, state.projects[0].dir), taken = takenSlots();
+      const { limit } = heavyCheckSettings(process.env, state.local[0].dir), taken = takenSlots();
       places = { at: now(), value: limit > 0 && taken !== null ? { taken, limit } : null };
     }
     return places.value;
@@ -53,16 +53,17 @@ export function nowReader(state) {
     // DH-3004: the start report and the first task list share one limit, as this is the first page a person sees.
     const until = performance.now() + (state.startWaitMs ?? FIRST_MS), left = () => Math.max(0, until - performance.now());
     if (state.starting.has(project)) await within(state.starting.get(project), left());
-    const pending = state.starting.has(project), mode = await state.remoteMode(project), away = Boolean(mode?.fetched);
+    const pending = state.starting.has(project), mode = await state.remoteMode(project), away = isAway(mode), off = away && !mode.recorded;
     if (mode?.unclear) unknown.push(ONLY_HERE);
-    // In remote mode nothing of this computer is read, as it would stand there as the state of the project (DH-3077).
+    // In remote mode nothing of this computer is read, as it would stand there as the state of the project (DH-3077). The
+    // runs of a project opened by its address are those its backlog recorded, so they are told (DH-3071).
     const { release, lately: versions } = away ? { release: null, lately: [] } : own.release();
-    const { runs, lately: ended } = away ? { runs: [], lately: [] } : await tryTo(() => own.runs(release ?? project.release, left()), { runs: null, lately: [] }, 'some of its runs cannot be read');
+    const { runs, lately: ended } = off ? { runs: [], lately: [] } : await tryTo(() => own.runs(release ?? project.release, left()), { runs: null, lately: [] }, 'some of its runs cannot be read');
     if (!runs) unknown.push('its runs are not known, as the run list cannot be read');
     const { landing, lately: landed, unknown: dark } = away ? { landing: null, lately: [] } : await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
     if (dark) unknown.push(dark);
     const steps = await tryTo(own.steps, [], 'the steps of its tasks are not known');
-    const { facts } = own, attempts = away ? null : await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
+    const { facts } = own, attempts = off ? null : await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
     // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
     const whole = Boolean(attempts?.some((a) => a.task));
     if (!project.error) {

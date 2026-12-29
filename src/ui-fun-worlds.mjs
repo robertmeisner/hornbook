@@ -43,7 +43,9 @@ export function funWorlds(state, { base, page }) {
   const folder = state.worlds ?? path.join(builderRoot, 'components', 'fun-worlds'), files = filesOf(folder), kept = new Map();
   const worlds = worldsOf(folder, files).map((w) => ({ ...w, file: `${base}worlds/${w.id}/index.js`, picture: `${base}worlds/${w.id}/thumb.jpg` }));
   // A release never changes, so its record is read once; which release a project runs is asked each time.
-  const of = ({ dir }) => {
+  // A project opened by its address has the worlds of this hb and none of its own, as nothing it brings runs (DH-3071).
+  const of = ({ dir, remote }) => {
+    if (remote) return { on: worlds.length > 0, added: [] };
     try {
       const { release } = readActive(dir), key = releasePath(dir, release);
       if (!kept.has(key)) {

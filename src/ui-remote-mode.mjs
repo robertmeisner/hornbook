@@ -48,6 +48,14 @@ function factsReader({ dir }) {
   };
 }
 
+// A project opened by its address (DH-3071) is always in this mode: `recorded` says that its pages show the runs its
+// backlog recorded, `fetched` is null before the first reading, and `failed` says why the last reading brought nothing.
+function recorded(project) {
+  let at = null;
+  try { at = project.ledger && fetchedAt(project); } catch { /* never read */ }
+  return { fetched: at ? new Date(at).toISOString() : null, recorded: true, ...(project.reading.failed && { failed: project.reading.failed }) };
+}
+
 // `(project)` answers { fetched }, the time of the last reading of its backlog, for a project in remote mode, { unclear }
 // for one of which this computer cannot tell, and null for every other. A run at work and an open landing end the mode at
 // once; a run that has stood paused for days does not. Two checkouts of one backlog on this panel are one project.
@@ -65,7 +73,8 @@ export function remoteModeReader({ projects, ownRuns }) {
     return !(runs ?? last?.runs ?? []).every((run) => run.status === 'paused');
   };
   return async (project) => {
-    if (!project?.dir || project.remote) return null;
+    if (project?.remote) return recorded(project);
+    if (!project?.dir) return null;
     const same = projects.filter((p) => p === project || (p.backlog && p.backlog === project.backlog)), found = same.map(facts);
     if (found.includes(null) || (await Promise.all(same.map(busy))).includes(true)) return null;
     return found.every((f) => f.came) ? { fetched: new Date(fetchedAt(project) || found[same.indexOf(project)].came).toISOString() } : { unclear: true };

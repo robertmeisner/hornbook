@@ -139,7 +139,8 @@ export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = 
     kept.stoodAt = at;
     return true;
   };
-  const reader = async ({ dir }) => {
+  const reader = async ({ dir, remote }) => {
+    if (remote) return { runs: [] }; // no run of a project opened by its address is at work here (DH-3071)
     const start = () => {
       const job = (async () => {
         // Taken before the reading, so a change that comes during it is a change after it.

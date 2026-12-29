@@ -27,7 +27,7 @@ import { FOCUS_SCRIPT, LINKS_FOCUS_SCRIPT } from './ui-task-focus.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
 import { cancellation } from './ui-run-reason.mjs';
 import { agentItems } from './pump-requests.mjs';
-import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
+import { LIMITS, noRun, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 // DH-1749: the Find results the page lists, and the longest Find text it reads.
 const FIND_SHOWN = 20;
@@ -43,7 +43,6 @@ export const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // on the board's or diagram's box (an anchor, else the view's top), and the board gets end room to scroll each column clear of it.
 const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .tasks-view{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px;align-items:start}
-.task-pane:has(>[data-live=remote-pane]:empty),.task-list:has(>[data-live=rows]:empty){display:none}
 .board-col{min-width:0}
 .tasks-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
 .tasks-bar>.tabs{margin:0}
@@ -190,7 +189,7 @@ function factsRow(project, show, href, tasks, now, rows) {
   const link = (id) => `<a href="${esc(href({ task: id }))}">${esc(id)}</a>`;
   const deps = show.meta?.dependencies ?? [];
   const children = show.derived?.children ?? [];
-  const line = project.remote ? '' : nextStep(showRow(show), { waiting: waitingItems(project), stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
+  const line = nextStep(showRow(show), { waiting: waitingItems(project), stages: new Map(tasks.map((t) => [t.id, t.stage])), now })?.line ?? '';
   const claimant = show.derived?.claim?.actor?.id;
   const stage = show.derived?.stage;
   const settled = FINISHED.has(stage) ? settledLine(rows, now) : '';
@@ -219,7 +218,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   const readRecord = runRecordReader(project.dir);
   const { recent, taskRuns: scan } = ctx?.limits ?? LIMITS;
   const rows = [];
-  for (const v of ctx?.remote ? [] : journal.verdicts.slice(0, scan)) {
+  for (const v of ctx?.remote && !project.remote ? [] : journal.verdicts.slice(0, scan)) {
     if (rows.length >= recent) break;
     const row = recordedRow(v, journal, readRecord);
     if (row.task === taskId) rows.push(row);
@@ -228,7 +227,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
   // DH-1766: the same six-cell row as the Workflows list (src/ui-run-row.mjs).
-  if (ctx?.remote && !all.length) return `<section><h2>Workflow runs</h2><p class="empty">${esc(ctx.remote)}</p></section>`;
+  if (ctx?.remote && !all.length) return `<section><h2>Workflow runs</h2><p class="empty">${esc(project.remote ? noRun(project, 'of this task') : ctx.remote)}</p></section>`;
   return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
@@ -244,7 +243,7 @@ function cancelledBuild(project, journal) {
 }
 
 // A condition's chip; none for a pause, which the line on what comes next says with its time and reason (DH-2879).
-const conditionChip = (condition, remote) => (condition && (remote || String(condition).toUpperCase() !== 'PAUSED') ? chip(condition, 'cond-chip') : '');
+const conditionChip = (condition) => (condition && String(condition).toUpperCase() !== 'PAUSED' ? chip(condition, 'cond-chip') : '');
 
 // One task's detail: a header with the id and title, stage and condition chips, a facts row and the Copy link and Links
 // actions; then the description folded after its first paragraph and, each only when not empty, the criteria, open
@@ -266,12 +265,11 @@ ${runsCard(project, show.id, history?.history, ctx, journal)}`;
   return taskDetail(project, show, href, tasks, { live, now, history, code, close, loading, footer });
 }
 
-// Render recorded facts alone when the caller has no checkout.
-export function taskDetail(project, show, href, tasks, { live, now, history, code, close, loading, footer } = {}) {
+function taskDetail(project, show, href, tasks, { live, now, history, code, close, loading, footer }) {
   const key = project.key;
   const open = [...(show.derived?.open?.task ?? []), ...(show.derived?.open?.code ?? []), ...(show.derived?.open?.owed ?? [])];
   const advice = show.derived?.advice ?? [];
-  const condition = conditionChip(show.derived?.condition, project.remote);
+  const condition = conditionChip(show.derived?.condition);
   const text = (value) => `<div class="task-text">${markdown(key, value)}</div>`;
   const title = `${show.id} ${show.meta?.title ?? ''}`;
   const stable = `/p/${encodeURIComponent(key)}/task/${encodeURIComponent(show.id)}`;
@@ -282,7 +280,7 @@ export function taskDetail(project, show, href, tasks, { live, now, history, cod
   const criteriaList = (items) => `<ul class="criteria">${items.map((item) => criterionLine(key, item, itemText(item.text, (t) => unwrap(markdown(key, t)), CRITERION_LEAD))).join('')}</ul>`;
   const criteria = acceptance.length && criteriaList(acceptance.slice(0, 5))
     + (acceptance.length > 5 ? details(`Show ${acceptance.length - 5} more ${acceptance.length === 6 ? 'criterion' : 'criteria'}`, criteriaList(acceptance.slice(5))) : '');
-  const how = (anchor) => project.remote ? '' : howLink(key, 'tasks', anchor);
+  const how = (anchor) => howLink(key, 'tasks', anchor);
   // DH-1512: a findings or advice list shows its first 3 items and folds the rest, so the section fits a phone screen.
   const folded = (items, cls, [one, many], line) => {
     const list = (part) => `<ul class="${cls}">${part.map(line).join('')}</ul>`;
@@ -299,12 +297,11 @@ export function taskDetail(project, show, href, tasks, { live, now, history, cod
     code && ['Code-review advice', 'code-review advice', folded(code.advice ?? [], 'advice', ['advice item', 'advice items'], adviceLine), 'review-advice'],
   ].filter(Boolean);
   const empty = optional.filter(([, , html]) => !html).map(([, name]) => name);
-  const emptyLine = !project.remote && empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
+  const emptyLine = empty.length ? `<p class="muted empty-sections">No ${empty.length > 1 ? `${empty.slice(0, -1).join(', ')} or ${empty.at(-1)}` : empty[0]}.</p>` : '';
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
-  const actions = project.remote ? `<a href="${esc(stable)}">Stable link</a>` :
-    `<a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}#links-diagram">Links</a>`;
+  const actions = `<a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}#links-diagram">Links</a>`;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${condition}</div>
 ${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href, tasks, now, history?.history)}
@@ -402,12 +399,12 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   return taskList(project, { tasks, id, selected, allDone, href, media, next, waits, pane });
 }
 
-export function taskList(project, { tasks, id, selected, allDone, href, media, next, waits = '', pane, status = '', empty = 'No tasks on the ledger.' }) {
+function taskList(project, { tasks, id, selected, allDone, href, media, next, waits, pane }) {
   const groups = byStage(tasks);
   const row = (t) => {
     const on = t.id === id;
-    const reason = project.remote && t.historicalGaps.length && !on ? 'Branch evidence unavailable' : next?.(t)?.short;
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${conditionChip(t.condition, project.remote)}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    const reason = next(t)?.short;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${conditionChip(t.condition)}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
@@ -423,9 +420,9 @@ export function taskList(project, { tasks, id, selected, allDone, href, media, n
   }).join('');
   // DH-1840: the page title sits before the list, where the board has it, with or without a chosen task. DH-1890: a pane
   // the page opened by itself is an auto-pane, which follows the list on a narrow screen.
-  return `<h1>Tasks</h1>${status}
+  return `<h1>Tasks</h1>
 <div class="tasks-view">
-<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || (empty && `<p class="empty">${esc(empty)}</p>`)}</div></nav>
+<nav class="task-list" aria-label="Tasks of ${esc(project.name)}"><div data-live="rows">${list || '<p class="empty">No tasks on the ledger.</p>'}</div></nav>
 <article class="task-pane${selected ? '' : ' auto-pane'}">${pane}</article>
 </div>`;
 }

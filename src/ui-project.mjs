@@ -13,7 +13,7 @@ import { projectBrand } from './ui-brand.mjs';
 import { answerInChild } from './ui-own-runs.mjs';
 import { dropLessons } from './ui-improvements.mjs';
 import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
-import { transport } from './ui-remote-git.mjs';
+import { storeOf, transport } from './ui-remote-git.mjs';
 import { readJson, sha256, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
@@ -68,6 +68,7 @@ export function resolveProjects(named, cwd) {
 // A project key is the manifest name made URL-safe and made unique when two projects share a name. DH-1653: the shown
 // `name` of a manifest name two projects share (case-insensitive, trimmed) adds the folder's basename, or its full path
 // when the basenames clash too; `manifestName` keeps the manifest's name.
+// DH-3071: `remotes` are addresses. Each becomes a project of the same list, read from hb's private store for it.
 export function assignKeys(projects, remotes = []) {
   const fold = (text) => text.trim().toLowerCase();
   const clashes = (p, by) => projects.filter((q) => fold(q.name) === fold(p.name) && (!by || by(q) === by(p))).length > 1;
@@ -84,14 +85,18 @@ export function assignKeys(projects, remotes = []) {
     project.key = unique(project.name.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'project');
     Object.assign(project, { manifestName: project.name, name: labels[i] });
   }
+  for (const address of remotes) transport(address);
+  // A backlog that a named folder reads from exactly this address stands in the list once, as that folder.
+  const own = new Set(remotes.length ? projects.map((p) => backlogAddress(p.dir)) : []);
   // Keep the address out of the switcher and every view. A remote's key is available before its first read.
-  const direct = remotes.map(address => {
-    transport(address);
+  const direct = [...new Set(remotes)].filter((address) => !own.has(address)).map(address => {
     const id = sha256(address).slice(0, 10);
     const location = address.replace(/^(?:\w+:\/\/[^/]*\/|[^/]+:)/, '');
     const base = path.posix.basename(location).replace(/\.git$/i, '');
     const name = /^[a-z0-9][\w.-]{0,62}$/i.test(base) ? base : `Remote ${id}`;
-    return { remote: true, key: unique(`remote-${id}`), name };
+    const project = { remote: true, key: unique(`remote-${id}`), name, dir: storeOf(address), release: null, menu: [], ledger: null, done: [], reading: {}, ...waitsOf({}) };
+    // Not enumerable, so no copy of the project and nothing written from it carries the address.
+    return Object.defineProperty(project, 'address', { value: address });
   });
   const names = new Set(labels.map(fold));
   const bases = direct.map(p => fold(p.name));
@@ -107,6 +112,11 @@ export function assignKeys(projects, remotes = []) {
   return [...projects, ...direct];
 }
 
+// The address a checkout's route reads its backlog from, or null.
+export function backlogAddress(dir) {
+  try { return git(dir, ['remote', 'get-url', runRoute(dir).alias], { allowFail: true }).out || null; } catch { return null; }
+}
+
 // DH-1653: the identity of the backlog a checkout reads: the root commits of its ledger tip and the URL of the remote its
 // route reads, so clones of one remote share it and another remote differs. Empty when either cannot be read. It stays in
 // memory and is never shown, since a URL can carry credentials.
@@ -115,8 +125,8 @@ export function backlogIdentity(dir) {
     const route = runRoute(dir);
     const at = tip(dir, route);
     const roots = at ? git(dir, ['rev-list', '--max-parents=0', at], { allowFail: true }) : null;
-    const url = git(dir, ['remote', 'get-url', route.alias], { allowFail: true });
-    return roots?.ok && roots.out && url.ok && url.out ? `${roots.out.split('\n').sort().join(' ')} ${url.out}` : '';
+    const url = backlogAddress(dir);
+    return roots?.ok && roots.out && url ? `${roots.out.split('\n').sort().join(' ')} ${url}` : '';
   } catch { return ''; }
 }
 
@@ -138,7 +148,14 @@ export function loadProject(project, now) {
 // before the start report (startReport) answers. The report's data stays empty until then. DH-2982: it pins the tip
 // fetched last and returns when that was (epoch ms, 0 when unknown), so a remote that does not answer never keeps the
 // page closed; fetchAside then reads the remote. Without a fetched tip it fetches one first and returns null.
+// DH-3071: a project opened by its address has no revision here before its first reading; it is then left without one.
 export function pinProject(project) {
+  if (project.remote) {
+    const ledger = ledgerTip(project);
+    if (!ledger) return null;
+    Object.assign(project, { ledger, backlog: project.key });
+    return fetchedAt(project);
+  }
   verifyScript(project);
   const route = runRoute(project.dir);
   const kept = ledgerTip(project);
@@ -153,8 +170,9 @@ export const fetchedAt = (project) => lastFetch(commonDir(project.dir), runRoute
 // DH-2982: fetches the project's ledger in a child process. hb's limits end a silent remote within about a minute; the
 // bound here is for a hung child, far above a slow transfer that still moves.
 const FETCH_MS = 15 * 60000;
-export const fetchAside = (project, { signal }) =>
-  answerInChild(path.join(builderRoot, 'src/ui-fetch-child.mjs'), { dir: project.dir }, { ms: FETCH_MS, key: 'fetched', what: 'the backlog fetch', signal });
+// DH-3071: of a project opened by its address `beside` asks for its recorded runs and documents, after its backlog.
+export const fetchAside = (project, { signal, beside }) =>
+  answerInChild(path.join(builderRoot, 'src/ui-fetch-child.mjs'), { dir: project.dir, address: project.address, beside }, { ms: FETCH_MS, key: 'fetched', what: 'the backlog fetch', signal });
 
 // DH-1578: the page's start report, read by `read` (a child process of its own, never the project's worker, so the Tasks
 // list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
@@ -179,6 +197,7 @@ const waitsOf = (report) => ({ ...splitWaiting(report.needsYou ?? []), waiting: 
 // DH-1399: the project's local ledger tip, with no fetch. The ref listing is read afresh, because refs() keeps one
 // listing per process and other hb commands move the ref while the page runs.
 export function ledgerTip(project) {
+  if (project.remote && !fs.existsSync(project.dir)) return null;
   staleRefs(project.dir);
   return tip(project.dir, runRoute(project.dir));
 }
@@ -194,7 +213,7 @@ export async function refreshProject(project, { tipOf, read, now, warm, idle }) 
   const ended = (project.waiting ?? []).some((w) => Date.parse(w.until) <= (now ? Date.parse(now) : Date.now()));
   if (!at || (at === project.ledger && !ended)) return null;
   // DH-1567: the refresh reads through the project's second worker, so the page's own reads never wait behind it.
-  const report = await read(aside(project), ['report', ...(now ? ['--now', now] : [])]);
+  const report = await read(aside(project), ['report', ...(project.remote ? ['--no-fetch'] : []), ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
   if (report.ledger === project.ledger) {
     Object.assign(project, waitsOf(report));

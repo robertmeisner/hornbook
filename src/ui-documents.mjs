@@ -22,9 +22,10 @@ export function wantedDocuments(listing) {
   return [...new Set([...some(IN_SCOPE), ...some(imageType)])];
 }
 
-// Git is started in the project folder with its repository fixed by that folder, never by the caller's environment.
-function git(dir, args, input) {
-  const env = { ...process.env };
+// Git is started in the project folder with its repository fixed by that folder, never by the caller's environment. In the
+// store of a project opened by its address (`remote`, DH-3071) it downloads nothing for a page.
+function git({ dir, remote }, args, input) {
+  const env = { ...process.env, ...(remote && { GIT_NO_LAZY_FETCH: '1' }) };
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) delete env[name];
   const res = spawnSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: dir, env, input, maxBuffer: 1 << 28, windowsHide: true });
   if (res.error || res.status !== 0) {
@@ -36,14 +37,20 @@ function git(dir, args, input) {
 
 // The committed Markdown at HEAD: one pinned commit and its regular in-scope blobs (symlinks and submodules are
 // skipped by their mode). An unreadable tree returns the reason, never a partial list.
-export function loadDocuments(dir) {
+// DH-3071: of a project opened by its address they are the copies its backlog holds until those of the code are there.
+export function loadDocuments(project) {
+  const { dir, remote = false } = project, at = (ref) => git(project, ['rev-parse', '--verify', `${ref}^{commit}`]).toString().trim();
   try {
-    const commit = git(dir, ['rev-parse', '--verify', 'HEAD^{commit}']).toString().trim();
+    let commit, copies = false;
+    try { commit = at('HEAD'); } catch (e) {
+      if (!project.ledger || !remote) throw e;
+      [commit, copies] = [at(project.ledger), true];
+    }
     const files = new Map();
     const images = new Map();
     let omitted = 0;
     let total = 0;
-    for (const entry of git(dir, ['ls-tree', '-r', '-l', '-z', commit]).toString('utf8').split('\0')) {
+    for (const entry of git(project, ['ls-tree', '-r', '-l', '-z', commit]).toString('utf8').split('\0')) {
       const m = /^(\d{6}) (\w+) ([0-9a-f]+) +(\d+|-)\t([\s\S]*)$/.exec(entry);
       if (!m || m[2] !== 'blob' || (m[1] !== '100644' && m[1] !== '100755')) continue;
       const size = Number(m[4]);
@@ -56,15 +63,16 @@ export function loadDocuments(dir) {
       total += size;
       files.set(m[5], { sha: m[3], size });
     }
-    return { dir, commit, files, images, omitted };
+    return { dir, remote, commit, copies, files, images, omitted };
   } catch (e) {
-    return { dir, error: e.message };
+    // Git's words can name the folder of the store.
+    return { dir, error: remote ? 'the last reading brought none.' : e.message };
   }
 }
 
 // Reads blobs by object id through one git process. Every id came from the pinned index, so no path is opened.
 function readBlobs(docs, shas) {
-  const out = git(docs.dir, ['cat-file', '--batch'], `${shas.join('\n')}\n`);
+  const out = git(docs, ['cat-file', '--batch'], `${shas.join('\n')}\n`);
   const texts = [];
   let at = 0;
   for (const sha of shas) {
@@ -565,7 +573,16 @@ function shownGroup(docs, n) {
 
 function notice(docs, bound) {
   const left = `${docs.omitted ? `${docs.omitted} larger or surplus documents are left out. ` : ''}${bound ? `${bound} task- and issue-bound documents are left out of this list; search and each document's address still reach them.` : ''}`.trim();
-  return `${left ? `<p class="docs-left-out">${left}</p>\n` : ''}${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}, read when this page started. Uncommitted edits are not shown.</p>`)}`;
+  return `${left ? `<p class="docs-left-out">${left}</p>\n` : ''}${details('Source', `<p>Committed Markdown at commit ${escape(docs.commit.slice(0, 12))}${docs.remote ? '' : ', read when this page started. Uncommitted edits are not shown'}.</p>`)}`;
+}
+
+// DH-3071: where the pages of a project opened by its address come from.
+function sourceOf({ remote, reading }, { copies }) {
+  if (!remote) return '';
+  const why = reading.code === null ? 'This repository holds no code, so these are the copies of documents its backlog holds.'
+    : reading.documents ? `${reading.documents} ${copies ? 'These are the copies its backlog holds.' : 'These are the ones read last.'}`
+      : copies ? 'The documents of the default branch are still being read. Until then these are the copies the backlog holds.' : 'These are the documents of the default branch, as read last.';
+  return `<p class="docs-left-out">${escape(why)}</p>`;
 }
 
 const unavailable = (project, docs) => `<h1>Documents</h1>
@@ -613,7 +630,7 @@ export function documentsView(project, query = '') {
   const q = query.trim();
   const bound = [...docs.files.keys()].filter(TASK_BOUND).length;
   // The title links the manual's section for what the page shows: a search's results or the index.
-  const head = `<h1>Documents ${badge(docs.files.size - bound)}</h1>${howLink(project.key, 'documents', q ? 'search' : 'the-index')}\n${notice(docs, bound)}\n${searchForm(project, q)}`;
+  const head = `<h1>Documents ${badge(docs.files.size - bound)}</h1>${howLink(project.key, 'documents', q ? 'search' : 'the-index')}\n${sourceOf(project, docs)}${notice(docs, bound)}\n${searchForm(project, q)}`;
   if (q) {
     if (q.length > LIMITS.query) return `${head}<p class="empty">The search is limited to ${LIMITS.query} characters.</p>`;
     let found;
@@ -668,7 +685,7 @@ export const DOCUMENTS_VIEW = {
   help: "<strong>Documents</strong> lists the project's committed reference Markdown, leaving out task- and issue-bound documents, and searches all of it, read-only.",
   style: DOCS_STYLE,
   keepOnSwitch: true,
-  load: (project) => { project.docs = loadDocuments(project.dir); },
+  load: (project) => { project.docs = loadDocuments(project); project.guideIds = null; },
   route({ project, parts, query }) {
     if (parts[2] !== 'docs') return null;
     if (parts.length === 3) return documentsView(project, query.get('q') ?? '');
@@ -676,7 +693,7 @@ export const DOCUMENTS_VIEW = {
     const file = parts.slice(3).join('/');
     // DH-1736: a committed image of the document tree answers as its own bytes, from the pinned commit.
     const image = project.docs?.images?.get(file);
-    if (image) return { type: imageType(file), bytes: git(project.docs.dir, ['cat-file', 'blob', image.sha]) };
+    if (image) return { type: imageType(file), bytes: git(project.docs, ['cat-file', 'blob', image.sha]) };
     return documentView(project, file);
   },
 };

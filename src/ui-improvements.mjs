@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { statePath } from './names.mjs';
+import { ONLY_THERE } from './ui-assets/fun/now.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, details, escapeHtml as esc, fold, howLink, panel, problems, stableLink, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -46,6 +47,8 @@ function readRecorded(file, what) {
 
 // The latest 50 journal rows, grouped by run: its workflow, newest verdict and recorded artifacts folder.
 function journal(project) {
+  // DH-3071: what a run left lies in its folder on the computer that ran it; the backlog holds none of it.
+  if (project.remote) return { problem: ONLY_THERE, away: true };
   const file = statePath(project.dir, 'runs.jsonl');
   let text;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { problem: `the run journal ${path.basename(file)} cannot be read: ${e.code === 'ENOENT' ? 'it does not exist' : oneLine(e)}` }; }
@@ -308,7 +311,7 @@ const runHref = (ctx, id) => `/p/${ctx.key}/improvements/run/${encodeURIComponen
 const runLink = (ctx, r, cls) => `<a${cls ? ` class="${cls}"` : ''} href="${runHref(ctx, r.id)}" title="${ctx.text(r.id)}">${ctx.text(r.workflow ?? r.id)}</a>`;
 
 function suggestionsCard(ctx, j, runs) {
-  if (j.problem) return panel('Suggestions from runs', `${ctx.how('suggestions-from-runs')}${problems([j.problem])}`, 'imp-card');
+  if (j.problem) return panel('Suggestions from runs', `${ctx.how('suggestions-from-runs')}${j.away ? `<p class="empty">${j.problem}</p>` : problems([j.problem])}`, 'imp-card');
   const notes = j.unreadable ? [`${j.unreadable} of the latest ${MAX_ROWS} journal rows cannot be read`] : [];
   // DH-1476: a run that could not be read is no suggestion: one muted line with the count, folding each run's reasons.
   const failed = runs.filter((x) => x.problems.length);

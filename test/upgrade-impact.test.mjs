@@ -78,7 +78,10 @@ const heard = `const [file] = process.argv.slice(1), end = Date.now() + 30000;
   })()`;
 const waiting = /^hb: still working: ([A-Za-z ]+) \(\d+ s so far; \d+ s in this step\)$/;
 
-const stamp = dir => treeHash(dir, walk(dir, new Set()), file => fs.statSync(file).mtimeMs + ':' + sha256(fs.readFileSync(file)));
+const stamp = dir => treeHash(dir, walk(dir, new Set()), file => {
+  const stat = fs.lstatSync(file);
+  return stat.mtimeMs + ':' + (stat.isSymbolicLink() ? fs.readlinkSync(file) : sha256(fs.readFileSync(file)));
+});
 function cli(p, args, expected = 0, project = p, config = {}) {
   const home = tmp(), scratch = tmp(), trace = path.join(tmp(), 'trace.cjs');
   const children = trace + '.events', said = trace + '.stderr';

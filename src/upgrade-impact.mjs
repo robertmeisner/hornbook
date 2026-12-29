@@ -25,9 +25,10 @@ function checkLedgerHistory(project, commit) {
 export async function previewUpgrade(project, opts = {}) {
   const report = { status: 'unavailable', reason: null, route: null, ledger: null, refsDigest: null, integration: null,
     active: null, candidate: null, changes: null, gaps: [] };
-  let reason = 'unsafe or unavailable local Git configuration';
+  const unsafe = 'unsafe or unavailable local Git configuration';
+  let reason = unsafe;
   try {
-    await previewGit(project, async conversions => {
+    await previewGit(project, async (conversions, beforeDiff) => {
       reason = 'project, actor or release check refused';
       assertStoreSeparate(project, userHome());
       guardActor(project, 'upgrade', process.argv.slice(2), true);
@@ -66,7 +67,18 @@ export async function previewUpgrade(project, opts = {}) {
         report.candidate = opts.candidate ? installedReader(project, opts.candidate, report.integration, next) : prospectiveReader(project, builder, next);
         reason = route.key ? 'incompatible reader or unreadable evidence on private workflow route' : 'incompatible reader or unreadable backlog evidence';
         const patches = conversions.size ? new Set() : null;
-        const comparison = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old, patches });
+        // A reader takes a diff that did not start for missing evidence, so the first refusal is kept and stops every later diff.
+        let stopped = null;
+        const guarded = beforeDiff && (ranges => {
+          try { if (!stopped) beforeDiff(ranges); } catch (error) { stopped = error; }
+          if (stopped) throw stopped;
+        });
+        const comparison = await checkLedger(project, active, next, { preview: true, snapshot, activeDir: old, patches, beforeDiff: guarded })
+          .catch(error => { if (!stopped) throw error; });
+        if (stopped) {
+          reason = unsafe;
+          throw stopped;
+        }
         reason = 'cannot rule out system conversion of a compared patch';
         checkConversions(project, conversions, patches);
         Object.assign(report, comparison);

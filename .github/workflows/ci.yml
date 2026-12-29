@@ -24,16 +24,18 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(inputs.full && '[
-          {"os":"windows-latest","part":"1/10"},
-          {"os":"windows-latest","part":"2/10"},
-          {"os":"windows-latest","part":"3/10"},
-          {"os":"windows-latest","part":"4/10"},
-          {"os":"windows-latest","part":"5/10"},
-          {"os":"windows-latest","part":"6/10"},
-          {"os":"windows-latest","part":"7/10"},
-          {"os":"windows-latest","part":"8/10"},
-          {"os":"windows-latest","part":"9/10"},
-          {"os":"windows-latest","part":"10/10"},
+          {"os":"windows-latest","part":"1/12"},
+          {"os":"windows-latest","part":"2/12"},
+          {"os":"windows-latest","part":"3/12"},
+          {"os":"windows-latest","part":"4/12"},
+          {"os":"windows-latest","part":"5/12"},
+          {"os":"windows-latest","part":"6/12"},
+          {"os":"windows-latest","part":"7/12"},
+          {"os":"windows-latest","part":"8/12"},
+          {"os":"windows-latest","part":"9/12"},
+          {"os":"windows-latest","part":"10/12"},
+          {"os":"windows-latest","part":"11/12"},
+          {"os":"windows-latest","part":"12/12"},
           {"os":"macos-latest","part":"1/5"},
           {"os":"macos-latest","part":"2/5"},
           {"os":"macos-latest","part":"3/5"},
@@ -70,10 +72,15 @@ jobs:
         run: node scripts/ci-prepare.mjs
       - name: check linked backlog snapshot
         run: node scripts/ci-fixture-check.mjs
+      # The tests write thousands of small files. On Windows the default folder lies on a slower disk than runner.temp (DH-3090).
       - name: npm test
         env:
+          HB_TEST_TMP: ${{ matrix.os == 'windows-latest' && runner.temp || '' }}
           HB_HEAVY_WORKERS: ${{ matrix.os == 'windows-latest' && '3' || '' }}
         run: npm test -- --part=${{ matrix.part }}
       - name: smoke
         if: ${{ !cancelled() }}
+        env:
+          TEMP: ${{ matrix.os == 'windows-latest' && runner.temp || '' }}
+          TMP: ${{ matrix.os == 'windows-latest' && runner.temp || '' }}
         run: node scripts/ci-smoke.mjs

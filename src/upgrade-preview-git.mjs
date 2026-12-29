@@ -65,36 +65,34 @@ function checkAttributes(cwd, conversions) {
     file(entry.slice(match.length));
   }
   // On disk a rule counts only for files in its own folder and below, so only the folders of files Git names are opened,
-  // each after its parent. Like Git, this follows no link and enters no other repository. Paths stay bytes (latin1).
+  // each after its parent. Like Git, this follows no link. Paths stay bytes (latin1).
   const opened = new Map();
-  const open = (folder, tracked) => {
-    if (!opened.has(folder)) opened.set(folder, (!folder || open(parent(folder), tracked)) && search(folder, tracked));
+  const open = folder => {
+    if (!opened.has(folder)) opened.set(folder, (!folder || open(parent(folder))) && search(folder));
     return opened.get(folder);
   };
   const parent = name => name.slice(0, Math.max(0, name.lastIndexOf('/')));
-  const search = (folder, tracked) => {
+  const search = folder => {
     const bytes = Buffer.from(folder, 'latin1'), name = bytes.toString(), unreadable = name.includes('\ufffd');
     const dir = unreadable ? Buffer.concat([Buffer.from(root + '/'), bytes]) : path.join(root, name);
     if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    if (!tracked && entries.some(e => e.name === '.git')) return false;
-    for (const entry of entries) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!/^\.gitattributes$/i.test(entry.name) || !(entry.isFile() || entry.isSymbolicLink())) continue;
       if (unreadable) throw new Error();
       file(path.join(name, entry.name));
     }
     return true;
   };
-  const openAll = (listed, tracked) => { for (const name of listed.split('\0')) if (name) open(parent(name), tracked); };
-  open('', true);
-  openAll(run('git', ['ls-files', '-z'], { cwd: root, encoding: 'latin1' }).stdout, true);
+  const openAll = listed => { for (const name of listed.split('\0')) if (name) open(parent(name)); };
+  open('');
+  openAll(run('git', ['ls-files', '-z'], { cwd: root, encoding: 'latin1' }).stdout);
   // One missing commit ends the whole list, so a list that fails is read in halves. A range that fails alone has no files
   // here: no reader can compare it either.
   const compared = lines => {
     if (!lines.length) return;
     const listed = run('git', ['diff-tree', '--stdin', '-r', '-z', '--name-only', '--no-commit-id', '--no-renames', '--no-textconv', '--no-ext-diff'],
       { cwd: root, encoding: 'latin1', input: lines.join(''), allowFail: true });
-    if (listed.ok) return openAll(listed.stdout, false);
+    if (listed.ok) return openAll(listed.stdout);
     if (lines.length === 1) {
       if (listed.error) throw listed.error;
       return;

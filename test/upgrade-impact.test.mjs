@@ -350,7 +350,7 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
       const remove = rule(beside), inner = path.join(p, folder);
       git(inner, 'init', '-q');
       return () => { remove(); fs.rmSync(path.join(inner, '.git'), { recursive: true }); };
-    }, false],
+    }, true],
   ]) {
     const undo = prepare();
     if (counts) assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain', name);

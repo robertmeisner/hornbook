@@ -261,12 +261,12 @@ const READ_FILE = 'read-code';
 const markOf = (dir, file) => attempt(() => fs.readFileSync(path.join(dir, file), 'utf8'), null);
 const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
 // A cut-off history can be completed later, which would change an answer. A recorded store (task.mjs, wrap) stays as it is.
-const cutOff = (common) => process.env.HB_RECORDED !== '1' && fs.existsSync(path.join(common, 'shallow'));
+const cutOff = (common, recorded) => !recorded && fs.existsSync(path.join(common, 'shallow'));
 // The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
 // take the most recently used sibling's reusable answers, skipping stores that have none; its `o` and `v` answers too
 // when its mark file equals `mark`, and its `d` answers when its read-code file equals `readMark`.
-const storedAnswers = (common, dir, mark, readMark) => {
-  if (!dir || cutOff(common)) return new Map();
+const storedAnswers = (common, dir, mark, readMark, recorded) => {
+  if (!dir || cutOff(common, recorded)) return new Map();
   const file = path.join(dir, 'answers.json');
   if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
   const root = path.dirname(dir);
@@ -299,11 +299,11 @@ export const paced = (every, fn) => {
 
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
 // creates, touches and writes no file (DH-1340). `long` is openCache's.
-export function readAnswers(common, scriptHash, route, mark, readMark, long) {
+export function readAnswers(common, scriptHash, route, mark, readMark, long, recorded = false) {
   const root = cacheRoot(common, route);
   let answers = null;
   const pace = paced(SAVE_EVERY_MS, () => long?.(false));
-  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark, readMark));
+  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark, readMark, recorded));
   return {
     answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
     remember(key, value) { load().set(key, value); pace(); },
@@ -497,7 +497,7 @@ export function parsedStore(dir, readOnly = false) {
 // starts with the valid file lists of the most recently used sibling whose read-code equals it (DH-2348).
 // New answers are saved every `saveEvery` ms while the call works, so a stopped command loses only the last ones. `long` is
 // called when a read takes long, with whether a stopped command goes on from what is saved (DH-2780).
-export function openCache(common, scriptHash, route, { readOnly = false, mark = null, readMark = null, saveEvery = SAVE_EVERY_MS, long } = {}) {
+export function openCache(common, scriptHash, route, { readOnly = false, mark = null, readMark = null, saveEvery = SAVE_EVERY_MS, long, recorded = false } = {}) {
   const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
   if (dir && !readOnly && !fs.existsSync(dir)) {
@@ -542,9 +542,9 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
   };
   let answers = null;
   const added = new Map();
-  const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark, readMark));
+  const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark, readMark, recorded));
 
-  const shallow = () => cutOff(common);
+  const shallow = () => cutOff(common, recorded);
   const saves = () => !!dir && !readOnly && !shallow();
   const flush = () => {
     if (!saves()) return;

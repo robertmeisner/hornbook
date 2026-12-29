@@ -96,9 +96,11 @@ export function harness() {
 const ownHash = () => (call.scriptHash ??= scriptHash());
 const ownMark = () => (call.answerMark ??= answerMark());
 const ownReadMark = () => (call.readMark ??= readMark());
+// A store that holds the backlog without the code (hb ui --remote, DH-3071): see wrap.
+const recorded = () => call.env.HB_RECORDED === '1';
 // HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file. So does a command
 // that opens the call's cache with readOnly before anything else does (sizes without --counts, DH-2886).
-export const cache = ({ readOnly = false } = {}) => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: readOnly || call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead }));
+export const cache = ({ readOnly = false } = {}) => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: readOnly || call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead, recorded: recorded() }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -206,9 +208,9 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.root = fs.realpathSync(call.project);
   model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead) : cache());
-  // A store that holds the backlog without the code (hb ui --remote) asks Git nothing about it: the card names the stage.
-  model.recorded = process.env.HB_RECORDED === '1';
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead, recorded()) : cache());
+  // A recorded store asks Git nothing about the code: the card names the stage.
+  model.recorded = recorded();
   if (model.recorded) model.ask = { ...Object.fromEntries(Object.entries(model.ask).map(([k, v]) => [k, typeof v === 'function' ? () => null : v])), hasCommit: () => false, shallow: () => true };
   model.derived = (id) => deriveTask(model, id, { repo: model.recorded ? undefined : call.project, memo, historical: model.recorded });
   // The memo derived() writes to, which the view of finished tasks (lib/brief-ended.mjs) layers its stored entries over (DH-2294).

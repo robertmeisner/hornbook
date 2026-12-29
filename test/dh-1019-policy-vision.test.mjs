@@ -16,7 +16,7 @@ process.env.HB_HOME = path.join(tmp, 'home');
 
 const APPEND = readJson(path.join(ROOT, 'hornbook.json')).policy.append;
 const GOALS = read(path.join(ROOT, 'docs/goals.md'));
-const GOAL_NAMES = ['G1 Speed', 'G2 Quality that holds', 'G3 No stops', 'G4 Cheap', 'G5 Visible'];
+const GOAL_NAMES = ['G1 Speed', 'G2 Quality that holds', 'G3 No stops', 'G4 Cheap', 'G5 Visible', 'G6 Simple to use'];
 const POLICY = read(path.join(ROOT, 'components/policy/policy.md'));
 const HEAD = `${POLICY.slice(0, POLICY.indexOf('## Further rules')).trimEnd()}\n`;
 
@@ -60,6 +60,6 @@ test('criterion 1: the build composes both lines into the policy core between th
 });
 
 test('criterion 2: docs/goals.md is the authoritative goals list and its numbered goals are unchanged', () => {
-  assert.match(GOALS, /^\*\*The goal: projects that use the harness bring their work to market fast, with top quality and without blocks\.\*\*/m);
+  assert.match(GOALS, /^\*\*The goal: projects that use the harness bring their work to market fast, with top quality and without blocks\.\*\* .*\bbest harness for the people and agents who use it\./m);
   GOAL_NAMES.forEach((name, i) => assert.match(GOALS, new RegExp(`^${i + 1}\\. \\*\\*${name}\\.\\*\\*`, 'm'), name));
 });

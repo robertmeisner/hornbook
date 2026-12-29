@@ -8,11 +8,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cut } from '../src/cut.mjs';
+import { cut, readReceipts } from '../src/cut.mjs';
 import { readsOnly } from '../src/session.mjs';
 import { statePath } from '../src/names.mjs';
 import { treeHash } from '../src/util.mjs';
 import { advance, git, importCommits, makeReady, receiptFile, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { withAnswerLimit } from './git-answer-limit.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const REL = 'app-1.2.0';
@@ -225,6 +226,18 @@ describe('hb cut', () => {
     assert.ok(lines.includes(`version v1.2.0 of release ${REL}, notes from v1.1.0 (${p.dh1.slice(0, 12)}) to ${p.commit.slice(0, 12)}:`), lines.join('\n'));
     assert.equal(notesOf(lines), 'Delivered since v1.1.0:\n- DH-2 Task 2\n- DH-3 Task 3');
     assert.equal(notesOf(ok(p, { since: p.dh2 })), `Delivered since ${p.dh2}:\n- DH-3 Task 3`);
+    // DH-3078: receipts larger together than one answer of git may be are all read, in parts; one that is not there is null.
+    const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
+    const files = git(p.project, 'ls-tree', '-r', '--name-only', ledger, '--', 'receipts/').split('\n');
+    const texts = files.map((f) => execFileSync('git', ['cat-file', 'blob', `${ledger}:${f}`], { cwd: p.project, encoding: 'utf8', windowsHide: true }));
+    const partBytes = Math.max(...texts.map((t) => Buffer.byteLength(t))) + 200;
+    assert.ok(Buffer.byteLength(texts.join('')) > 2 * partBytes, 'the receipts need several parts');
+    const read = withAnswerLimit(partBytes, () => readReceipts(p.project, ledger, ['receipts/none.json', ...files], partBytes));
+    assert.deepEqual(read, [null, ...texts.map((t) => JSON.parse(t))]);
+    // An answer git could not finish is a cause that names the limit, never receipts left out.
+    const [cause, ...rest] = withAnswerLimit(100, () => causes(p));
+    assert.match(cause, /^cannot read the receipts of the delivered tasks: git cat-file failed: .*larger than the limit of \d+ bytes/);
+    assert.deepEqual(rest, []);
     assert.equal(notesOf(ok(p, { since: 'v1.1.0' })).split('\n')[0], 'Delivered since v1.1.0:', 'a tag name is a --since too');
     // With no v tag on origin (the plain ones stay) and no --since there is no start.
     git(p.project, 'push', '-q', 'origin', ':refs/tags/v1.1.0', ':refs/tags/v1.0.0');

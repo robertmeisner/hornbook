@@ -15,6 +15,13 @@ const IN_SCOPE = (p) => /\.md$/i.test(p) && IN_TREE(p);
 const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
 const imageType = (p) => IMAGE_TYPES[/\.(\w+)$/.exec(p)?.[1].toLowerCase()];
 
+// The blobs of the documents and images in `git ls-tree -r -z` output, for a store that fetches just these (DH-3071).
+export function wantedDocuments(listing) {
+  const found = listing.split('\0').map((l) => /^100(?:644|755) blob (\S+)\t([\s\S]*)$/.exec(l)).filter((m) => m && IN_TREE(m[2]));
+  const some = (is) => found.filter((m) => is(m[2])).slice(0, LIMITS.documents).map((m) => m[1]);
+  return [...new Set([...some(IN_SCOPE), ...some(imageType)])];
+}
+
 // Git is started in the project folder with its repository fixed by that folder, never by the caller's environment.
 function git(dir, args, input) {
   const env = { ...process.env };

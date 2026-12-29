@@ -1,6 +1,6 @@
-# Hornbook guide: When workspace trust stops every pump start
+# Hornbook guide: When workspace trust or a sign-in stops every pump start
 
-When every run start is refused because the workflow plugins are not ready, the pump stops, says once what the person must do, and starts again by itself once the check passes; `hb brief` puts that step first.
+When every run start is refused because the workflow plugins are not ready, or because the AI program is signed out, the pump stops, says once what the person must do, and starts again by itself once the check passes; `hb brief` puts that step first.
 
 This happens when Claude Code's workspace trust has never been accepted in the project's main checkout: the workflow plugins do not load, and every run's launch check refuses with `Workflow plugins are not ready: ...`.
 
@@ -13,6 +13,8 @@ It also happens on a busy machine when `claude plugin list --json` takes longer 
 - appends one row to the state folder's `runs.jsonl`: `launchBlocked: "workflow-plugins"`, the refusal `text`, the `workflow`, the `task`, the `actor` and the time `at`.
 
 The refused start takes no place under `--total` or `--economy`. A refused build keeps its claim: the pump does not refresh its branch, does not stop claiming for the rest of its life (`claims no further task`), and records no `launchRefused` row.
+
+**A signed-out program.** When a start is refused with `Sign in first: ...` ([sign in first](short-answers.md#sign-in-first)), the pump does the same with its own words. The `NEEDS COORDINATOR` line and the first move of `hb brief` name the sign-in command, such as `claude auth login`, and no trust step; the rows read `launchBlocked: "sign-in"` and `launchResumed: "sign-in"`. The pump goes on by itself once the sign-in check passes.
 
 **Once per cycle.** While the refusal holds, each cycle begins with one probe of the refused start: `hb run <workflow> --preflight --task <id>`, with the build's claim receipt and the pump's `--profile`. The probe runs the launch's own checks, with the same base branch, Claude config folder and step PATH, and starts nothing; it records no friction row and needs no place. A probe that still meets the same message says nothing. Any other answer ends the stop: the pump prints one `launches resume` line, appends a `runs.jsonl` row `launchResumed: "workflow-plugins"` with the `workflow`, `task`, `actor` and time `at` of the refused start, and starts work as usual in that same cycle, the refused build first under its claim receipt, with places and quota pacing as always. A later refusal is said again.
 

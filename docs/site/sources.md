@@ -7,6 +7,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 - **Third round:** a row that ends with these words was read on 22 December 2026 in the files as the third round of this page leaves them, after version 0.12.719. The setup texts changed in that round, so its line numbers belong to that state.
 - **Fourth round:** a row that ends with these words was read on 23 December 2026 in the files as the fourth round leaves them, after version 0.12.720. The setup texts changed again.
 - **Fifth round:** a row that ends with these words was read on 29 December 2026 in the files as the fifth round leaves them, after version 0.12.856. The setup asks fewer questions, and the commands install `hb` once.
+- **Sixth round:** a row that ends with these words was read on 29 December 2026 in the files as the sixth round leaves them, after version 0.12.862. The page shows new pictures and says what one can count on. These rows name a heading or a paragraph in place of a line, because lines move.
 - **Trial:** version 0.12.719, set up in an empty home folder on Linux x64, in a project with one commit on the branch `master`, with real downloads and without Claude Code or Codex on the PATH.
 - **Record:** the demo project Postcard, branch `hb/backlog` at `b3d032c08d39`, folder `receipts/POST-2/`. All names there start with `20261222T`. Their times are UTC. The project is a demo that is not public, with real work on it. The makers of the page keep it.
 
@@ -22,7 +23,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | hb merges a change only after the review and the project's checks have passed | `README.md:10`, `README.md:30`, `docs/guide/tasks.md:252` (the merge starts only for the reviewed state, then the checks run on the exact merge) |
 | An agent alone: you describe a change in a chat and read the diff yourself, the reasons stay in that chat | `README.md:46`. The commit stays too, so the page speaks only of the reasons. 0.12.719 |
 | With hb, the task, the reviews and the decisions stay in Git | `README.md:46`, `README.md:60` |
-| Tested on Windows and Linux, Macs with Apple silicon supported but not verified | `README.md:89`, `docs/capabilities.md:11-13` |
+| Tested on Windows, Linux and Macs with Apple silicon before a version is published | The row "Computer" under "What it needs". Sixth round |
 
 ## One task, line by line
 
@@ -54,16 +55,15 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 
 | Statement | Proof |
 |---|---|
-| The coordinator can open the app | `README.md:83` |
-| `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md:87`, `README.md:56` |
-| Two merged tasks wait for your answer, one of them is the example | The picture. Both tasks stand at ACCEPTANCE in the record, and `README.md:20` puts that stage after the merge |
-| The project is a demo, but the work on it is real | The record of POST-2, in the rows of "One task, line by line" |
-| Tasks and decisions are kept in the project's Git repository | `README.md:21`, `docs/readme-reference.md:473` |
-| A workflow has fixed steps, and four of them are review, saving the review, repair and its check | `README.md:61`, `docs/capabilities.md:44`, `docs/guide/runs.md:15`, and the picture |
-| The full records of runs stay on your computer | `docs/guide/run-records.md:5`, `docs/guide/runs.md:114`. Git ignores `.hornbook/runs.jsonl` in the demo project |
-| A short result goes into the task | `docs/workflows.md:1008-1009` (verdict, commit and findings), `docs/guide/runs.md:151` (tokens and cost). 0.12.719 |
+| The coordinator can open the app | `README.md`, "Quickstart": it offers to open the Hornbook UI. Sixth round |
+| `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md`, "Seeing what is going on" (it binds `127.0.0.1` only), `README.md`, "See the work in hb ui". Sixth round |
+| The app is real, the project is made up for the picture | `scripts/product-pictures.mjs` starts hb ui itself over a made-up project. Sixth round |
+| Live: who works on what, what waits for you, and the way of a task | The picture, and `docs/guide/ui-fun-mode.md`. Sixth round |
+| The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". Sixth round |
+| The checks run first, then another agent reviews, and what it finds is repaired and reviewed again | The picture, drawn from `components/workflows/hornbook-task/hornbook-task.yaml`, and `docs/guide/tasks.md`, "A task from idea to done", step 5: up to three rounds. Sixth round |
+| Decisions are kept with the task, in the project's Git repository | `docs/guide/overview.md`, "Where work goes: branches and releases". Sixth round |
 
-Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo projects: `overview*` is `/p/postcard/overview`, both taken within one minute, while POST-1 and POST-2 waited for acceptance. The wide one leaves out the bar at the top, because it shows how busy the computer was with other work. `decision*` is `/p/postcard/decisions`. `plan*` is a part of `/p/shift-swap/workflows/def/hornbook-task`, "Step graph". Nothing in them was changed. The logo is a smaller copy of the project's own `docs/assets/logo.png`. The photo behind the title, `trails-dark.webp`, is the one behind the title of the app's task pages, the same file as in `src/ui-assets/`. `THIRD-PARTY-NOTICES.md` names its author and licence under that name; the link picture holds it too.
+`node scripts/product-pictures.mjs` takes all pictures of the app, in its Dark theme: `live-*`, `board-*`, `steps-*` and `decision-*`, each for a wide window and, with `small` in its name, for a phone. The made-up project is called postcard and continues the example of this page: POST-2 is in work while other tasks wait, are ready or are done. The script chooses the part of the page that a picture shows and leaves out the bar at the top of the wide ones, because it shows how busy the computer is. Nothing in a picture is changed afterwards. The README shows the same files. The logo is a smaller copy of the project's own `docs/assets/logo.png`. The photo behind the title, `trails-dark.webp`, is the one behind the title of the app's task pages, the same file as in `src/ui-assets/`. `THIRD-PARTY-NOTICES.md` names its author and licence under that name; the link picture holds it too.
 
 ## Start with one message
 
@@ -73,13 +73,13 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | Claude Code or Codex in the top folder of the Git repository, a plain web chat cannot | `README.md:71`, `docs/guide/getting-started.md:12`, `docs/readme-reference.md:20`. Fourth round |
 | The branch that hb should merge into, normally the main branch, or another one such as `staging` | `docs/readme-reference.md:21` (hb merges into the branch that is checked out at the setup), `docs/guide/landing.md:48`, `docs/guide/landing.md:65`. Fourth round |
 | Put your own unfinished changes away, or commit them on another branch, because the setup pushes every commit of the branch you are on. Check that Git ignores files with passwords | `docs/guide/getting-started.md:151`, `docs/readme-reference.md:22`, `docs/readme-reference.md:31`, `README.md:88`. Two readers' trials of version 0.12.719: the setup of that version pushed an unfinished change, an unignored `.env` and private notes. The coordinator's trial of the third round: a commit that had not been pushed went along. Fourth round |
-| The agents that hb starts have your rights and run commands without asking you | The row about the agents' rights under "What it does not do" |
+| The agents that hb starts have your rights and run commands without asking you | The row about the agents' rights under "What you can count on" |
 | 1. Checks Node.js and Git, asks three questions (what the project is for, what should get better first, under what name you accept the work), says in one message how it does the rest, installs nothing before the yes | `docs/readme-reference.md`, "Start here", steps 1 and 2. `README.md`, "Quickstart". `test/readme-start.test.mjs` counts the questions. Fifth round |
 | 2. Sets up, shows the test commands, asks you what to do if others can read your Git remote | `docs/readme-reference.md:24`, `README.md:81`. Fourth round |
 | 2. Then it commits the files that hb made and pushes your branch | `docs/readme-reference.md:26`. The coordinator's trial of the third round: 783 files in the commit, no unfinished change, no draft and no `.env` on the remote. A commit that had not been pushed went along. Third round |
 | 3. You do what only you can do. The message tells it to ask before the first AI run and before anything costs money, hb itself does not ask | `README.md:82`, `README.md:74`. A reader's trial: `hb deliver` started a run without a question about money. Third round |
 | 4. Writes the goal and a first task, offers to open the app | `README.md:83-84` |
-| 4. Other agents then refine the task, and this first AI run alone can use millions of tokens | `docs/readme-reference.md:27`, `docs/guide/getting-started.md:485` (two measured first runs: 7.2 and 4.3 million tokens). 0.12.719 |
+| 4. Other agents then refine the task. This first AI run is the most thorough one and can use millions of tokens, most of them from the cache | `docs/guide/getting-started.md`, the two measured first runs: refining took 7.2 and 4.3 million tokens and cost more than building. `docs/guide/tasks.md`, "A task from idea to done": the project's checks, a draft and two reviewers, in up to three rounds. The cache: `docs/costs.md`, "Per run": 93 of 100 input tokens in 1,170 runs of `hornbook-groom`, 4.3 million on average. Sixth round |
 | 4. The coordinator approves the refined task and has it built, you decide about the finished work | `docs/readme-reference.md:27-28`, `README.md:84`. Third round |
 | 5. On another day, open a new chat in the same folder and ask it to go on as your coordinator | `docs/readme-reference.md:35`. Third round |
 | The commands, their order, and that they start no AI workflow | `README.md`, "Quickstart", up to `hb doctor`: only its last line, `hb deliver`, starts AI work, and the page leaves that one out. `test/site.test.mjs` compares the clone command. The implementer ran the README's block as written, without `hb deliver`, in a throwaway project: every line ended with exit code 0. Fifth round |
@@ -116,8 +116,8 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 
 | Statement | Proof |
 |---|---|
-| Computer | `README.md:89`, `docs/capabilities.md:7-13` |
-| The first test run on a Mac failed 54 of 8,174 tests | `docs/investigations/dh-2432-macos-failures.md:3-9`, `docs/capabilities.md:13`. Two more were cancelled |
+| Computer: the systems, and that hb refuses any other | `README.md`, "Quickstart", the list of what you need, `docs/capabilities.md`, "Supported platforms". Sixth round |
+| The whole test suite passes on Windows, Linux and Macs with Apple silicon before a version is published | `docs/testing.md`: every release requires a full hosted run on Linux, Windows and macOS that passed. Such runs passed on macOS for versions 0.12.831, 0.12.835, 0.12.841, 0.12.853, 0.12.854 and 0.12.855: `docs/capabilities.md`, the row `darwin-arm64`. Sixth round |
 | Programs: Node.js 22, Git 2.38 | `README.md:95`, `docs/readme-reference.md:77`, `docs/guide/getting-started.md:11` (`hb integrate` asks Git for the result of a merge with `git merge-tree --write-tree`, `src/integrate.mjs:444`. That option came with Git 2.38, so without it hb cannot land a task). DH-2722 |
 | Archon runs the workflows, RTK shortens what commands print for the agents | `docs/guide/overview.md:152`, `docs/guide/getting-started.md:175`. 0.12.719 |
 | Archon and RTK are downloaded into the home folder | `docs/guide/getting-started.md:147`, `docs/readme-reference.md:672`, `docs/guide/overview.md:7` (the home folder, unless `HB_HOME` names another one) |
@@ -130,29 +130,34 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | Up to three tasks are built at once by default, up to two more can be refined beside them, both can be lowered | `docs/guide/parallel.md:43`, `docs/guide/parallel.md:56`, `docs/guide/parallel.md:145`. 0.12.719 |
 | We have no figure for memory yet | Nothing found in the guide on 22 December 2026 |
 
-## What it does not do
+## What you can count on
 
 | Statement | Proof |
 |---|---|
-| The agents in a workflow have your rights and run commands without asking you. Their own copy is not a sandbox, an agent can reach other files | `docs/guide/models.md:273` ("What guards a Codex step"), `docs/guide/models.md:279` ("What guards a Pi step"), `docs/readme-reference.md:182`, `docs/capabilities.md:49`. Records of real steps: Claude Code ran with `permissionMode: bypassPermissions`, Codex with `approval_policy: never` and `danger-full-access`. 0.12.719 |
-| Several agent sessions per task, millions of tokens per run | `docs/guide/tasks.md:238`, `docs/guide/models.md:7`, `docs/guide/getting-started.md:485` |
-| More tokens than a plain chat | Small tests by the makers of the page. The guide has no such comparison |
-| Two measured first tasks of November 2026, with an older version: refining about 9 and 6 dollars, building about 1 dollar each | `docs/guide/getting-started.md:485-486` ($8.57 and $6.48, $1.06 and $1.01, version 0.8.0, 11 November 2026). Third round |
-| 10 dollars a run and 25 a day for a new project | `docs/guide/models.md:21`. Third round |
-| The limit is not a firm ceiling, work on a subscription does not count by default | `docs/guide/models.md:21`, `docs/guide/models.md:7`, `docs/guide/models.md:18`, `docs/guide/models.md:44`. 0.12.719 |
-| Work on Codex never counts toward it, because Codex reports no prices | `docs/guide/models.md:7`, `docs/guide/models.md:25`, `docs/readme-reference.md:619`. 0.12.719 |
-| Its checks are the commands that test your project | `docs/guide/customising.md:18` |
-| An agent can read a rule and still break it, a rule that must always hold belongs in a check | `docs/guide/parallel.md:37`, `docs/capabilities.md:61-62` |
-| It guards its own merges, a plain `git push` gets past it | `docs/guide/landing.md:25`, `docs/capabilities.md:49` |
-| The change is on `main` before you accept, another branch can be named | `README.md:20`, `docs/guide/tasks.md:254`, `docs/guide/landing.md:48`, `docs/guide/landing.md:65` (the last two also for a branch that takes changes only by pull request) |
-| Sending a task back does not take the change out, it stays until the repair is merged | `docs/guide/tasks.md:276`. `hb task reject` writes a record of the decision and changes no branch of code (`components/backlog/commands/closing.mjs:158`). Fourth round |
-| A run goes on after the chat, and one that a shutdown cuts off may have to start again | `docs/guide/runs.md:265`, `docs/guide/runs.md:294` |
-| With `hb pump`, new runs can start for hours after the chat is closed, or without an end with `--continuous` | `docs/guide/pump-detach.md:17`, `docs/guide/parallel.md:111`, `docs/guide/parallel.md:145`, `docs/guide/parallel.md:158` (360 cycles, about one minute apart), `docs/guide/pump-continuous.md:3`. Fourth round |
-| Decisions go there with the words you used | `docs/guide/tasks.md:17`. 0.12.719 |
-| The agents' commits carry the name and e-mail address that Git has for you | `docs/guide/landing-privacy.md:26`. A reader's trial: the commits of code carried them, the commits with the tasks did not. Third round |
-| Tasks, decisions and unfinished work go to the Git remote | `docs/readme-reference.md:24`, `README.md:132`. Fourth round |
-| A second, private remote can hold them, if the agent hears of it before the setup, because adding it in Git alone is not enough | `docs/readme-reference.md:24`, `docs/guide/getting-started.md:187`, `docs/guide/getting-started.md:291`. The coordinator's trial of the fourth round: with `workflowRemote` in `hornbook.json` before `hb apply`, the public remote did not change. Fourth round |
-| Finished work then goes there too, and you publish it yourself | `docs/guide/getting-started.md:304`, `docs/guide/getting-started.md:311`. Fourth round |
+| **Work goes on without you.** Close the chat, and a build that has started carries on | `docs/guide/runs.md`, "Starting a run in the background, and waiting for it": a supervisor process holds the run, not the chat. Sixth round |
+| Ask the coordinator to keep going, and `hb pump` starts the next tasks for hours | `docs/guide/parallel.md`, "Keeping the places full": 360 cycles, about one minute apart. `docs/guide/pump-detach.md`: with `--detach` it outlives the chat. Sixth round |
+| Leave the computer on, and say stop when you have had enough | `docs/guide/pump-detach.md`, "Stop": closing the chat does not stop it. `docs/guide/runs.md`, "Recovery": a machine shutdown interrupts a run. Sixth round |
+| **Your own checks decide.** hb merges nothing that fails them, so a rule you write as a check holds for every merge hb makes | `docs/guide/customising.md`, "Your checks", `docs/guide/tasks.md`, "A task from idea to done", step 6. It speaks of hb's own merges, because a plain `git push` gets past hb: `docs/capabilities.md`, "Tamper resistance". Sixth round |
+| A second agent looks for what the checks miss | `docs/guide/tasks.md`, "A task from idea to done", step 5: the review follows the checks, by an agent that did not build the change. Sixth round |
+| **A thorough process that saves tokens.** Building, reviewing and testing take more than one chat | `docs/guide/tasks.md`, "A task from idea to done". The page does not say that hb uses fewer tokens than an agent alone: the project's own comparisons show the opposite. Sixth round |
+| A tool that shortens what commands print | RTK: `docs/guide/runs.md`, the paragraph on `hb-rtk` in "Running hb inside a workflow node". Sixth round |
+| A small task is checked by one reviewer instead of two | `docs/guide/tasks.md`, "A task from idea to done", step 3: a small task gets one combined grill, a single reviewer that does both reviews. This is the check of the task before the build. Sixth round |
+| A shorter route for small fixes that you can switch on | `docs/guide/overview.md`, "Fast lane for small changes": optional, a person or a delegate enables it. Sixth round |
+| In more than 2,000 finished tasks on Hornbook itself, 95 of every 100 input tokens came from the cache | `docs/costs.md`, "Per task", for the tasks that `hb task list --all --json` shows at DONE. Counted on 29 December 2026: 2,463 tasks at DONE, 2,322 of them with both figures, 25.3 billion input tokens, 95.0 percent of them cached. Sixth round |
+| Claude and Codex bill the cache at about a tenth of the price | `docs/guide/agent-pool-continue.md`, the table of providers: a tenth, and a twentieth for some of the newest models. `docs/guide/models.md`, "Cache reads count a tenth toward the run limit". Sixth round |
+| **No clicking “allow” all day.** The agents work in a separate copy of the project for each run | `docs/guide/overview.md`, "Where things run": each run has its own Git worktree. Sixth round |
+| They run commands with your rights and without asking you. The copy is not a sandbox: an agent can reach your other files too | `docs/guide/models.md`, "What guards a Codex step" and "What guards a Pi step", `docs/capabilities.md`, "Tamper resistance against an agent in a run": agents have full access. Records of real steps, read for the first round: Claude Code ran with `permissionMode: bypassPermissions`, Codex with `approval_policy: never` and `danger-full-access`. Sixth round |
+| **Finished work arrives by itself.** Reviewed and tested changes reach `main` first; then you accept them or send them back | `docs/guide/tasks.md`, "A task from idea to done", steps 6 and 7: `main` by default, and the owner's acceptance follows. Sixth round |
+| One you send back stays in until its repair is merged | `docs/guide/tasks.md`, the paragraph on `hb task reject`. The command writes a record and changes no branch of code (`components/backlog/commands/closing.mjs`). Sixth round |
+| Let hb merge into another branch | `docs/guide/landing.md`, "Landing on a protected branch", the heading that the link points to. Sixth round |
+| **You set the budget.** 10 dollars a run and 25 dollars a day for a new project. You can change both | `docs/guide/models.md`, "A new project starts small" and "Raising a limit". Sixth round |
+| They count work on Claude or DeepSeek that is paid by the token | `docs/guide/models.md`, "Spend limits", first paragraph. It also counts Pi with prices, which the page leaves out. Sixth round |
+| hb stops a run that reaches its limit, once the step under way has ended | `docs/guide/models.md`, "Known limits": a step without a cap of its own finishes before hb can stop the run. Sixth round |
+| A Claude subscription and Codex count in tokens: set that limit | `docs/guide/models.md`, "Spend limits", the heading that the link points to: the money limits leave a subscription out, Codex reports tokens only, and `runTokens` and `dayTokens` are the limits for them. Sixth round |
+| **Your tasks stay in your Git.** Tasks, decisions and reviews live in your repository and go to its remote, with the words you used | `docs/guide/overview.md`, "Where work goes: branches and releases". The words: `docs/guide/tasks.md`, "Everyday use", `--words`; a project can keep summaries instead. Sixth round |
+| The agents commit under the name and e-mail address Git has for you | `docs/guide/landing-privacy.md`, "hb doctor". A reader's trial of the third round: the commits of code carried them. Sixth round |
+| If others can read that remote, ask the agent before the setup for a second, private one | `docs/guide/getting-started.md`, "A private workflow remote", the heading that the link points to. `docs/readme-reference.md`, "Start here", step 4. Sixth round |
+| Finished work then goes there too, and you choose what to publish | `docs/guide/getting-started.md`, "What may reach origin": hb never writes to `origin` there, only the owner publishes. Sixth round |
 
 ## Add your own rules, skills and workflows
 

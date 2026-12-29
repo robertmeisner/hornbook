@@ -788,13 +788,16 @@ setInterval(() => {}, 60000);`, ...(file ? [file] : [])], { stdio: 'ignore', win
     await exited;
   };
 
-  test('a lock whose holder has ended is cleared at once', async () => {
+  test('a lock whose holder has ended is cleared at once, with the git lock files it left', async () => {
     await fresh();
+    const locks = [`${RECORD}.lock`, 'packed-refs.lock'].map((f) => path.join(p, '.git', f));
     try {
       plant(DEAD_PID);
+      for (const f of locks) fs.writeFileSync(f, '');
       await fresh({ waitMs: 0 });
       assert.equal(held(), '');
-    } finally { drop(); }
+      assert.deepEqual(locks.filter((f) => fs.existsSync(f)), []);
+    } finally { for (const f of locks) fs.rmSync(f, { force: true }); drop(); }
   });
 
   test('a lock held by a process an earlier case recorded is cleared once fresh() has ended that process', async () => {

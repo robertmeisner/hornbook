@@ -546,6 +546,15 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 }
 
+test('the clean-up between the cases removes the git lock files an ended process left (DH-3096)', async () => {
+  const locks = [`refs/hb/record/${UUID}.lock`, 'packed-refs.lock'].map((f) => path.join(p, '.git', f));
+  try {
+    for (const f of locks) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); }
+    await cleanup();
+    assert.deepEqual(locks.filter((f) => fs.existsSync(f)), []);
+  } finally { for (const f of locks) fs.rmSync(f, { force: true }); }
+});
+
 test('a default CLI launch survives its session and a later check records completion', async (t) => {
   t.after(cleanup);
   flag('complete.on.signal');

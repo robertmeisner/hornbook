@@ -14,8 +14,10 @@
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the proposal for this actor or, unnamed, a pool agent (null if none, undefined if unavailable),
 //   actorKind: an explicit --kind to keep in the suggested command, pausedRuns: [run id] (the task's paused runs in
-//   hb's run journal, read at IDEA and REFINING), byHand: whether hb deliver would start no groom of this version
-//   (task.mjs groomsByHand), so hb run hornbook-groom refines it, groomHold, startHold (the task's hold in force, or undefined),
+//   hb's run journal; this field to settled are read at IDEA and REFINING, task.mjs refiningFacts), runningGrooms: [run id]
+//   (its refinements that run now), byHand: whether hb deliver would start no groom of this version (task.mjs groomsByHand),
+//   fastLane: { auto, command } where hb deliver offers a task that waits for another one the fast lane, settled: what a
+//   refined version still waits for (an open question, an empty field) where nothing asks for another refinement, groomHold, startHold (the task's hold in force, or undefined),
 //   historyFetch (the fetch a clone with cut-off history needs before a recorded landing can be confirmed, or undefined),
 //   form: how a person's decision is recorded here, 'words' (also when unset) or 'summary' (state.mjs quotesForm),
 //   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
@@ -24,7 +26,7 @@
 // hold, which the start screen offers after every other task (DH-2740). A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
 
-import { startHoldText } from './groom.mjs';
+import { refineCommand, startHoldText } from './groom.mjs';
 import { workflowRef } from './remotes.mjs';
 import { CHANNEL_SUMMARY, channelOption, historyFetchText } from './state.mjs';
 import { waitText } from './after-landing-wait.mjs';
@@ -135,6 +137,19 @@ const build = (v, as) => (v.lead
   : [`hb run hornbook-task --task ${v.id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`,
     ...(v.roles.has('coordinator') || v.roles.has('po') ? [leadOnly(v, 'drive it with hb deliver')] : [])]);
 
+// Refining a task hb deliver starts no refinement of, or for an actor it refuses: the coordinator's step, in the order hb
+// deliver decides (DH-3083). hb deliver takes only the task's own coordinator or PO (lead), so only they get its offer.
+const refining = (v, as) => {
+  const { id } = v;
+  if (v.runningGrooms?.length) return [...v.runningGrooms.flatMap((run) => [`refinement ${run} of ${id} is running, and hb starts no second one beside it; wait for it:`, `hb run --wait ${run} --as ${as}`]), `hb task status ${id}`];
+  if (v.settled) return [`${id} was refined and waits for: ${v.settled}; settle that in the task before any other refinement:`, `hb task show ${id}`];
+  if (v.fastLane && v.lead) {
+    return v.fastLane.auto ? [deliver(v, as)] : [`${id} waits for another task and fits the fast lane, which needs no refinement; inspect each criterion, then confirm with the first command or decline with the second:`,
+      v.fastLane.command, `hb task fast-lane ${id} --full --as ${as}`];
+  }
+  return [refineCommand(id, as), `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`];
+};
+
 // Weighing open findings, the coordinator's (or its delegate's) step.
 const adjudicate = (id, subject, as) => [`hb run hornbook-adjudicate --task ${id} --subject ${subject} --as ${as}`,
   `hb run --check <the run id it printed> --as ${as}`, 'to confirm the proposal it prints, run that check again with --digest <the sha256 it prints>'];
@@ -242,10 +257,7 @@ function stepFor(v) {
           : wait(`${id} waits for its PO (${v.po || 'none'}): hb task ready ${id} ${channel(v, "<the PO's words>")} --as ${v.po || '<po>'}`);
       }
       // Grooming is the coordinator's: a PO who does not coordinate waits for the draft and approves it.
-      if (has('coordinator')) {
-        return mine(...cancelLines(id, v.pausedRuns, as), ...(v.goalFit ? [] : [goalFitLine(v, as)]),
-          `hb run hornbook-groom --task ${id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`);
-      }
+      if (has('coordinator')) return mine(...cancelLines(id, v.pausedRuns, as), ...(v.goalFit ? [] : [goalFitLine(v, as)]), ...refining(v, as));
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
     case 'READY':
       if (v.startHold && !v.claimant) return held(startHoldLine(id, v.startHold));

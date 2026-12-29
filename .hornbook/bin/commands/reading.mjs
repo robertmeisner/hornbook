@@ -14,7 +14,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
+import { CLOSED, admissionSetting, confirmationDue, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -451,21 +451,26 @@ function startOf(loaded, actor, store) {
   const holders = pathHolders(model);
   const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
   // A READY task is yours only when a claim would pass now; another claim's paths can hold it. A held one asks for no claim.
+  // So is a released task that waits only for the confirmation of a kept defect, which hb task next offers too (DH-3087).
+  const takeOver = (v) => confirmationDue(model.derived(v.id));
   const claimable = (v) => {
-    if (v.stage !== 'READY') return true;
+    if (v.stage !== 'READY' && !takeOver(v)) return true;
     try { claimChecks(model, model.tasks.get(v.id), actor, holders, settings.exclusive); return true; } catch (e) { if (e.refusal) return false; throw e; }
   };
   // A paused task is not open, but the person who may lift its pause is offered that first (DH-1021). A finished one is
   // nobody's next step, and its stored state lacks what stepView reads.
   const paused = byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !model.children.has(t.id) && d.condition === 'PAUSED' && !ended(d.stage); })
     .map((t) => stepView(model, t.id, actor)).map((v) => ({ v, step: nextStep(v) })).filter(({ step }) => step.mine);
-  const mine = [...paused, ...views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && (step.held || claimable(v)))]
+  const stepOf = (v) => (takeOver(v) ? { mine: true, lines: [`${v.id} was released with its work done and waits only for an independent check of a known defect; claim it to order that check:`, `hb task claim ${v.id} --as ${actor.id}`] } : nextStep(v));
+  const mine = [...paused, ...views.map((v) => ({ v, step: stepOf(v) })).filter(({ v, step }) => step.mine && (step.held || claimable(v)))]
     .sort((a, b) => START_ORDER.indexOf(a.v.stage) - START_ORDER.indexOf(b.v.stage) || (rank.get(a.v.id) ?? 1e9) - (rank.get(b.v.id) ?? 1e9));
   // A role by the task's own field; one held by a delegation is listed with the person who made it.
   const count = (role) => views.filter((v) => v.roles.has(role) && !v.via.has(role)).length;
   const roles = {
     coordinator: count('coordinator'), po: count('po'), owner: count('owner'), claims: views.filter((v) => v.roles.has('claimant')).map((v) => v.id),
     build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
+    // Released work it may take over for the confirmation of a kept defect (DH-3087).
+    takeOver: views.filter((v) => takeOver(v) && claimable(v)).length,
     // The building role a handover gave, also while none of its tasks can be claimed (DH-2767).
     handedBuild: views.filter((v) => v.builderByHandover).length,
     // Only delegations that count on an open task: made by the role's human holder (delegated()).
@@ -483,7 +488,7 @@ function startOf(loaded, actor, store) {
   const also = others.filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
   // hb-guide first for everyone, then the required skill of every role the actor holds.
   const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
-  const builds = roles.claims.length > 0 || roles.build > 0 || roles.handedBuild > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
+  const builds = roles.claims.length > 0 || roles.build > 0 || roles.takeOver > 0 || roles.handedBuild > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
   // DH-2394: an agent no role field, default, handover, claim, delegation or appointment names by its own id (a pool:
   // value alone does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
   const unsettled = actor.kind === 'agent' && !noneNamed && !roles.claims.length && !roles.delegations.length && !roles.appointmentOwners.length
@@ -537,6 +542,7 @@ const whoText = (r) => [
   r.claims.length && `holds the claim on ${r.claims.join(', ')}`,
   r.handedBuild && `implementer by handover of ${r.handedBuild} open task(s)`,
   r.build && `may claim ${r.build} READY task(s)`,
+  r.takeOver && `may take over ${r.takeOver} released task(s)`,
 ].filter(Boolean).join('; ') || 'no open task names you and you hold no claim';
 
 // An agent with no settled role (DH-2394): the unsettled lines, then the command for each answer the person may give.

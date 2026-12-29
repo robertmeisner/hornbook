@@ -531,7 +531,7 @@ export function taskRuns(project, task) {
   return [...unnamed, ...[...runs].filter(([, st]) => st.task === task && st.started && !st.ended).map(([run, st]) => ({ run, paused: st.paused }))];
 }
 
-// The runs of runs.jsonl (runRows), for pausedRuns and groomFailed; a missing or unreadable journal gives none.
+// The runs of runs.jsonl (runRows), for pausedRuns, runningGrooms and groomFailed; a missing or unreadable journal gives none.
 export function journalRuns(project) {
   try { return runRows(fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8')).runs; } catch { return new Map(); }
 }
@@ -546,10 +546,23 @@ export function pausedRuns(runs) {
   return byTask;
 }
 
+// The refinements of a task that run now, neither ended nor paused, oldest first (DH-3083): [run id].
+export const runningGrooms = (runs, id) => [...runs].filter(([, st]) => st.task === id && st.workflow === 'hornbook-groom' && st.started && !st.ended && !st.paused).map(([run]) => run);
+
 // The version a groom run loaded, from its artifacts' task.json; null when it cannot be read.
 export const groomVersion = (artifacts) => {
   try { return JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')).version ?? null; } catch { return null; }
 };
+
+// What is left to do about the refinement of a version, where hb deliver starts none: it and the next step both ask here, so
+// they cannot differ (DH-3083). 'again': only a person's command refines it again (refineCommand), as the PO declined the
+// version, a new refinement was asked for after it was made, or its refinement failed. 'settled': a refinement made it, and
+// what it still waits for (an open question, an empty field) another paid one would not settle. null: neither.
+// draft: the last draft receipt of the version; declined and regrill: the times in the task's status, where regrill stays
+// set after the refinement it asked for.
+export const refinementLeft = ({ draft, declined, regrill, failed }) => (!draft?.run ? (failed ? 'again' : null)
+  : declined || Date.parse(regrill) > Date.parse(draft.at) ? 'again' : 'settled');
+export const refineCommand = (id, as) => `hb run hornbook-groom --task ${id} --as ${as}`;
 
 // Whether a recorded groom of the task ended without passing on this version: hb deliver starts no second one (DH-3064).
 export const groomFailed = (runs, id, version) => [...runs.values()].some((st) => st.task === id && st.workflow === 'hornbook-groom'

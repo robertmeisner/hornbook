@@ -43,4 +43,4 @@ After a week `hb brief` asks whether the reason still holds: [checking why a tas
 - A hand-started `hb run hornbook-groom --task <id>` is not held, and the adjudication of a groom that already passed goes on.
 - No record written by hand is blocked: save, fast lane, READY approval and close work as before.
 - Pause and resume are unchanged. Pause a task that must stop everything; hold it when only its automatic groom must wait.
-- `hb task next` proposes READY tasks only, so a REFINING hold does not change it.
+- `hb task next` proposes no task that still has to be groomed, so a REFINING hold does not change it.

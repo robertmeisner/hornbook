@@ -17,11 +17,13 @@ export function buildReceipts(project, first) {
   const git = (...args) => run('git', args, { cwd: project, allowFail: true });
   const tip = git('rev-parse', '-q', '--verify', `${ref}^{commit}`);
   if (!tip.ok) return none(tip.error ? 'git could not be started' : 'not fetched on this computer');
+  // Names only, about 100 bytes for each receipt, so this list stays small.
   const listed = git('ls-tree', '-r', '-z', '--name-only', '--full-tree', tip.stdout.trim(), 'receipts/');
   if (!listed.ok) return none('git could not list its receipts');
   const files = listed.stdout.split('\0').map((file) => ({ file, m: BUILD_RECEIPT.exec(file) })).filter(({ m }) => m && `${m[2]}-${m[3]}-${m[4]}` >= first)
     .sort((a, b) => (a.m[1] < b.m[1] ? -1 : 1)).map(({ file }) => file);
-  const read = readReceipts(project, tip.stdout.trim(), files);
+  let read;
+  try { read = readReceipts(project, tip.stdout.trim(), files); } catch (e) { return none(e.message); }
   if (files.length && !read.some(Boolean)) return none('git could not read its receipts');
   const newest = new Map();
   for (const r of read) if (r?.type === 'run' && r.node === 'run' && typeof r.run === 'string' && typeof r.verdict === 'string') newest.set(r.run, r);

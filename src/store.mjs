@@ -4,6 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readObjects } from './receipt-parts.mjs';
 import { git, run } from './util.mjs';
 
 const HEX = /^[0-9a-f]{64}$/;
@@ -91,7 +92,6 @@ export function storeVerify(project, hashes = []) {
 // workflow route's copies of the ledger and task branches. History, stashes and other namespaces are not read.
 const SCANNED = ['refs/heads', 'refs/remotes', 'refs/tags', 'refs/hb/workflow'];
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
-const CHUNK = 64 << 20;
 const brokenRef = (ref, why) => new Error(`hb store prune stopped and removed nothing: ref ${ref} ${why}`);
 
 // Map of wanted hex -> the first `<ref>:<path>` whose text names it. Each distinct tree and text blob is read once.
@@ -118,28 +118,18 @@ function citations(project, wanted) {
       if (m && !blobs.has(m[1])) blobs.set(m[1], { at: `${ref}:${m[3]}`, size: Number(m[2]) });
     }
   });
-  // git cat-file --batch over chunks of about CHUNK bytes; shortcut: one blob is held in memory whole, stream if huge text blobs appear.
-  const list = [...blobs];
-  for (let i = 0; i < list.length && cited.size < wanted.size;) {
-    const chunk = [];
-    for (let bytes = 0; i < list.length && (!chunk.length || bytes + list[i][1].size <= CHUNK); i++) { chunk.push(list[i]); bytes += list[i][1].size; }
-    const total = chunk.reduce((a, [, b]) => a + b.size + 100, 0);
-    const out = run('git', ['cat-file', '--batch'], { cwd: project, allowFail: true, encoding: 'buffer', maxBuffer: total + (1 << 20), input: Buffer.from(chunk.map(([oid]) => `${oid}\n`).join('')) });
-    if (!out.ok) throw new Error(`hb store prune stopped and removed nothing: git cat-file --batch failed: ${String(out.stderr).trim()}`);
-    let pos = 0;
-    for (const [oid, { at }] of chunk) {
-      const nl = out.stdout.indexOf(10, pos);
-      const header = out.stdout.toString('latin1', pos, nl).split(' ');
-      if (header[0] !== oid || header[1] !== 'blob') throw brokenRef(at.split(':')[0], `cites a blob git cannot read: ${header.join(' ')}`);
-      const body = out.stdout.subarray(nl + 1, nl + 1 + Number(header[2]));
-      pos = nl + 2 + body.length;
+  // Read in parts; shortcut: one blob is held in memory whole, stream if huge text blobs appear.
+  try {
+    for (const [{ id, at }, body] of readObjects(project, [...blobs].map(([id, blob]) => ({ id, ...blob })))) {
+      if (!body) throw new Error(`ref ${at.split(':')[0]} cites a blob git cannot read: ${id}`);
       if (body.subarray(0, 8000).includes(0)) continue; // binary, as git grep -I judges it from the first 8000 bytes
       for (const [hit] of body.toString('latin1').matchAll(/[0-9a-f]{64}/gi)) {
         const hex = hit.toLowerCase();
         if (wanted.has(hex) && !cited.has(hex)) cited.set(hex, at);
       }
+      if (cited.size === wanted.size) break;
     }
-  }
+  } catch (e) { throw new Error(`hb store prune stopped and removed nothing: ${e.message}`); }
   return cited;
 }
 

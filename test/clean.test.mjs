@@ -10,7 +10,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { withAnswerLimit } from './git-answer-limit.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
+import { gitFailure } from '../src/receipt-parts.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -727,6 +729,20 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
     for (const i of out.keep) assert.doesNotMatch(i.reason, /receipts\/DH-(94|95)\//, i.reason);
     assert.deepEqual(pairs(out.remove), ['branch hb/hornbook-task-1001', 'origin-branch hb/hornbook-task-1001']);
 
+    // DH-3078: a history larger than one answer of git may be gives the same plan, read in parts.
+    const receipts = git(p, 'ls-tree', '-r', '-l', 'origin/hb/backlog', '--', 'receipts/').split('\n').map((l) => l.split(/\s+/));
+    const sizes = receipts.map((r) => Number(r[3]));
+    const partBytes = Math.max(...sizes) + 200;
+    assert.ok(sizes.reduce((a, b) => a + b) > 2 * partBytes, 'the receipts need several parts');
+    const inParts = (limit, how) => withAnswerLimit(limit, () => inProcess(f, () => cleanPlan(p, { partBytes })), how);
+    const { remove, keep } = inParts(partBytes);
+    assert.deepEqual({ remove, keep }, { remove: out.remove, keep: out.keep });
+    // An answer git could not finish stops the plan and names the limit.
+    for (const exits0 of [false, true]) assert.throws(() => inParts(100, { exits0 }), /^Error: git cat-file failed: .*larger than the limit of \d+ bytes/);
+
+    // So does a list of the receipts that was cut off: a missing one might protect a branch.
+    assert.throws(() => inParts(100, { call: ['ls-tree'], exits0: true }), /^Error: git ls-tree failed: .*larger than the limit of \d+ bytes/);
+
     const r = await here(f, { yes: true });
     assert.equal(r.status, 0, r.stderr);
     const local = branchNames(p);
@@ -889,6 +905,22 @@ describe('hb clean re-reads a URL origin from the listing to the first removal',
     for (const i of r.failed) assert.match(i.reason, /^cannot read origin's hb\/backlog ref: /);
     assert.ok(branchNames(f.project).has('hb/hornbook-task-1001'));
     assert.ok(fs.existsSync(f.wt('W1')));
+  });
+});
+
+describe('hb clean names a receipt git cannot read', () => {
+  test('(bb) a receipt whose object is missing stops the plan and is named with the object', () => {
+    const f = runBranchFixture({ backlog: true });
+    const pushed = pushLedger(f, OTHER_UPDATE);
+    assert.equal(pushed.status, 0, pushed.stderr);
+    plan(f); // fetches the ledger
+    const file = Object.keys(OTHER_UPDATE)[1];
+    const id = git(f.project, 'rev-parse', `origin/hb/backlog:${file}`);
+    fs.rmSync(path.join(f.project, '.git/objects', id.slice(0, 2), id.slice(2)), { force: true });
+    assert.throws(() => plan(f), (e) => e.message.startsWith(`cannot read receipt ${file} at `) && e.message.endsWith(`: git has no readable object ${id}`));
+    // A git that printed nothing still has a reason.
+    assert.equal(gitFailure({ status: null, signal: 'SIGKILL', stderr: '' }), 'git was ended by signal SIGKILL');
+    assert.equal(gitFailure({ status: 128, signal: null, stderr: '' }), 'git printed no error and ended with exit status 128');
   });
 });
 

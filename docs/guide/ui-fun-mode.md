@@ -1,8 +1,8 @@
 # Hornbook guide: hb ui Live
 
-Live is the first page of `hb ui` for local projects, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
+Live is the first page of `hb ui`, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
 
-One local project opens at `/p/<project>/live`. Several sources open All projects at `/live`. With [remote backlogs](ui-remote.md), that page lists each backlog above any local activity. A single remote opens its List directly. **Live** stands first in the menu. Switching between local projects keeps you on Live. Choosing a remote opens its List. Right after `hb ui` starts, the page comes at once with what is known and names what is still being read, and fills in by itself. The page was called Fun mode before; its old addresses `/fun` and `/p/<project>/fun` still work and lead here, as do those of [the former first page](ui-overview.md).
+One project opens at `/p/<project>/live`, also one [opened by its address](ui-remote.md). Several open All projects at `/live`. **Live** stands first in the menu. Choosing another project keeps you on Live. Right after `hb ui` starts, the page comes at once with what is known and names what is still being read, and fills in by itself. The page was called Fun mode before; its old addresses `/fun` and `/p/<project>/fun` still work and lead here, as do those of [the former first page](ui-overview.md).
 
 ## What it shows
 
@@ -17,7 +17,7 @@ One local project opens at `/p/<project>/live`. Several sources open All project
 9. The versions of hb in use and how busy the computer is; for one project also whether its pump, which starts builds and landings by itself, runs.
 10. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
-**Remote mode.** When a project is installed here and the work happens on another computer, Live says so in its first sentence, for example `Remote mode: Shop is worked on from another computer, and 3 tasks are ready to be built.` One line below tells how long ago the shared backlog was read. Runs and landings are switched off, because `hb ui` cannot watch another computer, and nothing of this one is shown in their place. Nobody sets this mode. A project has it when the newest record of its backlog came from elsewhere and is more than a day newer than the last run or backlog change made here. It ends when somebody starts a run, opens a landing or changes a task on this computer. When `hb ui` cannot tell, it claims no remote mode and says that it knows only the runs of this computer.
+**Remote mode.** When a project is installed here and the work happens on another computer, Live says so in its first sentence, for example `Remote mode: Shop is worked on from another computer, and 3 tasks are ready to be built.` One line below tells how long ago the shared backlog was read. Runs and landings are switched off, because `hb ui` cannot watch another computer, and nothing of this one is shown in their place. Nobody sets this mode. A project has it when the newest record of its backlog came from elsewhere and is more than a day newer than the last run or backlog change made here. It ends when somebody starts a run, opens a landing or changes a task on this computer. When `hb ui` cannot tell, it claims no remote mode and says that it knows only the runs of this computer. A project [opened by its address](ui-remote.md) is always in remote mode. Live then counts the builds that its backlog recorded, and says that work under way and landings are known only on the computer that runs them.
 
 Only work moves on the page: tasks on their way, the signs of agents and tests at work, and a replay; the rest stands still, so the background answers only your scrolling and the strip moves on at most once a minute.
 
@@ -39,7 +39,7 @@ With one project shown, the same facts stand where they belong. Under the statio
 
 ## The counters in the top bar
 
-On local views the top bar counts what waits for a person, the runs, the open landings and the paused runs, for the selected project or for all local projects. The last two show only when there are any. Each counter leads to its part of Live: `N need you` and `N paused` to what needs a look first, `N runs` to the agents, `N landings` to the landing. For example, three runs work on A, B and C, and one landing includes B, C, D and E: the top bar shows `3 runs · 1 landing`. How old the list of runs can be stands under [Workflows](ui-workflows.md#how-fresh-the-list-of-runs-is).
+The top bar counts what waits for a person, the runs, the open landings and the paused runs, for the selected project or for all projects. The last two show only when there are any. The runs and landings of a project in remote mode are not known, so they are not counted, and the top bar says so. Each counter leads to its part of Live: `N need you` and `N paused` to what needs a look first, `N runs` to the agents, `N landings` to the landing. For example, three runs work on A, B and C, and one landing includes B, C, D and E: the top bar shows `3 runs · 1 landing`. How old the list of runs can be stands under [Workflows](ui-workflows.md#how-fresh-the-list-of-runs-is).
 
 ## The flow and the last day
 

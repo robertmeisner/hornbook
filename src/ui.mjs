@@ -215,7 +215,7 @@ async function started(state, project, parts) {
 
 // What a page says until its project was read.
 function unread({ name, remote, ledger, error }) {
-  if (remote && !ledger && error) return `<meta http-equiv="refresh" content="30"><h1>This backlog cannot be read</h1><p>${escapeHtml(error)}</p><p class="muted start-loading">hb ui asks for ${escapeHtml(name)} again every minute while this page is open.</p>`;
+  if (remote && !ledger && error) return `<meta http-equiv="refresh" content="30"><h1>This backlog cannot be read</h1><p>${escapeHtml(error)}</p><p class="muted">hb ui asks for ${escapeHtml(name)} again every minute while this page is open.</p>`;
   return `<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading ${escapeHtml(name)}. This page reloads itself and shows the page once it is read.</p>`;
 }
 

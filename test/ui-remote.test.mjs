@@ -88,6 +88,7 @@ test('what only the other computer knows is named on every page, also minutes af
   const bar = said(/<header[\s\S]*?<\/header>/.exec((await page.get(`/p/${key}/tasks`)).html)[0]);
   assert.match(bar, /runs not known/);
   assert.doesNotMatch(bar, /\d runs? /);
+  for (const at of ['open/console', 'open/board', 'media/one/two']) assert.equal((await page.get(`/p/${key}/${at}`)).status, 404, 'nothing is started or read here for it');
 });
 
 test('a repository without code shows the same stages, and Documents says where its pages come from', async (t) => {

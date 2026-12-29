@@ -2,7 +2,7 @@
 
 This page describes the Workflows view of active and recorded runs, and each run's page.
 
-For a project in [remote mode](ui-fun-mode.md#what-it-shows), one that is worked on from another computer, the menu marks Workflows as `off`, and the page says how old the backlog reading is in place of the list. When this computer has runs of the project from earlier, one link names their number and the date of the last one and opens the list.
+For a project in [remote mode](ui-fun-mode.md#what-it-shows), one that is worked on from another computer, the menu marks Workflows as `off`, and the page says how old the backlog reading is in place of the list. When this computer has runs of the project from earlier, one link names their number and the date of the last one and opens the list. For a project [opened by its address](ui-remote.md), Workflows lists the runs that its backlog recorded, on whichever computer they ran.
 
 A picture, speaker or camera on a run row marks a recorded image (PNG, JPG or JPEG), audio file (WAV or MP3) or video (MP4). Hover for the label. Each kind appears once, including results kept without a preview. The icons describe the preservation record and do not verify that the files are still available.
 

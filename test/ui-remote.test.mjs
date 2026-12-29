@@ -27,9 +27,11 @@ test('an address shows the menu, the tasks and the stages that a checkout shows,
   const evil = `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(flag)}, '');\n`;
   const local = install(clone(root, remote, 'local'));
   onMain(project, { '.harness/bin/task.mjs': evil, '.harness/active.json': '{"release":"theirs"}', 'docs/prices.md': '# Prices\n\nTea costs four.\n' });
-  const starts = t.mock.method(childProcess, 'spawn');
+  const given = [];
+  const spawn = childProcess.spawn;
+  childProcess.spawn = function (command, args, options) { given.push(args.join(' ')); return spawn.call(this, command, args, options); };
   syncBuiltinESMExports();
-  t.after(() => { starts.mock.restore(); syncBuiltinESMExports(); });
+  t.after(() => { childProcess.spawn = spawn; syncBuiltinESMExports(); });
   // This checkout reads the same store by its folder path, another spelling, so both stand in the list and can be compared.
   const page = await openPages(t, { projects: [local], remotes: [address] }), [key] = page.keys;
   await page.started();
@@ -69,7 +71,7 @@ test('an address shows the menu, the tasks and the stages that a checkout shows,
   const words = await Promise.all([...pages.map((at) => `/p/${there}/${at}`), '/live', '/hb-ui/fun/now.json', '/hb-ui/fun/history.json'].map(async (at) => (await page.get(at)).html));
   const files = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'latin1'));
   for (const text of [...words, ...page.out.said, ...page.out.noted, ...files]) assert.ok(!text.includes(address) && !text.includes('remote.git'));
-  const given = starts.mock.calls.map((c) => c.arguments[1].join(' ')), fetching = given.filter((args) => args.includes('ui-fetch-child'));
+  const fetching = given.filter((args) => args.includes('ui-fetch-child'));
   assert.ok(fetching.length >= 2, 'the backlog, and what stands beside it');
   assert.deepEqual(given.filter((args) => args.includes(address)), [], 'other users of the computer can read the arguments of a program');
 });

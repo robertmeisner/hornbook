@@ -659,7 +659,8 @@ test('through the CLI: a write refuses with nothing written, hb start orients th
   assert.match(read.stderr, /does not know this project's harness at fx-1\.0\.0/);
   const start = hb('start', '--as', 'claude:coord');
   assert.equal(start.status, 0, start.stderr);
-  assert.match(start.stdout, /\n--- hb-coordinator \(\.agents\/skills\/hb-coordinator\/SKILL\.md\)\nDuty one of the coordinator\.\n/);
+  assert.match(start.stdout, /\n\d+\. \.agents\/skills\/hb-coordinator\/SKILL\.md\n/, 'a first start lists the skill to be read in full');
+  assert.doesNotMatch(start.stdout, /Duty one of the coordinator/, 'and prints none of it');
   assert.match(start.stdout, /this agent session now knows hb .* at fx-1\.0\.0; after an hb update or a lost context, run hb start --as claude:coord again/);
   assert.doesNotMatch(hb('task', 'list').stderr, /does not know/);
   // The plain session-start hook reads no stdin and clears nothing; the compact|clear hook (--forget) reads whose context

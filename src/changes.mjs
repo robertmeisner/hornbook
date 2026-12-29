@@ -20,8 +20,9 @@ export { compareHb, compareVersions, hbId } from './identity.mjs';
 // names every file the release installed and its hash, so what changed is read from the project and its history, not
 // from the state folder's releases/, which is ignored in some projects and absent in worktrees and fresh clones.
 
-// The generated hb-guide names its release in three header lines; they are left out, so a new release id alone is no change.
-const HEADER = /^- (Release|Lock fingerprint|Builder version): .*$/gm;
+// The generated hb-guide names its release in three header lines, and in its Components list the hash of each part hb
+// builds itself; both are left out, so a new release alone is no change of the guide.
+const HEADER = /^- (?:Release|Lock fingerprint|Builder version): .*$|(?<=^- `[^`\n]+`: .*version )local-[0-9a-f]+/gm;
 const HOOKS = /(^|\/)hooks\//;
 
 // Each skill folder the release installed, per surface (Claude and Codex copies are separate entries), with a hash of
@@ -150,9 +151,9 @@ function usageOf(text) {
 }
 
 // What the active release changed for agents against the release `since` (null: none, so everything is new), as the
-// ordered units startScreen prints: the policy, workflows, task commands, hooks, then skill files by path. `n` counts
+// ordered units startScreen prints: the policy, workflows, task commands, hooks, what was removed, then skill files by path. `n` counts
 // each policy rule, skill, workflow file, hook and task command added, changed or removed. A unit is { kind, path, lines,
-// isNew, summary, listable, skill, also }: summary units (workflows, task commands, hooks) never count as printed in full.
+// isNew, summary, listable, skill, also }: summary units (workflows, task commands, hooks, removals) never count as printed in full.
 export function startChanges(project, { since = null } = {}) {
   const { active, from, before, now, then, rules, skills } = compare(project, since);
   const ids = [active.release, from].filter(Boolean);
@@ -203,6 +204,15 @@ export function startChanges(project, { since = null } = {}) {
       units.push({ kind: 'hook', path: rel, lines: [cur === null ? '  hook script removed' : old === null ? '  hook script added' : '  hook script changed'], summary: true, listable: cur !== null });
     }
   }
+  // Skills the release took out, and files it took out of a skill it changed: one line each, once for the Claude and Codex copies.
+  const gone = new Map();
+  const goes = (name, rel) => { if (!gone.has(name)) gone.set(name, { kind: 'removed', path: rel, lines: [`  removed: ${name}`], summary: true, listable: false }); };
+  for (const key of skills.removed) goes(then.skills.get(key).name, then.skills.get(key).path);
+  for (const key of skills.changed) {
+    const s = then.skills.get(key);
+    for (const rel of s.rels) if (now.files[rel] === undefined) goes(`${s.name}${rel.slice(s.folder.length)}`, rel);
+  }
+  units.push(...gone.values());
   // Skill files: every file of a skill folder the release added or changed whose content (guide header left out) differs.
   const found = new Map();
   for (const key of [...skills.changed, ...skills.added]) {
@@ -227,38 +237,45 @@ export function startChanges(project, { since = null } = {}) {
 export const countLine = (c) => `${c.n} policy rules, skills, workflow files, hooks and task commands changed since ${c.since ?? 'none'}`;
 
 export const READ_NOW = 'read each of these in full now, before your next write';
+export const NOTHING_TO_READ = 'no file has to be read in full now: what changed is printed above';
 export const CAP = 15000;
 // hb start stays below this as a whole: Claude Code's shell tool shows an agent only the first 2 KB of a longer output.
 export const OUTPUT_LIMIT = 30000;
 
-// The screen after the role card: the changed text (within the cap, a file whole or not at all, in order), then the
-// reading list: what was not printed in full, for a coordinator the workflows and the guide skill, the required skills,
-// and the command entries. The guide's index and topic pages are there to look things up, so guideLine names them above
-// the list instead. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed since the mark.
-export function startScreen(c, { required, pathOf, coordinator = false, hbChanged = false, cap = CAP }) {
+// The screen after the role rules: what changed, then the reading list. A new session gets no text printed, only the list:
+// the policy and the files of its required skills. After an update the changed text is printed within the cap (a file
+// whole or not at all, in order) and the list holds only the files that changed and were not printed whole, so nothing
+// unchanged is read again; `newActor`: the session acted under another name before, so it also gets the skills of its
+// roles now, which it may never have read. The guide's index and topic pages are there to look things up and the command help is no file:
+// each has a line above the list. `pathOf(skill)` is where the session finds a skill; `hbChanged`: the hb itself changed
+// since the mark. Returns the lines and `read`: every path listed or printed whole, whose rules need no second print.
+export function startScreen(c, { required, pathOf, hbChanged = false, newActor = false, cap = CAP }) {
   const everything = !c.since || c.noSnapshot;
   const need = [...new Set(['hb-guide', ...required])];
   const units = everything ? c.units.filter((x) => x.kind === 'policy' || (x.kind === 'skill' && need.includes(x.skill))) : c.units;
-  const out = [];
-  let used = 0, stopped = false;
-  for (const x of units) {
+  const out = [], shown = new Set();
+  let used = 0;
+  for (const x of everything ? [] : units) {
     const body = [`--- ${x.path}`, ...(x.lines.length ? x.lines : ['  (only lines were removed)'])];
     const size = body.reduce((sum, l) => sum + l.length + 1, 0);
-    if (stopped || used + size > cap) { stopped = true; continue; }
+    if (used + size > cap) break;
     out.push(...body);
     used += size;
-    x.shown = true;
+    shown.add(x);
   }
-  const whole = new Set(units.filter((x) => x.shown && x.isNew && !x.summary).flatMap((x) => [x.path, ...(x.also ?? [])]));
+  const whole = (x) => shown.has(x) && x.isNew && !x.summary;
   const guide = units.filter((x) => x.skill === 'hb-guide' && !x.path.endsWith('/hb-guide/SKILL.md'));
-  const list = [];
-  const add = (p) => { if (p && !list.includes(p)) list.push(p); };
-  for (const x of units) if (x.kind !== 'task' && x.listable !== false && !whole.has(x.path) && !guide.includes(x)) add(x.path);
-  if (coordinator && !everything) { for (const x of units) if (x.kind === 'workflow' && x.listable) add(x.path); if (!whole.has(pathOf('hb-guide'))) add(pathOf('hb-guide')); }
-  for (const r of need) { const p = pathOf(r); if (p && !whole.has(p)) add(p); }
-  if (!everything) { if (units.some((x) => x.kind === 'task')) add('hb task help'); if (hbChanged) add('hb help'); }
+  const listed = units.filter((x) => x.kind !== 'task' && x.listable !== false && !whole(x) && !guide.includes(x));
+  const printed = new Set(units.filter(whole).flatMap((x) => [x.path, ...(x.also ?? [])]));
+  const roles = everything ? need : newActor ? need.filter((s) => s !== 'hb-guide') : [];
+  const list = [...new Set([...listed.map((x) => x.path), ...roles.map(pathOf).filter((p) => p && !printed.has(p))])];
   const other = everything ? [...new Set(c.addedSkills)].filter((s) => !need.includes(s)) : [];
-  return [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...guideLine(everything ? guide : guide.filter((x) => !x.shown), everything), ...readingList(list)];
+  const help = everything ? [] : [...(units.some((x) => x.kind === 'task') ? ['hb task help'] : []), ...(hbChanged ? ['hb help'] : [])];
+  return {
+    lines: [...out, ...(other.length ? [`other skills this release has, by name only: ${other.join(', ')}`] : []), ...(help.length ? [`commands may have changed; run this for how to call them now: ${help.join(', ')}`] : []),
+      ...guideLine(guide.filter((x) => !shown.has(x)), everything), ...(list.length ? readingList(list) : [NOTHING_TO_READ])],
+    read: new Set([...list, ...printed, ...listed.flatMap((x) => [x.path, ...(x.also ?? [])])]),
+  };
 }
 
 // The line above the list on the guide's index (guide.md) and topic pages (guide/): how many there are and the index for

@@ -6,6 +6,7 @@ import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
+import { groomVersion } from '../components/backlog/lib/groom.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
@@ -116,10 +117,6 @@ const proposalOf = (res) => {
   } catch { return null; }
 };
 
-// The version a groom run loaded, from its artifacts' task.json; null when it cannot be read.
-const groomVersion = (artifacts) => {
-  try { return JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')).version ?? null; } catch { return null; }
-};
 // How many child drafts the last round of a groom run left under rounds/<last>/split/; none when they cannot be read.
 const splitDrafts = (artifacts) => {
   try {

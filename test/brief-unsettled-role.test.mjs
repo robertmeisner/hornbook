@@ -85,7 +85,8 @@ test('one holder of three: the line naming the single holder and its limit appea
   assert.ok(!startScreen(differ, 'claude:newcomer').some((l) => /holds all three/.test(l)));
 });
 
-// Copied from main's output (7fa6173997) on the ready fixture with the role skills installed.
+// Copied from main's output (7fa6173997) on the ready fixture with the role skills installed; since DH-3064 the coordinator
+// who may build is led to hb deliver alone.
 const NEVER = [
   'never:',
   "  - write receipts, the project's state folder or the generated hb-* skills by hand, or commit to backlog/ with git (a task file under backlog/tasks/ is edited, then saved with hb task save <id>)",
@@ -101,7 +102,7 @@ const MAIN = {
   'claude:coord': {
     you: [
       '  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load (required for your role): hb-guide, hb-coordinator, hb-implementer',
-      '  next, for DH-1: hb task claim DH-1 --as claude:coord',
+      '  next, for DH-1: hb deliver DH-1 --as claude:coord',
       '  hb start --as claude:coord shows the whole start screen',
     ],
     start: [...HEAD,
@@ -109,7 +110,6 @@ const MAIN = {
       'fast lane: off (fast lane is not configured)',
       "task size: small (hb's default); criteria 5 (split above 6, fast lane 3), checks 10, planSteps 6, sourceFiles 3, sourceLines 300, supportFiles 6, supportLines 600, characters 40000 (advice above 20000)",
       'next, for DH-1 at READY:',
-      '  hb task claim DH-1 --as claude:coord',
       '  hb deliver DH-1 --as claude:coord',
       ...NEVER,
       'load (required for your role): hb-guide, hb-coordinator, hb-implementer; also hb-delivery (the stages and gates); hb-batch (several tasks at once); hb-testing (tests); hb-review (when you review a change you did not build)',

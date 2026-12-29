@@ -51,9 +51,10 @@ test('docs/goals.md carries the questions', () => {
     'Are the current workflows still aligned with the original product goals?',
     "Has any new feature added friction that conflicts with hb's core principles?",
   ]);
-  for (const g of [1, 2, 3, 4, 5]) assert.ok(qs.some((q) => q.goal === g), `no question under G${g}`);
+  for (const g of [1, 2, 3, 4, 5, 6]) assert.ok(qs.some((q) => q.goal === g), `no question under G${g}`);
   for (const q of qs) assert.ok(q.check, `${q.id} has no check`);
   assert.throws(() => parseQuestions('## Goal questions\n- Q1.1 no check here\n'), /not a goal question line/);
+  assert.throws(() => parseQuestions('## Goal questions\n- Q7.1 Is there a seventh goal? (check: a look)\n'), /not a goal question line/);
 });
 
 test('show lists answers', () => {

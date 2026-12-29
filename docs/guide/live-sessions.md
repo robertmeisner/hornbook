@@ -6,14 +6,14 @@ Two chats acting as one coordinator start the same work twice and record the sam
 
 ## What is shown
 
-After the role card, `hb start --as <actor>` prints one line for each other live session of the actor, then one line on how to hand over:
+At its end, after the files to read, `hb start --as <actor>` prints one line for each other live session of the actor, then one line on how to hand over:
 
 ```text
 another live agent session acts as claude:coord on this project: process 4123, folder /work/project, hb start at 2026-12-16T23:12:00.000Z
 to hand over: ask the person which chat goes on; the other chat writes nothing more and stops the watches it started
 ```
 
-With `--json` the lines go to stderr with the card. hb start prints them also when it finds no agent session of its own.
+With `--json` the lines go to stderr with the rest of what follows the start screen. hb start prints them also when it finds no agent session of its own.
 
 `hb brief --as <actor>` (or with `HB_ACTOR`) shows the same lines in a `sessions` section placed before `you`, and `--json` carries a `sessions` key with one entry per session: `pid`, `actor`, `folder` (`null` when it cannot be read) and `at`. Both are absent when no other live session of the actor exists or no actor is given. So the chat that was there first sees the new one the next time it reads the brief.
 

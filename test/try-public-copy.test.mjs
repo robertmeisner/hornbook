@@ -29,6 +29,10 @@ if (fault) {
   console.error(fault.text);
   if (!fault.exit0) process.exit(1);
 }
+const SAID = { init: 'one two\\n three', apply: 'one two', start: 'one two three four', doctor: 'one', new: 'created TASK-7\\nnext: go on', 'goal-fit': 'one two three' };
+const said = SAID[args[0] === 'task' ? args[1] : args[0]];
+if (said) console.log(said);
+if (args[0] === 'apply') console.error('and three more');
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
 const active = '.hornbook/active.json';
@@ -76,7 +80,8 @@ const trial = (faults = [], args = [copy, published]) => {
     env: { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp, HB_PROJECT: 'mine', CLAUDE_CONFIG_DIR: 'mine', CODEX_HOME: 'mine', XDG_CONFIG_HOME: 'mine', GIT_DIR: 'mine' } });
   return { ...r, temp, left: fs.readdirSync(temp), calls: fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
 };
-const FIRST = ['new init --local-remote', 'new apply', 'new start', 'new doctor', 'new component enable fun-worlds', 'new upgrade'];
+const FIRST = ['new init --local-remote', 'new apply', 'new start', 'new doctor', 'new task new Say hello',
+  'new task goal-fit TASK-7 yes It is the first thing the project is for', 'new component enable fun-worlds', 'new upgrade'];
 const SECOND = ['old init --local-remote', 'old apply', 'old start', 'old doctor', 'new upgrade', 'new rollback'];
 const called = (r) => r.calls.map((c) => `${c.version} ${c.command}`);
 
@@ -95,11 +100,19 @@ test('it sets up one project, updates another and goes back, all inside one fold
   assert.deepEqual(r.left, []);
 });
 
+test('one line says how many words hb printed from hb init to a first task, a failed try left out', () => {
+  // The published version prints the same words and is not counted; neither are the words of the try that failed.
+  const r = trial([{ version: 'new', command: 'apply', text: 'many more words: fetch failed', times: 1 }]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter((l) => /\bwords\b/.test(l)),
+    ['words hb printed up to a first task: 21 (init 3, apply 5, start 4, doctor 1, task new 5, task goal-fit 3); start ran without an agent session, so it printed the role rules in place of the list of files to read']);
+});
+
 test('the first failure exits 1 and names its step and the folder, which stays', () => {
   const cases = [
     [{ version: 'new', command: 'doctor' }, 'new project: hb doctor', 4],
-    [{ version: 'new', command: 'component enable fun-worlds', exit0: true }, 'new project: 3D worlds are on', 6],
-    [{ version: 'new', command: 'rollback', exit0: true }, 'update: the version before is active again', 12],
+    [{ version: 'new', command: 'component enable fun-worlds', exit0: true }, 'new project: 3D worlds are on', 8],
+    [{ version: 'new', command: 'rollback', exit0: true }, 'update: the version before is active again', 14],
   ];
   for (const [fault, step, calls] of cases) {
     const r = trial([{ ...fault, text: 'planted fault', times: 1 }]);

@@ -88,7 +88,7 @@ test('the next step and the brief name the hold, and the start screen offers the
   for (const as of [COORD, 'human:robert']) assert.ok(start(as).includes(`next, for DH-1 at READY:\n  ${hold}`), start(as));
   // The hold is advice: its end brings the claim back, and a claim made by hand all the same is built.
   task(project, ['start-hold', 'DH-1', '--clear', '--reason', 'C'], { as: COORD });
-  assert.match(step(), /hb task claim DH-1 --as claude:coord/);
+  assert.match(step(), /hb deliver DH-1 --as claude:coord/);
   task(project, ['start-hold', 'DH-1', '--reason', 'waits for the release'], { as: COORD });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   assert.match(step('codex:w1'), /hb run hornbook-task --task DH-1 --as codex:w1/);

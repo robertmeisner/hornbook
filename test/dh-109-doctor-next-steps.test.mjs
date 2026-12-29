@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { doctor, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeJson } from '../src/util.mjs';
 
@@ -380,4 +380,11 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
   assert.match(cli.stderr, /Next steps \(1\):/);
   assert.ok(cli.stderr.includes('claude-cli —'));
   assert.match(cli.stderr, /No provider CLI this release needs is installed/);
+});
+
+test('DH-3065: an unsaved setup is the one step hb doctor names, also while a newer hb is installed', () => {
+  const line = 'the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main';
+  const versions = { order: 'newer', differs: true };
+  assert.deepEqual(doctorNext({ warnings: [], versions, release: { setup: { line } } }), [line]);
+  assert.match(doctorNext({ warnings: [], versions }).join('\n'), /^the project's coordinator can plan hb upgrade/);
 });

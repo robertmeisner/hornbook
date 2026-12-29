@@ -965,7 +965,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
-| `load` | script | Reads the task and writes `change.json`: the reviewed commit, the commit before the change, the files between them, and the task's title, description and criteria. It stops with the reason when the task has no reviewed change. |
+| `load` | script | Reads the task and writes `change.json`: the reviewed commit, the commit before the change, the files between them, and the task's title, description and criteria. Work of other tasks that the branch took in before its review is left out: the change begins where the branch last met the integration branch, or at the start commit of a task claimed with `--on`. It stops with the reason when the task has no reviewed change. |
 | `choose` | model | One fresh agent reads the change and names two or three points of view, each with what that user would do. |
 | `viewpoints` | script | Saves them as `viewpoints.json` and refuses any other number. |
 | `search-1` | model | A fresh agent uses the result in throwaway copies from the first point of view and reports each fault with its steps, what was expected and what happened. |
@@ -982,7 +982,7 @@ flowchart TD
 
 ### What it reads
 
-The task as the ledger holds it, the git history from the commit before the change to the reviewed commit, and the project's files at both. The model steps may not change the checkout; they work in copies in the system's temporary folder.
+The task as the ledger holds it, the integration branch as the remote holds it, the git history from the commit before the change to the reviewed commit, and the project's files at both. The model steps may not change the checkout; they work in copies in the system's temporary folder.
 
 ### What it records
 
@@ -994,7 +994,7 @@ Nothing on the ledger and nothing on a remote. The result is the files in the ru
 |---|---|---|
 | Passed | `hb run --check` prints the list, which may be empty. | Decide which faults to repair; try a patch before you use it. |
 | A searcher or the refuter failed | The run is not passed, but `final-gate` completed and the list is printed. It names the searcher that did not finish; without the refuter every finding is left out as unanswered. | Use what is there, or run it again. |
-| Stopped: nothing to try out | `load` failed with `tryout: <task> is at <stage>`, `has no recorded review that names its change` or `the reviewed change of <task> touches no file`. | Nothing to do for that task. |
+| Stopped: nothing to try out | `load` failed with `tryout: <task> is at <stage>`, `has no recorded review that names its change` or `the reviewed change of <task> touches no file`. | Nothing to do for that task. If it has just landed, start again once hb has recorded the landing. |
 | No searcher finished | `collect` failed with `no searcher finished, so this tryout says nothing about the change`. | Read the failed node's log in hb ui, fix the cause, and run again. |
 | Refused: the project changed | `final-gate` failed with `this run changed the project, which a tryout may only read`. | Look at the run's worktree and do not use the list. |
 | Refused: incomplete list | `final-gate` failed with `fault <id> lacks ...` or `finding <id> is missing`. | Run it again; if it repeats, report it as a fault of hb. |

@@ -102,12 +102,14 @@ test('a task branch that took in other work before its review is loaded with its
     git(p, 'merge', '-q', '--no-ff', '-m', 'refresh', landed);
     git(p, 'push', '-q', 'origin', `HEAD:hb/task/${id}`);
     advance(p, id, 'VERIFY');
+    // This clone last saw the integration branch before that landing; load asks the remote.
+    git(p, 'update-ref', 'refs/remotes/origin/main', `${landed}~1`);
     const change = loaded(id);
     assert.deepEqual([change.base, change.files], [landed, own(id)], `${id} at VERIFY`);
   }
   // DH-6 lands by a merge, so the integration branch holds its reviewed head: their merge base is that head itself.
   const { head } = loaded('DH-6');
-  git(p, 'checkout', '-q', '-B', 'landing', 'origin/main');
+  git(p, 'checkout', '-q', '-B', 'landing', landed);
   git(p, 'merge', '-q', '--no-ff', '-m', 'integrate DH-6', head);
   git(p, 'push', '-q', 'origin', 'HEAD:main');
   const integrated = git(p, 'rev-parse', 'HEAD');

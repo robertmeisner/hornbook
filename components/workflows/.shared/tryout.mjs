@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { statePath } from './names.mjs';
+import { ownBase } from './test-changes.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 const SEVERITIES = ['blocker', 'should'];
@@ -27,18 +28,43 @@ const read = (dir, name) => {
 };
 const write = (dir, name, value) => fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
 
+// HB_FETCH_WINDOW=0: read the ledger as the remote holds it now, as gate.mjs does on a forced read.
+function ledger(cwd, verb, id) {
+  const res = run(cwd, process.execPath, [statePath(cwd, 'bin/task.mjs'), verb, id, '--json'], { HB_FETCH_WINDOW: '0' });
+  if (res.status !== 0) throw new Error(`cannot read ${id}: ${(res.stderr || '').trim() || `the task script exited ${res.status}`}`);
+  return JSON.parse(res.stdout);
+}
+
+// The commit the task's own change begins at, by the ledger's rule (ownBase in state.mjs). The claim baseline is not it:
+// a branch that merged the integration branch since then also holds what other tasks landed. A landed change is compared
+// with the branch as its verify found it, since the branch may now hold the reviewed head itself.
+function changeBase(cwd, id, t) {
+  const { ledger: tip, history } = t.derived.stage === 'ACCEPTANCE' ? ledger(cwd, 'history', id) : {};
+  const verify = history?.findLast((r) => r.type === 'verify');
+  const integration = verify ? JSON.parse(git(cwd, 'show', `${tip}:${verify.receipt}`)).range.base : integrationTip(cwd, t);
+  const shared = git(cwd, 'merge-base', integration, t.derived.reviewedHead).trim();
+  return ownBase((...args) => run(cwd, 'git', args), shared, t.derived.startedOn?.commit);
+}
+
+// The task's integration branch as the remote holds it now. On a private route the ledger read has just fetched it; from
+// origin that read fetches only hb's own branches. FETCH_HEAD belongs to this worktree, so no other run's fetch is met.
+function integrationTip(cwd, t) {
+  const branch = t.liveIntegration || t.meta?.integration || 'main';
+  if (process.env.HB_WORKFLOW_REFS) return `${process.env.HB_WORKFLOW_REFS}/${branch}`;
+  git(cwd, 'fetch', '-q', '--no-tags', '--refmap=', 'origin', `refs/heads/${branch}`);
+  return 'FETCH_HEAD';
+}
+
 export function load(dir, message, { cwd = process.cwd() } = {}) {
   const id = String(message ?? '').trim().split(/\s+/)[0];
   if (!id) throw new Error('the message must start with the task id');
-  // HB_FETCH_WINDOW=0: read the ledger as the remote holds it now, as gate.mjs does on a forced read.
-  const shown = run(cwd, process.execPath, [statePath(cwd, 'bin/task.mjs'), 'show', id, '--json'], { HB_FETCH_WINDOW: '0' });
-  if (shown.status !== 0) throw new Error(`cannot read ${id}: ${(shown.stderr || '').trim() || `the task script exited ${shown.status}`}`);
-  const t = JSON.parse(shown.stdout);
-  const { stage, batchBaseline: base, reviewedHead: head } = t.derived ?? {};
+  const t = ledger(cwd, 'show', id);
+  const { stage, reviewedHead: head } = t.derived ?? {};
   if (!['VERIFY', 'ACCEPTANCE'].includes(stage)) throw new Error(`${id} is at ${stage ?? 'no known stage'}; a tryout needs a reviewed change at VERIFY or ACCEPTANCE`);
-  if (!SHA.test(base ?? '') || !SHA.test(head ?? '')) throw new Error(`${id} has no recorded review that names its change`);
+  if (!SHA.test(head ?? '')) throw new Error(`${id} has no recorded review that names its change`);
+  const base = changeBase(cwd, id, t);
   const files = git(cwd, 'diff', '--name-only', '-z', base, head).split('\0').filter(Boolean);
-  if (!files.length) throw new Error(`the reviewed change of ${id} touches no file; there is nothing to try out`);
+  if (!files.length) throw new Error(`the reviewed change of ${id} touches no file that its integration branch lacks; if it has just landed, start the tryout again once hb has recorded the landing`);
   const change = {
     task: id, title: t.meta?.title ?? '', version: t.version, base, head, files,
     description: t.sections?.description ?? '', acceptance: (t.sections?.acceptance ?? []).map((c) => c?.text ?? ''),

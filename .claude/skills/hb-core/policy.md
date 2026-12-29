@@ -37,6 +37,6 @@ For coordinator delivery and recovery, open `hb-delivery` and follow its coordin
 - Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.
 - Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change, and corrects every other place that still states the old behaviour (pages, help, messages, comments): search the project for its words.
 
-- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.
+- Project goal: projects that use the harness bring their work to market fast, with top quality and without blocks; the goals are G1 Speed, G2 Quality that holds, G3 No stops, G4 Cheap, G5 Visible, G6 Simple to use, and docs/goals.md is the authoritative list to read when a tradeoff needs weighing.
 
 - Weighing rule: when shaping, building or reviewing, name which goal a tradeoff serves, and a gate or check is added only where its measured value is worth its cost.

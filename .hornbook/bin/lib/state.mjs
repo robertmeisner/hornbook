@@ -1014,6 +1014,16 @@ export function countedReceipts(model, id) {
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
+// The declared dependencies an automatic groom waits for, in the IMPLEMENTING gate's words (DH-1307): not landed
+// (ACCEPTANCE or DONE, DH-2322) and not overridden. A parent's own dependencies are ignored; missing, CLOSED and cyclic
+// ones are the groom's own checks to report.
+export function dependencyWaits(model, id) {
+  if (model.children.has(id)) return [];
+  const overridden = new Set(countedReceipts(model, id).valid.filter((r) => r.type === 'dependency-override').map((r) => r.dependency));
+  return (model.tasks.get(id).meta.dependencies ?? []).filter((dep) => model.tasks.has(dep) && !overridden.has(dep) && !reaches(model, dep, id) && !(model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)))
+    .map((dep) => [dep, model.derived(dep).stage]).filter(([, stage]) => !ended(stage) && !landed(stage)).map(([dep, stage]) => `dependency ${dep} is ${stage}`);
+}
+
 // --- path-only version continuity ---
 
 // A version snapshot as the ledger holds it: { present, values }. Values count only when the file names its version and

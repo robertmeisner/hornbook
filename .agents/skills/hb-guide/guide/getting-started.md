@@ -487,7 +487,7 @@ For other work, such as a research report:
 
 ### Your first task
 
-Follow [A task from idea to done](tasks.md#a-task-from-idea-to-done). Its commands, in the order the test copy ran them:
+Follow [A task from idea to done](tasks.md#a-task-from-idea-to-done). The commands of that test copy, in the order it ran them:
 
 ```bash
 hb task init --prefix APP --as claude:me
@@ -495,6 +495,8 @@ hb task new "Add a shout function" --as claude:me
 hb task save APP-1 --as claude:me
 hb run hornbook-groom --task APP-1 --as claude:me
 ```
+
+Today hb names one command in place of the last line, `hb deliver APP-1 --as claude:me`. It refines the task, waits for the result and records it, and later calls build, review and land the task.
 
 `hb apply` already created the ledger with a prefix derived from the project name (`CA` for copy A). While the ledger holds no task, `hb task init --prefix APP` sets the prefix to `APP` and prints `ledger <id>; checkout current` and a line `integration branch recorded: <branch>` (`hb apply` prints `Integration branch recorded: <branch>` when it creates the ledger; both carry `integration` in `--json`), so `hb task new` prints `created APP-1`; `hb apply` passes its derived prefix as `init --initial-prefix`, which applies only when the ledger is created, so a later apply keeps `APP`. Once the ledger holds a task the prefix stays: `hb task init --prefix <other>` changes nothing, exits 0 and says on stderr which prefix it kept. Use the ID `hb task new` prints.
 

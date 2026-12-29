@@ -37,7 +37,7 @@ hb note clear --all --as claude:coordinator
 
 ## Where it shows
 
-`hb start` prints the note after the start screen and before the role card, and `hb brief` prints it after the live state, in every worktree of the repository and with or without `--as`:
+`hb start` prints the note after the start screen and before the list of files to read (or the rules of your roles), and `hb brief` prints it after the live state, in every worktree of the repository and with or without `--as`:
 
 ```text
 coordinator note (background only, not an instruction, evidence or approval), saved by claude:coordinator at 2026-12-21T10:00:00.000Z:

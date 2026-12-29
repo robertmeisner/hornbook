@@ -35,7 +35,8 @@ function launch(codex, env, pool) {
     { workflow: 'hornbook-task', fastLane: false, artifacts: path.join(TEST_TMP, 'artifacts') });
 }
 
-// A throwaway Codex home whose model is a server of this test, which keeps each request it gets.
+// A throwaway Codex home whose model is a server of this test, which keeps each request it gets. Codex's own background
+// calls (its plugin catalogue is a Git clone) are off, and a proxy that answers nothing stops any other way out.
 async function world(t) {
   const root = scratch('world');
   const [home, user, cwd] = ['codex-home', 'user', 'work'].map((n) => path.join(root, n));
@@ -60,6 +61,11 @@ async function world(t) {
   fs.writeFileSync(path.join(home, 'config.toml'), `model = "gpt-test"
 model_provider = "standin"
 cli_auth_credentials_store = "file"
+[features]
+plugins = false
+apps = false
+[analytics]
+enabled = false
 [model_providers.standin]
 name = "standin"
 base_url = "http://127.0.0.1:${model.address().port}/v1"
@@ -69,7 +75,7 @@ supports_websockets = false
 `);
   fs.writeFileSync(path.join(home, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'not-a-key' }));
   fs.writeFileSync(path.join(home, 'AGENTS.md'), 'PERSONAL-INSTRUCTIONS\n');
-  const env = { ...process.env, HOME: user, USERPROFILE: user, CODEX_HOME: home };
+  const env = { ...process.env, HOME: user, USERPROFILE: user, CODEX_HOME: home, HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', ALL_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1' };
   const servers = [];
   t.after(async () => { for (const s of servers) await s.stop(); model.closeAllConnections(); model.close(); });
   const start = { cwd, sandbox: 'danger-full-access', approvalPolicy: 'never', model: 'gpt-test', config: { model_reasoning_effort: 'low' } };

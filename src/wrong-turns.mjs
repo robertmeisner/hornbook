@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { shellArg } from '../components/backlog/lib/format.mjs';
-import { nearest } from '../components/backlog/lib/nearest.mjs';
+import { nearest, rightId } from '../components/backlog/lib/nearest.mjs';
 import { noHarnessProject } from '../components/backlog/lib/no-harness.mjs';
 import { loadManifest, readProjectManifest } from './manifest.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
@@ -12,8 +12,9 @@ import { readActive, releasePath } from './project.mjs';
 import { git, readJson } from './util.mjs';
 
 // These work in any folder, so a subfolder of a project is no wrong turn for them.
-const ANYWHERE = ['version', 'projects', 'suggestions', 'help', 'trust', 'validate', 'world', 'metrics', 'profile', 'startup', 'slot'];
-const LOWER_ID = /^[a-z][a-z0-9]*-\d+(\.\d+)*$/;
+const ANYWHERE = ['version', 'projects', 'suggestions', 'help', 'trust', 'validate', 'world', 'metrics', 'profile', 'startup', 'slot', 'store', 'probe', 'shape'];
+const anywhere = (cmd, args, opts) => ANYWHERE.includes(cmd) || (cmd === 'guide' && args.length) || (cmd === 'ui' && opts.remote) || (cmd === 'doctor' && opts.pointer);
+const idHere = (project, id) => rightId(id, () => git(project, 'show', 'hb/backlog:config.yml').stdout);
 export const LANE_WORDS = ['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'];
 // A run is read or steered by its id: these forms name no workflow. The last line's options go with one of them, and
 // hb run says with which.
@@ -37,8 +38,14 @@ function subfolder(project, cmd, typed) {
   if (!fs.existsSync(project) || !noHarnessProject(project)) return null;
   const root = projectAbove(project);
   if (!root) return null;
+  // hb task reads the files its line names from the project's folder, so the line names each in full.
+  const word = (text, i) => {
+    const [, option, file] = /^(--[a-z-]+=)?(.*)$/s.exec(text), full = path.resolve(project, file);
+    const named = cmd === 'task' && file && (['--file', '--out'].includes(typed[i - 1]) || /^--(file|out)=/.test(text) || fs.statSync(full, { throwIfNoEntry: false })?.isFile());
+    return shellArg(named ? (option ?? '') + full : text);
+  };
   return [`this folder lies inside the project ${root}; hb works from its top folder, and nothing was read or written`,
-    `next: hb ${typed.map(shellArg).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
+    `next: hb ${typed.map(word).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
 }
 
 function component(project, [sub, id, key, value]) {
@@ -67,27 +74,28 @@ function component(project, [sub, id, key, value]) {
 function runWorkflow(project, [workflow, ...rest], opts) {
   if (NO_WORKFLOW.some((k) => opts[k] !== undefined)) return null;
   if (!workflow) return ['hb run needs a workflow; to build a task run hb run hornbook-task --task <id> --as <host>:<name>, and to read a run hb run --check <run-id>'];
-  if (LOWER_ID.test(opts.task ?? '')) return [`a task id is written in capitals; run hb run ${shellArg(workflow)} --task ${opts.task.toUpperCase()}${rest.length ? ' with the same message' : ''}`];
+  const id = idHere(project, opts.task);
+  if (id) return [`this project writes the task id ${id}; run hb run ${shellArg(workflow)} --task ${id}${rest.length ? ' with the same message' : ''}`];
   const folder = path.dirname(path.dirname(workflowFile(project, 'hornbook-task', 'installed')));
   if (currentWorkflow(workflow) !== workflow || !fs.existsSync(folder) || fs.existsSync(workflowFile(project, workflow, 'installed'))) return null;
   const near = nearest(workflow, fs.readdirSync(folder).filter((name) => !name.startsWith('.')));
   return near && [`this project has no workflow '${workflow}', and nothing was started; run hb run ${near} with the same arguments`];
 }
 
-function deliverIds(args, opts) {
+function deliverIds(project, args, opts) {
   const as = `--as ${opts.as ?? '<host>:<name>'}`;
   if (!args.length) return opts.batch ? null : [`hb deliver needs a task id; run hb deliver <id> ${as}, and hb task list shows the ids`];
-  return args.some((id) => LOWER_ID.test(id))
-    ? [`a task id is written in capitals; run hb deliver ${args.map((id) => (LOWER_ID.test(id) ? id.toUpperCase() : id)).join(' ')} ${opts.batch ? '--batch ' : ''}${as}`] : null;
+  const right = args.map((id) => idHere(project, id) ?? id), wrong = right.find((id, i) => id !== args[i]);
+  return wrong ? [`this project writes the task id ${wrong}; run hb deliver ${right.join(' ')} ${opts.batch ? '--batch ' : ''}${as}`] : null;
 }
 
 /** The lines to print in place of the command, or null. `typed` is what followed hb, for the command to repeat. */
 export function wrongTurn({ project, cmd, args = [], opts = {}, typed }) {
   if (opts.help || opts.version || !cmd) return null;
-  const inside = opts.project === undefined && !ANYWHERE.includes(cmd) && !(cmd === 'guide' && args.length) && subfolder(project, cmd, typed);
+  const inside = opts.project === undefined && !anywhere(cmd, args, opts) && subfolder(project, cmd, typed);
   if (inside) return inside;
   if (cmd === 'run') return runWorkflow(project, args, opts);
-  if (cmd === 'deliver') return deliverIds(args, opts);
+  if (cmd === 'deliver') return deliverIds(project, args, opts);
   if (cmd === 'component') return component(project, args);
   if (cmd === 'activate' && !args.length) return ['hb activate needs a release; run hb activate <release-id>, and hb doctor --all names the active and the previous one'];
   if (cmd === 'lane' && args[0] && !LANE_WORDS.includes(args[0])) {

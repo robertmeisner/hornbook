@@ -16,7 +16,7 @@ import { admissionSetting, asker, buildModel, countedReceipts, delegated, depend
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
-import { nearest } from './lib/nearest.mjs';
+import { nearest, rightId } from './lib/nearest.mjs';
 import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
@@ -1366,7 +1366,7 @@ function prepare(args, sync) {
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
-  checkTaskId([cmd, ...opts._], opts);
+  checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', 'hb/backlog:config.yml'], { allowFail: true, raw: true }).out));
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());

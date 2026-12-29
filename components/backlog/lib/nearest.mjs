@@ -1,3 +1,13 @@
+// The id as this project writes it, when only the case of its letters differs from what was typed; else null (DH-3065).
+// The project's own prefix decides, and it can be in small letters. `config` reads the ledger's config.yml; it is asked
+// only for an id that holds a small letter, so an ordinary call starts no process for it.
+export function rightId(id, config) {
+  const typed = /^([A-Za-z][A-Za-z0-9]*)(-\d+(?:\.\d+)*)$/.exec(id ?? '');
+  if (!typed || !/[a-z]/.test(typed[1])) return null;
+  const prefix = /^task_prefix:\s*["']?([A-Za-z][A-Za-z0-9]*)/m.exec(config() ?? '')?.[1];
+  return prefix && typed[1] !== prefix && typed[1].toLowerCase() === prefix.toLowerCase() ? prefix + typed[2] : null;
+}
+
 // The name meant by a mistyped word, shared by hb and the task script (DH-820, DH-3065): the one within two edits, where
 // two swapped letters or the beginning of a name count as one, or null.
 export function nearest(word, names) {

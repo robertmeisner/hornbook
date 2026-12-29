@@ -112,13 +112,12 @@ export function checkTaskArgs(opts) {
 // `undefined`. The words of the others may be free text, a file or nothing.
 const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
 
-// Refuses a missing task id, and a lower-case one with the command that works, before the ledger is read (DH-3065). A
-// batch names its tasks in its file.
-export function checkTaskId([cmd, id], { batch } = {}) {
+// Refuses a missing task id, and one in the wrong case with the command that works, before a task is read (DH-3065). A
+// batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null.
+export function checkTaskId([cmd, id], { batch } = {}, right = () => null) {
   if (id === undefined && batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
-  if (/^[a-z][a-z0-9]*-\d+(\.\d+)*$/.test(id ?? '') && Object.hasOwn(READS, cmd) && READS[cmd][0] === 1) {
-    throw new Error(`a task id is written in capitals: hb task ${cmd} ${id.toUpperCase()}`);
-  }
+  const as = Object.hasOwn(READS, cmd) && READS[cmd][0] === 1 && right(id);
+  if (as) throw new Error(`this project writes the task id ${as}: hb task ${cmd} ${as}`);
 }
 
 const LEDGER_WRITES = new Set([

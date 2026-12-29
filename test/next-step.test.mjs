@@ -253,6 +253,7 @@ const AUTO = { admission: 'auto', roles: ['coordinator'] };
 const GROOM = (as) => [`hb run hornbook-groom --task APP-1 --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, 'hb task status APP-1'];
 const FIT = 'hb task goal-fit APP-1 yes|partly|no "<the goals it serves and why>" --as claude:coord';
 const ONE = DELIVER(false, 'claude:coord');
+const LANE = { auto: false, command: 'hb task fast-lane APP-1 --attest observable --as claude:coord' };
 const AUTO_TABLE = [
   ['IDEA without a goal fit', { ...AUTO, stage: 'IDEA', goalFit: false }, true, [FIT, ONE]],
   ['REFINING, also the product owner', { ...AUTO, stage: 'REFINING', po: 'claude:coord', roles: ['coordinator', 'po'] }, true, [ONE, ...CLOSE('claude:coord')]],
@@ -260,6 +261,15 @@ const AUTO_TABLE = [
   // hb deliver starts no groom of a version a recorded groom produced or failed on, or while a dependency has not landed.
   ['REFINING, a version hb deliver would not groom: the groom command', { ...AUTO, stage: 'REFINING', byHand: true, goalFit: false }, true, [FIT, ...GROOM('claude:coord')]],
   ['REFINING, such a version with open grill findings, which hb deliver still weighs', { ...AUTO, stage: 'REFINING', byHand: true, openTask: true }, true, [ONE]],
+  // DH-3083: the same order as hb deliver: a refinement that runs, an unsettled text, the fast lane, then the groom command.
+  ['REFINING, a refinement runs: its wait and no second one', { ...AUTO, stage: 'REFINING', byHand: true, runningGrooms: ['groom-2'], settled: 'an open question', fastLane: LANE }, true,
+    ['refinement groom-2 of APP-1 is running, and hb starts no second one beside it; wait for it:', 'hb run --wait groom-2 --as claude:coord', 'hb task status APP-1']],
+  ['REFINING, a refined text with an open question: the question and no refinement', { ...AUTO, stage: 'REFINING', byHand: true, settled: '1 material question(s) open' }, true,
+    ['APP-1 was refined and waits for: 1 material question(s) open; settle that in the task before any other refinement:', 'hb task show APP-1']],
+  ['REFINING, waits for another task and fits the fast lane: both answers', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: LANE }, true,
+    ['APP-1 waits for another task and fits the fast lane, which needs no refinement; inspect each criterion, then confirm with the first command or decline with the second:', LANE.command, 'hb task fast-lane APP-1 --full --as claude:coord']],
+  ['REFINING, the same where hb deliver signs the fast lane itself: hb deliver', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: { ...LANE, auto: true } }, true, [ONE]],
+  ['REFINING, the same for a delegate whom hb deliver refuses: as before', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: LANE, actor: 'claude:delegate', lead: false }, true, GROOM('claude:delegate')],
   // A groom with --claimed leaves the claim standing, and hb deliver refines only a task nobody holds.
   ['REFINING, another actor holds the claim: as before', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', goalFit: false }, true, [FIT, ...GROOM('claude:coord')]],
   ['REFINING with open grill findings, another actor holds the claim: the weighing lines', { ...AUTO, stage: 'REFINING', claimant: 'codex:w1', openTask: true }, true, ADJUDICATE('task')],

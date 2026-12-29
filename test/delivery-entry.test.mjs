@@ -3639,20 +3639,29 @@ test('findings the groom just recorded end the call at a stop naming hb deliver,
 
 test('a groom that failed, was blocked, left the task unsettled or applied nothing ends blocked naming the run and hb run --check, launching nothing more (AC 6)', async () => {
   const check = 'hb run --check groom-new --as codex:worker';
-  for (const [groom, cause] of [
-    [{ verdict: 'blocked', problems: ['gate final-gate is failed'] }, /did not pass \(blocked\): gate final-gate is failed/],
-    [{ verdict: 'failed', message: 'node draft failed' }, /did not pass \(failed\): node draft failed/],
+  // DH-3083: again, whether the reason names the command that refines the text again: not where the run left open findings to
+  // weigh, or a draft that waits for something else. A run at its round limit is recorded blocked and leaves both.
+  const again = true, drafted = true, open = { task: [{ finding: 'T1' }], code: [] };
+  for (const [groom, cause, left = {}] of [
+    [{ verdict: 'blocked', problems: ['gate final-gate is failed'] }, /did not pass \(blocked\): gate final-gate is failed/, { again }],
+    [{ verdict: 'failed', message: 'node draft failed' }, /did not pass \(failed\): node draft failed/, { again }],
+    [{ verdict: 'blocked', problems: ['gate final-gate is failed'] }, /did not pass \(blocked\)/, { open }],
+    [{ verdict: 'blocked', problems: ['gate final-gate is failed'] }, /did not pass \(blocked\)/, { drafted }],
     [{ verdict: 'paused' }, /did not pass \(paused\)/],
-    [{ outcome: 'limit-reached', limit: 3 }, /left DH-1 unsettled: it reached its round limit of 3 rounds/],
+    [{ status: 'failed', verdict: 'blocked', outcome: 'limit-reached', limit: 3, problems: ['gate final-gate is failed'] }, /left DH-1 unsettled: it reached its round limit of 3 rounds/, { drafted, open }],
     [{ recorded: { refused: 'round 2 evidence is missing' } }, /applied no proposal \(round 2 evidence is missing\)/],
     [{ recorded: { proposalApplied: false } }, /applied no proposal/],
   ]) {
-    const f = unready({ groom, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }] } });
+    const draft = draftOf('groom-new'), history = [];
+    const f = unready({ groom, history, receipts: draft.receipts, after: { gates: [{ into: 'READY', ok: false, reasons: NEEDS_APPROVAL }], ...(left.open && { open }) } });
+    const { launch } = f.deps;
+    f.deps.launch = (...args) => { if (left.drafted) history.push(...draft.history); return launch(...args); };
     const result = await unreadyCall(f);
     assert.equal(result.outcome, 'blocked', JSON.stringify(groom));
     assert.match(result.reason, cause);
     assert.equal(result.run, 'groom-new');
     assert.equal(result.nextAction, check);
+    assert.equal(result.reason.includes('hb run hornbook-groom --task DH-1 --as codex:worker'), !!left.again, result.reason);
     assert.deepEqual(f.calls, ['hornbook-groom']);
   }
 });
@@ -3695,8 +3704,14 @@ test('a recorded groom that failed on this very version stops with its run named
     const result = await unreadyCall(f);
     assert.equal(result.outcome, 'blocked', verdict);
     assert.match(result.reason, new RegExp(`groom run groom-bad of this version of DH-1 was recorded ${verdict}; delivery starts no second groom`));
-    assert.equal(result.nextAction, 'hb run --check groom-bad --as codex:worker');
+    assert.ok(result.reason.includes('hb run --check groom-bad --as codex:worker'), result.reason);
+    assert.equal(result.nextAction, 'hb run hornbook-groom --task DH-1 --as codex:worker');
     assert.deepEqual([f.calls, f.entries], [[], []]);
+    // A hold keeps back a refinement by hand too, so it is named instead.
+    const held = unready({ runs: [groomRun('groom-bad', 'failed')], journal: [recordedRun('groom-bad', verdict, groomArtifacts({ version: 'v' }))], setting: { groomHold: { reason: 'waits for the diary project' } } });
+    const stopped = await unreadyCall(held);
+    assert.match(stopped.reason, /held from grooming \(waits for the diary project\); it is refined again once hb task groom-hold DH-1 --clear/);
+    assert.ok(!JSON.stringify(stopped).includes('hornbook-groom'), JSON.stringify(stopped));
   }
   // The task was edited after that groom, or the run's evidence cannot be read: it names another version, so one new groom runs.
   for (const artifacts of [groomArtifacts({ version: 'older' }), null]) {

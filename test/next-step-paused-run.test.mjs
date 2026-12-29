@@ -81,6 +81,10 @@ test('a groomed version the product owner sends back names the groom command, an
   assert.match(run(project, ['start'], { as: coord }).stdout, /\n {2}hb run hornbook-groom --task DH-1 /, 'the start screen too');
   task(project, ['scope-change', 'DH-1', '--reason', 'think again', '--regrill'], { as: PO });
   refinesWith(project, 'DH-1', GROOM('DH-1'), 'sent back for another groom without a new text');
+  // DH-3083: the refinement it asked for ran, so what the text waits for now is named and no refinement is.
+  task(project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(tmp(), 'r.json', { taskVersion: version, run: 'groom-2' })], { as: coord });
+  const settled = nextLines(project, ['DH-1'], coord);
+  assert.ok(settled.some((l) => l.includes('no grill receipt')) && !settled.includes(GROOM('DH-1')) && !settled.includes(DELIVER('DH-1')), settled.join('\n'));
   refine(project, 'DH-1', coord, { description: 'Another text.' });
   refinesWith(project, 'DH-1', DELIVER('DH-1'), 'a new version');
 });
@@ -109,4 +113,20 @@ test('a task that waits for a dependency names the groom command until the depen
   refinesWith(project, 'DH-1', DELIVER('DH-1'), 'the dependency itself');
   task(project, ['override', 'DH-2', '--dependency', 'DH-1', '--reason', 'the wait is accepted'], { as: coord });
   refinesWith(project, 'DH-2', DELIVER('DH-2'), 'overridden');
+});
+
+// DH-3083: while a new refinement runs after a failed one, a second would only be refused.
+test('after a failed refinement the next step names the one that runs and how to wait for it, and proposes no second one', () => {
+  const { project } = fixtures.tasks(1);
+  const { version } = task(project, ['show', 'DH-1', '--json']);
+  const artifacts = tmp();
+  writeJsonFile(artifacts, 'task.json', { version });
+  record(project, { run: 'groom-failed', task: 'DH-1', workflow: 'hornbook-groom' }, { run: 'groom-failed', workflow: 'hornbook-groom', artifacts, at: '2026-12-01T00:00:00Z', verdict: 'failed' },
+    { run: 'groom-running', task: 'DH-1', workflow: 'hornbook-groom' }, { run: 'build-running', task: 'DH-1', workflow: 'hornbook-task' });
+  const lines = nextLines(project, ['DH-1'], coord);
+  assert.ok(lines.includes(`next: hb run --wait groom-running --as ${coord}`), lines.join('\n'));
+  assert.ok(!lines.some((l) => l.includes('hornbook-groom') || l.includes('build-running')), lines.join('\n'));
+  // Once it has failed too, nothing runs and the text can be refined again.
+  record(project, { run: 'groom-running', workflow: 'hornbook-groom', artifacts, at: '2026-12-01T01:00:00Z', verdict: 'failed' });
+  refinesWith(project, 'DH-1', GROOM('DH-1'), 'no refinement runs');
 });

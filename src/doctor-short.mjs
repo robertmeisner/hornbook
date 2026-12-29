@@ -32,7 +32,8 @@ const shown = (r, line) => (r.release?.setup?.state === 'uncommitted' && line.in
 // The active release in Git and against this hb.
 function releaseState({ release, versions }) {
   return [
-    release?.setup && `the setup is not ${release.setup.state === 'unpushed' ? 'pushed' : 'saved'} yet`,
+    release?.setup && (release.setup.state === 'unfetched' ? 'the integration branch is not fetched here yet'
+      : `the setup is not ${release.setup.state === 'unpushed' ? 'pushed' : 'saved'} yet`),
     versions?.base?.order === 'newer' && 'this hb is older than the base that supplies the workflows',
     versions?.merge ? 'this checkout is behind a newer release'
       : versions?.integrationError ? 'the integration branch cannot be read'
@@ -58,7 +59,8 @@ function verdict(r) {
     steps.length > mine && `${count(steps.length - mine, 'step')} for an agent`,
   ].filter(Boolean);
   const release = r.active ? `release ${r.active} is active` : 'no release is active yet';
-  return `hb doctor: ${release}; ${open.length ? open.join(', ') : 'nothing needs repair'}`;
+  const refused = r.beforeApply?.[0];
+  return ['hb doctor: ' + release, refused && `hb apply would refuse: ${refused.line}`, open.length ? open.join(', ') : !refused && 'nothing needs repair'].filter(Boolean).join('; ');
 }
 
 export function shortDoctorLines(r) {

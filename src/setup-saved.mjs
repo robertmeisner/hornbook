@@ -4,14 +4,15 @@ import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { committedState } from './committed-state.mjs';
 import { stateRel } from './names.mjs';
 import { missingFromTree, printedArg, readActive, readRelease } from './project.mjs';
-import { localGit, releaseTarget, routeOf } from './release-target.mjs';
+import { fetchCommand, localGit, releaseTarget, routeOf } from './release-target.mjs';
 import { changedPaths, setupFiles } from './setup-files.mjs';
 
 const COMMIT = 'git commit -m "Set up Hornbook"';
 
 // null when the setup is saved, or when something else is wrong and has its own message: no readable release, or a commit
-// that lacks some of its files. Else { state: 'uncommitted' | 'unpushed', step, line }: `line` ends with `step`. Only local refs are read.
-export function setupStep(project, route = routeOf(project).route) {
+// that lacks some of its files. Else { state: 'uncommitted' | 'unfetched' | 'unpushed', step, line }: `line` ends with `step`.
+// Only local refs are read. `missing` says a fetch just found no such branch on the remote, so the push is what is left.
+export function setupStep(project, route = routeOf(project).route, { missing = false } = {}) {
   const git = localGit(project);
   const { release } = readActive(project);
   if (!route || !release || !git('rev-parse', '--is-inside-work-tree').ok) return null;
@@ -21,7 +22,7 @@ export function setupStep(project, route = routeOf(project).route) {
   // While the integration branch is unknown here, the branch the line below names and the one the release check found count.
   const here = git('branch', '--show-current').stdout.trim();
   const branch = target.branch ?? here;
-  const refs = [target.ref, target.fallback?.tip, branch && `refs/remotes/${route.alias}/${branch}`].filter(Boolean);
+  const refs = [target.ref, target.fallback?.tip, ...(branch ? [route.ref(branch), `refs/remotes/${route.alias}/${branch}`] : [])].filter(Boolean);
   if (refs.some((ref) => committedState(project, ref, 'active.json').ok)) return null;
   const committed = committedState(project, 'HEAD', 'active.json').ok;
   if (committed && missingFromTree(project, 'HEAD').length) return null;
@@ -37,9 +38,18 @@ export function setupStep(project, route = routeOf(project).route) {
     return { state: 'uncommitted', step, line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${step}` };
   }
   if (!remote) return null;
+  // A clone of another branch has the setup from the remote, and nothing here says whether the integration branch has it too.
+  const known = (ref) => git('rev-parse', '--verify', '--quiet', ref).ok;
+  if (!missing && ![route.ref(branch), `refs/remotes/${name}`].some(known) && cameFromRemote(git, stateRel(project, 'active.json'))) {
+    const step = `run ${fetchCommand(route.alias, branch, route.ref(branch))}`;
+    return { state: 'unfetched', step, line: `this clone has not fetched ${name} yet, so hb cannot tell whether the Hornbook setup is on it: ${step}` };
+  }
   const step = `${elsewhere ? `bring the setup commit to ${branch}, then ` : ''}run git push ${route.alias} ${bashQuote(branch)}`;
   return { state: 'unpushed', step, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${step}` };
 }
+
+// Whether any branch fetched from a remote holds an activation. The backlog branch never does, so a first setup is not taken for one.
+const cameFromRemote = (git, file) => Boolean(git('log', '-1', '--format=%H', '--remotes', '--glob=refs/hb/workflow/*', '--', file).stdout.trim());
 
 // The commands that bring a commit made here to `branch` on the workflow remote, whose last fetched commit is `tip`.
 // A push alone is refused once somebody else pushed, so what they pushed comes first. None without a remote.

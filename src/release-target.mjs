@@ -119,14 +119,16 @@ export function taskSourceLines(project, active, { route, branch, target, baseli
   return lines;
 }
 
+// The printed command that fetches one branch into the ref hb reads it from, in the quoting of each shell where they differ.
+export function fetchCommand(remote, branch, ref) {
+  const spec = `refs/heads/${branch}:${ref}`;
+  const bash = `git fetch ${remote} ${bashQuote(spec)}`, ps = `git fetch ${remote} ${powershellQuote(spec)}`;
+  return bash === ps ? bash : `Bash: ${bash}; PowerShell: ${ps}`;
+}
+
 export function verifyTarget(target) {
   if (!target.remote) return 'verify the workflow remote with hb doctor --all';
-  if (!target.tip && target.name && target.remote === 'origin') {
-    const ref = `refs/heads/${target.branch}:${target.ref}`;
-    const command = (quote) => `git fetch origin ${quote(ref)}`;
-    const bash = command(bashQuote), ps = command(powershellQuote);
-    return bash === ps ? bash : `Bash: ${bash}; PowerShell: ${ps}`;
-  }
+  if (!target.tip && target.name && target.remote === 'origin') return fetchCommand('origin', target.branch, target.ref);
   return `verify ${target.name ?? target.remote} with hb task list and hb brief`;
 }
 

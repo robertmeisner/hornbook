@@ -3557,16 +3557,16 @@ export function buildQuotaStop(project, profile, env = process.env) {
 }
 
 // The step a setup never pushed still needs before a run is cut from the workflow remote, or null (DH-3065). Another
-// checkout may have pushed it, so the branch is fetched before a push is asked for. A task with an integration branch of
+// checkout may have pushed it, or this clone never fetched the branch, so it is fetched before either is asked for. A task with an integration branch of
 // its own is cut from that one, so a setup it holds is enough.
 export function unsavedSetup(project, task, route = routeOf(project).route) {
   const step = setupStep(project, route);
   if (!step) return null;
   const own = task && taskScript(project, ['show', task, '--json']).meta?.integration;
   if (own && committedState(project, route.ref(own), 'active.json').ok) return null;
-  if (step.state !== 'unpushed') return step;
-  fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
-  return setupStep(project, route);
+  if (step.state === 'uncommitted') return step;
+  const { missing } = fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
+  return setupStep(project, route, { missing });
 }
 
 // The sign-in stop of a workflow a delivery is about to start, read before it claims or launches anything (DH-3065). What

@@ -660,7 +660,7 @@ test('a preview names the changed file of the active release and the step that p
 
 test('a preview names the activation that is not committed and the commit that saves it', async () => {
   const { project: p } = await reviewed();
-  git(p, 'add', '-Af', '.harness', '.claude', '.agents', '.gitignore');
+  git(p, 'add', '-Af', '.harness', '.claude', '.agents', '.archon', 'harness.lock.json');
   git(p, 'commit', '-qm', 'keep the release');
   git(p, 'push', '-q', 'origin', 'main');
   previewWorks(p);

@@ -13,6 +13,7 @@ import { shortDoctorLines } from '../src/doctor-short.mjs';
 import { clone, git, setup } from './backlog-helpers.mjs';
 import { unsavedSetup } from '../src/archon.mjs';
 import { routeOf } from '../src/release-target.mjs';
+import { setupStep } from '../src/setup-saved.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -522,16 +523,22 @@ test('DH-3084: a setup that was never pushed names the push, and a run in a clon
   }
 });
 
-test('DH-3084: hb doctor in a clone without the integration branch names the fetch, after which the pushed setup reads as pushed', () => {
+test('DH-3084: a clone without the integration branch names the fetch, after which the pushed setup reads as pushed', () => {
   const s = committedSetup();
   git(s.project, 'push', '-q', 'origin', 'main', 'main:topic');
+  const fetchLine = (alias, main) => `this clone has not fetched ${alias}/main yet, so hb cannot tell whether the Hornbook setup is on it: run git fetch ${alias} 'refs/heads/main:${main}'`;
   for (const alias of ['origin', 'hb-private']) {
     const { dir, main } = narrowClone(s, alias);
+    const { line } = setupStep(dir);
+    assert.equal(line, fetchLine(alias, main));
+    // On a private route hb doctor fetches the workflow branches itself with the backlog, so only origin needs the step there.
     const said = shortDoctorLines(report(dir));
-    assert.equal(said.at(-1), `next: this clone has not fetched ${alias}/main yet, so hb cannot tell whether the Hornbook setup is on it: run git fetch ${alias} refs/heads/main:${main}`);
-    assert.match(said[0], /; the integration branch is not fetched here yet/, alias);
-    assert.doesNotMatch(said.join('\n'), /not pushed|git push/, alias);
-    runPrinted(dir, said.at(-1).split(': run ')[1]);
+    assert.doesNotMatch(said.join('\n'), /not pushed|run git push/, alias);
+    assert.equal(said.at(-1) === `next: ${line}`, alias === 'origin', said.at(-1));
+    assert.equal(said[0].includes('; the integration branch is not fetched here yet'), alias === 'origin', said[0]);
+    if (alias !== 'origin') git(dir, 'update-ref', '-d', main);
+    runPrinted(dir, line.split(': run ')[1]);
+    assert.equal(setupStep(dir), null, alias);
     assert.equal(report(dir).release.setup, null, alias);
   }
 });

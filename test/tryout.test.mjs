@@ -54,7 +54,7 @@ test('hb starts a tryout only for a task with a reviewed change that is not fini
   assert.throws(start('DH-1'), /DH-1 has no reviewed change yet \(it is at REVIEW\).*start the tryout again/s);
   assert.throws(start('DH-4'), /DH-4 is finished \(DONE\).*new task/s);
   for (const id of ['DH-2', 'DH-3']) {
-    checkTryoutStart(p, id);
+    checkTryoutStart(id, (args) => task(p, args));
     // The fixture has no installed release, so a start that passes the check stops there and at nothing of the tryout.
     assert.throws(start(id), (e) => !/tryout|reviewed change|finished/.test(e.message), id);
   }
@@ -223,7 +223,7 @@ test('every model step starts fresh and may not change the checkout; a failed se
   }
   assert.match(body('search-3'), /when: "\$viewpoints\.output == 'three'"/);
   // The three searchers do the same work from another point of view, and nobody but a reader uses a document.
-  const search = (n) => body(`search-${n}`).replace(/^[\s\S]*?prompt: \|\n/, '').replaceAll(`searcher ${n}`, 'searcher N');
+  const search = (n) => body(`search-${n}`).replace(/^[\s\S]*?prompt: \|\n/, '').replaceAll(`searcher ${n}`, 'searcher N').replace(`entry ${n} `, 'entry N ');
   assert.equal(search(1), search(2));
   assert.equal(search(1), search(3));
   for (const id of ['choose', 'search-1', 'refute']) assert.match(body(id), /readers, viewers or listeners/, id);

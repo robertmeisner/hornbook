@@ -38,13 +38,14 @@ function checkCheckout(project, current, release, dir) {
 }
 
 // The commit an installed release took its backlog reader from, when its own lock pins one from Git. The recorded
-// fingerprint proves the lock.
+// fingerprint proves the lock. It is information only, so a lock that is missing or damaged leaves the source unknown.
 function installedSource(dir, release) {
-  const file = path.join(dir, RELEASE_LOCK);
-  const lock = fs.existsSync(file) ? readJson(file) : {};
-  if (lockFingerprint(lock.components ?? {}, lock.bases ?? {}) !== release.lockFingerprint) return null;
-  const readers = Object.entries(lock.components ?? {}).filter(([id, c]) => c.kind === 'backlog' && release.components?.[id]?.enabled !== false).map(([, c]) => c);
-  return readers.length === 1 && readers[0].source?.type === 'git' && isId(readers[0].commit) ? readers[0].commit : null;
+  try {
+    const lock = readJson(path.join(dir, RELEASE_LOCK));
+    if (lockFingerprint(lock.components ?? {}, lock.bases ?? {}) !== release.lockFingerprint) return null;
+    const readers = Object.entries(lock.components ?? {}).filter(([id, c]) => c.kind === 'backlog' && release.components?.[id]?.enabled !== false).map(([, c]) => c);
+    return readers.length === 1 && readers[0].source?.type === 'git' && isId(readers[0].commit) ? readers[0].commit : null;
+  } catch { return null; }
 }
 
 export function installedReader(project, id, integration, dest, current) {

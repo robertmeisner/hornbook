@@ -4877,9 +4877,10 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 
 // One record lock per run. The git ref refs/hb/record/<run> holds a blob with the holder's host, pid, token and time. It
 // is created only when absent and deleted only while it still holds the caller's blob, so every change is a compare-and-
-// swap on the exact blob read. A holder on this machine whose process is gone is reclaimed that way; a live, other-host
-// or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing; a live
-// local holder the caller's patient(holder) accepts is waited for up to patientMs instead, and waitMs starts again there.
+// swap on the exact blob read. A holder on this machine whose process is gone is reclaimed that way, and so is a lock this
+// process could not release; any other live, other-host or unreadable holder is never removed. A caller that waits longer
+// than waitMs refuses, having recorded nothing; a live local holder the caller's patient(holder) accepts is waited for up
+// to patientMs instead, and waitMs starts again there.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
 // The locks this call chain holds, so a check that must re-read status under a lock can call the one recording path without
@@ -4902,6 +4903,16 @@ function refLockFiles(project, ref) {
   const dir = path.resolve(project, common.stdout.trim());
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
 }
+// A process killed while it changed the ref can leave git's lock file behind; a live git holds one for milliseconds.
+// Removes the files past that age, says so on one line, and returns the files found and whether one was removed.
+function clearStaleLockFiles(project, runId, by, say) {
+  const inWay = refLockFiles(project, recordRef(runId));
+  const removed = inWay.filter((f) => { try { if (Date.now() - fs.statSync(f).mtimeMs <= STALE_LOCK_MS) return false; fs.rmSync(f); return true; } catch { return false; } });
+  if (removed.length) say(`hb: removed the stale git lock file ${removed.join(' and ')} left by ${by} on run ${runId}'s record lock`);
+  return { inWay, removed: removed.length > 0 };
+}
+// The blobs of locks whose release git refused: this process is done with them, so its next call takes them over.
+const unreleased = new Set();
 // Who holds a run's record lock, read only (DH-2232): { host, pid }, both null when the holder is unreadable, or null when
 // the lock is free or its holder on this machine has gone, as withRecordLock judges a holder.
 export function recordLockHolder(project, runId, { unknown = null } = {}) {
@@ -4926,15 +4937,20 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
   let said = false;
   for (;;) {
     if (git(project, 'update-ref', ref, mine, NO_REF).ok) break;
-    const held = git(project, 'rev-parse', '-q', '--verify', ref).stdout.trim();
+    const read = git(project, 'rev-parse', '-q', '--verify', ref);
+    const held = read.stdout.trim();
     const holder = held ? holderOf(project, held) : null;
+    const own = unreleased.has(held);
+    if (own && git(project, 'update-ref', ref, mine, held).ok) { unreleased.delete(held); break; }
+    const ended = holder?.host === os.hostname() && gone(holder.pid);
+    if (ended && git(project, 'update-ref', '-d', ref, held).ok) continue;
+    // Without a ref nobody holds the lock. Git also exits 1 for a broken ref, but warns: that lock is unreadable, not free.
+    const free = read.status === 1 && !read.stderr.trim();
     let inWay = [];
-    if (holder?.host === os.hostname() && gone(holder.pid)) {
-      if (git(project, 'update-ref', '-d', ref, held).ok) continue;
-      // A process killed while it changed the ref can leave git's lock file behind; a live git holds one for milliseconds.
-      inWay = refLockFiles(project, ref);
-      const removed = inWay.filter((f) => { try { if (Date.now() - fs.statSync(f).mtimeMs <= STALE_LOCK_MS) return false; fs.rmSync(f); return true; } catch { return false; } });
-      if (removed.length) { say(`hb: removed the stale git lock file ${removed.join(' and ')} left by ended process ${holder.pid} on run ${runId}'s record lock`); continue; }
+    if (ended || own || free) {
+      const left = clearStaleLockFiles(project, runId, ended ? `ended process ${holder.pid}` : 'an ended process', say);
+      if (left.removed) continue;
+      inWay = left.inWay;
     }
     const who = `${holder ? `process ${holder.pid} on ${holder.host}` : 'another process'}${inWay.length ? `, git lock file ${inWay.join(' and ')} in the way` : ''}`;
     // Only a live holder on this machine that the caller names is waited for past waitMs.
@@ -4944,7 +4960,10 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
-  try { return await underRecordScope(key, () => underRecordLock(runId, fn)); } finally { git(project, 'update-ref', '-d', ref, mine); }
+  try { return await underRecordScope(key, () => underRecordLock(runId, fn)); } finally {
+    const release = () => git(project, 'update-ref', '-d', ref, mine).ok;
+    if (!release() && !(clearStaleLockFiles(project, runId, 'an ended process', say).removed && release())) unreleased.add(mine);
+  }
 }
 
 // Writes the run's step rows under the record lock; the error, if any, is returned for the retrospective to report.

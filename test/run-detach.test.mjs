@@ -24,7 +24,7 @@ import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { clearRecordLocks, parseJsonOutput } from './run-detach-helpers.mjs';
+import { clearRecordLocks, parseJsonOutput, removeLeftLockFiles } from './run-detach-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
@@ -133,6 +133,7 @@ const endAll = async (options) => {
   for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
+  removeLeftLockFiles(p);
   // A process an earlier case started may still be recording the same run id; the next hb run --check would wait 60 s
   // for its record lock and refuse (DH-1445), so wait here, and fail naming the holder if it never lets go.
   await clearRecordLocks(p);
@@ -545,6 +546,15 @@ ${fs.readFileSync(log, 'utf8')}`);
     await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to finish');
   });
 }
+
+test('the clean-up between the cases removes the git lock files an ended process left (DH-3096)', async () => {
+  const locks = [`refs/hb/record/${UUID}.lock`, 'packed-refs.lock'].map((f) => path.join(p, '.git', f));
+  try {
+    for (const f of locks) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); }
+    await cleanup();
+    assert.deepEqual(locks.filter((f) => fs.existsSync(f)), []);
+  } finally { for (const f of locks) fs.rmSync(f, { force: true }); }
+});
 
 test('a default CLI launch survives its session and a later check records completion', async (t) => {
   t.after(cleanup);

@@ -162,7 +162,8 @@ export async function serve(t, time, projects, extra = {}) {
   });
   startUi(t, projects.map((p) => p.dir), options);
   const url = await readyUrl(out);
-  const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual' }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), headers: Object.fromEntries(res.headers), body: await res.text() }; };
+  // Each read has a connection of its own, as in readPage of ui-page-helpers.mjs: after a build of over 5 s a reused one is reset.
+  const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual', headers: { connection: 'close' } }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), headers: Object.fromEntries(res.headers), body: await res.text() }; };
   // The answer of now.json, or {} where the server knows none, so a case fails on what it says and not on parsing.
   const now = async (query = '') => { const { status, body } = await get(`/hb-ui/fun/now.json${query}`); return status === 200 ? JSON.parse(body) : {}; };
   return { url, get, now, counts, said: out.said, project: async (key) => (await now()).projects?.find((p) => p.key === key) ?? {} };

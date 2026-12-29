@@ -243,7 +243,7 @@ test('a skill the release took out, and a file it took out of a skill, has one l
   const still = hbIn(kept, env)('start', '--as', 'claude:coord');
   assert.equal(still.status, 0, still.stderr);
   assert.deepEqual(still.stdout.match(/^ {2}removed: .*$/gm), null);
-  assert.equal(startChanges(kept, { since: R1 }).n, 1, 'only the folder that lost a page counts as changed');
+  assert.equal(startChanges(kept, { since: R1 }).n, 2, 'only the new task command and the folder that lost a page count');
 });
 
 test('the changed block never exceeds the cap: printing stops at the first file that does not fit and the rest are listed by path', () => {

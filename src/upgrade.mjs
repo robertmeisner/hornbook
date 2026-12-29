@@ -304,7 +304,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   }
   if (accept && !actor?.trim()) throw new Error('--accept needs a name: --as <host:name> or HB_ACTOR; nothing written');
   if (locked && only.length) throw new Error('--locked cannot be combined with component updates');
-  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(given ? [option, given.fingerprint, '--reason', given.reason] : []), ...(actor ? ['--as', actor] : [])]);
+  refuseShared(project, 'upgrade', [...only, ...(bump ? ['--bump', bump] : []), ...(locked ? ['--locked'] : []), ...(!activateNow ? ['--no-activate'] : []), ...(ignoreUnreadableRuns ? ['--ignore-unreadable-runs'] : []), ...(given ? [option, given.fingerprint, '--reason', given.reason] : []), ...(actor ? ['--as', actor] : [])]);
   const active = readActive(project);
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
@@ -394,7 +394,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     // refused together, unless exactly these were accepted with a reason. Restored like a failed validation: the
     // candidate stays built.
     // An acceptance is judged on the backlog everybody shares, not on the copy this clone last fetched.
-    if (accept) { const { route, commit } = ledgerInputs(project); if (commit) fetchLedger(project, route); }
+    let unreached = null;
+    if (accept) {
+      const { route, commit } = ledgerInputs(project);
+      if (commit) try { fetchLedger(project, route); } catch (e) { unreached = e; }
+    }
     const moved = await checkLedger(project, active, built.dir).then(() => null, (e) => { if (!e.stageChanges || !activateNow) throw e; return e; });
     let accepted = null;
     if (activateNow) {
@@ -402,15 +406,23 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       const tasks = moved?.stageChanges.tasks ?? [];
       const never = neverAccepted(tasks);
       const fingerprint = never || (!moved && report.ok) ? null : acceptanceOf(candidate, tasks, report);
+      // The options that decide which release is built are repeated: another candidate has another fingerprint.
+      // So is the project when the person stands elsewhere, or the command would upgrade the one of that folder.
+      const here = path.resolve(project) === process.cwd();
+      const hb = !own ? 'hb' : `node ${here ? 'bin/hb.mjs' : bashQuote(path.resolve(project, 'bin/hb.mjs'))}`;
+      const options = [...only, ...(locked ? ['--locked'] : []), ...(bump ? ['--bump', bump] : []), ...(ignoreUnreadableRuns ? ['--ignore-unreadable-runs'] : []), ...(here ? [] : ['--project', bashQuote(path.resolve(project))])];
+      const accepting = (flag, value) => `${hb} upgrade ${options.join(' ')} --${flag} ${value} --reason "<why>" --as <name>`;
+      // Without the remote only the replay can be judged, as --accept-replay reads nothing but this checkout (DH-3084).
+      if (unreached) {
+        const alone = 'a changed replay alone can be accepted offline with --accept-replay';
+        throw new Error([`nothing was activated, ${active.release ?? 'no release'} stays active: --accept needs the workflow remote, which could not be reached; run the same command again when it can`,
+          moved ? `${alone}, but here tasks change their stage too, which needs the remote` : report.ok ? alone : `${alone}: ${accepting('accept-replay', report.fingerprint)}`, unreached.message.trim()].join('\n'));
+      }
       const agreed = fingerprint && (accept ? accept.fingerprint === fingerprint : !moved && acceptReplay?.fingerprint === report.fingerprint);
       if (agreed && !report.ok) accepted = { fingerprint: report.fingerprint, reason: given.reason };
       if (!agreed && (moved || !report.ok)) {
         const wrong = !given ? '' : moved && acceptReplay ? '--accept-replay accepts no changed stage; ' : `the accepted fingerprint ${given.fingerprint} is not the current one; `;
-        // The options that decide which release is built are repeated: another candidate has another fingerprint.
-        // So is the project when the person stands elsewhere, or the command would upgrade the one of that folder.
-        const here = path.resolve(project) === process.cwd();
-        const hb = !own ? 'hb' : `node ${here ? 'bin/hb.mjs' : bashQuote(path.resolve(project, 'bin/hb.mjs'))}`;
-        const command = `${hb} upgrade ${[...only, ...(locked ? ['--locked'] : []), ...(bump ? ['--bump', bump] : []), ...(here ? [] : ['--project', bashQuote(path.resolve(project))])].join(' ')} --accept ${fingerprint} --reason "<why>" --as <name>`;
+        const command = accepting('accept', fingerprint);
         if (moved) {
           const next = never ?? `${wrong}if the listed changes are intended, accept exactly these: ${command}`;
           throw Object.assign(new Error([moved.message, ...(report.ok ? [] : replayText(report).split('\n').slice(0, -1)), next].join('\n')),

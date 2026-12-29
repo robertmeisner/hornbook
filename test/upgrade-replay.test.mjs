@@ -292,7 +292,7 @@ test('DH-3084: with the remote out of reach an accepted upgrade says nothing was
   task(dir, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   journal(dir, 'failed');
   manifest('1.0.0', { test: 'true', more: 'true' });
-  // hb upgrade as a person types it, from the project's folder. Only the validation is a stand-in: it would start Archon.
+  // hb upgrade as a person types it, from the project's folder and outside a workflow run. Only the validation is a stand-in: it would start Archon.
   const bin = path.join(home, 'bin'), script = path.join(home, 'hb.mjs');
   fs.mkdirSync(bin);
   fs.writeFileSync(script, `
@@ -309,7 +309,7 @@ test('DH-3084: with the remote out of reach an accepted upgrade says nothing was
   `);
   fs.writeFileSync(path.join(bin, 'hb'), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
   const sh = (command) => {
-    const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_READONLY: undefined, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
     return { status: r.status, text: r.stdout + r.stderr };
   };
   const command = (text, option) => (new RegExp(`hb upgrade [^\\n]*--${option} [0-9a-f]{64} --reason "<why>" --as <name>`).exec(text)?.[0] ?? assert.fail(text)).replace('<why>', 'known').replace('<name>', 'claude:coord');

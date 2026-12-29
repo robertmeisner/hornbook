@@ -23,7 +23,7 @@ import { profileRecord, resolveRunProfile, variantFile } from '../src/provider-p
 import { hashFile, sha256 } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
-import { alive, clearRecordLocks, recordHolders } from './run-detach-helpers.mjs';
+import { alive, clearRecordLocks, recordHolders, removeLeftLockFiles } from './run-detach-helpers.mjs';
 import { gateWorkflow, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -119,6 +119,7 @@ async function fresh({ waitMs = 60000 } = {}) {
   const again = stuck && recordHolders(p).find((h) => mine(h) && stuck.pids.includes(h.holder.pid));
   if (again) throw new Error(`${again.ref} is still held by process ${again.holder.pid}; an earlier fresh() already waited for it and failed: ${stuck.message}`);
   stuck = null;
+  removeLeftLockFiles(p);
   try { await clearRecordLocks(p, { waitMs }); } catch (err) {
     stuck = { pids: recordHolders(p).filter(mine).map((h) => h.holder.pid), message: err.message };
     throw err;

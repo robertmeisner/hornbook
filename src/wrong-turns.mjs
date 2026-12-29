@@ -71,22 +71,27 @@ function component(project, [sub, id, key, value]) {
   return [`this project has no component '${id}', and nothing was changed; its components: ${[...known].sort().join(', ') || 'none'}; run hb component ${sub} <id>`];
 }
 
-function runWorkflow(project, [workflow, ...rest], opts) {
+// The typed command with each task id as the project writes it; `skip` holds the words of a message, which can be long.
+const again = (typed, right, skip = []) => `hb ${typed.filter((word) => !skip.includes(word))
+  .map((word) => { const [, option, id] = /^(--task=)?(.*)$/s.exec(word); return shellArg((option ?? '') + (right[id] ?? id)); }).join(' ')}`;
+
+function runWorkflow(project, [workflow, ...rest], opts, typed) {
   if (NO_WORKFLOW.some((k) => opts[k] !== undefined)) return null;
   if (!workflow) return ['hb run needs a workflow; to build a task run hb run hornbook-task --task <id> --as <host>:<name>, and to read a run hb run --check <run-id>'];
   const id = idHere(project, opts.task);
-  if (id) return [`this project writes the task id ${id}; run hb run ${shellArg(workflow)} --task ${id}${rest.length ? ' with the same message' : ''}`];
+  if (id) return [`this project writes the task id ${id}; run ${again(typed, { [opts.task]: id }, rest)}${rest.length ? ' with the same message' : ''}`];
   const folder = path.dirname(path.dirname(workflowFile(project, 'hornbook-task', 'installed')));
   if (currentWorkflow(workflow) !== workflow || !fs.existsSync(folder) || fs.existsSync(workflowFile(project, workflow, 'installed'))) return null;
   const near = nearest(workflow, fs.readdirSync(folder).filter((name) => !name.startsWith('.')));
   return near && [`this project has no workflow '${workflow}', and nothing was started; run hb run ${near} with the same arguments`];
 }
 
-function deliverIds(project, args, opts) {
+function deliverIds(project, args, opts, typed) {
   const as = `--as ${opts.as ?? '<host>:<name>'}`;
   if (!args.length) return opts.batch ? null : [`hb deliver needs a task id; run hb deliver <id> ${as}, and hb task list shows the ids`];
-  const right = args.map((id) => idHere(project, id) ?? id), wrong = right.find((id, i) => id !== args[i]);
-  return wrong ? [`this project writes the task id ${wrong}; run hb deliver ${right.join(' ')} ${opts.batch ? '--batch ' : ''}${as}`] : null;
+  const right = Object.fromEntries(args.map((id) => [id, idHere(project, id)]).filter(([, id]) => id));
+  const [wrong] = Object.values(right);
+  return wrong ? [`this project writes the task id ${wrong}; run ${again(typed, right)}${opts.as ? '' : ` ${as}`}`] : null;
 }
 
 /** The lines to print in place of the command, or null. `typed` is what followed hb, for the command to repeat. */
@@ -94,8 +99,8 @@ export function wrongTurn({ project, cmd, args = [], opts = {}, typed }) {
   if (opts.help || opts.version || !cmd) return null;
   const inside = opts.project === undefined && !anywhere(cmd, args, opts) && subfolder(project, cmd, typed);
   if (inside) return inside;
-  if (cmd === 'run') return runWorkflow(project, args, opts);
-  if (cmd === 'deliver') return deliverIds(project, args, opts);
+  if (cmd === 'run') return runWorkflow(project, args, opts, typed);
+  if (cmd === 'deliver') return deliverIds(project, args, opts, typed);
   if (cmd === 'component') return component(project, args);
   if (cmd === 'activate' && !args.length) return ['hb activate needs a release; run hb activate <release-id>, and hb doctor --all names the active and the previous one'];
   if (cmd === 'lane' && args[0] && !LANE_WORDS.includes(args[0])) {

@@ -90,7 +90,7 @@ test('a project whose task prefix is not in capitals reads, runs and delivers it
     install(own);
     const shown = hb(['task', 'show', id], own);
     if (shown.status !== 0 || !shown.stdout.includes(`id: ${id}`)) wrong.push(`hb task show ${id}: ${shown.stderr.trim()}`);
-    const uses = (given) => [['deliver', given, '--as', as], ['run', 'hornbook-task', '--task', given, '--as', as], ['task', 'show', given]];
+    const uses = (given) => [['deliver', given, '--as', as], ['run', 'hornbook-task', '--task', given, '--as', as, '--profile', 'mine'], ['task', 'show', given]];
     // What stops these two here is this small project's missing release, never the spelling of the id.
     for (const args of uses(id).slice(0, 2)) {
       const said = hb(args, own).stderr;
@@ -98,7 +98,7 @@ test('a project whose task prefix is not in capitals reads, runs and delivers it
     }
     for (const args of uses(typed)) {
       const r = hb(args, own), lines = r.stderr.trimEnd().split(/\r?\n/);
-      if (r.status === 0 || lines.length > 2 || !lines.join(' ').includes(` ${id}`)) wrong.push(`hb ${args.join(' ')} names no ${id}: ${r.stderr.trim()}`);
+      if (r.status === 0 || lines.length > 2 || !lines.join(' ').includes(`hb ${args.join(' ').replace(typed, id)}`)) wrong.push(`hb ${args.join(' ')} names no ${id}: ${r.stderr.trim()}`);
     }
   }
   assert.deepEqual(wrong, []);

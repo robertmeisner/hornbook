@@ -80,7 +80,7 @@ test('every run the sentence counts is an agent, and its words name the workflow
     ['hornbook-task', 'Build', 'implement', 'task build'], ['hornbook-task', 'Build', 'review-head', 'task review'], ['hornbook-task', 'Build', 'fix', 'task repair'], ['hornbook-task', 'Build', 'final-gate', 'task check'],
     ['hornbook-groom', 'Groom', 'draft', 'groom draft'], ['hornbook-groom', 'Groom', 'grill-risk', 'groom question'], ['hornbook-groom', 'Groom', 'synthesize', 'groom settle'],
     ['hornbook-conflict', 'hornbook-conflict', 'resolve', 'conflict merge'], ['hornbook-integrate', 'Landing', 'merge', 'conflict merge'], ['hornbook-recheck', 'Recheck', 'review', 'recheck review'],
-    ['hornbook-adjudicate', 'Adjudication', 'propose', 'recheck review'], ['hornbook-judge', 'hornbook-judge', 'judge', 'recheck review'], ['hornbook-selftest', 'Self-test', 'required-check', 'selftest check'],
+    ['hornbook-adjudicate', 'Adjudication', 'propose', 'recheck review'], ['hornbook-judge', 'hornbook-judge', 'judge', 'recheck review'], ['hornbook-tryout', 'Tryout', 'refute', 'recheck review'], ['hornbook-selftest', 'Self-test', 'required-check', 'selftest check'],
     ['hornbook-maintain', 'hornbook-maintain', 'report', 'selftest check'], ['hornbook-retro', 'hornbook-retro', 'report', 'selftest check'], ['our-own', 'our-own', 'review-text', 'task review'], ['our-own', 'our-own', 'sing', 'task build'],
   ].map(([workflow, kind, step, want], i) => ({ want, run: run(`r${i}`, { workflow, kind, step, steps: [step] }) }));
   const told = facts(now({ runs: runs.map((r) => r.run) })), { state } = told;

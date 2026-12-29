@@ -76,6 +76,7 @@ import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
+import { TRYOUT, tryoutLines } from '../src/tryout.mjs';
 import { exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -518,10 +519,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     if (!['passed', 'blocked'].includes(r?.verdict) || typeof r.run !== 'string') return;
     // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, a groom
     // Archon failed only for refused proposals a later round repaired (passed, but still failed in Archon), and a run
-    // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
+    // whose proposal still waits (an unconfirmed adjudication or recheck, a tryout, a groom proposal that was not applied). hb clean
     // --yes can retire recorded failures but keeps a current claim's coordinator stop while recovery is outstanding.
     if ((r.verdict === 'blocked' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(r.workflow))) || r.outcome === 'refusal-repaired') return;
-    if (r.proposal || r.recorded?.refused) return;
+    if (r.proposal || r.recorded?.refused || currentWorkflow(r.workflow) === TRYOUT) return;
     try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }
     catch (e) { console.error(`run ${r.run.slice(0, 8)}: its worktree was not retired (${e.message.split('\n')[0]}); hb clean lists it`); }
   }
@@ -1397,7 +1398,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.check && opts.json) {
         const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
         const references = r.run ? [reference] : [];
-        if (r.proposal && r.artifacts && exists(path.join(r.artifacts, 'proposal.json'))) references.push({ kind: 'run', value: `${r.run}:proposal.json` });
+        const tryout = tryoutLines(r);
+        if ((r.proposal || tryout) && r.artifacts && exists(path.join(r.artifacts, 'proposal.json'))) references.push({ kind: 'run', value: `${r.run}:proposal.json` });
         const delivery = r.recorded?.delivery;
         const blockers = (r.problems ?? []).map((message) => ({ message, references }));
         if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
@@ -1428,6 +1430,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           deliverables: r.deliverables ?? null,
           ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
           ...(r.adjudicated && { adjudicated: r.adjudicated }),
+          ...(tryout && { tryout }),
           actionable: { blockers, next_action, references } };
         show(summary);
         taskRecordFailure(r);
@@ -1503,6 +1506,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         return;
       }
       show(summary);
+      for (const line of tryoutLines(r) ?? []) console.log(line);
       taskRecordFailure(r);
       deliverablesNote(r);
       if (stopNotice(r)) console.error(stopNotice(r));

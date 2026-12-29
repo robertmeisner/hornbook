@@ -123,6 +123,7 @@ test('roles: the default map, a dropped round suffix and the fast lane', () => {
   assert.equal(roleOf('hornbook-recheck', 'review', false), 'review');
   assert.equal(roleOf('hornbook-adjudicate', 'propose', true), 'review');
   assert.equal(roleOf('hornbook-judge', 'judge', false), 'review');
+  for (const step of ['choose', 'search-1', 'search-2', 'search-3', 'refute']) assert.equal(roleOf('hornbook-tryout', step, false), 'review', step);
   assert.equal(roleOf('hornbook-groom', 'grill-risk-r2', false), 'refine');
   assert.equal(roleOf('hornbook-task', 'review-r3', false), 'review');
   assert.equal(roleOf('hornbook-maintain', 'report', false), 'other');

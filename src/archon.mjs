@@ -78,6 +78,7 @@ import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, set
 import { refuseWhileConsoleLive } from './answer-console.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { lessThinking } from './economy-savings.mjs';
+import { checkTryoutStart, TRYOUT } from './tryout.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -1670,7 +1671,7 @@ export function profileOf(project, runId) {
 // What a stopped run needs before a quota handoff may hold or continue it (DH-1173): a managed task workflow launched with a
 // provider profile, bound to a task, not protected or integration, and for a build with its host launch proof. `eligible`
 // false leaves the run its ordinary recovery. Shared by the custody claim and the handoff, so they cannot disagree.
-export const HANDOFF_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck'];
+export const HANDOFF_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate', 'hornbook-recheck', TRYOUT];
 export function handoffBase(project, runId, detail) {
   const workflow = currentWorkflow(detail?.workflow_name);
   const proof = deliveryLaunchOf(project, runId);
@@ -3236,6 +3237,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   try {
     refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+    if (kind === TRYOUT) checkTryoutStart(task, (args) => taskScript(project, args));
     if (kind === RECHECK) {
       selectRecheckTarget(project, task, subject, head);
       lines.push('recheck target: checked against local refs; launch fetches current refs');
@@ -3419,7 +3421,7 @@ export function groomRunTarget(workflow, task, message) {
 
 export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);
-  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT].includes(kind)) return null;
+  if (!['hornbook-task', INTEGRATE, ADJUDICATE, RECHECK, CONFLICT, TRYOUT].includes(kind)) return null;
   const id = leadingTaskId(message);
   return id ? `Found a positional task ID for ${workflow}. Pass --task ${id}.` : null;
 }
@@ -3592,6 +3594,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+  if (kind === TRYOUT) checkTryoutStart(task, (args) => taskScript(project, args));
   // A missing provider refuses before the task guard, admission or a stale-run read starts Archon (issue #232).
   // A project with no readable release is refused below, where the refusal is recorded.
   let gap = null;

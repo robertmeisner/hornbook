@@ -37,7 +37,7 @@ export function project(root, improvement, stub, legacy = false, builder = BUILD
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
-  const gates = { 'hornbook-task': taskGates, 'harness-check': ['final-gate'], 'hornbook-groom': ['baseline-check', 'final-gate'], 'hornbook-selftest': ['final-gate'] };
+  const gates = { 'hornbook-task': taskGates, 'harness-check': ['final-gate'], 'hornbook-groom': ['baseline-check', 'final-gate'], 'hornbook-selftest': ['final-gate'], 'hornbook-tryout': ['final-gate'] };
   const facts = writeWorkflows(dir, gates, { 'hornbook-task': `${legacyWorkflow(taskGates)}\n  - id: implement\n    loop:\n      max_iterations: 2\n` });
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.

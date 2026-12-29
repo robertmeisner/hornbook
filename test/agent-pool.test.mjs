@@ -111,6 +111,7 @@ test('pool on: the launch points both agent executables at wrapper shims that na
   const onWindows = agentPoolEnv(dir, withoutClaude, { platform: 'win32', warn: (l) => warned.push(l), shimOptions: { build } });
   assert.deepEqual({ ...onWindows, CODEX_BIN_PATH: AGENT }, withoutClaude);
   assert.match(path.basename(onWindows.CODEX_BIN_PATH), /^hb-agent-codex-[0-9a-f]{12}\.exe$/);
+  assert.equal(fs.existsSync(path.join(path.dirname(onWindows.CODEX_BIN_PATH), 'hb')), false, 'the launcher lies outside the folder on a step\'s PATH');
   assert.equal(warned.length, 1);
   assert.match(warned[0], /not offered on Windows \(win32\)/);
 });

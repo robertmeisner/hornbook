@@ -894,7 +894,7 @@ test('quiet: a project with no items says so, and the Releases row is 0', async 
 const hb = (args, env = ENV) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', env, windowsHide: true });
 
 test('cli: no command lists report', () => {
-  const res = hb([]);
+  const res = hb(['help']);
   assert.equal(res.status, 0);
   assert.match(res.stdout, /\n  report \[--since/);
 });

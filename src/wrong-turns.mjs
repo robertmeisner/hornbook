@@ -15,8 +15,10 @@ import { git, readJson } from './util.mjs';
 const ANYWHERE = ['version', 'projects', 'suggestions', 'help', 'trust', 'validate', 'world', 'metrics', 'profile', 'startup', 'slot'];
 const LOWER_ID = /^[a-z][a-z0-9]*-\d+(\.\d+)*$/;
 export const LANE_WORDS = ['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'];
-// A run is read or steered by its id: these forms name no workflow.
-const NO_WORKFLOW = ['cancel', 'retire', 'park', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'handoff'];
+// A run is read or steered by its id: these forms name no workflow. The last line's options go with one of them, and
+// hb run says with which.
+const NO_WORKFLOW = ['cancel', 'retire', 'park', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'handoff',
+  'digest', 'reconcile', 'close', 'reverify', 'reason', 'release-custody'];
 
 // The project a folder lies in: the nearest folder above it with hb set up, inside the same Git checkout. A repository of
 // its own, or a folder outside Git, has none.

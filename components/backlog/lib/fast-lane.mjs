@@ -11,7 +11,7 @@ const laneOf = (n) => ({ maxCriteria: n.laneCriteria, maxFiles: n.sourceFiles, m
 const { maxCriteria: _, ...LIMITS } = laneOf(TASK_SIZES.small);
 const HARNESS_DIRS = [...STATE_DIRS, '.agents', '.claude', '.archon'];
 const SENSITIVE_PATH = /schema|migration|auth|contract|security|safety|secret|credential|permission/i;
-// Pictures, sound, video, fonts and PDF: a person can open what the diff does not show (DH-3092).
+// Pictures, sound, video, fonts and PDF: a person opens them, also where git counts lines (SVG, a Git LFS pointer) (DH-3092).
 const OPENABLE = /\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?|ico|svg|mp3|wav|ogg|opus|flac|m4a|aac|aiff?|mp4|m4v|webm|mov|mkv|avi|ogv|mpe?g|woff2?|ttf|otf|eot|pdf)$/i;
 
 // The lane's limits for one word of taskSize: the project's, unless the caller names the word of a card. The project's
@@ -142,14 +142,14 @@ export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(
     for (const entry of entries) {
       const m = entry.match(/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/);
       if (!m) return { reason: 'unreadable diff' };
-      const shown = m[1] !== '-' && m[2] !== '-';
-      if (!shown && !OPENABLE.test(m[3])) return { reason: `binary or unreadable diff: ${m[3]}` };
+      const openable = OPENABLE.test(m[3]);
+      if (!openable && (m[1] === '-' || m[2] === '-')) return { reason: `binary or unreadable diff: ${m[3]}` };
       const kind = fastLanePathClass(m[3]);
       if (kind === 'harness') return { reason: `diff changes the harness-managed path ${m[3]}` };
       const count = kind === 'source' ? source : support;
       count.files += 1;
-      if (shown) count.lines += Number(m[1]) + Number(m[2]);
-      else filesToOpen.push(m[3]);
+      if (openable) filesToOpen.push(m[3]);
+      else count.lines += Number(m[1]) + Number(m[2]);
     }
     if (!entries.length || !digest) return { reason: 'empty or unreadable diff' };
     if (source.files > limits.maxFiles || source.lines > limits.maxLines) return { reason: `diff exceeds the fast lane source cap of ${limits.maxFiles} files and ${limits.maxLines} lines` };

@@ -9,11 +9,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const NAMES = ['chrome-headless-shell', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
 const EXE = process.platform === 'win32' ? '.exe' : '';
+const INSTALLED = {
+  darwin: () => ['Google Chrome', 'Chromium'].map((name) => `/Applications/${name}.app/Contents/MacOS/${name}`),
+  win32: (env) => [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean)
+    .flatMap((dir) => [['Google', 'Chrome'], ['Chromium']].map((name) => path.join(dir, ...name, 'Application', 'chrome.exe'))),
+};
 const executable = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
 
 // The browser to draw with: the `variable` setting, a known name on PATH, else the newest Playwright headless shell under
-// `home`. Returns { binary } or { binary: null, reason }; a `variable` that names no executable file throws.
-export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', home = env.HOME || '' } = {}) {
+// `home`, and with `installed` last the usual places on macOS and Windows, where a browser is not on PATH. Returns { binary }
+// or { binary: null, reason }; a `variable` that names no executable file throws.
+export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', home = env.HOME || '', installed = false } = {}) {
   const named = env[variable];
   if (named) {
     if (!executable(named)) throw new Error(`${variable} names ${named}, which is not an executable file`);
@@ -31,6 +37,7 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
       if (executable(binary)) return { binary };
     }
   }
+  if (installed) for (const file of INSTALLED[process.platform]?.(env) ?? []) if (executable(file)) return { binary: file };
   return { binary: null, reason: `none found: no ${variable}, no ${NAMES.join(', ')} on PATH and no chromium_headless_shell-* under ${cache}` };
 }
 

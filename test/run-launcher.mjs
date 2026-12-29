@@ -35,6 +35,7 @@ export function launcher({ project: p, root }) {
   installWorkflows(p, relDir);
   git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', ...Object.keys(ledgerFiles(relDir)));
   git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
+  git(p, 'push', '-q', 'origin', 'HEAD');
   importHost(ROOT, builder, { HB_HOME: home });
   const shim = path.join(root, 'archon-shim.cjs');
   const calls = path.join(root, 'archon-argv.jsonl');

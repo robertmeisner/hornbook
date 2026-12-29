@@ -354,6 +354,20 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
     undo();
   }
   assert.ok(!fs.existsSync(sentinel), 'the converter never runs');
+  // A missing commit fails a whole list of ranges in Git. The others are still read, and it alone stops nothing.
+  const head = git(p, 'log', '-1', '--format=%H', '--', compared), absent = 'f'.repeat(40);
+  const saved = process.env.GIT_CONFIG_GLOBAL;
+  const remove = rule(beside);
+  process.env.GIT_CONFIG_GLOBAL = system;
+  try {
+    const before = ranges => previewGit(p, (conversions, beforeDiff) => beforeDiff(ranges));
+    await before([[absent, head]]);
+    await assert.rejects(before([[absent, head], [head + '~1', head].map(rev => git(p, 'rev-parse', rev)), [absent, absent]]), { setting: 'attribute diff=astextplain' });
+  } finally {
+    if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved;
+  }
+  remove();
   git(p, 'reset', '-q', '--hard');
   // One Git call that answers late: the lines come while it runs, and the answer is the same single JSON document.
   assert.deepEqual(withDrivers(0, { ...windows, HB_STILL_WORKING_MS: '50', TEST_LATE_GIT: 'ls-files' }), result);
@@ -473,6 +487,20 @@ test('only tasks finished on both sides can omit missing evidence', () => {
     const d = { id: 'DH-1', stage, claim: null, inputs: {}, gates: [], open, ...more };
     return deriveFacts({ deriveTask: () => d }, { tasks: new Map([['DH-1', {}]]), ask: {} }, root, false);
   };
+  // Every range is named before its diff, also those a reader diffs in a group after its first question about a patch.
+  const [base, main, tip, fork] = ['a', 'b', 'c', 'd'].map(c => c.repeat(40)), log = [];
+  let expected;
+  const ask = {
+    expect: list => { expected = list; }, mergeBase: () => fork,
+    patchId: (...range) => { expected(); log.push(['diff', range]); },
+  };
+  const grouping = { deriveTask: (m) => {
+    m.ask.expect(() => [{ reviewedHead: tip, range: { base, head: main } }, { range: { base, head: tip } }]);
+    m.ask.patchId(base, tip);
+    return { id: 'DH-1', stage: 'VERIFY', claim: null, inputs: {}, gates: [], open: { task: [], code: [], owed: [] } };
+  } };
+  deriveFacts(grouping, { tasks: new Map([['DH-1', {}]]), ask }, root, false, ranges => log.push(['before', ranges]));
+  assert.deepEqual(log, [['before', [[base, tip]]], ['before', [[base, main], [fork, tip], [base, tip]]], ['diff', [base, tip]]]);
   const reasons = (a, b) => compareTasks(root, derived(a), derived(b), patches).gaps.map(g => g.reason);
   assert.deepEqual(reasons('CLOSED', 'DONE'), []);
   assert.deepEqual(reasons('DONE', 'VERIFY'), ['incompatible reader evidence']);

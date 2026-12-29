@@ -32,11 +32,11 @@ test('macos=true alone selects only macOS, advisory, with full history', () => {
   assert.match(jobs, /^    continue-on-error: \$\{\{ !inputs\.full \}\}$/m);
 });
 
-test('full=true shares the suite among ten Windows, five macOS and three Linux jobs regardless of macos', () => {
+test('full=true shares the suite among twelve Windows, five macOS and three Linux jobs regardless of macos', () => {
   assert.match(block('on'), /^      full:\n(?:        .*\n)*?        type: boolean\n        default: false$/m);
   assert.deepEqual(jobs.match(/^    runs-on: .*$/gm), ['    runs-on: ${{ matrix.os }}']);
   const full = names(ciJobs()?.full ?? []);
-  assert.deepEqual(full, [...parts('windows', 10), ...parts('macos', 5), ...parts('ubuntu', 3)].sort());
+  assert.deepEqual(full, [...parts('windows', 12), ...parts('macos', 5), ...parts('ubuntu', 3)].sort());
   // GitHub's free plan runs at most five macOS jobs and 20 jobs in all at once: more would only wait.
   assert.ok(full.filter((name) => name.includes('macos')).length <= 5 && full.length <= 20);
 });
@@ -57,7 +57,15 @@ test('full runs finish all legs and propagate every failure', () => {
 test('only the Windows npm test step requests three workers', () => {
   const suite = jobs.split(/^ {6}- /m).find(step => SUITE.test(step));
   assert.equal(yml.match(/HB_HEAVY_WORKERS/g)?.length, 1);
-  assert.match(suite, /^        env:\n          HB_HEAVY_WORKERS: \$\{\{ matrix\.os == 'windows-latest' && '3' \|\| '' \}\}$/m);
+  assert.match(suite, /^          HB_HEAVY_WORKERS: \$\{\{ matrix\.os == 'windows-latest' && '3' \|\| '' \}\}$/m);
+});
+
+test('on Windows alone the suite and smoke write their temporary files to the fast disk of runner.temp (DH-3090)', () => {
+  const env = (name) => jobs.split(/^ {6}- /m).find((step) => step.startsWith(`name: ${name}\n`)).match(/^        env:\n((?: {10}.*\n)+)/m)?.[1].trim().split(/\n */);
+  // An empty value counts as none on the other systems (test/isolation.test.mjs for the suite, Node's os.tmpdir() for smoke).
+  const fast = "${{ matrix.os == 'windows-latest' && runner.temp || '' }}";
+  assert.deepEqual(env('npm test').filter((line) => !line.startsWith('HB_HEAVY_WORKERS:')), [`HB_TEST_TMP: ${fast}`]);
+  assert.deepEqual(env('smoke'), [`TEMP: ${fast}`, `TMP: ${fast}`]);
 });
 
 test('smoke follows the suite even on failure unless cancelled', () => {

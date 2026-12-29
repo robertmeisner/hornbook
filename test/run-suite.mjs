@@ -19,6 +19,8 @@ const TEST_TIMEOUT_MS = 1800000;
 
 // The start of the line that names the cap and the cores, which stays in a check's log.
 const RECORD = '# hb-test-concurrency ';
+// The start of the line after the tests that says how busy the processor was meanwhile.
+const CPU = '# hb-test-cpu ';
 
 // null: no cap, Node's default. Every run gets the fixed share floor(cores / limit) of the heavy-check limit (DH-1241), never
 // below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap, and a
@@ -37,10 +39,37 @@ const PATTERN = 'test/**/*.test.mjs';
 const literal = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
 
 // Every run gets the time limit right after --test, then the cap when there is one, then any reporters, before the files: the named ones, or the pattern.
-// part, such as 2/5, runs every fifth test file from the second on: Node sorts the files, so each falls into exactly one part (DH-2754).
-export function suiteArgs({ cores, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part, caseText }) {
+export function suiteArgs({ cores, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], caseText }) {
   const cap = testConcurrency({ cores, limit, workers });
-  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(part ? [`--test-shard=${part}`] : []), ...(caseText ? [`--test-name-pattern=${literal(caseText)}`] : []), ...reporters, ...files];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(caseText ? [`--test-name-pattern=${literal(caseText)}`] : []), ...reporters, ...files];
+}
+
+// The test files of one part of the suite, such as 2/5: the longest first, each to the part with the least time so far, by the
+// `seconds` of test/test-seconds.json; a file without a time counts as one second (DH-3090). Every computer deals the same way,
+// because equal times go by name, so each file falls into exactly one part whatever the table holds.
+export function partFiles(files, seconds, part) {
+  const [i, n] = part.split('/').map(Number);
+  const time = (file) => seconds?.[file] ?? 1;
+  const parts = Array.from({ length: n }, () => ({ time: 0, files: [] }));
+  for (const file of files.toSorted((a, b) => time(b) - time(a) || (a < b ? -1 : 1))) {
+    const least = parts.reduce((x, y) => (y.time < x.time ? y : x));
+    least.time += time(file);
+    least.files.push(file);
+  }
+  return parts[i - 1].files;
+}
+
+// One pattern per folder that finds exactly these files, because a Windows command line holds 32,767 characters and the names of
+// all test files in full are longer. A name with a pattern character would not be found; test/suite-files.test.mjs sees that.
+export const filePatterns = (files) => [...Map.groupBy(files, (f) => path.posix.dirname(f))]
+  .map(([dir, own]) => `${dir}/@(${own.map((f) => path.posix.basename(f, '.test.mjs')).join('|')}).test.mjs`);
+
+// How busy the processor was between two readings of os.cpus(), from 0 to 1 over all its cores; null when the system gives none.
+export function busyShare(before, after) {
+  const sum = (cpus, of) => cpus.reduce((total, { times }) => total + of(times), 0);
+  const between = (of) => sum(after, of) - sum(before, of);
+  const all = between((times) => Object.values(times).reduce((a, b) => a + b));
+  return all > 0 ? Math.round(100 * (all - between((times) => times.idle)) / all) / 100 : null;
 }
 
 // The quick tier (DH-824): the names below and the files of test/scan/, so a groom or an implement check runs
@@ -679,7 +708,7 @@ function realHome() {
 if (isMain(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
   const given = process.argv.slice(2);
-  // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754).
+  // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754): `files` stays empty.
   const part = given.find((a) => a.startsWith(PART_OPTION))?.slice(PART_OPTION.length);
   // --case=<text> narrows a named run to the cases whose name holds the text (DH-2923).
   const problem = argumentProblem(given);
@@ -723,6 +752,12 @@ if (isMain(import.meta.url)) {
   }
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {
     console.error(problem ?? REFUSAL);
+    process.exit(2);
+  }
+  // A part of all files keeps the short pattern of the whole suite.
+  const dealt = part === undefined || part === '1/1' ? null : partFiles(mjsFiles(process.cwd(), 'test').filter(testFile), readSeconds(process.cwd()), part);
+  if (dealt && !dealt.length) {
+    console.error(`npm test did not run: no test file is left for part ${part}`);
     process.exit(2);
   }
   // The lane's sign that this run is the whole suite, so it does not run it again when this run passes (DH-1455, DH-1782).
@@ -800,12 +835,14 @@ if (isMain(import.meta.url)) {
   env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
   // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
   if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : worlds?.patterns ?? [PATTERN], reporters, part, caseText }), { stdio: 'inherit', env, windowsHide: true });
+  const before = os.cpus();
+  const child = spawn(process.execPath, suiteArgs({ cores, limit, workers, files: files.length ? files : dealt ? filePatterns(dealt) : worlds?.patterns ?? [PATTERN], reporters, caseText }), { stdio: 'inherit', env, windowsHide: true });
   // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
   const result = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
     child.once('exit', (status) => resolve({ status }));
   });
+  console.log(`${CPU}${JSON.stringify({ busy: busyShare(before, os.cpus()) })}`);
   const leaks = await collectLeaks(registry);
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
   const stopped = leaks.every(leak => leak.stopped);

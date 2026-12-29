@@ -7,8 +7,9 @@ import path from 'node:path';
 import nodeTest from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ciJobs } from './ci-jobs.mjs';
-import { argumentProblem, suiteArgs } from './run-suite.mjs';
+import { argumentProblem, busyShare, filePatterns, partFiles, suiteArgs } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { readSeconds } from './test-seconds.mjs';
 
 // This file tests Node's own test runner (node --test), whose output Bun's test runner does not give: under Bun the file
 // is one skipped case naming that reason, and its cases do not register (DH-1910).
@@ -108,18 +109,56 @@ test('--quick runs the quick tier alone: with a file or another option it is ref
   assert.equal(argumentProblem(['--quick']), null);
 });
 
-test('the parts of a suite run every test file once between them, and a part that does not exist is refused', () => {
+test('the real test files are dealt by their times: each into exactly one of 12, five or three parts, and no part gets much more than another (DH-3090)', () => {
+  const cwd = path.join(import.meta.dirname, '..');
+  // What node --test finds with the pattern of the whole suite, so a file the runner's own list misses shows here.
+  const found = (patterns) => fs.globSync(patterns, { cwd }).map((f) => f.replaceAll('\\', '/')).sort();
+  const real = found('test/**/*.test.mjs');
+  const table = readSeconds(cwd);
+  const deal = (files, seconds, n) => Array.from({ length: n }, (_, i) => partFiles(files, seconds, `${i + 1}/${n}`));
+  for (const n of [12, 5, 3]) {
+    const parts = deal(real, table, n);
+    const loads = parts.map((files) => files.reduce((sum, f) => sum + (table[f] ?? 1), 0));
+    const mean = loads.reduce((a, b) => a + b) / n;
+    assert.ok(Math.max(...loads) <= mean * 1.1, `${n} parts: ${loads.map(Math.round).join(', ')} s`);
+    const added = [...real, 'test/brand-new.test.mjs'].sort();
+    for (const [what, files, seconds] of [['the table', real, table], ['an empty table', real, {}], ['no readable table', real, null],
+      ['a line for a file that is gone', real, { ...table, 'test/gone.test.mjs': 500 }], ['a new file without a time', added, table]]) {
+      assert.deepEqual(deal(files, seconds, n).flat().sort(), files, `${what}, ${n} parts`);
+    }
+    // Every computer lists its folder itself, in whatever order its disk gives.
+    assert.deepEqual(deal(real.toReversed(), table, n), parts);
+  }
+  // What Node is given finds exactly the files of the part. Windows takes 32,767 characters, and the other arguments need some.
+  for (const n of [12, 5, 3, 2]) for (const files of deal(real, table, n)) {
+    const patterns = filePatterns(files);
+    assert.deepEqual(found(patterns), files.toSorted());
+    assert.ok(patterns.join(' ').length < 28000, `${n} parts: ${patterns.join(' ').length} characters`);
+  }
+});
+
+test('busyShare: the part of the processor time between two readings that was not idle; unknown without a reading (DH-3090)', () => {
+  const cpu = (user, sys, idle) => ({ times: { user, nice: 0, sys, idle, irq: 0 } });
+  assert.equal(busyShare([cpu(100, 100, 100), cpu(0, 0, 0)], [cpu(152, 120, 128), cpu(0, 0, 100)]), 0.36);
+  assert.equal(busyShare([], []), null);
+});
+
+test('the parts of a suite run every test file once between them, and a part that does not exist or holds no file is refused', () => {
   const names = ['a', 'b', 'c', 'd', 'e', 'workflows-doc'].map((n) => `${n}.test.mjs`);
   const dir = fixture(Object.fromEntries(names.map((n) => [`test/${n}`, true])));
-  const ran = [];
-  for (const part of ['1/3', '2/3', '3/3']) {
+  // Dealt by the times of the project's own table; a file without one counts as a second.
+  fs.writeFileSync(path.join(dir, 'test/test-seconds.json'), JSON.stringify({ 'test/e.test.mjs': 100, 'test/c.test.mjs': 50, 'test/a.test.mjs': 10 }));
+  for (const [part, ran] of [['1/3', ['e.test.mjs']], ['2/3', ['c.test.mjs']], ['3/3', ['a.test.mjs', 'b.test.mjs', 'd.test.mjs', 'workflows-doc.test.mjs']], ['1/1', names]]) {
     const r = run(dir, `--part=${part}`);
     assert.equal(r.status, 0, r.out);
-    assert.ok(r.ran.length > 0, `part ${part} ran no file`);
-    ran.push(...r.ran);
+    assert.deepEqual(r.ran, ran, `part ${part}`);
+    assert.match(r.out, /^# hb-test-cpu \{"busy":(?:0|1|0\.\d+)\}\r?$/m);
     fs.rmSync(path.join(dir, 'ran.txt'));
   }
-  assert.deepEqual(ran.sort(), names);
+  const empty = run(dir, '--part=7/7');
+  assert.equal(empty.status, 2, empty.out);
+  assert.match(empty.out, /npm test did not run: no test file is left for part 7\/7/);
+  assert.deepEqual(empty.ran, []);
   for (const args of [['--part=0/3'], ['--part=4/3'], ['--part=1'], ['--part=1/3', 'test/a.test.mjs']]) {
     const r = run(dir, ...args);
     assert.equal(r.status, 2, r.out);

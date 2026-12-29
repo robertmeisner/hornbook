@@ -149,9 +149,9 @@ test('uncertain evidence refuses promotion with the cause', () => {
   }
 });
 
-test("a complete run of the 18 jobs in the project's own ci.yml is accepted", () => {
-  const f = fixture({ windows: 10, macos: 5, ubuntu: 3 }, fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
-  assert.equal(f.jobs.length, 18);
+test("a complete run of the 20 jobs in the project's own ci.yml is accepted", () => {
+  const f = fixture({ windows: 12, macos: 5, ubuntu: 3 }, fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
+  assert.equal(f.jobs.length, 20);
   assert.match(verify(args, f.execute), /^eligible /);
   assert.equal(f.calls.length, 0);
 });

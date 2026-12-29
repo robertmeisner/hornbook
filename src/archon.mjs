@@ -38,6 +38,7 @@ import { HB_VAR, claudeConfig, claudeConfigLine, claudeConfigMismatch, claudeEnv
 import { DEEPSEEK, EFFORTS, PROVIDER_TABLE, deepseekRelease, keyNeeds, nodePlugins, onDeepseek, parseNodes, providerProfileFacts } from './models.mjs';
 import { PROTECTED_PROFILE_REFUSAL, continuationProfile, piChildVars, profileEnv, profileLine, profileRecord, resolveAccounts, resolveRunProfile, supportsSelection, variantText, writeProfileWorkflowSource } from './provider-profiles.mjs';
 import { retryRegistration } from './provider-retry.mjs';
+import { clearLeftover, dropEnded, dropRecord, newRecord, recorded } from './registration-record.mjs';
 import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, readRelease, releaseJev, releasePath, shellArg, surfaceDrift, verifyReused, claudeSkillsRoot } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
@@ -718,7 +719,8 @@ export async function installTools(project, { validationOnly = false, exec = run
 
 // A first registration downloads every provider and takes minutes, so it is announced, and each provider once
 // registered, so a break-off shows how far it got. Archon lets one command at a time change a home's plugins: while
-// another hb registers there, this one waits, then reads anew what is missing. Tests pass a clock.
+// another hb registers there, this one waits, then reads anew what is missing. One that was cut off leaves the lock
+// folder; its record tells that it has ended, and this one goes on (registration-record.mjs). Tests pass a clock.
 const REGISTRATION_WAIT_MS = 15 * 60 * 1000;
 export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}, announce = (line) => console.error(line), clock = { now: () => performance.now(), sleep: pauseMs }) {
   const home = engineHome(version);
@@ -733,8 +735,23 @@ export function registerProviders(project, release, version, bin, exec = run, on
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
   const added = (providers) => {
-    try { exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project }); }
-    catch (e) { if (e.message.includes('Plugin mutation locked')) return false; failed = providers; throw e; }
+    const record = newRecord(home);
+    dropEnded(home);
+    try { exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project, through: recorded(record) }); }
+    catch (e) {
+      const refused = e.message.includes('Plugin mutation locked');
+      // An Archon that was killed leaves its lock folder, and the next command needs the record to know that.
+      if (refused || !exists(lock)) dropRecord(record);
+      if (refused) return false;
+      failed = providers;
+      throw e;
+    }
+    dropRecord(record);
+    return true;
+  };
+  const cleared = () => {
+    if (!clearLeftover(home, lock)) return false;
+    announce(`hb: an earlier command that registered providers in ${home} has ended before it was done; going on with what is missing`);
     return true;
   };
   let announced = false;
@@ -750,7 +767,7 @@ export function registerProviders(project, release, version, bin, exec = run, on
   // A new try starts here and reads the receipts again: Archon keeps each provider it finished before the fault.
   const register = () => { for (;;) {
     // Looked at before the receipts are read, so a registration that ends in between is not done a second time.
-    const free = !exists(lock);
+    const free = !exists(lock) || cleared();
     const add = missing();
     const kept = failed.filter((id) => !add.includes(id));
     failed = [];
@@ -758,7 +775,7 @@ export function registerProviders(project, release, version, bin, exec = run, on
     if (!add.length) return;
     if (free && !announced) {
       announced = true;
-      announce(`hb: registering providers ${add.join(', ')} with Archon ${version} in ${home}; each is a download about as large as Archon itself, and the next line can take several minutes`);
+      announce(`hb: registering providers ${add.join(', ')} with Archon ${version} in ${home}; each is a download about as large as Archon itself, and the next line can take several minutes. If this is cut off, run the same command again`);
     }
     const now = operatorCli(version) ? add : add.slice(0, 1);
     if (free && added(now)) {
@@ -766,6 +783,7 @@ export function registerProviders(project, release, version, bin, exec = run, on
       until = null;
       continue;
     }
+    if (free && cleared()) continue;
     if (until === null) {
       until = clock.now() + REGISTRATION_WAIT_MS;
       announce(`hb: waiting for another command that registers providers in ${home}; a first registration takes a few minutes`);
@@ -773,7 +791,7 @@ export function registerProviders(project, release, version, bin, exec = run, on
     do {
       if (clock.now() >= until) throw new Error(`waited ${REGISTRATION_WAIT_MS / 60000} minutes for another command that registers providers in ${home}; Archon's lock folder is ${lock}. If no hb or archon command is registering providers any more, remove that folder, then run the same command again`);
       clock.sleep(1000);
-    } while (exists(lock));
+    } while (exists(lock) && !cleared());
   } };
   retryRegistration(register, { announce, sleep: clock.sleep });
 }

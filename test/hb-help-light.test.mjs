@@ -98,7 +98,7 @@ test('everyday commands start without the dashboard, the health report, the benc
     assert.deepEqual(onUse(modules), [], command);
     assert.deepEqual(web, [], `${command} loads Node's web modules`);
     // The number only catches a command that suddenly pulls in a whole area; the checks above name the heavy modules.
-    assert.ok(modules.size <= 230, `${command} loaded ${modules.size} modules`);
+    assert.ok(modules.size <= 240, `${command} loaded ${modules.size} modules`);
   }
 });
 

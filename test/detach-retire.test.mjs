@@ -62,8 +62,9 @@ const driver = `
 `;
 
 function finish(scenario) {
+  const kind = scenario === 'tryout' ? 'hornbook-tryout' : workflow;
   const status = ['failed', 'cancelled'].includes(scenario) ? scenario : 'completed';
-  const { p, detail, artifacts } = stage({ workflow, status, gate: scenario === 'blocked' ? 'failed' : 'completed',
+  const { p, detail, artifacts } = stage({ workflow: kind, status, gate: scenario === 'blocked' ? 'failed' : 'completed',
     improvement: { retrospective: 'off' }, seed: false });
   const run = JSON.parse(fs.readFileSync(detail));
   const wt = run.working_path;
@@ -90,7 +91,7 @@ function finish(scenario) {
   const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--input-type=module', '-e', driver], {
     cwd: p, stdio: ['pipe', fd, 'pipe'], encoding: 'utf8', windowsHide: true,
     env: { ...process.env, HB_HOME: home, HB_TEST_DETAIL: detail, SCENARIO: scenario, NODE_OPTIONS: '--require="' + shim.replaceAll('\\', '/') + '"' },
-    input: JSON.stringify({ project: p, bin, workflow, expectedRun: RUN, args: [], log, token: randomBytes(12).toString('hex'),
+    input: JSON.stringify({ project: p, bin, workflow: kind, expectedRun: RUN, args: [], log, token: randomBytes(12).toString('hex'),
       actor: scenario === 'unrecorded' ? null : 'codex:tester', timing: { heartbeatMs: 60000, spendMs: 60000, readMs: 30000 } }),
   });
   fs.closeSync(fd);
@@ -111,7 +112,7 @@ test('supervisor retires its own checkout and keeps the log and neighbor', () =>
 });
 
 test('protected and unsafe checkouts are retained', () => {
-  for (const scenario of ['failed', 'cancelled', 'blocked', 'unrecorded', 'stored', 'pending', 'dirty']) {
+  for (const scenario of ['failed', 'cancelled', 'blocked', 'unrecorded', 'stored', 'pending', 'dirty', 'tryout']) {
     const { wt, output, attempts } = finish(scenario);
     assert.ok(fs.existsSync(wt), scenario);
     if (scenario === 'dirty') assert.match(output, /kept worktree .*uncommitted/);

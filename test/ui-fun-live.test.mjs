@@ -7,11 +7,27 @@ import { ledgerTip } from '../src/ui-project.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { git } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { clock, connect, project, row, serve } from './ui-fun-fixture.mjs';
+import { clock, connect, partOf, project, row, said, serve } from './ui-fun-fixture.mjs';
 
 const TASKS = () => [row('DH-1', 'A basket that remembers what a person put in it', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Gift cards', 'DONE'), row('DH-4', 'Night colours', 'REFINING')];
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+
+// DH-3077: the journal of this computer ended 13 days ago, and its backlog was fetched yesterday with newer records.
+test('Live of a project that is worked on from another computer says so, how old its reading is and what is switched off', async (t) => {
+  const time = clock(), ready = [11, 12].map((n) => row(`DH-${n}`, `Waiting work ${n}`, 'READY'));
+  const shop = project('shop', time, { tasks: [...TASKS(), ...ready], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', waitsOn: 'human:robert' }] });
+  shop.elsewhere();
+  // Nothing newer can be fetched, so the reading of yesterday stays the last one.
+  const page = await serve(t, time, [shop], { fetchNewest: async () => { throw new Error('offline'); }, pump: async () => 'Pump: running, up to 2 builds and 1 groom', hostLoad: async () => ({ cpu: 63, at: time.ms() }) });
+  await page.get('/p/shop/live'); // The load and the pump are read in the background, so they are there at the second look.
+  const { body } = await page.get('/p/shop/live'), words = said(body);
+  assert.doesNotMatch(words, /No workflow is running|No agent is at work|Nothing is landing/);
+  assert.match(words, /Remote mode: shop is worked on from another computer, 2 tasks are ready to be built and 1 thing waits for a person\./);
+  assert.match(words, /The backlog was read 1 d 0 h ago\. Runs and landings are switched off/);
+  for (const part of ['agents', 'landing']) assert.match(said(partOf(body, part)), /Switched off in remote mode\.$/, part);
+  assert.doesNotMatch(words, /Pump:|test places|% busy|CPU|\b\d+ runs?\b/);
+});
 
 describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false }, () => {
   let browser;

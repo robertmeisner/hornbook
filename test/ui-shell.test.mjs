@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { howLink } from '../src/ui-components.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
-import { shell } from '../src/ui-shell.mjs';
+import { navCues, shell } from '../src/ui-shell.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 
@@ -39,6 +39,20 @@ test('the top bar running counter shows the dot while something runs and not whe
   assert.equal(counter(0), '<span class="counter running">0 runs</span>');
   assert.equal(counter({ count: 0, paused: 1 }), '<span class="counter running">0 runs</span>', 'a paused run alone is not moving');
   assert.match(rule('.counter:has(.live-dot)::before'), /content:none/, 'the dot replaces the counter\'s still dot');
+  // DH-3077: a project in remote mode has no number, and beside others it is named as not counted.
+  assert.equal(counter({ off: 'Runs are off <here>' }), undefined);
+  assert.match(page({ off: 'Runs are off <here>' }), /<span class="counter running unread" title="Runs are off &lt;here&gt;">runs off<\/span>/);
+  assert.match(page({ count: 1, away: ['Shelf'] }), /1 run <span class="dash" title="Not counted, in remote mode: Shelf">partial<\/span>/);
+});
+
+test('the menu marks Workflows as off for a project in remote mode, with the reason as its title', () => {
+  const off = { off: 'Runs and landings are switched off' };
+  const mark = navCues(project, off).workflows;
+  assert.match(mark, /class="nav-cue off"/);
+  assert.match(mark, /title="Runs and landings are switched off"/);
+  assert.match(mark.replace(/<[^>]*>/g, ' '), /\boff\b/);
+  assert.equal(navCues(project, { count: 0 }).workflows, undefined, 'a quiet project here has no mark');
+  assert.match(rule('.nav-cue.off'), /color:var\(--muted\)/, 'the mark is quiet');
 });
 
 // The page's clock script in a stub document holding one `<time class="ticking">`, with `now` as the clock.

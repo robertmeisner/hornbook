@@ -219,7 +219,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   const readRecord = runRecordReader(project.dir);
   const { recent, taskRuns: scan } = ctx?.limits ?? LIMITS;
   const rows = [];
-  for (const v of journal.verdicts.slice(0, scan)) {
+  for (const v of ctx?.remote ? [] : journal.verdicts.slice(0, scan)) {
     if (rows.length >= recent) break;
     const row = recordedRow(v, journal, readRecord);
     if (row.task === taskId) rows.push(row);
@@ -228,6 +228,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
   const all = [...rows, ...historyRuns(history).filter((r) => !known.has(r.run))]
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
   // DH-1766: the same six-cell row as the Workflows list (src/ui-run-row.mjs).
+  if (ctx?.remote && !all.length) return `<section><h2>Workflow runs</h2><p class="empty">${esc(ctx.remote)}</p></section>`;
   return `<section><h2>Workflow runs</h2>${taskRunsTable(project, all.map((r) => settledRow(r)), ctx?.now ?? Date.now())}<p class="muted"><a href="/p/${encodeURIComponent(project.key)}/workflows?task=${esc(encodeURIComponent(taskId))}">All workflow runs</a></p></section>`;
 }
 
@@ -436,7 +437,7 @@ export function taskList(project, { tasks, id, selected, allDone, href, media, n
 export function tasksBoard(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null, atAddress = false, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
   const now = ctx?.now ?? Date.now();
   const board = runs ? linksView(project, { read, selected, runs, allDone, href, media, now })
-    : boardView(project, { read, now, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media, journal });
+    : boardView(project, { read, now, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media, journal, remote: ctx?.remote });
   if (!selected) return board;
   const tasks = read(runs ? allArgs(project) : listArgs(project)).tasks ?? [];
   return `<div class="tasks-view ${atAddress ? 'at-address' : 'on-board'}"><div class="board-col">${board}</div>
@@ -610,7 +611,8 @@ export const TASKS_VIEW = {
     // DH-1982: the list reads them too for its Running now group, with or without a pane, and both layouts read the open
     // landing's recorded state, as Live and the landing page do.
     // DH-2371: the Links layout reads its cards' run states from the same list, with no console.
-    const own = !loading && ctx?.ownRuns ? ctx.ownRuns(project) : null;
+    // DH-3077: in remote mode this computer's runs say nothing of the tasks.
+    const own = !loading && !ctx?.remote && ctx?.ownRuns ? ctx.ownRuns(project) : null;
     const journal = readJournal(project.dir);
     let runs = null;
     if (links) try { runs = await taskRunStates(project, own, journal); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }

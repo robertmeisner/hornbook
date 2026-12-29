@@ -11,6 +11,7 @@
 .fun-lost[hidden],.fun-about[hidden]{display:none}
 
 .fun-now{max-width:46ch;margin:0;font-size:clamp(var(--text-xl),2.6vw,calc(var(--text-xl) * 1.6));text-wrap:balance}
+.fun-now+.fun-quiet{margin:0}
 :is(.fun-now,.fun-part h2):focus{outline:none}
 
 .fun-parts{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}

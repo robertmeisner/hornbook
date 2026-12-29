@@ -12,6 +12,8 @@ One sentence says how many agents are at work, whether something is landing, and
 
 The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What cannot be read is named here, and nothing is guessed in its place.
 
+A project that is worked on from another computer is in remote mode, and the sentence says so in place of telling that no workflow runs. A line below says how old the reading of its shared backlog is. The parts Agents at work and Landing stay in their place and say `Switched off in remote mode.`, since `hb ui` cannot watch another computer; the load of this one is left out. The mode begins by itself when the backlog has a record from elsewhere more than a day newer than the last work here, and ends with the next run, landing or change of a task on this computer. With all projects shown, such a project is named in the sentence and marked `remote mode` in its row.
+
 What waits for a person comes from the project's backlog. A finished or closed task never waits. An open task stands here once for each of these, when a person, or nobody yet, holds the role it waits on:
 
 - **Answer groom question:** a question that must be answered before the task can go on. It waits for the task's owner.

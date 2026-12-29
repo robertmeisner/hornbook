@@ -25,6 +25,7 @@ import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
+import { REMOTE, remoteLine } from './ui-assets/fun/now.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
 import { PATIENCE_MS, within } from './ui-fun-data.mjs';
@@ -34,6 +35,7 @@ import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProjec
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { arg, ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
+import { remoteModeReader } from './ui-remote-mode.mjs';
 import { runSources } from './ui-run-sources.mjs';
 import { runLogs, runStateReader, stepStatesReader } from './ui-run-state.mjs';
 import { newAddress } from './ui-old-addresses.mjs';
@@ -212,13 +214,21 @@ async function started(state, project, parts) {
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
-  const own = state.consoleOf?.(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project) };
+  const own = state.consoleOf?.(project), mode = await state.remoteMode(project);
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: mode?.fetched ? remoteLine(mode, state.now()) : null };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, mixedCommand: state.direct.length ? state.command : null, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
   }
   return null;
+}
+
+// The runs in progress for the top bar and the menu (runningCount). Those of a project in remote mode are not counted
+// (DH-3077): `off` says why where every project is in it, else `away` names the ones that are.
+async function runsOf(state, projects) {
+  const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !modes[i]?.fetched), away = projects.filter((p) => !here.includes(p));
+  if (away.length && !here.length) return { off: away.length > 1 ? REMOTE : remoteLine(modes[0], state.now()) };
+  return { ...await runningCount(here, state.ownRuns), ...(away.length && { away: away.map((p) => p.name) }) };
 }
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
@@ -227,7 +237,7 @@ function frameOf(state, running, all = false, project = null) {
   const frame = { views: state.views, pagePort: state.pagePort, all, stop: { token: state.restartToken, command: state.command } };
   if (project?.remote || !state.projects.length) return frame;
   return { ...frame, running, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state),
-    boot: state.boot, hostLoad: state.hostLoad?.latest() ?? null, backlog: state.oldBacklog(all ? state.projects : [project]), reported: Boolean(state.sources) };
+    boot: state.boot, hostLoad: (!running?.off && state.hostLoad?.latest()) || null, backlog: state.oldBacklog(all ? state.projects : [project]), reported: Boolean(state.sources) };
 }
 
 // DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
@@ -253,7 +263,7 @@ async function notFound(state, res, method, project, parts, what, counting = nul
   const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/live` : '/', live.label];
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
   // DH-2877: an address outside every project chooses none, so its frame is that of All projects.
-  const running = await (counting ?? runningCount(project ? [project] : state.projects, state.ownRuns)).catch(() => null);
+  const running = await (counting ?? runsOf(state, project ? [project] : state.projects)).catch(() => null);
   return send(res, 404, shell(state.choices, project ?? state.choices[0], owner?.id ?? 'live', body, { ...frameOf(state, running, !project, project), name: 'Not found', ...(!project && { backlog: null }) }), method);
 }
 
@@ -365,7 +375,7 @@ function handler(state) {
       if (parts[2] !== 'docs' || !project.docs?.images?.has(parts.slice(3).join('/'))) state.look(all ? projects : [project]);
       // DH-2947: Live waits for no start report, as it names what is not known yet and asks again by itself.
       if (parts.at(-1) === 'live' && (all || parts.length === 3)) {
-        const running = runningCount(all ? projects : [project], state.ownRuns);
+        const running = runsOf(state, all ? projects : [project]);
         const { body, headers, projects: readings } = await live.page(all ? null : project, origin);
         let summary = '';
         if (all && direct.length) {
@@ -380,11 +390,11 @@ function handler(state) {
       // DH-1641: a page whose project is still being read answers at once with a page naming it that reloads itself.
       if (!await started(state, project, parts)) {
         const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading ${escapeHtml(project.name)}. This page reloads itself and shows the page once it is read.</p>`;
-        const running = await runningCount([project], state.ownRuns).catch(() => null);
+        const running = await runsOf(state, [project]).catch(() => null);
         return send(res, 200, shell(choices, project, parts[2], body, frameOf(state, running, false, project)), method);
       }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console.
-      const running = runningCount([project], state.ownRuns);
+      const running = runsOf(state, [project]);
       const found = await answer(state, project, parts, url.searchParams);
       // DH-1736: a file a view serves (a committed image) is sent as itself; opened alone it may load nothing and run nothing.
       if (found?.body.bytes) {
@@ -473,6 +483,7 @@ export async function openUi(named = [], options = {}) {
   const reader = reuseMs => runStateReader({ read: runRead, reuseMs, now: () => now().getTime() });
   const runLog = runLogs();
   const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, choices, direct, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  state.remoteMode = remoteModeReader(state);
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = projects.length && hostLoad ? hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal }) : null;

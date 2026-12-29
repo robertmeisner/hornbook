@@ -2,7 +2,7 @@
 // the tasks at each stage with the one where work piles up, and what runs on its other systems. A figure leads to the view
 // of its project that lists it. Of an earlier time none of it is on record.
 import { ABOUT_OPEN, escape, openFailures, page, part, past, several, thing } from './draw.mjs';
-import { landingNow, working } from './now.mjs';
+import { REMOTE, landingNow, working } from './now.mjs';
 
 const ALL_RUNS = '<a data-key="all-systems" href="/combined-runs">Runs on all systems</a>';
 const UNUSABLE = '<p class="fun-quiet" data-key="reports">Connected reports unavailable. Check HB_UI_SOURCES.</p>';
@@ -25,8 +25,8 @@ function figures(p) {
   const facts = factsOf(p), runs = p.runs && working(p).length, figure = (id, rest, about, value, words) => thing('fun-figure', `project:${p.key}:${id}`, page(p.key, rest), about, value === null ? `${words} <b>not known</b>` : `<b>${value}</b> ${words}`);
   return [
     p.sameAs ? '' : figure('waiting', 'tasks', `The tasks of ${p.name} that wait for a person.`, p.waiting === null ? null : new Set(p.waits.map((w) => w.task)).size, 'waiting'),
-    figure('running', 'workflows', `The agents at work in ${p.name}${landingNow(p) ? ' and its open landing' : ''}.`, runs, `${runs === 1 ? 'run' : 'runs'}${p.landing ? ' · 1 landing' : ''}`),
-    figure('paused', 'workflows', `The runs of ${p.name} that stand still until somebody answers or a limit resets.`, p.runs && p.runs.length - runs, 'paused'),
+    ...(p.remote ? [thing('fun-figure', `project:${p.key}:remote`, page(p.key, 'workflows'), REMOTE, 'remote mode')] : [figure('running', 'workflows', `The agents at work in ${p.name}${landingNow(p) ? ' and its open landing' : ''}.`, runs, `${runs === 1 ? 'run' : 'runs'}${p.landing ? ' · 1 landing' : ''}`),
+    figure('paused', 'workflows', `The runs of ${p.name} that stand still until somebody answers or a limit resets.`, p.runs && p.runs.length - runs, 'paused')]),
     p.sameAs ? '' : figure('done', 'live#part-done', `What was finished in ${p.name} in the last 24 hours, day by day.`, facts.done, 'done in 24 h'),
   ].join('');
 }

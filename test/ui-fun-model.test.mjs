@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
-const { first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
+const { ONLY_HERE, SWITCHED_OFF, first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
 const { draw } = await import('../src/ui-assets/fun/draw.mjs').catch(missing);
 const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
 const { worldFacts, worldMoments } = await import('../src/ui-assets/fun/world-facts.mjs').catch(missing);
@@ -48,6 +48,37 @@ test('without a run the sentence still names what failed, what waits for a perso
   assert.equal(sentence(now(project({ lately }))), 'No workflow is running, and 1 run has failed.');
   assert.equal(sentence(now(project({ lately, tasks: ready(3), waiting: 1 }))), 'No workflow is running, 3 tasks are ready to be built, 1 run has failed and 1 thing waits for a person.');
   assert.equal(sentence(now(project({ tasks: ready(1) }), project({ key: 'b', name: 'Shop', runs: null, tasks: null }))), 'No workflow is running that hb ui knows of, and 1 task is ready to be built; the runs of Shop are not known.');
+});
+
+// DH-3077: a project that is worked on from another computer, whose backlog was read a day before `now`.
+const remote = (more = {}) => project({ remote: { fetched: '2026-12-19T09:00:00.000Z' }, ...more });
+test('a project in remote mode is named as such and never makes the sentence say that no workflow runs anywhere', () => {
+  const waits = { tasks: ready(2), waiting: 1 }, shelf = { key: 'shelf', name: 'shelf' };
+  for (const [what, state, says] of [
+    ['one alone', [remote()], 'Remote mode: shop is worked on from another computer.'],
+    ['one alone with ready tasks and a decision', [remote(waits)], 'Remote mode: shop is worked on from another computer, 2 tasks are ready to be built and 1 thing waits for a person.'],
+    ['two and no other', [remote(), remote(shelf)], 'Remote mode: shop and shelf are worked on from another computer.'],
+    ['beside one at work here', [project({ runs: [run('a')] }), remote(shelf)], '1 agent is at work; shelf is in remote mode.'],
+    ['beside a quiet one here', [project(), remote({ ...shelf, tasks: ready(1) })], 'No workflow is running on this computer, and 1 task is ready to be built; shelf is in remote mode.'],
+    ['one that cannot be told', [project({ unknown: [ONLY_HERE] })], 'No workflow is running that hb ui knows of.'],
+  ]) assert.equal(sentence(now(...state)), says, what);
+});
+
+test('in remote mode the agents and the landing keep their place as switched off, and nothing of this computer is drawn', () => {
+  const part = (html, name) => new RegExp(`<section class="fun-part part-${name}"[\\s\\S]*?</section>`).exec(html)?.[0].replace(/<[^>]*>/g, ' ') ?? '';
+  const figures = { cpu: 37, places: { taken: 1, limit: 3 } }, alone = draw({ ...now(remote({ tasks: ready(1) })), computer: figures });
+  for (const name of ['agents', 'landing']) assert.ok(part(alone, name).includes(SWITCHED_OFF), name);
+  assert.match(alone, /The backlog was read 1 d 1 h ago\./);
+  assert.doesNotMatch(alone, /37% busy|test places|No agent is at work|Nothing is landing/);
+  assert.equal(stations(remote({ tasks: ready(1) })).find((s) => s.name === 'Landing').tasks, null, 'no zero over the landing');
+  const both = draw({ ...now(project(), remote({ key: 'shelf', name: 'shelf' })), computer: figures });
+  assert.match(part(both, 'agents'), /No agent is at work on this computer\./);
+  assert.match(part(both, 'landing'), /Nothing is landing on this computer\./);
+  assert.match(both, /37% busy/, 'the figures of this computer belong to the project here');
+  assert.match(both, /data-key="project:shelf:remote"/);
+  assert.doesNotMatch(both, /data-key="project:shelf:(running|paused)"/, 'no zero of runs beside its name');
+  const world = facts(now(remote({ tasks: ready(1) })));
+  assert.ok(world.state, 'a 3D world is told of it too');
 });
 
 test('what failed comes first, then what stopped, then what waits for a person, then what is not known', () => {

@@ -108,7 +108,7 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
   reviewHead(art, dir, 1);
   for (const provider of ['claude', 'codex']) {
     const agent = standIn({ answer: 'It is a cloakroom.' });
-    const env = programs(agent, { ARTIFACTS_DIR: art, PWD: dir, WORKFLOW_ID: 'run-7', HB_TASK_NOTE: TITLE, PROJECT_NOTE: dir, HB_AGENT_POOL_ARTIFACTS: art, HB_AGENT_POOL_DIR: dir, ANTHROPIC_API_KEY: 'key-a', OPENAI_API_KEY: 'key-o',
+    const env = programs(agent, { ARTIFACTS_DIR: art, PWD: dir, WORKFLOW_ID: 'the id of this run', HB_TASK_NOTE: TITLE, PROJECT_NOTE: dir, HB_AGENT_POOL_ARTIFACTS: art, HB_AGENT_POOL_DIR: dir, ANTHROPIC_API_KEY: 'key-a', OPENAI_API_KEY: 'key-o',
       PATH: [path.join(dir, 'node_modules', '.bin'), process.env.PATH].join(path.delimiter) });
     await look(art, 1, provider, 'model-x', { source: dir, env, ...quiet });
     const [call, ...more] = agent.calls();
@@ -118,7 +118,7 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
     assert.match(text, /You want to: collect the order\./);
     assert.match(text, /Order 7 is ready at … …/);
     const given = JSON.stringify([call.args, call.input, call.env]);
-    for (const secret of [TITLE, DESCRIPTION, CRITERION, DIFF, 'DH-1', path.basename(dir), path.basename(art), 'run-7']) assert.ok(!given.includes(secret), `${provider}: the agent was told ${secret}`);
+    for (const secret of [TITLE, DESCRIPTION, CRITERION, DIFF, 'DH-1', path.basename(dir), path.basename(art), 'the id of this run']) assert.ok(!given.includes(secret), `${provider}: the agent was told ${secret}`);
     assert.deepEqual(call.files, [], 'it starts in an empty folder');
     assert.ok(path.relative(dir, call.folder).startsWith('..') && path.relative(art, call.folder).startsWith('..'), 'outside the project and the run');
     assert.ok(!fs.existsSync(call.folder), 'which is gone afterwards');

@@ -5,6 +5,7 @@ import { CHANNEL_SUMMARY } from '../components/backlog/lib/next-step.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { currentWorkflow } from './names.mjs';
+import { signInCommand } from './sign-in.mjs';
 import { pluginListTimedOut, refusalCheckout } from './workflow-plugins.mjs';
 
 const MAX = 3;
@@ -118,7 +119,11 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
   const who = as ?? '<you>';
   const moves = [];
   // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
-  if (launchBlock && pluginListTimedOut(launchBlock.text)) {
+  if (launchBlock?.launchBlocked === 'sign-in') {
+    moves.push({ action: 'sign in to the AI program the pump needs',
+      reason: `the pump's ${launchBlock.workflow ?? 'start'}${launchBlock.task ? ` of ${launchBlock.task}` : ''} was refused ${launchBlock.at ?? ''}: the program is signed out, so the pump claims and starts nothing until its check, repeated each cycle, passes`,
+      command: signInCommand(launchBlock.text) });
+  } else if (launchBlock && pluginListTimedOut(launchBlock.text)) {
     // DH-2216: a list that only timed out is a busy machine; the pump checks again each cycle and resumes by itself.
     moves.push({ action: 'let the pump retry the workflow plugin check',
       reason: `the pump's ${launchBlock.workflow ?? 'start'}${launchBlock.task ? ` of ${launchBlock.task}` : ''} was refused ${launchBlock.at ?? ''}: the Claude Code plugin list only timed out, so it claims and starts nothing until its check, repeated each cycle, passes`,
@@ -186,13 +191,13 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
   return moves;
 }
 
-// The pump's workflow plugin refusal row (DH-2197) while no run launch row or pump resume row (DH-2216) follows it in
+// The pump's refusal row for workflow plugins (DH-2197) or a sign-in (DH-3065) while no run launch row or pump resume row (DH-2216) follows it in
 // runs.jsonl, else null.
 export function pluginRefusal(rows) {
   let found = null;
   for (const row of rows ?? []) {
-    if (row?.launchBlocked === 'workflow-plugins' && typeof row.text === 'string') found = row;
-    else if ((typeof row?.launch === 'string' && typeof row.run === 'string') || row?.launchResumed === 'workflow-plugins') found = null;
+    if (['workflow-plugins', 'sign-in'].includes(row?.launchBlocked) && typeof row.text === 'string') found = row;
+    else if ((typeof row?.launch === 'string' && typeof row.run === 'string') || (found && row?.launchResumed === found.launchBlocked)) found = null;
   }
   return found;
 }

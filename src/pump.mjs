@@ -50,6 +50,7 @@ import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, laneState, 
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
+import { SIGN_IN_FIRST } from './sign-in.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { readRetroFacts, RETRO, retroDue, unreadLine, waitingLine, waitingReports } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
@@ -111,11 +112,12 @@ const NON_BLOCKING = new Set(['should', 'nit', 'advice']);
 const REFUSED = Symbol('launch refused');
 const UNCERTAIN = Symbol('launch unconfirmed');
 const FULL = Symbol('no place under --total');
-// A start refused because the workflow plugins are not ready (DH-2197): every launch refuses alike, so launches stop.
+// A start refused because the workflow plugins are not ready (DH-2197) or an AI program is signed out (DH-3065): every
+// launch refuses alike, so launches stop.
 const BLOCKED = Symbol('launches blocked');
 // The task moved between two reads of one cycle: the next cycle decides, and nothing is said.
 const NEXT_CYCLE = Symbol('decided in the next cycle');
-const PLUGINS_BLOCK = 'launch-blocked:workflow-plugins';
+const blockKey = (reason) => `launch-blocked:${reason}`;
 
 
 export { taskIdInRun as taskOf } from './task-launch.mjs';
@@ -606,8 +608,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
     return paced.level === 'stop' || live(workflow).length + starts.count(workflow) >= 1;
   };
-  // A start refused because the workflow plugins are not ready (DH-2197) stops every claim and start of this pump. Each
-  // cycle, before any claim or start, the refused start is probed with its own preflight (the same plugin check; it starts
+  // Such a refusal (workflow plugins or a sign-in) stops every claim and start of this pump. Each
+  // cycle, before any claim or start, the refused start is probed with its own preflight (the same check; it starts
   // nothing, records no refusal and takes no place); an answer other than the same refusal ends the stop.
   if (memo.launchBlock) {
     const b = memo.launchBlock;
@@ -615,22 +617,23 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     try { answer = await io.probe(b.workflow, b.task, b.receipt, profile, b.subject); } catch (e) { answer = { error: e.message }; }
     if (!answer?.launchBlocked) {
       delete memo.launchBlock;
-      memo.said.delete(PLUGINS_BLOCK);
-      say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the workflow plugin check now`);
+      memo.said.delete(blockKey(b.reason));
+      say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the ${b.reason === 'sign-in' ? 'sign-in' : 'workflow plugin'} check now`);
       // DH-2216: the row ends the stop for hb brief even when nothing launches after it.
-      io.recordOutcome?.({ launchResumed: 'workflow-plugins', workflow: b.workflow, task: b.task, actor, at: new Date(now).toISOString() });
+      io.recordOutcome?.({ launchResumed: b.reason, workflow: b.workflow, task: b.task, actor, at: new Date(now).toISOString() });
     }
   }
   // The first refused start names the stop once and records one runs.jsonl row for hb brief; later refusals say nothing.
-  const blockLaunches = ({ what, workflow, task, receipt, subject, text }) => {
+  const blockLaunches = ({ reason, what, workflow, task, receipt, subject, text }) => {
     if (memo.launchBlock) return;
-    memo.launchBlock = { what, workflow, task, receipt, subject };
+    memo.launchBlock = { reason, what, workflow, task, receipt, subject };
     const checkout = refusalCheckout(text);
     const again = `This pump claims and starts nothing more and checks the ${what}${task ? ` of ${task}` : ''} again each cycle`;
     // DH-2216: a list that only timed out needs no step from a person; the probe resumes the pump by itself.
-    need(NO_TASK, PLUGINS_BLOCK, pluginListTimedOut(text) ? `${text.slice(0, 1200)} ${again} and resumes by itself once the plugin list answers in time`
+    if (reason === 'sign-in') need(NO_TASK, blockKey(reason), `${text.slice(0, 1200)} ${again} and resumes by itself after the sign-in`);
+    else need(NO_TASK, blockKey(reason), pluginListTimedOut(text) ? `${text.slice(0, 1200)} ${again} and resumes by itself once the plugin list answers in time`
       : `${text.slice(0, 1200)} ${again}; run hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'} and do its Claude Code step there, or commit and push the plugin folders the refusal names`);
-    io.recordOutcome?.({ launchBlocked: 'workflow-plugins', text, workflow, task, actor, at: new Date(now).toISOString() });
+    io.recordOutcome?.({ launchBlocked: reason, text, workflow, task, actor, at: new Date(now).toISOString() });
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released
   // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
@@ -665,7 +668,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let s = 'answer' in detail ? detail.answer : await start();
     // A plugin refusal holds no place, is not retried and stops every launch (DH-2197).
     if (s?.launchBlocked) {
-      blockLaunches({ what, workflow, task, receipt, subject, text: String(s.error ?? '') });
+      blockLaunches({ reason: s.launchBlocked, what, workflow, task, receipt, subject, text: String(s.error ?? '') });
       return BLOCKED;
     }
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`, workflow);
@@ -1435,7 +1438,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const { value, every } = due.progress[due.reached];
       if (s === FULL) memo.tried.delete(`retro:${due.since}`);
       else if (s?.launchBlocked) {
-        blockLaunches({ what: 'delivery retrospective', workflow: RETRO, text: String(s.error ?? '') });
+        blockLaunches({ reason: s.launchBlocked, what: 'delivery retrospective', workflow: RETRO, text: String(s.error ?? '') });
         memo.tried.delete(`retro:${due.since}`);
       } else if (s?.run) {
         say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
@@ -2271,6 +2274,8 @@ export function pumpStartResult(r) {
     if (r.status === 1 && header) return { olderHb: header.slice(4), error: reason(r) };
     const blocked = lines.find((line) => line.startsWith(`hb: ${WORKFLOW_PLUGINS_NOT_READY}`));
     if (blocked) return { error: blocked.slice(4), launchBlocked: 'workflow-plugins' };
+    const signIn = lines.find((line) => line.startsWith(`hb: ${SIGN_IN_FIRST}`));
+    if (signIn) return { error: signIn.slice(4), launchBlocked: 'sign-in' };
     const error = reason(r);
     if (r.status === 1 && error.startsWith('launch deferred: ')) return { error: error.slice('launch deferred: '.length), deferred: true };
     const notStarted = lines.map((l) => /^not started: (\S+)$/.exec(l)?.[1]).filter(Boolean).pop();
@@ -2286,11 +2291,15 @@ export function pumpStartResult(r) {
   return { error: `hb run printed output the pump cannot read: ${String(r.stdout).trim().split(/\r?\n/)[0].slice(0, 200)}`, unreadable: true };
 }
 
-// The answer of a refused start's probe, hb run <workflow> --preflight (DH-2197): the same workflow plugin refusal, or
+// The answer of a refused start's probe, hb run <workflow> --preflight (DH-2197): the same workflow plugin or sign-in refusal, or
 // nothing when the check passes or the preflight names any other unmet item (a launch then says that one itself).
 export function pumpProbeResult(r) {
-  const line = String(r?.stdout ?? '').split(/\r?\n/).find((l) => l.startsWith(`unmet: ${WORKFLOW_PLUGINS_NOT_READY}`));
-  return line ? { error: line.slice('unmet: '.length), launchBlocked: 'workflow-plugins' } : {};
+  const lines = String(r?.stdout ?? '').split(/\r?\n/);
+  for (const [start, launchBlocked] of [[WORKFLOW_PLUGINS_NOT_READY, 'workflow-plugins'], [SIGN_IN_FIRST, 'sign-in']]) {
+    const line = lines.find((l) => l.startsWith(`unmet: ${start}`));
+    if (line) return { error: line.slice('unmet: '.length), launchBlocked };
+  }
+  return {};
 }
 
 // The installed workflow names a release's mappings cover.

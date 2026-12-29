@@ -169,8 +169,8 @@ fs.accessSync = (dir, mode) => {
 };
 const original = cp.spawnSync;
 cp.spawnSync = function spawnSync(file, args, options) {
-  if ((file === 'claude' && args.join(' ') === 'auth status') ||
-      (file === 'codex' && args.join(' ') === 'login status')) {
+  if (!options?.env?.HB_TEST_LOGIN && ((file === 'claude' && args.join(' ') === 'auth status') ||
+      (file === 'codex' && args.join(' ') === 'login status'))) {
     if (options.env.HB_TEST_PROBES) {
       fs.appendFileSync(options.env.HB_TEST_PROBES, file + ' ' + args.join(' ') + '\\n');
       if (file === 'codex' && !options.env.CODEX_HOME) return { status: 0, stdout: '', stderr: 'Logged in using ChatGPT (private detail)' };

@@ -164,7 +164,8 @@ test('a sign-in refusal stops launches, names the sign-in command once and ends 
   assert.deepEqual(probe, { error: signIn, launchBlocked: 'sign-in' });
   const p = fake({ ready: ['DH-1', 'DH-2'], refining: ['DH-5'], answer: start });
   p.state.probe = () => probe;
-  const first = await p.cycle({ builds: 2 });
+  // One start: the pump sends the starts of one cycle together, so a second one may be under way before the first answers.
+  const first = await p.cycle({ builds: 1, grooms: 0 });
   assert.equal(first.calls.filter((c) => c.startsWith('start ')).length, 1, first.calls.join('\n'));
   assert.equal(first.calls.filter((c) => c.startsWith('claim ')).length, 1, first.calls.join('\n'));
   const second = await p.cycle({ builds: 2 });

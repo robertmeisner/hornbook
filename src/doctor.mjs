@@ -157,12 +157,16 @@ function claimReleases(project, backlog, active, route = originRoute) {
 // A null environment skips that program. Doctor and setup ask both by default.
 export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv) {
   let loggedIn = false;
+  // Only a program's own answer; the sign-in stop before a launch reads it (src/sign-in.mjs).
+  const signedOut = [];
   if (claudeEnv) {
     const claude = run('claude', ['auth', 'status'], { allowFail: true, env: claudeEnv });
-    try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
+    try { loggedIn = JSON.parse(claude.stdout).loggedIn; if (loggedIn === false) signedOut.push('claude'); } catch {}
   }
   const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv });
-  return { claude: loggedIn, codex: Boolean(codex && codexSignedIn(codex)) };
+  const codexIn = codex ? codexSignedIn(codex) : null;
+  if (codexIn === false) signedOut.push('codex');
+  return { claude: loggedIn, codex: Boolean(codexIn), signedOut };
 }
 
 // The plugins Claude Code lists here, or null when the list is unknown: the command failed, ran past `timeout` or printed no list.

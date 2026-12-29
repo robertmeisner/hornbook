@@ -17,12 +17,12 @@ The Codex route and the confinement are in [Protected code rechecks](runs.md#pro
 ```sh
 export HB_STEP_BOUNDARY_ANTHROPIC_API_KEY=<the dedicated key>
 export HB_STEP_BOUNDARY_CLAUDE_BIN=/absolute/path/to/claude
-hb doctor
+hb doctor --all
 hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --preflight
 hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as human:maintainer
 ```
 
-`hb doctor`, `--preflight` and the launch give one reason for the same setup. Each of these is refused, and the reason names the variables, never a value:
+`hb doctor --all`, `--preflight` and the launch give one reason for the same setup. Each of these is refused, and the reason names the variables, never a value:
 
 - a missing, blank or malformed key (a key is `sk-ant-` followed by letters, digits, `-` or `_`);
 - a key equal to an ordinary credential variable (`ANTHROPIC_API_KEY`, `CLAUDE_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) or to the key variable of one of the release's provider profiles (a Claude account's, or a Pi account's Anthropic variable), so a key you use elsewhere is never lent to a review;
@@ -49,4 +49,4 @@ If Anthropic answers the helper with 401 or 403, the helper gives the client a f
 
 ## Recovery
 
-Fix the reason shown by `hb doctor`, preflight or the launch, then start a fresh protected run; resume and adoption are not available. If a key may have been exposed, revoke it at Anthropic and set a new dedicated key. Cancel a held review with `hb run --cancel <run-id>`. After a release that changed this route, confirm one protected Claude review before the coordinator rolls the release back or forward.
+Fix the reason shown by `hb doctor --all`, preflight or the launch, then start a fresh protected run; resume and adoption are not available. If a key may have been exposed, revoke it at Anthropic and set a new dedicated key. Cancel a held review with `hb run --cancel <run-id>`. After a release that changed this route, confirm one protected Claude review before the coordinator rolls the release back or forward.

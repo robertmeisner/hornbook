@@ -13,6 +13,16 @@ This page says what hb prints by default, which option prints the rest, and how 
 
 The steps of `hb doctor` and `hb init` start with who does them: `you:` for the person at the machine, `next:` for the agent or whoever ran the command. Both forms of `hb doctor` have the same exit code: 1 when an installed file differs from the release, otherwise 0.
 
+The first line of `hb doctor` says `nothing needs repair` only when none of these is open; otherwise it names each one, and a line below says why or what to do:
+
+- a warning, an installed file or setting that is not as the release has it, a plugin with an error, or a step for a person or an agent;
+- a setup that is not saved or not pushed yet, or an active release that the integration branch is not confirmed to hold;
+- an hb older than the release, or a checkout behind a newer release;
+- something hb could not read: the backlog, the remotes, the integration branch, or, with Archon installed, its project list or today's spend;
+- a task whose recorded branch is not the configured one, or a push to origin that is still open.
+
+A newer hb that offers an upgrade is no repair; the `next:` line names it.
+
 ## How hb deliver ends
 
 Every stop of `hb deliver`, with `--batch` too, ends on stderr with two lines: what happened, and what to do next.
@@ -42,9 +52,12 @@ hb: Sign in first: Claude Code is signed out; run claude auth login, then run th
 
 `hb deliver` stops before it claims a READY task. hb asks the program the run would start, in the project's folder, and only that program's own answer stops a launch: when hb cannot tell, the launch goes on. hb does not ask when the sign-in comes from somewhere else:
 
-- a key, or a gateway address with its own header, in the environment, in Archon's `.env` file, in the project's `.archon/.env`, or in the `env` part of a Claude Code `settings.json`;
-- a `model_provider` of your own in Codex's `config.toml`;
+- a key, or a gateway address with its own header, in the environment, in Archon's `.env` file, in the project's `.archon/.env`, or in the `env` part of your own or the project's Claude Code `settings.json`;
+- a cloud switch such as `CLAUDE_CODE_USE_BEDROCK=1` in one of the same places; `0`, `false`, `no` and `off` mean off;
+- a `model_provider` of your own in the `config.toml` of your Codex folder, at the top or in the profile that file selects;
 - a provider profile, or a step that names its own key.
+
+These do not count, because a run's steps do not sign in with them: `OPENAI_API_KEY` for Codex (`CODEX_API_KEY` does count), anything in `.claude/settings.local.json`, a provider in a Codex profile that is not selected, and a provider in the project's own `.codex/config.toml`.
 
 If hb still stops a launch that would work, set `HB_SIGN_IN_CHECK=off` in the environment of `hb run`, `hb deliver` or `hb pump`. The check is then left out, and a program that really is signed out fails in its first step.
 
@@ -73,10 +86,19 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb guide landng` | the guide page `landing` |
 | `hb deliver` without a task | `hb deliver <id>`, and `hb task list` for the ids |
 | `hb deliver dh-1` in a project whose task ids start with `DH` | `DH-1`; the prefix the project chose decides, and it can be in small letters |
+| `hb task claim dh-1 --as claude:me --json` | the same command with `DH-1` and every option you typed |
+| `hb run hornbook-task --task dh-1 --as claude:me <message>` | the same command with `--task DH-1`; the message is not repeated |
+| `hb deliver DH-1 DH-2`, in either case | `hb deliver --batch DH-1 DH-2`, which builds both and lands them together |
 | `hb task shwo DH-1` | `hb task show` |
 | `hb component enable` without a name | `hb component enable <id>` |
 | `hb component disable nope` | the components the project has |
 | `hb doctor` in a subfolder of the project | the same command with `--project <top folder>` |
 | `hb init` in a subfolder of the project | the same, and `--project .` for a project of its own there |
+| `hb task paths DH-1 notes.json` in `docs/deep` | `hb task paths DH-1 docs/deep/notes.json --project <top folder>`, whether the file exists yet or not |
+| `hb component add own skills --local ../own` in `docs/deep` | the same with `--local docs/own` and `--project <top folder>` |
+
+In a subfolder, a path that a command records is written from the project's top folder, a file that `hb task` only reads is named in full, and a title or another text stays as you typed it.
+
+hb corrects a task id from the backlog this copy of the project has already read; it fetches nothing for that. A fresh clone has it, and on a [private workflow remote](getting-started.md#a-private-workflow-remote) the corrected id appears after the first command that reads the backlog, such as `hb task list`.
 
 hb proposes a name only when one is close to what you typed. For a component it never guesses, because following a wrong guess would switch off or remove another one; it lists the components instead.

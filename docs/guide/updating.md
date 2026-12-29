@@ -83,6 +83,18 @@ Use `--candidate` for a release ID already installed in this checkout. Both inst
 | `the project settings or a shared base they extend cannot be read from hb's cache` | A setting is wrong, or a shared base is not downloaded yet. | Run `hb build --dry-run`. If it finds nothing wrong, run `hb update`, which renews the pins. |
 | `the reader could not be copied to the temporary folder` | The preview works on a copy and could not write it. | Free some space there. |
 
+<a id="when-the-preview-cannot-trust-the-active-release"></a>
+**When the preview cannot trust the active release.** It compares only with a release whose files are unchanged and whose activation is saved on the integration branch. Otherwise the reason starts with `active release or committed activation unavailable`, names the file and ends with the step:
+
+| The reason says | What to do |
+| --- | --- |
+| `a file of the active release was changed` | Run `hb doctor`. It prints the command that puts the file back. |
+| `the folder of the active release is missing` | Run `hb doctor`, which builds it again. |
+| `the activation of the active release is not committed` | Run the `git add`, `git commit` and `git push` commands it prints. |
+| `the activation of the active release is not pushed to origin/main` | Run the `git push` it prints. When this copy has not fetched that branch yet, it prints the fetch instead. |
+
+When none of these explains it, only the first sentence stands there; `hb doctor` then says what is open.
+
 To use a fresh checkout, clone hb into a new folder, check out the commit that the lock file records for the component or its base, and run `node <that folder>/bin/hb.mjs upgrade --preview` in your project.
 
 **Windows line endings do not stop the preview.** Git can leave files of hb with Windows line endings and still call the checkout clean. When such line endings are the only difference and the downloaded files match the checksum in the lock file, the preview goes on with the pinned files and gives the same result as a fresh checkout. This holds for a component from Git and for a project that extends [a shared base from Git](customising.md#making-it-yours), such as `"extends": "git:owner/repo@0.12//profiles/default"`. It does not apply to a pinned file that holds a carriage return itself. Nor does it apply to a component from a folder your project names, because the lock file holds no commit for it. There, take hb and the component from the same commit and check them out with the same line endings.
@@ -146,11 +158,11 @@ if the listed changes are intended, accept exactly these: hb upgrade --bump mino
 
 1. **Read the list**, above all the findings that would no longer block.
 2. **Settle a task first** when a listed finding still matters to you, or when you do not know why the stage changes. Decide the finding or finish the task under the release you have, then run `hb upgrade` again. A paused task takes no decision, so a person resumes it first with `hb task resume`.
-3. **Accept the change** when every line is what the new release is meant to do. Copy the printed command and fill in the reason and your name (`HB_ACTOR` counts as the name). It repeats the component names, `--locked` and `--bump` of the call that was refused, because another candidate has another fingerprint, and names the project with `--project` when you called hb from another folder; use it as printed also when `hb release` stopped here.
+3. **Accept the change** when every line is what the new release is meant to do. Copy the printed command and fill in the reason and your name (`HB_ACTOR` counts as the name). It repeats the component names, `--locked`, `--bump` and `--ignore-unreadable-runs` of the call that was refused, because another candidate has another fingerprint, and names the project with `--project` when you called hb from another folder; use it as printed also when `hb release` stopped here.
 
 **Who may accept.** You hold the coordinator or PO role on every task that moves; a delegate counts. A task that names neither takes anyone, and so does a difference in the replay alone.
 
-**What you accept.** The fingerprint covers the new release and, for each task, its two stages, its claimant, its pause and the findings that stop blocking, and for the runs every listed change. When one of these differs, or another task would move too, the command is refused and names the current list. Any other write to the backlog leaves it valid. `--accept` first fetches the backlog, so what another clone wrote since you read the list counts too; it needs the workflow remote for that. When somebody writes to the backlog while the upgrade is still comparing, hb records and activates nothing and says so: run the same command again. When nothing differs any more, the upgrade goes on and records nothing. Claims, pauses, findings and decisions stay as they are.
+**What you accept.** The fingerprint covers the new release and, for each task, its two stages, its claimant, its pause and the findings that stop blocking, and for the runs every listed change. When one of these differs, or another task would move too, the command is refused and names the current list. Any other write to the backlog leaves it valid. `--accept` first fetches the backlog, so what another clone wrote since you read the list counts too; it needs the workflow remote for that. When the remote is out of reach, hb activates nothing, says so and names the release that stays active: run the same command again once the remote answers. Only a changed replay can be accepted offline, and hb then prints that command with `--accept-replay`. When somebody writes to the backlog while the upgrade is still comparing, hb records and activates nothing and says so: run the same command again. When nothing differs any more, the upgrade goes on and records nothing. Claims, pauses, findings and decisions stay as they are.
 
 **What cannot be accepted.** A task that would finish or close, a finished or closed task that would open again, and a task one of the two releases cannot read. The refusal says so and prints no command. Settle such a task under the active release, or stay on that release and report the difference.
 

@@ -21,6 +21,7 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
+import { missingBeforeApply } from './before-apply.mjs';
 import { activationStep, setupStep } from './setup-saved.mjs';
 import { releaseDamage } from './release-damage.mjs';
 import { askedBy, askedEnv } from './sign-in.mjs';
@@ -904,8 +905,13 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const damage = releaseDamage(project, { route: routed.route, target: compared.target });
     report.damaged = Boolean(damage);
     if (damage) report.damage = damage;
-    const saving = () => setupStep(project, routed.route) ?? (report.drift.length ? null : activationStep(project, compared.target, routed.route));
+    // In a clone that holds only part of the history the step for that fetches every branch too.
+    const first = () => { const step = setupStep(project, routed.route); return compared.short && step?.state === 'unfetched' ? null : step; };
+    const saving = () => first() ?? (report.drift.length ? null : activationStep(project, compared.target, routed.route));
     report.release = { ...compared, setup: damage ? null : saving() };
+  } else if (exists(manifestPath(project))) {
+    report.beforeApply = [];
+    try { for (const missing of missingBeforeApply(project)) report.beforeApply.push(missing); } catch { /* hb apply names a manifest it cannot read */ }
   }
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
@@ -1395,6 +1401,7 @@ export function doctorNext(r) {
       : `hb activate ${target} finishes the interrupted activation`);
   }
   if (r.release?.setup) out.push(r.release.setup.line);
+  out.push(...(r.beforeApply ?? []).map((missing) => missing.step));
   // With a manifest and no active release hb start would only refuse: the release comes first (DH-2722).
   if (!out.length) out.push(!r.active && r.project && exists(manifestPath(r.project)) ? 'hb apply --as <host>:<name>' : 'hb start --as <host>:<name>');
   return [...new Set(out)];

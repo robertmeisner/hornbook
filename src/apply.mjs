@@ -9,8 +9,8 @@ import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
 import { changedPaths, setupFiles } from './setup-files.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { CANNOT_LAND, ONE_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { guardWorkflowWrite, originRoute, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { missingBeforeApply } from './before-apply.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
@@ -118,13 +118,6 @@ function createsLedger(project, route = originRoute) {
   const listed = route.key ? route.run(routeGit, project, ['ls-remote', '--exit-code'], ['refs/heads/hb/backlog']) : git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog');
   if (listed.status !== 2) return false;
   try { return !exists(manifestPath(project)) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
-}
-
-// One message for a manifest with no checks: what is missing, the way on, and the monorepo's own case.
-function noChecks(project) {
-  let workspaces = false;
-  try { workspaces = Boolean(readJson(path.join(project, 'package.json'), {}).workspaces); } catch { /* an unreadable package.json is no workspace */ }
-  return `no checks were found at the project root, and ${CANNOT_LAND}: add a check to "checks" in ${manifestName(project)} (${ONE_CHECK}), for example "checks": { "test": "<command>" }, then run hb apply again. Only a project that is judged elsewhere writes "checks": "none" (guide: Checks judged outside the harness)${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
 }
 
 // The checks of a release; none where it has none or its copy is not readable here.
@@ -235,12 +228,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     if (created.lfsNote) console.error(created.lfsNote);
     if (created.manifest === 'created') console.error(newProjectLimitsLine(project));
   }
-  const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
-  if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
-  if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
-  const manifest = loadManifest(project);
-  // `checks: none` is the project's declaration that no internal check runs; an empty map with no declaration stays refused.
-  if (manifest.checks !== 'none' && !Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
+  let manifest;
+  for (const { line } of missingBeforeApply(project, () => (manifest = loadManifest(project)))) throw new Error(line);
   // Before any build or activation: a check whose runner is not installed here is refused with its fix (DH-1050).
   if (manifest.checks !== 'none') proveChecks(project, manifest.checks);
   // A private route is validated before anything is built: an ambiguous or unavailable remote refuses here (DH-1076).

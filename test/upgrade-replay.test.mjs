@@ -2,11 +2,12 @@
 // activation with the files restored, unless its exact fingerprint is accepted with a reason, which is recorded.
 // Projects are plain folders (no Git, so no backlog and no readiness); one is built and activated once and copied per test.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { before } from 'node:test';
+import { git, makeProject, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -102,12 +103,12 @@ test('AC 2: a clean replay activates; the up-to-date path, --no-activate and a f
 });
 
 // A real recorded run on the active release that its own gates passed; the candidate requires one more gate.
-function journal(dir) {
+function journal(dir, status = 'completed') {
   const active = readActive(dir).release;
   const artifacts = path.join(dir, 'runs', 'r1');
   fs.mkdirSync(artifacts, { recursive: true });
   writeJson(path.join(artifacts, 'run-record.json'), {
-    run: 'r1', workflow: 'hornbook-task', status: 'completed', problems: [], nodes: { 'review-r1': 'completed' }, stopped: null,
+    run: 'r1', workflow: 'hornbook-task', status, problems: [], nodes: { 'review-r1': 'completed' }, stopped: null,
     baseline: BASE, provenance: { release: active, baseline: BASE },
   });
   fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'r1', workflow: 'hornbook-task', artifacts, verdict: 'passed', at: '2026-11-30T00:00:00Z' })}\n`);
@@ -273,4 +274,60 @@ test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no
   }
   const three = [1, 2, 3].map((i) => ({ name: 'check' + i, ok: false, detail: 'reason' + i }));
   assert.doesNotMatch(up.formatUpgrade(await up.upgrade(project(), { validate: () => ({ ok: false, results: three }) })), /hb validate/);
+});
+
+test('DH-3084: the printed command repeats --ignore-unreadable-runs, so it is not refused for the runs the first one passed over', async () => {
+  const dir = project();
+  const r = await up.upgrade(dir, { validate: pass, replay: replayer(differs()).replay, ignoreUnreadableRuns: true });
+  assert.ok(r.message.endsWith(`hb upgrade --bump minor --ignore-unreadable-runs --project ${bashQuote(dir)} --accept ${r.fingerprint} --reason "<why>" --as <name>`), r.message);
+});
+
+test('DH-3084: with the remote out of reach an accepted upgrade says nothing was activated, and the command it prints accepts the changed replay offline', async () => {
+  const { root: home, remote, project: dir } = makeProject();
+  fs.rmSync(path.join(dir, '.harness'), { recursive: true });
+  const local = (kind) => ({ kind, source: { type: 'local', path: path.join(root, `components/${kind}`) } });
+  const manifest = (version, checks) => writeJson(path.join(dir, 'harness.json'), { name: 'replay', version, agents: ['claude'], checks, components: { policy: local('policy'), backlog: local('backlog') } });
+  manifest('1.0.0', { test: 'true' });
+  const first = await up.upgrade(dir, { validate: pass, stageSetup: false });
+  task(dir, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  journal(dir, 'failed');
+  manifest('1.0.0', { test: 'true', more: 'true' });
+  // hb upgrade as a person types it, from the project's folder and outside a workflow run. Only the validation is a stand-in: it would start Archon.
+  const bin = path.join(home, 'bin'), script = path.join(home, 'hb.mjs');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(script, `
+    import { parseArgs } from 'node:util';
+    import { formatUpgrade, upgrade, upgradeExitCode } from ${JSON.stringify(pathToFileURL(path.join(root, 'src/upgrade.mjs')).href)};
+    const text = { type: 'string' }, flag = { type: 'boolean' };
+    const { values: v, positionals: [, ...only] } = parseArgs({ allowPositionals: true, options: { bump: text, as: text, reason: text, accept: text, 'accept-replay': text, 'ignore-unreadable-runs': flag } });
+    const given = (fingerprint) => fingerprint && { fingerprint, reason: v.reason };
+    try {
+      const r = await upgrade(process.cwd(), { only, bump: v.bump, actor: v.as, accept: given(v.accept), acceptReplay: given(v['accept-replay']), ignoreUnreadableRuns: v['ignore-unreadable-runs'], validate: () => ({ ok: true, results: [] }), stageSetup: false });
+      console.log(formatUpgrade(r));
+      process.exitCode = upgradeExitCode(r);
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+  `);
+  fs.writeFileSync(path.join(bin, 'hb'), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+  const sh = (command) => {
+    const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_READONLY: undefined, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    return { status: r.status, text: r.stdout + r.stderr };
+  };
+  const command = (text, option) => (new RegExp(`hb upgrade [^\\n]*--${option} [0-9a-f]{64} --reason "<why>" --as <name>`).exec(text)?.[0] ?? assert.fail(text)).replace('<why>', 'known').replace('<name>', 'claude:coord');
+  const refused = sh('hb upgrade --bump patch --ignore-unreadable-runs --as claude:coord');
+  assert.equal(refused.status, 1, refused.text);
+  const accept = command(refused.text, 'accept');
+
+  fs.renameSync(remote, `${remote}.away`);
+  const offline = sh(accept);
+  assert.equal(offline.status, 1, offline.text);
+  assert.match(offline.text, new RegExp(`nothing was activated, ${first.release} stays active`));
+  assert.match(offline.text, /--accept needs the workflow remote.* run the same command again/);
+  assert.match(offline.text, /a changed replay alone can be accepted offline with --accept-replay/);
+  assert.equal(readActive(dir).release, first.release);
+  const replay = command(offline.text, 'accept-replay');
+  assert.match(replay, /^hb upgrade --bump patch --ignore-unreadable-runs --accept-replay /);
+  const done = sh(replay);
+  assert.equal(done.status, 0, done.text);
+  assert.notEqual(readActive(dir).release, first.release);
+  assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/hb/backlog'), 'refs/remotes/origin/hb/backlog');
 });

@@ -53,6 +53,16 @@ test('README and docs/guide.md name the same block, route and JSON shape', () =>
   }
 });
 
+// DH-3084. The setup guide asks where hb is kept before it is installed; the line hb prints afterwards and the pages that quote it
+// neither ask again nor tell the reader to pass over a question.
+test('the setup guide asks once whether hb is shared on this computer or kept by the project, and the printed line does not', () => {
+  const guide = read('docs/readme-reference.md');
+  assert.equal(guide.split('hb is installed once for this whole computer, as one command that every project uses.').length - 1, 1);
+  assert.equal(guide.split('*Where hb is kept:*').length - 1, 1);
+  assert.doesNotMatch(NO_HARNESS_TEXT, /ask the person|shared on this machine|keeps its own/);
+  for (const file of ['docs/readme-reference.md', 'docs/cold-start.md', 'docs/guide.md']) assert.doesNotMatch(read(file), /question [^.;]{0,20}about a shared hb/, file);
+});
+
 // From test/platform-support.test.mjs.
 test('AC 5: the capabilities matrix, README and the guide tell one support story', () => {
   const SUPPORTED = supportedPlatforms(builderTools());

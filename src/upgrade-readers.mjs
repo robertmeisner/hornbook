@@ -6,10 +6,12 @@ import { checkLockedComponents } from './build.mjs';
 import { hostRelease } from './host.mjs';
 import { builderRoot } from './identity.mjs';
 import { loadManifest } from './manifest.mjs';
-import { lockPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
+import { lockPath, RELEASE_LOCK, STATE_DIRS, stateRel, statePath } from './names.mjs';
 import { ledgerProblems, readLedger, releasePath } from './project.mjs';
+import { releaseTarget, routeOf } from './release-target.mjs';
 import { checkSourceUrl, componentContent, lockFingerprint, selectFiles, storedSnapshot } from './resolve.mjs';
-import { copyTree, git, hashFile, readJson, treeHash } from './util.mjs';
+import { activationStep, setupStep } from './setup-saved.mjs';
+import { copyTree, exists, git, hashFile, readJson, treeHash } from './util.mjs';
 
 const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
 
@@ -48,7 +50,50 @@ function installedSource(dir, release) {
   } catch { return null; }
 }
 
+// Why the active release cannot be trusted: the file, what is wrong with it and the step. undefined where no single file or
+// state explains it. Like every refusal here it never holds the message of a caught error.
+function activeProblem(project, id, integration) {
+  const folder = stateRel(project, `releases/${id}`), state = path.dirname(path.dirname(folder));
+  if (!exists(releasePath(project, id))) return `the folder of the active release is missing: ${folder}; run hb doctor, which builds it again`;
+  // hb upgrade and hb apply stage a new release before it is committed: a file HEAD never had is not a changed one.
+  const differs = (...paths) => git(project, 'diff', '--name-only', '--relative', '-z', '--no-ext-diff', '--no-textconv', '--diff-filter=a', 'HEAD', '--', ...paths).stdout.split('\0')[0];
+  let changed = differs(folder);
+  if (!changed) {
+    // HEAD may not hold the folder. The record of what the release installed then tells which of its copies changed.
+    const dir = releasePath(project, id), ledger = readLedger(project);
+    const [copy] = ledger.release === id ? ledgerProblems(readJson(path.join(dir, 'release.json')), dir, ledger, project) : [];
+    if (copy) changed = `${folder}, its copy of ${copy}`;
+  }
+  if (changed) return `a file of the active release was changed: ${changed}; run hb doctor, which names the step that puts it back`;
+  const { route } = routeOf(project), target = releaseTarget(project, route);
+  const { step = 'run hb doctor, which says what to do next' } = setupStep(project, route) ?? activationStep(project, target, route) ?? {};
+  const files = ['active.json', 'ledger.json'].map((file) => `${state}/${file}`);
+  const unsaved = files.find((file) => !record(project, 'HEAD', file)) ?? differs(...files);
+  if (unsaved) return `the activation of the active release is not committed: ${unsaved}; ${step}`;
+  const commits = git(project, 'rev-list', '--first-parent', integration, '--', files[0]).stdout.split('\n').filter(Boolean);
+  if (commits.some((commit) => record(project, commit, files[0])?.release === id)) return undefined;
+  return `the activation of the active release is not pushed to ${target.name ?? 'the integration branch'}: ${files[0]}; ${step}`;
+}
+
+// git diff refreshes the index file whatever GIT_OPTIONAL_LOCKS says, and a preview writes nothing in the project, so it gets a copy.
+function onIndexCopy(project, dest, read) {
+  const index = `${dest}.index`;
+  fs.copyFileSync(path.resolve(project, git(project, 'rev-parse', '--git-path', 'index').stdout.trim()), index);
+  process.env.GIT_INDEX_FILE = index;
+  try { return read(); } finally { delete process.env.GIT_INDEX_FILE; }
+}
+
+// The reader of an installed release. A refusal of the active one (`current` is its record) carries `problem`, as below.
 export function installedReader(project, id, integration, dest, current) {
+  try { return readInstalled(project, id, integration, dest, current); }
+  catch {
+    let problem;
+    if (current) try { problem = onIndexCopy(project, dest, () => activeProblem(project, id, integration)); } catch { /* the general reason stays */ }
+    throw Object.assign(new Error(), { problem });
+  }
+}
+
+function readInstalled(project, id, integration, dest, current) {
   if (!releaseId(id) || !isId(integration)) throw new Error();
   const dir = releasePath(project, id);
   for (const file of [statePath(project), path.dirname(dir), dir, path.join(dir, 'bin')]) {

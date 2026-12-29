@@ -10,7 +10,10 @@ import { releaseContent } from './release-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { shortDoctorLines } from '../src/doctor-short.mjs';
-import { git, setup } from './backlog-helpers.mjs';
+import { clone, git, setup } from './backlog-helpers.mjs';
+import { unsavedSetup } from '../src/archon.mjs';
+import { routeOf } from '../src/release-target.mjs';
+import { setupStep } from '../src/setup-saved.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -237,6 +240,7 @@ test('the first line of hb doctor names whatever is open, and a later line says 
     [{ nextSteps: [{ id: 'tool-archon', actor: 'agent', step: 'hb tools' }] }, '1 step for an agent', 'next: hb tools'],
     [{ release: { setup: { state: 'uncommitted', line: 'commit it' }, next } }, 'the setup is not saved yet', 'next: commit it'],
     [{ release: { setup: { state: 'unpushed', line: 'push it' }, next } }, 'the setup is not pushed yet', 'next: push it'],
+    [{ release: { setup: { state: 'unfetched', line: 'fetch it' }, next } }, 'the integration branch is not fetched here yet', 'next: fetch it'],
     // An upgrade that never reached the integration branch: the line below says so, and the verdict agrees with it.
     [{ release: { id: 'r1', branch: 'main', committed: true, saved: 'r1', pushed: 'not pushed', target: { name: 'origin/main', release: 'r0', containsActivation: false }, next } }, 'the active release is not confirmed on the integration branch', next],
     [{ versions: { order: 'older' } }, 'this hb is older than the release', 'next: update hb itself'],
@@ -463,4 +467,106 @@ test('DH-3065: an unsaved setup or a damaged release is the one step hb doctor n
   assert.deepEqual(doctorNext({ warnings: [], versions, release: { setup: { line } } }), [line]);
   assert.deepEqual(doctorNext({ warnings: [], versions, release: {}, damage: { step: 'restore it' } }), ['restore it']);
   assert.match(doctorNext({ warnings: [], versions }).join('\n'), /^the project's coordinator can plan hb upgrade/);
+});
+
+// A printed command, run as printed in the folder it was printed for.
+const runPrinted = (dir, command) => {
+  const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, `${command}\n${r.stderr}`);
+};
+
+// A new project whose first setup is committed. hb apply pushed the backlog branch, and nobody has pushed main yet.
+function committedSetup() {
+  const { root, remote, project } = setup(0);
+  const id = 'fixture-1.0.0', at = path.join(project, `.harness/releases/${id}`);
+  writeJson(path.join(project, '.harness/active.json'), { release: id });
+  writeJson(path.join(project, '.harness/ledger.json'), { release: id, files: {}, preexisting: {}, reused: {} });
+  writeJson(path.join(at, 'release.json'), release({ content: releaseContent(at) }));
+  git(project, 'add', '-f', '.harness');
+  git(project, 'commit', '-qm', 'Set up Hornbook');
+  git(remote, 'update-ref', '-d', 'refs/heads/main');
+  git(project, 'update-ref', '-d', 'refs/remotes/origin/main');
+  return { root, remote, project };
+}
+// Somebody else's clone after the push: it holds the setup from another branch and the backlog, never the integration branch.
+// `alias` is the workflow remote: origin, or the private one its manifest names.
+function narrowClone({ root, remote }, alias) {
+  const dir = clone(root, remote, `clone-${alias}`, ['--single-branch', '--branch', 'topic']);
+  if (alias !== 'origin') {
+    git(dir, 'remote', 'rename', 'origin', alias);
+    git(root, 'init', '-q', '--bare', 'public.git');
+    git(dir, 'remote', 'add', 'origin', path.join(root, 'public.git'));
+    writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', workflowRemote: alias, components: {} });
+  }
+  const { route, error } = routeOf(dir);
+  assert.equal(error, undefined);
+  git(dir, 'fetch', '-q', alias, `refs/heads/hb/backlog:${route.ref('hb/backlog')}`);
+  return { dir, main: route.ref('main') };
+}
+const PUSH = 'the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main';
+
+test('DH-3084: a setup that was never pushed names the push, and a run in a clone fetches the integration branch by itself', () => {
+  const s = committedSetup();
+  assert.equal(report(s.project).release.setup.line, PUSH);
+  assert.equal(unsavedSetup(s.project).line, PUSH, 'also after a run looked for the branch on the remote');
+  runPrinted(s.project, PUSH.split(': run ')[1]);
+  assert.equal(report(s.project).release.setup, null);
+  git(s.project, 'push', '-q', 'origin', 'main:topic');
+  for (const alias of ['origin', 'hb-private']) {
+    const { dir, main } = narrowClone(s, alias);
+    assert.equal(unsavedSetup(dir), null, alias);
+    // The remote has no such branch any more: a fetch cannot help, so the run names the push.
+    git(dir, 'update-ref', '-d', main);
+    git(s.remote, 'update-ref', '-d', 'refs/heads/main');
+    assert.match(unsavedSetup(dir).step, new RegExp(`git push ${alias} main$`), alias);
+    git(s.project, 'push', '-q', 'origin', 'main');
+  }
+});
+
+test('DH-3084: a clone without the integration branch names the fetch, after which the pushed setup reads as pushed', () => {
+  const s = committedSetup();
+  git(s.project, 'push', '-q', 'origin', 'main', 'main:topic');
+  const fetchLine = (alias, main) => `this clone has not fetched ${alias}/main yet, so hb cannot tell whether the Hornbook setup is on it: run git fetch ${alias} 'refs/heads/main:${main}'`;
+  for (const alias of ['origin', 'hb-private']) {
+    const { dir, main } = narrowClone(s, alias);
+    const { line } = setupStep(dir);
+    assert.equal(line, fetchLine(alias, main));
+    // On a private route hb doctor fetches the workflow branches itself with the backlog, so only origin needs the step there.
+    const said = shortDoctorLines(report(dir));
+    assert.doesNotMatch(said.join('\n'), /not pushed|run git push/, alias);
+    assert.equal(said.at(-1) === `next: ${line}`, alias === 'origin', said.at(-1));
+    assert.equal(said[0].includes('; the integration branch is not fetched here yet'), alias === 'origin', said[0]);
+    if (alias !== 'origin') git(dir, 'update-ref', '-d', main);
+    runPrinted(dir, line.split(': run ')[1]);
+    assert.equal(setupStep(dir), null, alias);
+    assert.equal(report(dir).release.setup, null, alias);
+  }
+});
+
+test('DH-3084: before the first hb apply the first line of hb doctor names what hb apply would refuse for, with its step', () => {
+  const hb = (dir, ...args) => spawnSync(process.execPath, [CLI, ...args, '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  const remote = path.join(TEST_TMP, 'before-apply-remote.git');
+  git(TEST_TMP, 'init', '-q', '--bare', remote);
+  const rows = { check: (dir) => git(dir, 'remote', 'add', 'origin', remote), remote: (dir) => writeJson(path.join(dir, 'package.json'), { scripts: { test: 'node --test' } }) };
+  for (const [missing, prepare] of Object.entries(rows)) {
+    const dir = path.join(TEST_TMP, `before-apply-${missing}`);
+    fs.mkdirSync(dir);
+    git(dir, 'init', '-q', '-b', 'main');
+    prepare(dir);
+    assert.equal(hb(dir, 'init').status, 0, missing);
+    const lines = hb(dir, 'doctor').stdout.trimEnd().split('\n');
+    const refusal = hb(dir, 'apply', '--as', 'claude:coord');
+    assert.equal(refusal.status, 1, missing);
+    const why = refusal.stderr.trimEnd().split('\n').at(-1).replace(/^hb: /, '');
+    assert.match(why, missing === 'check' ? /^no checks were found/ : /^no origin remote/);
+    assert.ok(lines[0].startsWith(`hb doctor: no release is active yet; hb apply would refuse: ${why}`), `${lines[0]}\n${why}`);
+    assert.ok(lines.at(-1).startsWith('next: ') && why.includes(lines.at(-1).slice('next: '.length)), lines.at(-1));
+  }
+  // The named step for a missing remote, and a project judged elsewhere: nothing is missing any more.
+  const dir = path.join(TEST_TMP, 'before-apply-remote');
+  assert.equal(hb(dir, 'init', '--local-remote').status, 0);
+  const file = path.join(dir, 'hornbook.json');
+  writeJson(file, { ...JSON.parse(fs.readFileSync(file, 'utf8')), checks: 'none' });
+  const ready = hb(dir, 'doctor').stdout.trimEnd().split('\n');
+  assert.doesNotMatch(ready[0], /would refuse/);
 });

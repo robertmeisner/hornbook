@@ -235,6 +235,15 @@ test('a skill the release took out, and a file it took out of a skill, has one l
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(res.stdout.match(/^ {2}removed: .*$/gm), ['  removed: hb-testing', '  removed: hb-coordinator/old.md']);
   assert.match(res.stdout, /\nno file has to be read in full now: what changed is printed above\n$/);
+  // The skill and the page are installed in two places: with one copy gone, an agent still has both, so nothing was removed.
+  const one = '.agents/skills/hb-testing/SKILL.md', page = '.agents/skills/hb-coordinator/old.md';
+  const both = { ...FIRST, ...coordinator('old.md') };
+  const kept = twoReleases(both, Object.fromEntries(Object.entries(both).filter(([rel]) => rel !== one && rel !== page)));
+  marked(env, kept, R1);
+  const still = hbIn(kept, env)('start', '--as', 'claude:coord');
+  assert.equal(still.status, 0, still.stderr);
+  assert.deepEqual(still.stdout.match(/^ {2}removed: .*$/gm), null);
+  assert.equal(startChanges(kept, { since: R1 }).n, 2, 'only the new task command and the folder that lost a page count');
 });
 
 test('the changed block never exceeds the cap: printing stops at the first file that does not fit and the rest are listed by path', () => {

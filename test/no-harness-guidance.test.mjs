@@ -66,6 +66,8 @@ function assertBlock(text) {
   assert.match(text, /--local-remote if there is no origin/);
   assert.match(text, /a non-empty backlog\/ folder is moved aside before hb apply \(it is not imported\)/);
   assert.ok(text.includes(IMPORT), IMPORT);
+  // The setup guide asks whether this project uses the shared hb or its own, before anything is installed; hb does not ask again.
+  assert.doesNotMatch(text, /ask the person|shared on this machine|keeps its own/);
 }
 
 describe('hb brief: a project with no harness yet', () => {
@@ -161,7 +163,7 @@ describe('hb: projects that have part of a harness keep their old output', () =>
   });
 
   test('without an active release doctor, start and task all name hb apply', () => {
-    const { project } = freshRepo();
+    const { project } = freshRepo({ origin: true });
     const lastLine = (res) => { assert.equal(res.status, 0, res.stderr); return res.stdout.trimEnd().split('\n').at(-1); };
     assert.equal(lastLine(hb('doctor', '--project', project)), 'next: hb start --as <host>:<name>', 'without a manifest hb start explains the setup');
     // sonnet-only: without it doctor ends with its question about Codex where Codex is not signed in.

@@ -159,7 +159,10 @@ export function startChanges(project, { since = null } = {}) {
   const ids = [active.release, from].filter(Boolean);
   const units = [];
   const textOf = (snap, rel, guide) => { const t = snap.files[rel] === undefined ? null : snap.read(rel); return isText(t) ? (guide ? t.replace(HEADER, '') : t) : null; };
-  let n = rules.added.length + rules.changed.length + rules.removed.length + skills.added.length + skills.changed.length + skills.removed.length;
+  // A skill is installed once for Claude and once for Codex. While one copy is left an agent still has it (hb doctor names the missing one).
+  const copies = (name) => [...now.skills.values()].filter((s) => s.name === name);
+  const removed = skills.removed.filter((key) => !copies(then.skills.get(key).name).length);
+  let n = rules.added.length + rules.changed.length + rules.removed.length + skills.added.length + skills.changed.length + removed.length;
   // The policy file: its new and changed lines.
   if (now.policyPath) {
     const old = textOf(then, now.policyPath), cur = textOf(now, now.policyPath);
@@ -204,13 +207,16 @@ export function startChanges(project, { since = null } = {}) {
       units.push({ kind: 'hook', path: rel, lines: [cur === null ? '  hook script removed' : old === null ? '  hook script added' : '  hook script changed'], summary: true, listable: cur !== null });
     }
   }
-  // Skills the release took out, and files it took out of a skill it changed: one line each, once for the Claude and Codex copies.
+  // Skills the release took out, and files it took out of a skill it changed: one line each, once no copy is left.
   const gone = new Map();
   const goes = (name, rel) => { if (!gone.has(name)) gone.set(name, { kind: 'removed', path: rel, lines: [`  removed: ${name}`], summary: true, listable: false }); };
-  for (const key of skills.removed) goes(then.skills.get(key).name, then.skills.get(key).path);
+  for (const key of removed) goes(then.skills.get(key).name, then.skills.get(key).path);
   for (const key of skills.changed) {
     const s = then.skills.get(key);
-    for (const rel of s.rels) if (now.files[rel] === undefined) goes(`${s.name}${rel.slice(s.folder.length)}`, rel);
+    for (const rel of s.rels) {
+      const page = rel.slice(s.folder.length);
+      if (!copies(s.name).some((c) => now.files[`${c.folder}${page}`] !== undefined)) goes(`${s.name}${page}`, rel);
+    }
   }
   units.push(...gone.values());
   // Skill files: every file of a skill folder the release added or changed whose content (guide header left out) differs.

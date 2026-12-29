@@ -12,18 +12,21 @@ const ACCOUNT = {
   claude: /^(?:CLAUDE_CONFIG_DIR|ANTHROPIC_\w+|CLAUDE_API_KEY|CLAUDE_CODE_(?:OAUTH_TOKEN|USE_\w+|SKIP_\w+_AUTH|GIT_BASH_PATH)|AWS_\w+|GOOGLE_\w+|GCLOUD_\w+|CLOUD_ML_REGION|VERTEX_\w+)$/i,
   codex: /^(?:CODEX_HOME|CODEX_API_KEY|CODEX_CA_CERTIFICATE|OPENAI_\w+)$/i,
 };
-// hb's agent pool reads these before it starts the program, and hands none of them on. The one that names the run's folder is
-// left out, so a program that is started without the pool never sees it.
+// hb's agent pool reads these before it starts the program, and hands none of them on. The pool's folder lies inside the
+// project's git folder, so they go only to the pool's own launcher (src/node-env.mjs names it), never to the program itself.
 const POOL = /^HB_AGENT_POOL(?:_DIR|_WORKFLOW|_FAST_LANE|_ECONOMY|_FIRST_OUTPUT_MS)?$/;
+const POOL_LAUNCHER = /^hb-agent-(?:claude|codex)-/;
 
 const inside = (folder, file) => { const to = path.relative(folder, file); return !to || (!to.startsWith('..') && !path.isAbsolute(to)); };
 
-// `env` for the agent. `hidden` are the folders no value may name, `tmp` its own temporary folder.
-export function agentEnv(provider, env, hidden, tmp) {
+// `env` for the agent's program `file`. `hidden` are the folders no value may name, `tmp` its own temporary folder.
+function agentEnv(provider, file, env, hidden, tmp) {
+  const pooled = POOL_LAUNCHER.test(path.basename(file));
   const out = {};
   for (const [name, value] of Object.entries(env)) {
     if (/^PATH$/i.test(name)) out[name] = value.split(path.delimiter).filter((dir) => dir && !hidden.some((folder) => inside(folder, dir))).join(path.delimiter);
-    else if ((MACHINE.test(name) || ACCOUNT[provider].test(name) || POOL.test(name)) && !hidden.some((folder) => value.includes(folder))) out[name] = value;
+    else if (pooled && POOL.test(name)) out[name] = value;
+    else if ((MACHINE.test(name) || ACCOUNT[provider].test(name)) && !hidden.some((folder) => value.includes(folder))) out[name] = value;
   }
   return { ...out, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
 }
@@ -92,7 +95,7 @@ export async function askAgent({ provider, model, text, pictures, start, env, hi
   if (!file) return { reason: `${called} could not be started: no program found through ${variable} or on PATH` };
   // A script is started with node, as hb's agent pool and the agent kits do.
   const [cmd, before] = /\.[cm]?js$/.test(file) ? [process.execPath, [file]] : [file, []];
-  const options = { cwd: folder, env: agentEnv(provider, env, hidden, tmp) };
+  const options = { cwd: folder, env: agentEnv(provider, file, env, hidden, tmp) };
   let off = [];
   if (provider === 'codex') {
     const { code, stdout } = await start(cmd, [...before, 'features', 'list'], options);

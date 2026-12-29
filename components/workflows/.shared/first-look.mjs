@@ -129,7 +129,7 @@ function hiddenFolders(source, art, home) {
 }
 
 // The step. Writes the answer of this round, or the reason why there is none, and leaves nothing running and no folder behind.
-export async function look(art, round, provider, model, { source = process.cwd(), env = process.env, clock = realClock, log = console.log, stopped, browserFor } = {}) {
+export async function look(art, round, provider, model, { source = process.cwd(), env = process.env, clock = realClock, log = console.log, stopped, browserFor, onStage = () => {} } = {}) {
   const asked = askedLook(fs.readFileSync(path.join(art, 'message.md'), 'utf8'));
   if (!asked) return log('first look: the task asks for none');
   if (!lookDue(art, round)) return log('first look: no repair of a misunderstanding came before this round, so nobody looks again');
@@ -140,7 +140,9 @@ export async function look(art, round, provider, model, { source = process.cwd()
   const finish = (text) => { files.finish(text); log(text.split('\n')[0]); };
   if (asked.problem) return finish(missing(`the line "First look:" in the task's Scope cannot be read: ${asked.problem}`));
 
-  let stage = 'it began', cancel, browser, root, run, work, over = false;
+  let stage = 'it began';
+  const at = (now) => { stage = now; onStage(now); };
+  let cancel, browser, root, run, work, over = false;
   const timeUp = new Promise((resolve) => { cancel = clock.after(limit, () => resolve(missing(`time ran out after ${limit / MINUTE} minutes while ${stage}`))); });
   const cut = new Promise((resolve) => { stopped?.addEventListener('abort', () => resolve(missing('the step was stopped')), { once: true }); });
   try {
@@ -153,14 +155,14 @@ export async function look(art, round, provider, model, { source = process.cwd()
     const clean = (text) => [...hidden, root].reduce((t, folder) => t.replaceAll(folder, '…').replaceAll(folder.replaceAll('\\', '/'), '…'), text);
     work = (async () => {
       if (!head) throw new Missing('the commit of this review round is not recorded');
-      const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: (s) => { stage = s; }, open: (start) => {
+      const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: at, open: (start) => {
         if (over) throw new Missing('the look has ended');
         browser = start();
         return browser;
       } });
-      stage = 'the agent looked at it';
+      at('the agent was started');
       const got = await askAgent({ provider, model, env, hidden, start: run.start, text: assignment(asked, seen), pictures: seen.pictures, folder: path.join(root, 'agent'), tmp: path.join(root, 'tmp'),
-        onWaiting: () => { stage = 'the agent waited for a free place in the agent pool'; }, onBegun: () => { stage = 'the agent looked at it'; } });
+        onWaiting: () => at('the agent waited for a free place in the agent pool'), onBegun: () => at('the agent looked at it') });
       if (got.reason) throw new Missing(got.reason);
       return report({ look: asked, round, head, seen, got, provider, model, seconds: Math.round((clock.now() - started) / 1000) });
     })().catch((e) => missing(clean(e instanceof Missing ? e.message : `an unexpected fault: ${e.message}`).replace(/\S+@\S+/g, '…').replace(/[.\s]+$/, '')));

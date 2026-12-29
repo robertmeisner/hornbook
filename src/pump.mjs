@@ -2534,8 +2534,9 @@ export function projectIo(project, actor, economy) {
     // hb run --resume prints its started run as JSON and refuses with an hb: line; a missing sign-in is answered, not thrown.
     async resume(id) {
       const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000, launchEnv());
+      try { if (r.ok) return JSON.parse(r.stdout); } catch { /* the refusal below */ }
       const out = pumpStartResult(r);
-      if (out.run || out.launchBlocked === 'sign-in') return out;
+      if (out.launchBlocked === 'sign-in') return out;
       throw new Error(reason(r));
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.

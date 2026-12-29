@@ -247,7 +247,8 @@ export function launchOutcomes(project) {
 //   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
 //   adjudication is started or confirmed, and a restarted pump asks about a failed repair or recheck that was decided on
 //   continuation?(id) -> stoppedContinuation for the task's claim and recorded interpretations ({ action, run, reason }),
-//   or null when none or unreadable; resume?(runId) -> the reply of hb run --resume, or throws its refusal (DH-2284);
+//   or null when none or unreadable; resume?(runId) -> { run } of hb run --resume, { error, launchBlocked }
+//   for a missing sign-in (DH-3086), or throws its refusal (DH-2284);
 //   optional, and without both no failed build is continued
 //   openRequests?() -> the { at, open } list the last pump left, requests?(list) writes it as it stands now, and
 //   requestFacts?(ids) -> { id: taskFacts } for the tasks of the said-once requests (DH-2980); optional: without the first two
@@ -1124,16 +1125,27 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (io.continuation && io.resume && ['IMPLEMENTING', 'REVIEW'].includes(n.stage) && holders.get(n.id) === actor && ended?.status === 'failed') {
       if (memo.said.has(`resume:${ended.id}:refused`)) continue;
       let next = null;
-      if (!memo.tried.has(`resume:${ended.id}`) && mine(n.id, 'its build') && buildFree(n.id) && !placeTaken() && !quotaBlocked('hornbook-task')
+      // A missing sign-in is the one stop under which the record is still read: the build waits for it and asks for nothing.
+      const signInWait = memo.launchBlock?.reason === 'sign-in';
+      if (!memo.tried.has(`resume:${ended.id}`) && mine(n.id, 'its build') && buildFree(n.id) && !placeTaken() && (signInWait || !quotaBlocked('hornbook-task'))
         && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
         try { if (!io.custody?.(ended.id)) next = io.continuation(n.id); } catch { /* unreadable: the request line */ }
       }
       if (next?.action === 'resume' && next.run === ended.id) {
+        if (signInWait) continue;
         once(`resume:${ended.id}`);
         let out;
         try { out = await launch(() => io.resume(ended.id)); }
         catch (e) {
           needOnce([n.id], `resume:${ended.id}:refused`, `run ${ended.id} of ${n.id} has every coordinator item answered, but its resume was refused: ${String(e.message).slice(0, 300)}; run it by hand with hb run --resume ${ended.id} --as ${actor}`);
+          continue;
+        }
+        // The try is given back (DH-3086). A pump with a profile signs its new starts in another way, so there this build
+        // waits alone, and each cycle asks again.
+        if (out?.launchBlocked) {
+          memo.tried.delete(`resume:${ended.id}`);
+          if (profile === undefined) blockLaunches({ reason: out.launchBlocked, what: 'build', workflow: 'hornbook-task', task: n.id, text: String(out.error ?? '') });
+          else needOnce([n.id], `resume:${ended.id}:sign-in`, `${String(out.error).slice(0, 1200)} This pump asks again each cycle and continues run ${ended.id} of ${n.id} by itself after the sign-in`);
           continue;
         }
         if (out === FULL) memo.tried.delete(`resume:${ended.id}`);
@@ -2519,10 +2531,11 @@ export function projectIo(project, actor, economy) {
     },
     // Why a run in quota custody waits for its handoff, the check hb deliver makes before a resume (DH-2290); null when free.
     custody(id) { return quotaCustodyRefusal(project, id); },
-    // hb run --resume prints its started run as JSON and refuses with an hb: line.
+    // hb run --resume prints its started run as JSON and refuses with an hb: line; a missing sign-in is answered, not thrown.
     async resume(id) {
       const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000, launchEnv());
-      try { if (r.ok) return JSON.parse(r.stdout); } catch { /* the refusal below */ }
+      const out = pumpStartResult(r);
+      if (out.run || out.launchBlocked === 'sign-in') return out;
       throw new Error(reason(r));
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.

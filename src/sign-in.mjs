@@ -28,33 +28,37 @@ const archonHome = (env) => env.ARCHON_HOME || archonBase(env);
 // What `parse` makes of a file, or null for one that is absent or cannot be read.
 const from = (file, parse) => { try { return parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
-// Whether the person's Codex config selects a model provider of its own, at the top or in the profile it selects.
+// One line of a Codex config: a table's name, a setting whose value ends on the line, a comment or nothing.
+const KEY = String.raw`(?:[\w-]+|"(?:\\.|[^"\\])*"|'[^']*')`;
+const NAME = String.raw`${KEY}(?:\s*\.\s*${KEY})*`;
+const LINE = new RegExp(String.raw`^\s*(?:\[{1,2}\s*(${NAME})\s*\]{1,2}|(${NAME})\s*=\s*(?:("(?:\\.|[^"\\])*"|'[^']*')|[\w.:+-]+|[[{](?:(?!model_provider)[^#\\])*[\]}]))?\s*(?:#.*)?$`);
+const plain = (text) => (text[0] === '"' ? JSON.parse(text) : text[0] === "'" ? text.slice(1, -1) : text);
+
+// Whether a Codex config may select a model provider of its own, at the top or in the profile it selects. hb has no TOML
+// reader, so a config that names a provider and holds one line of any other form answers true: that launch is not stopped.
 function codexProvider(text) {
-  // shortcut: reads `key = "text"` lines and no inline table, use a TOML parser if a config needs more.
-  const values = {};
-  let table = '', depth = 0;
-  // One line per setting: comments go, a triple-quoted text becomes a plain one (none, when it has several lines), and a
-  // list over several lines is joined.
-  const plain = text.replace(/"""([^]*?)"""|'''([^]*?)'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[[\]\n]/g, (all, double, single) => {
-    const long = (double ?? single)?.replace(/^\r?\n/, '');
-    if (long !== undefined) return long.includes('\n') ? "''" : `'${long}'`;
-    if (all[0] === '#') return '';
-    depth += all === '[' ? 1 : all === ']' ? -1 : 0;
-    return all === '\n' && depth > 0 ? ' ' : all;
-  });
-  for (const line of plain.split('\n')) {
-    const head = /^\s*\[\[?(.+?)\]\]?\s*$/.exec(line), set = /^\s*([\w."'\s-]+?)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
-    if (head) table = `${head[1]}.`;
-    else if (set) values[(table + set[1]).replace(/["'\s]/g, '')] = set[2] ?? set[3];
+  if (!/model_provider|\\[ux][0-9a-f]{2}/i.test(text)) return false;
+  const values = {}, id = (...names) => JSON.stringify(names);
+  let table = [];
+  for (const line of text.split(/\r?\n/)) {
+    const found = LINE.exec(line);
+    if (!found) return true;
+    const [, head, key, value] = found, names = (head ?? key)?.match(new RegExp(KEY, 'g')).map(plain);
+    if (head) table = names;
+    else if (value) values[id(...table, ...names)] = plain(value);
   }
-  const provider = values[`profiles.${values.profile}.model_provider`] ?? values.model_provider;
+  const provider = values[id('profiles', values[id('profile')], 'model_provider')] ?? values[id('model_provider')];
   return !!provider && provider !== 'openai';
+}
+// A config that is there but cannot be read, or holds a text hb cannot decode, may select one too.
+function codexElsewhere(file) {
+  try { return codexProvider(fs.readFileSync(file, 'utf8')); } catch (e) { return e.code !== 'ENOENT'; }
 }
 
 // Whether the launch is not to be asked about: the check is switched off, or the credential comes from a place the
 // program's own answer does not cover and a workflow step reads (DH-3072). Those are the environment, Archon's two .env
-// files, the `env` of the user's and the project's settings.json, and a model provider selected in the user's Codex
-// config. A step reads neither .claude/settings.local.json nor a provider in the project's own Codex config, and Codex
+// files, the `env` of the user's and the project's settings.json, and a model provider the user's Codex config may
+// select. A step reads neither .claude/settings.local.json nor a provider in the project's own Codex config, and Codex
 // takes no key from OPENAI_API_KEY. `env` is the launch's environment.
 export function signInElsewhere(provider, env, project) {
   if (env[SWITCH]?.trim().toLowerCase() === 'off') return true;
@@ -62,11 +66,12 @@ export function signInElsewhere(provider, env, project) {
   const sources = [env, ...[archonHome(env), path.join(project, '.archon')].map((dir) => from(path.join(dir, '.env'), parseEnv))];
   if (provider === 'claude') {
     for (const dir of [env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), path.join(project, '.claude')]) sources.push(from(path.join(dir, 'settings.json'), JSON.parse)?.env);
-  } else if (from(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), codexProvider)) return true;
+  } else if (codexElsewhere(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'))) return true;
   // The last source that sets a name wins, also when it empties it: Archon lays its .env files over the environment, and
   // Claude Code the user's settings over that and the project's over both. A switch such as CLAUDE_CODE_USE_BEDROCK set
-  // to one of these words is off there.
-  const has = (name) => !/^(?:0|false|no|off)?$/i.test(String(sources.findLast((source) => source?.[name] !== undefined)?.[name] ?? '').trim());
+  // to one of these words is off there. The pinned Archon removes CLAUDE_CODE_USE_FOUNDRY from its own environment, so it
+  // counts from the other places only (DH-3086).
+  const has = (name) => !/^(?:0|false|no|off)?$/i.test(String(sources.findLast((source) => source?.[name] !== undefined && !(source === env && name === 'CLAUDE_CODE_USE_FOUNDRY'))?.[name] ?? '').trim());
   return PROGRAMS[provider].keys.some(has) || (provider === 'claude' && has('ANTHROPIC_BASE_URL') && has('ANTHROPIC_CUSTOM_HEADERS'));
 }
 

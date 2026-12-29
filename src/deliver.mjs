@@ -216,6 +216,7 @@ export async function deliver(project, id, actor, {
       nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
       ...extra,
     });
+    const signInFirst = (message, command, state) => stop(message, state, { nextAction: `run ${command}, then run hb deliver ${id} --as ${actor} again` });
     // An explicit --profile is checked against the active release before every claim and fresh AI launch of this call; the
     // launcher repeats the check, and existing runs keep the profile they started with (DH-1171).
     const profiled = profile === undefined ? {} : { profile };
@@ -226,7 +227,7 @@ export async function deliver(project, id, actor, {
       const setup = unsavedSetup(project, id);
       if (setup) return stop(setup.line, state, { nextAction: `${setup.step}, then run hb deliver ${id} --as ${actor} again` });
       const signIn = workflowSignInStop(project, workflow, profile);
-      return signIn && stop(signIn.message, state, { nextAction: `run ${signIn.command}, then run hb deliver ${id} --as ${actor} again` });
+      return signIn && signInFirst(signIn.message, signIn.command, state);
     };
     // Injected delivery adapters supply their own launch evidence. The CLI uses the real launcher.
     const guarded = launch === supervisedLaunch;
@@ -861,6 +862,7 @@ export async function deliver(project, id, actor, {
           const launched = await continueRun(project, { mode: 'resume', runId: continued.run, actor });
           if (launched?.error) return stop(launched.error, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
         } catch (e) {
+          if (e.signIn) return signInFirst(e.message, e.signIn, state);
           return stop(`source run ${continued.run} cannot continue: ${e.message}`, state, { nextAction: `hb run --check ${continued.run} --as ${actor}` });
         }
         source = await resumeRun(continued.run, 'source run');

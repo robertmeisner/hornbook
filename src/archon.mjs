@@ -3581,6 +3581,11 @@ export function workflowSignInStop(project, workflow, profile) {
   } catch { return null; }
 }
 
+// The same stop for a stopped run about to be continued, in the environment and account it goes on with (DH-3086).
+export function continuedSignInStop(project, { detail, profile, env, claudeConfig: config }) {
+  try { return signInStop(workflowSteps(project, detail.workflow_name, activeRelease(project)), { project, env, profile: !!profile, folder: namedFolder(config) }); } catch { return null; }
+}
+
 function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile, overrideQuota } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);

@@ -16,7 +16,7 @@ Add `agentPool` to the project's `hornbook.json`:
 - `lessThinking` is optional and says for which tasks [Economy mode](pump-economy.md#what-it-saves) starts a build one thinking level lower: `"S"` (size S, the default), `"M"` (sizes S and M) or `"off"`. Any other value is refused with these three named. It changes nothing without Economy mode. Set it only when every hb that serves the project knows the key, because an older hb refuses the whole setting.
 - Any other key, `other` included, a `total` of 0 or a value that is not a whole number is refused with a message that names `agentPool`, and nothing is launched.
 
-Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these (`lessThinking` on the next launch).
+Without `agentPool` no agent waits, and the launch keeps the environment it had before except for the Codex wrapper that [keeps workflow sessions out of the chat list](codex-chat-list.md). The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these (`lessThinking` on the next launch).
 
 ## Choosing the numbers
 
@@ -46,13 +46,13 @@ A loop step gives its place back at the end of each iteration and takes one agai
 - Pi steps: only the Claude Code and Codex executables are wrapped.
 - Protected runs started with `--require-step-boundary`.
 - Helper calls that start no agent session run at once, without taking a place and without a line in `agent-pool.jsonl`: Claude Code's `plugin`, `mcp`, `config`, `doctor` and `update` commands, Codex's `version`, `help`, `login` and `mcp` commands, and any call with `--version`, `--help` or `-h`. Archon runs `claude plugin list --json` before every Claude step, so this probe never waits behind a full role.
-- Windows: turning the pool on prints one warning line naming the platform, and the pool stays off for that run. The pool works on Linux and macOS.
+- Windows: turning the pool on prints one warning line naming the platform, and the pool stays off for that run. The pool works on Linux and macOS. Codex steps on Windows still get the wrapper that [keeps their sessions out of the chat list](codex-chat-list.md).
 
 ## Where places live
 
 Places and waiters are small files under `<git common dir>/hb/agent-pool/`, so every worktree of one repository shares one pool, and two repositories each have their own. Each file names the agent's process id, its start identity, the run, the step and the role. There is no machine-wide pool, and Archon's own global limit and database are untouched.
 
-Each launch points Archon at a small wrapper in place of the real Claude Code and Codex executables. The wrapper takes a place, runs the real executable with the same arguments, input and output, passes signals on, gives the place back when the agent exits and exits with the agent's own status.
+Each launch points Archon at a small wrapper in place of the real Claude Code and Codex executables. The wrapper takes a place, runs the real executable with the same arguments, input and output, passes signals on, gives the place back when the agent exits and exits with the agent's own status. For Codex it also [keeps the step's session out of the chat list](codex-chat-list.md), which it does without the pool too.
 
 With the pool on, hb gives Archon the largest first-output limit a timer takes and hands the real one (your `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS`, else 180000 ms) to the wrapper, so the time a Claude step spends waiting for a place is never counted. The wrapper counts that limit from the moment it starts the real Claude Code agent and passes the agent's standard output on unchanged; an agent that writes nothing on it within the limit is stopped, the wrapper writes one `hb agent pool:` line naming the limit to its standard error, and the step fails. The agent and the processes it starts see the limit you set, not Archon's. Codex steps are not timed this way.
 

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
 import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, refuse, taskRuns, withId } from '../lib/groom.mjs';
-import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner, reaches } from '../lib/state.mjs';
+import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.mjs';
@@ -22,6 +22,17 @@ const retiredNote = (model, t) => {
 
 // --- tasks delivered outside the workflows ---
 
+// Who may record a task directly, by name: its PO, its owner and the delegates either recorded. A role nobody holds is left
+// out, and '' says that nobody holds one.
+function directHolders(model, t) {
+  const { po, owner } = effectiveRoles(model, t);
+  const holders = [po.holder && `its PO (${po.holder})`, owner.holder && `its owner (${owner.holder})`].filter(Boolean);
+  if (!holders.length) return '';
+  const held = new Set([po, owner].flatMap((r) => r.holder.split(',').map((x) => x.trim())));
+  const delegates = [...new Set([...po.actors, ...owner.actors])].filter((id) => !held.has(id));
+  return `${holders.join(', ')} or a delegate ${holders.length > 1 ? 'either' : 'they'} recorded${delegates.length ? ` (${delegates.join(', ')})` : ''}`;
+}
+
 // What the ledger alone says about recording a task directly: whether the actor may, and what stands in the way. The
 // record and its --preflight share it, so both give the same answer (issue #461).
 function directStanding(model, id, actor) {
@@ -34,7 +45,8 @@ function directStanding(model, id, actor) {
     return { t, role, parent: true, gaps: [open.length ? `it is a parent with children not done (${open.join(', ')}); record those instead` : 'it is a parent whose children have all ended'] };
   }
   const { valid } = countedReceipts(model, id), d = model.derived(id), gaps = [];
-  if (!role) gaps.push(`${actor.id} may not record it; only its PO (${holderOf(model, t, 'po') || 'none'}), its owner (${ownerHolder(model, t) || 'none'}) or a delegate either recorded may`);
+  const holders = role ? '' : directHolders(model, t);
+  if (!role) gaps.push(`${actor.id} may not record it; ${holders ? `only ${holders} may` : 'nobody holds its PO or owner role, and only they or their delegate may'}`);
   if (d.stage === CLOSED) gaps.push('it is CLOSED');
   else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) gaps.push(`it is already ${d.stage}`);
   if (d.condition === 'PAUSED') gaps.push('it is paused; it is resumed first');
@@ -48,20 +60,36 @@ const recordedBuilders = (valid) => [...valid.filter((r) => r.type === 'claim').
 function directPreflight(opts, actor) {
   const model = load(opts), standings = new Map(opts._.map((id) => [id, directStanding(model, id, actor)]));
   const mayRecord = (id) => { const s = standings.get(id); return !!s?.role && !s.parent && !s.over; };
+  // One record covers the whole batch, so a dependency it delivers is met by that write: a task joins once everything it
+  // waits for lands, or is delivered with it, and tasks that wait for each other never join.
+  const delivered = new Set();
+  const waits = (id) => standings.get(id).d.unmetDependencies().filter((reason) => {
+    const dep = /^dependency (\S+) is (?!in a cycle)/.exec(reason)?.[1];
+    // A parent whose children are all closed is CLOSED: nothing was delivered.
+    const met = (x) => delivered.has(x) || (model.children.has(x) && model.derived(x).stage !== CLOSED && model.children.get(x).every((k) => met(k) || landed(model.derived(k).stage) || ended(model.derived(k).stage)));
+    return !dep || !met(dep);
+  });
+  for (let size = -1; size !== delivered.size;) {
+    size = delivered.size;
+    for (const id of standings.keys()) if (mayRecord(id) && !waits(id).length) delivered.add(id);
+  }
   let ask = false; // whether another actor could record one of them
   const tasks = [...standings].map(([id, { t, d, valid, role = null, over, gaps }]) => {
     if (d && !role && !over && (holderOf(model, t, 'po') || ownerHolder(model, t))) ask = true;
+    let judged = null; // the range the code findings were judged for
     if (d) {
-      gaps.push(...directGaps(t, valid, new Set(recordedBuilders(valid)), undefined, d.settled));
-      // One record covers the whole batch, so a dependency it can deliver is met by that write.
-      const met = (dep) => mayRecord(dep) && !reaches(model, dep, id);
-      gaps.push(...d.unmetDependencies().filter((r) => !met(/^dependency (\S+) is /.exec(r)?.[1])));
+      // The range is not known yet: the newest review the record could take names the one it would be asked for.
+      const builders = new Set(recordedBuilders(valid));
+      const review = valid.filter((r) => approves(r) && r.base && r.head && r.actor.id !== actor.id && !builders.has(r.actor.id)).at(-1);
+      if (review) judged = { base: review.base, head: review.head };
+      gaps.push(...directGaps(t, valid, builders, judged ?? undefined, d.settled, d.kept), ...waits(id));
     }
-    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
+    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, judged, gaps };
   });
   const eligible = tasks.every((x) => x.eligible);
   print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [
-    ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`)]),
+    ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`),
+      ...(x.judged ? [`  code findings judged for ${x.judged.base.slice(0, 12)}..${x.judged.head.slice(0, 12)}, the range of the newest approving review the record could take; for another range the record may answer differently`] : [])]),
     ...(ask ? ['Ask a holder named above to record it. Another actor may only once a person with that role appoints it, by a handover or a delegation.'] : []),
     'Nothing was written and no permission is given. The record itself still needs each task\'s range on its integration branch, who built it, an independent approving review of that range, passed checks, the owner\'s authorisation and no unfinished run.',
   ].join('\n'));
@@ -214,6 +242,14 @@ function earlyStart(model, id, on, base, prior) {
   return { baseline: start, extraRefs: [`${start}:refs/heads/${branch}`], leases: [`refs/heads/${branch}:${taskSha}`] };
 }
 
+// Whether git shows that `start` does not contain `head`. An object git does not hold is not in the history just fetched,
+// except in a clone whose history is cut off, which cannot tell.
+function startsWithout(head, start) {
+  const { status } = git(call.project, ['merge-base', '--is-ancestor', head, start], { allowFail: true });
+  if (status === 0) return false;
+  return git(call.project, ['rev-parse', '--is-shallow-repository'], { allowFail: true }).out !== 'true';
+}
+
 // `on` is the first task of hb task claim --on; `hint` names that command where it would help, for the claim command
 // alone: hb task next and the pump keep their lines.
 function claimPlan(model, id, actor, settings, { on, hint } = {}) {
@@ -287,7 +323,11 @@ function claimPlan(model, id, actor, settings, { on, hint } = {}) {
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
-  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths, ...(startedOn && { on: startedOn }) }, actor, 'implementer')], extraRefs, leases, shared, restart, note: retiredNote(model, t) };
+  // A branch that starts without a reviewed commit holds none of what that review found, so the claim names the commit and
+  // the finding kept over the change of hands ends there. The branch as pushed below, or as just fetched, decides.
+  const start = current ? null : extraRefs[0]?.split(':')[0] ?? git(call.project, ['rev-parse', routeRef(branch)]).out;
+  const missing = current ? [] : [...new Set(countedReceipts(model, id).kept.map((e) => e.source.head))].filter((head) => startsWithout(head, start));
+  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths, ...(startedOn && { on: startedOn }), ...(missing.length && { missing }) }, actor, 'implementer')], extraRefs, leases, shared, restart, note: retiredNote(model, t) };
 }
 
 const plain = (message) => Object.assign(new Error(message), { plain: true });
@@ -565,7 +605,7 @@ export default {
         }
         const tip = (repository ? sha(`refs/remotes/origin/${integration}`) : refs(call.project).get(`refs/remotes/origin/${integration}`)) ?? `refs/remotes/origin/${integration}`;
         const [base, head, checked] = [sha(baseRev), sha(headRev), sha(ran.commit)];
-        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled)) no(gap);
+        for (const gap of directGaps(t, valid, implementers, base && head ? { base, head } : undefined, d.settled, d.kept)) no(gap);
         if (!base || !head) { no(`${!base ? baseRev : headRev} is not a commit in ${repository ? repository.path : 'this repository'}`); continue; }
         if (!ancestor(head, tip)) no(`its head ${head.slice(0, 12)} is not on origin/${integration}${where}, ${repository ? 'the branch --branch names' : 'its integration branch'}`);
         if (base === head || !ancestor(base, head)) no(`its range ${base.slice(0, 12)}..${head.slice(0, 12)} is empty, or its base is not an ancestor of its head`);

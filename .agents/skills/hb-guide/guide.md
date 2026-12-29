@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.855.
+Applies to builder 0.12.856.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -118,6 +118,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/findings.md`](guide/findings.md): This page covers weighing, rechecking, recording coverage and answering review findings.
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
+    - [A defect accepted before a change of hands](guide/findings.md#a-defect-accepted-before-a-change-of-hands)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
     - [Link a corrected requirement to its Grill](guide/findings.md#link-a-corrected-requirement-to-its-grill)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
@@ -636,6 +637,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Preview a phase](guide/task-retarget.md#preview-a-phase)
   - [Confirm the reviewed list](guide/task-retarget.md#confirm-the-reviewed-list)
   - [Check the result and continue](guide/task-retarget.md#check-the-result-and-continue)
+- [`guide/codex-chat-list.md`](guide/codex-chat-list.md): The conversations Codex shows you, in its desktop app for example, are your own. The sessions hb's workflow steps open stay out of that list, and stay saved, so a run can resume them and you can read their logs.
+  - [What is hidden](guide/codex-chat-list.md#what-is-hidden)
+  - [Going on with a hidden session](guide/codex-chat-list.md#going-on-with-a-hidden-session)
+  - [Reading what a step did](guide/codex-chat-list.md#reading-what-a-step-did)
+  - [How it works](guide/codex-chat-list.md#how-it-works)
+  - [When a session shows in the list after all](guide/codex-chat-list.md#when-a-session-shows-in-the-list-after-all)
 
 ## Subscription quota
 

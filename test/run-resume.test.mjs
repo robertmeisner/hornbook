@@ -78,6 +78,8 @@ importHost(ROOT, builder, { HB_HOME: home });
 const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
+// One case cleans up its own temporary project, which hb refuses inside a workflow run, so the file must not inherit that.
+delete process.env.HB_READONLY;
 const env = { HB_HOME: home, ARCHON_HOME: path.join(root, 'arch'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
 const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
 Object.assign(process.env, env);

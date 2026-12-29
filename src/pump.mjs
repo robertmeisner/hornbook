@@ -608,21 +608,6 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
     return paced.level === 'stop' || live(workflow).length + starts.count(workflow) >= 1;
   };
-  // Such a refusal (workflow plugins or a sign-in) stops every claim and start of this pump. Each
-  // cycle, before any claim or start, the refused start is probed with its own preflight (the same check; it starts
-  // nothing, records no refusal and takes no place); an answer other than the same refusal ends the stop.
-  if (memo.launchBlock) {
-    const b = memo.launchBlock;
-    let answer;
-    try { answer = await io.probe(b.workflow, b.task, b.receipt, profile, b.subject); } catch (e) { answer = { error: e.message }; }
-    if (!answer?.launchBlocked) {
-      delete memo.launchBlock;
-      memo.said.delete(blockKey(b.reason));
-      say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the ${b.reason === 'sign-in' ? 'sign-in' : 'workflow plugin'} check now`);
-      // DH-2216: the row ends the stop for hb brief even when nothing launches after it.
-      io.recordOutcome?.({ launchResumed: b.reason, workflow: b.workflow, task: b.task, actor, at: new Date(now).toISOString() });
-    }
-  }
   // The first refused start names the stop once and records one runs.jsonl row for hb brief; later refusals say nothing.
   const blockLaunches = ({ reason, what, workflow, task, receipt, subject, text }) => {
     if (memo.launchBlock) return;
@@ -635,6 +620,23 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       : `${text.slice(0, 1200)} ${again}; run hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'} and do its Claude Code step there, or commit and push the plugin folders the refusal names`);
     io.recordOutcome?.({ launchBlocked: reason, text, workflow, task, actor, at: new Date(now).toISOString() });
   };
+  // Such a refusal (workflow plugins or a sign-in) stops every claim and start of this pump. Each
+  // cycle, before any claim or start, the refused start is probed with its own preflight (the same check; it starts
+  // nothing, records no refusal and takes no place); an answer other than the same refusal ends the stop, and the other refusal
+  // starts its own at once.
+  if (memo.launchBlock) {
+    const b = memo.launchBlock;
+    let answer;
+    try { answer = await io.probe(b.workflow, b.task, b.receipt, profile, b.subject); } catch (e) { answer = { error: e.message }; }
+    if (answer?.launchBlocked !== b.reason) {
+      delete memo.launchBlock;
+      memo.said.delete(blockKey(b.reason));
+      if (!answer?.launchBlocked) say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the ${b.reason === 'sign-in' ? 'sign-in' : 'workflow plugin'} check now`);
+      // DH-2216: the row ends the stop for hb brief even when nothing launches after it.
+      io.recordOutcome?.({ launchResumed: b.reason, workflow: b.workflow, task: b.task, actor, at: new Date(now).toISOString() });
+      if (answer?.launchBlocked) blockLaunches({ ...b, reason: answer.launchBlocked, text: String(answer.error ?? '') });
+    }
+  }
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released
   // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
   const released = (r) => r.status === 'cancelled' && interrupted.has(r.id);

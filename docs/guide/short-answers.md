@@ -17,7 +17,8 @@ The first line of `hb doctor` says `nothing needs repair` only when none of thes
 
 - a warning, an installed file or setting that is not as the release has it, a plugin with an error, or a step for a person or an agent;
 - a setup that is not saved or not pushed yet, or an active release that the integration branch is not confirmed to hold;
-- an hb older than the release, or a checkout behind a newer release;
+- an active release with a changed or missing workflow file; the `next:` line says how to restore it;
+- an hb older than the release or than the base that supplies the workflows, or a checkout behind a newer release;
 - something hb could not read: the backlog, the remotes, the integration branch, or, with Archon installed, its project list or today's spend;
 - a task whose recorded branch is not the configured one, or a push to origin that is still open.
 
@@ -57,6 +58,8 @@ hb: Sign in first: Claude Code is signed out; run claude auth login, then run th
 - a `model_provider` of your own in the `config.toml` of your Codex folder, at the top or in the profile that file selects;
 - a provider profile, or a step that names its own key.
 
+When several of these places set the same name, the last one counts, in this order: the environment, Archon's `.env`, the project's `.archon/.env`, your own `settings.json`, the project's `settings.json`. So `CLAUDE_CODE_USE_BEDROCK=0` in the project switches off a `1` of your own.
+
 These do not count, because a run's steps do not sign in with them: `OPENAI_API_KEY` for Codex (`CODEX_API_KEY` does count), anything in `.claude/settings.local.json`, a provider in a Codex profile that is not selected, and a provider in the project's own `.codex/config.toml`.
 
 If hb still stops a launch that would work, set `HB_SIGN_IN_CHECK=off` in the environment of `hb run`, `hb deliver` or `hb pump`. The check is then left out, and a program that really is signed out fails in its first step.
@@ -92,12 +95,12 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb task shwo DH-1` | `hb task show` |
 | `hb component enable` without a name | `hb component enable <id>` |
 | `hb component disable nope` | the components the project has |
-| `hb doctor` in a subfolder of the project | the same command with `--project <top folder>` |
+| any command that needs the project, such as `hb doctor`, in a subfolder | `cd <top folder>`, then the same command again |
 | `hb init` in a subfolder of the project | the same, and `--project .` for a project of its own there |
-| `hb task paths DH-1 notes.json` in `docs/deep` | `hb task paths DH-1 docs/deep/notes.json --project <top folder>`, whether the file exists yet or not |
-| `hb component add own skills --local ../own` in `docs/deep` | the same with `--local docs/own` and `--project <top folder>` |
 
-In a subfolder, a path that a command records is written from the project's top folder, a file that `hb task` only reads is named in full, and a title or another text stays as you typed it.
+In a subfolder hb does not write your command anew. Once you are in the top folder, a file or folder in the command counts from there: `notes.json` in `docs/deep` becomes `docs/deep/notes.json`.
+
+Every `hb task` command that finds no task under the id you typed names the id as the project writes it, when only the letters' case differs.
 
 hb corrects a task id from the backlog this copy of the project has already read; it fetches nothing for that. A fresh clone has it, and on a [private workflow remote](getting-started.md#a-private-workflow-remote) the corrected id appears after the first command that reads the backlog, such as `hb task list`.
 

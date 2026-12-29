@@ -72,7 +72,7 @@ import { checkProposal as checkRecheckProposal, freshnessProblems } from '../com
 import { claudeAccount, codexAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaStop } from './quota-admission.mjs';
 import { setupStep } from './setup-saved.mjs';
-import { signInStop } from './sign-in.mjs';
+import { signInElsewhere, signInStop } from './sign-in.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
@@ -3163,9 +3163,14 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const claudeKey = selection?.accounts.some((a) => a.provider === 'claude' && a.mode === 'api-key');
   const codexLogin = needsLogin('codex');
   const claudeLogin = !claudeKey && needsLogin('claude');
-  const authState = !refusal && (codexLogin || claudeLogin)
-    ? auth(codexLogin ? effective.env : null, claudeLogin ? effective.env : null) ?? {} : {};
-  if (claudeKey) authState.claude = true;
+  // The launch's own question (signInStop): in the engine's home, and only of a program whose sign-in is not known already.
+  const launch = { ...effective.env, ARCHON_HOME: archonEnv(release).ARCHON_HOME };
+  const elsewhere = (provider) => !selection && !refusal && needsLogin(provider) && signInElsewhere(provider, launch, project);
+  const known = { claude: claudeKey || elsewhere('claude'), codex: elsewhere('codex') };
+  const ask = { claude: claudeLogin && !known.claude, codex: codexLogin && !known.codex };
+  const authState = !refusal && (ask.codex || ask.claude)
+    ? auth(ask.codex ? launch : null, ask.claude ? launch : null, project) ?? {} : {};
+  for (const provider of ['claude', 'codex']) if (known[provider]) authState[provider] = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
@@ -3201,7 +3206,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   const deepseek = selection ? selection.deepseek : steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
-  const signIn = !refusal && signInStop(steps, { env: effective.env, profile: !!selection, folder: effective.named, signedOut: authState.signedOut ?? [] });
+  const signIn = !refusal && signInStop(steps, { project, env: launch, profile: !!selection, folder: effective.named, signedOut: authState.signedOut ?? [] });
   if (signIn) lines.push(`unmet: ${signIn.message}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude') && !(signIn && authState.signedOut.includes(need.id))) lines.push(`unmet: ${need.label} is ${need.missing ?? 'missing'}; ${need.how}`);
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(shown), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
@@ -3559,13 +3564,13 @@ export function unsavedSetup(project, route = routeOf(project).route) {
 
 // The sign-in stop of a workflow a delivery is about to start, read before it claims or launches anything (DH-3065). What
 // keeps the workflow or its folder from being read is the launch's own refusal.
-export function workflowSignInStop(project, workflow, profile, env = process.env) {
+export function workflowSignInStop(project, workflow, profile) {
   try {
-    const release = activeRelease(project);
+    const release = activeRelease(project), env = archonEnv(release);
     const steps = workflowSteps(project, workflow, release);
     if (resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps, env })) return null;
     const config = claudeConfig(release.archon, env);
-    return signInStop(steps, { env: claudeEnv(config, env).env, folder: namedFolder(config) });
+    return signInStop(steps, { project, env: claudeEnv(config, env).env, folder: namedFolder(config) });
   } catch { return null; }
 }
 
@@ -3635,7 +3640,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     const unbound = modelFree(project, workflow, selection ? selection.profile.models : release.archon?.models);
     let ready = null;
     try { ready = launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { /* refused where the launch builds its environment */ }
-    const signIn = ready && signInStop(profileSteps, { env: ready.env, profile: !!selection, folder: namedFolder(ready.claude.config) });
+    const signIn = ready && signInStop(profileSteps, { project, env: ready.env, profile: !!selection, folder: namedFolder(ready.claude.config) });
     if (signIn) throw Object.assign(new Error(signIn.message), { oneLine: true });
     if (staleBin && ready) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
       const { text } = abandonAdvice(staleBin, project, s.id, plain, queryTimeout);

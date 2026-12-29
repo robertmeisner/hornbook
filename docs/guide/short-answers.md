@@ -34,13 +34,21 @@ Stdout is always exactly one JSON document. Without `--json` it leaves out the t
 
 ## Sign in first
 
-`hb run` and `hb deliver` start nothing while a program that the run's AI steps need says that it is signed out:
+`hb run` and `hb deliver` start no new run while a program that the run's AI steps need says that it is signed out:
 
 ```
-hb: Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched.
+hb: Sign in first: Claude Code is signed out; run claude auth login, then run this again. Nothing launched. If it signs in another way, set HB_SIGN_IN_CHECK=off.
 ```
 
-`hb deliver` stops before it claims a READY task. Only the program's own answer stops a launch: when hb cannot tell, the launch goes on. Steps that run on a key or on a provider profile are not asked about. The pump waits for the sign-in and then goes on by itself ([when a refused launch stops every pump start](pump-plugin-refusal.md)).
+`hb deliver` stops before it claims a READY task. hb asks the program the run would start, in the project's folder, and only that program's own answer stops a launch: when hb cannot tell, the launch goes on. hb does not ask when the sign-in comes from somewhere else:
+
+- a key, or a gateway address with its own header, in the environment, in Archon's `.env` file, in the project's `.archon/.env`, or in the `env` part of a Claude Code `settings.json`;
+- a `model_provider` of your own in Codex's `config.toml`;
+- a provider profile, or a step that names its own key.
+
+If hb still stops a launch that would work, set `HB_SIGN_IN_CHECK=off` in the environment of `hb run`, `hb deliver` or `hb pump`. The check is then left out, and a program that really is signed out fails in its first step.
+
+The check covers a new start only. A run that is resumed or adopted continues without it, and a missing sign-in then shows up as the failure of its next AI step. The pump waits for the sign-in and then goes on by itself ([when a refused launch stops every pump start](pump-plugin-refusal.md)).
 
 ## Until the setup is pushed
 
@@ -64,7 +72,7 @@ A command that cannot work as typed is answered in at most two lines with the ri
 | `hb run hornbok-task` | `hb run hornbook-task` |
 | `hb guide landng` | the guide page `landing` |
 | `hb deliver` without a task | `hb deliver <id>`, and `hb task list` for the ids |
-| `hb deliver dh-1` | `DH-1`, because task ids are written in capitals |
+| `hb deliver dh-1` in a project whose task ids start with `DH` | `DH-1`; the prefix the project chose decides, and it can be in small letters |
 | `hb task shwo DH-1` | `hb task show` |
 | `hb component enable` without a name | `hb component enable <id>` |
 | `hb component disable nope` | the components the project has |

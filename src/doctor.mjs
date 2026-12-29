@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonBinFor, archonEnv, archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
-import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
+import { claudeConfigFiles, claudeProgram } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
@@ -22,6 +22,7 @@ import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
 import { setupStep } from './setup-saved.mjs';
+import { askedBy } from './sign-in.mjs';
 import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
@@ -155,16 +156,18 @@ function claimReleases(project, backlog, active, route = originRoute) {
   return { state: 'ok', guidance: claimGuidance, claims };
 }
 
-// A null environment skips that program. Doctor and setup ask both by default.
-export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv) {
+// A null environment skips that program. Doctor and setup ask both by default. With `project` the question is a launch's
+// (askedBy in src/sign-in.mjs): the program the engine starts, in the project's folder.
+export function agentAuth(codexEnv = process.env, claudeEnv = codexEnv, project = null) {
   let loggedIn = false;
   // Only a program's own answer; the sign-in stop before a launch reads it (src/sign-in.mjs).
   const signedOut = [];
   if (claudeEnv) {
-    const claude = run('claude', ['auth', 'status'], { allowFail: true, env: claudeEnv });
-    try { loggedIn = JSON.parse(claude.stdout).loggedIn; if (loggedIn === false) signedOut.push('claude'); } catch {}
+    const asked = project ? askedBy('claude', claudeEnv, project) : 'claude';
+    const claude = run(asked ?? 'claude', ['auth', 'status'], { allowFail: true, env: claudeEnv, ...(project && { cwd: project }) });
+    try { loggedIn = JSON.parse(claude.stdout).loggedIn; if (loggedIn === false && asked) signedOut.push('claude'); } catch {}
   }
-  const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv });
+  const codex = codexEnv && run('codex', ['login', 'status'], { allowFail: true, env: codexEnv, ...(project && { cwd: project }) });
   const codexIn = codex ? codexSignedIn(codex) : null;
   if (codexIn === false) signedOut.push('codex');
   return { claude: loggedIn, codex: Boolean(codexIn), signedOut };
@@ -769,10 +772,7 @@ function releaseProviders(archon = {}) {
 function claudeVersionStep(project, engine, env) {
   if (compareVersions(engine, '0.19.0') < 0) return null;
   const minimum = '2.1.334';
-  const files = claudeConfigFiles(project, engineHome(engine, env));
-  const binary = claudeBinary(env, files);
-  const target = binary === 'configured' ? configuredClaudeBinary(files)
-    : env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+  const target = claudeProgram(env, claudeConfigFiles(project, engineHome(engine, env)));
   if (!target) return null;
   const result = run(target, ['--version'], { env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 5000, allowFail: true });
   const version = result.ok && result.stdout.match(/\d+\.\d+\.\d+/)?.[0];

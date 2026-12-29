@@ -660,7 +660,7 @@ export function isolatedEnv(env, dir, kernel = os.release()) {
     CLAUDE_BIN_PATH: process.execPath,
     // A launch asks the AI programs whether they are signed in (DH-3065), and in this empty home the machine's own say no;
     // a test of that stop clears this and brings stand-in programs (test/ai-programs.mjs).
-    HB_TEST_SIGN_IN: 'in',
+    HB_SIGN_IN_CHECK: 'off',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
     // Marks a test process, so a wrapper a test starts is not taken for a model step's own run (agentOwnRun).
     HB_TEST_IN_SUITE: '1',

@@ -143,6 +143,14 @@ export function claudeBinary(env, configFiles = []) {
   return path.join((win ? env.USERPROFILE : env.HOME) || os.homedir(), '.local', 'bin', win ? 'claude.exe' : 'claude');
 }
 
+// The Claude Code program to ask in place of a step, for its version or its sign-in: the one the engine starts, `claude`
+// on PATH where nothing is named, or null when a config names one that hb cannot read.
+export function claudeProgram(env, configFiles) {
+  const binary = claudeBinary(env, configFiles);
+  if (binary === 'configured') return configuredClaudeBinary(configFiles);
+  return env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+}
+
 // Why the Claude Code CLI cannot start a step, or null. Asked before a run starts when one of its steps runs on Claude
 // Code, for the executable the run's Archon `engine` will start: claudeBinary, and for 0.18.0 and later, when nothing is
 // pinned and the home file is not a regular file, the first `claude` on the given env's PATH (with no engine, or one

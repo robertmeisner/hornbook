@@ -12,6 +12,8 @@ if (name === 'claude' || name === 'codex') {
   const fs = require('node:fs');
   const asked = [name, ...process.argv.slice(1).map((a, i) => i ? a : require('node:path').basename(a))].join(' ');
   if (process.env.HB_TEST_ASKED) fs.appendFileSync(process.env.HB_TEST_ASKED, asked + '\\n');
+  // A launch asks its version first; any one hb accepts will do.
+  if (asked.endsWith(' --version')) { fs.writeSync(1, '9.9.9\\n'); process.exit(0); }
   const answer = Object.fromEntries((process.env.HB_TEST_LOGIN || '').split(',').map((a) => a.split('=')))[name];
   const say = { claude: { in: '{"loggedIn":true}', out: '{"loggedIn":false}' }, codex: { in: 'Logged in using ChatGPT', out: 'Not logged in' } }[name];
   fs.writeSync(1, (say[answer] ?? 'an answer nobody can read') + '\\n');
@@ -26,8 +28,8 @@ export function aiPrograms(dir, { login = '', nodeOptions = '' } = {}) {
   writeFile(shim, SHIM);
   for (const name of ['claude', 'codex']) placeStandIn(path.join(bin, name + EXT));
   return {
-    // hb's own answer for the other tests (test/run-suite.mjs) is off, so the stand-ins are asked.
-    HB_TEST_SIGN_IN: '', HB_TEST_LOGIN: login, HB_TEST_ASKED: path.join(dir, 'ai-asked'),
+    // The other tests switch the check off and name Node as the Claude program (test/run-suite.mjs); here the stand-ins are asked.
+    HB_SIGN_IN_CHECK: '', CLAUDE_BIN_PATH: path.join(bin, 'claude' + EXT), HB_TEST_LOGIN: login, HB_TEST_ASKED: path.join(dir, 'ai-asked'),
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
     NODE_OPTIONS: [nodeOptions, `--require="${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
   };

@@ -315,7 +315,7 @@ test('AC 9: an unmapped release takes each step provider from the file top level
   writeFile(shim, PROBE);
   const env = {
     // Keep hb's ordinary identity cache and project registry outside the provider and project snapshot.
-    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined,
+    HB_HOME: path.join(TEST_TMP, 'cli-store'), HOME: w.home, USERPROFILE: w.home, CODEX_HOME: undefined, CODEX_SQLITE_HOME: undefined, HB_SIGN_IN_CHECK: '',
     ARCHON_HOME: path.join(w.root, 'archon'), HB_TEST_PROBES: probes,
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require "${shim.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
     HB_ARCHON_MARKER: path.join(w.root, 'started'), HB_FETCH_LOG: path.join(w.root, 'fetch.log'),
@@ -692,7 +692,7 @@ test('DH-3065: a key, a provider profile, a missing program, a timeout and a wor
   const out = { status: 1, ok: false, stdout: '{"loggedIn":false}', stderr: 'Not logged in' };
   const ask = (res) => { const asked = []; return { asked, run: (cmd) => { asked.push(cmd); return res; } }; };
   const [claude, codex] = [{ provider: 'claude', model: 'm' }, { provider: 'codex', model: 'm' }];
-  const stop = (steps, { env = {}, res = out, ...rest } = {}) => signInStop(steps, { env, run: ask(res).run, ...rest });
+  const stop = (steps, { env = {}, res = out, ...rest } = {}) => signInStop(steps, { project: TEST_TMP, env, run: ask(res).run, ...rest });
   assert.equal(stop([claude]).command, 'claude auth login');
   assert.equal(stop([codex]).command, 'codex login');
   assert.match(stop([claude, codex]).message, /claude auth login.*codex login/);
@@ -703,7 +703,7 @@ test('DH-3065: a key, a provider profile, a missing program, a timeout and a wor
   assert.equal(stop([claude], { res: { status: null, ok: false, stdout: '', stderr: '', error: Object.assign(new Error('no program'), { code: 'ENOENT' }) } }), null);
   assert.equal(stop([claude], { res: { ...out, status: null, error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) } }), null);
   const pi = ask(out);
-  assert.equal(signInStop([{ provider: 'pi', model: 'openai/gpt-5' }], { env: {}, run: pi.run }), null);
+  assert.equal(signInStop([{ provider: 'pi', model: 'openai/gpt-5' }], { project: TEST_TMP, env: {}, run: pi.run }), null);
   assert.deepEqual(pi.asked, []);
 });
 

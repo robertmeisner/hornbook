@@ -645,6 +645,11 @@ export function taskDecisions(model, task, derived) {
 
 const codeSource = (r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code');
 
+// Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282). `hb task
+// findings` lists it, and `hb upgrade --preview` takes a reader's word for it from here alone.
+export const codeAdvice = (valid) => valid.filter(codeSource).flatMap((r) => [...(r.advice ?? []), ...(r.findings ?? []).filter((f) => f.severity !== 'blocker')]
+  .map((finding) => ({ receipt: r.file, finding, plain: !(r.findings ?? []).includes(finding) })));
+
 // --- accepted code findings kept over a change of hands (DH-3060) ---
 // An unfinished release empties `valid` of the build and its reviews. An accepted code finding nobody confirmed as repaired
 // stays owed all the same, as an entry of its own beside `valid`, so the old review never counts as a review again:

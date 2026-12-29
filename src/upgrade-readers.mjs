@@ -6,9 +6,9 @@ import { checkLockedComponents } from './build.mjs';
 import { hostRelease } from './host.mjs';
 import { builderRoot } from './identity.mjs';
 import { loadManifest } from './manifest.mjs';
-import { lockPath, STATE_DIRS, statePath } from './names.mjs';
+import { lockPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
 import { ledgerProblems, readLedger, releasePath } from './project.mjs';
-import { checkSourceUrl, componentContent, selectFiles } from './resolve.mjs';
+import { checkSourceUrl, componentContent, lockFingerprint, selectFiles } from './resolve.mjs';
 import { copyTree, git, hashFile, readJson, treeHash } from './util.mjs';
 
 const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
@@ -35,6 +35,16 @@ function checkCheckout(project, current, release, dir) {
       ledger.release !== release.id || ledgerProblems(release, dir, ledger, project).length ||
       current.content !== release.content || current.lockFingerprint !== release.lockFingerprint ||
       !isDeepStrictEqual(current.builder, release.builder)) throw new Error();
+}
+
+// The commit an installed release took its backlog reader from, when its own lock pins one from Git. The recorded
+// fingerprint proves the lock.
+function installedSource(dir, release) {
+  const file = path.join(dir, RELEASE_LOCK);
+  const lock = fs.existsSync(file) ? readJson(file) : {};
+  if (lockFingerprint(lock.components ?? {}, lock.bases ?? {}) !== release.lockFingerprint) return null;
+  const readers = Object.entries(lock.components ?? {}).filter(([id, c]) => c.kind === 'backlog' && release.components?.[id]?.enabled !== false).map(([, c]) => c);
+  return readers.length === 1 && readers[0].source?.type === 'git' && isId(readers[0].commit) ? readers[0].commit : null;
 }
 
 export function installedReader(project, id, integration, dest, current) {
@@ -67,7 +77,7 @@ export function installedReader(project, id, integration, dest, current) {
     copyTree(path.join(dir, 'bin'), bin, files);
     if (files.length !== Object.keys(hashes).filter(f => f.startsWith(prefix)).length ||
         files.some(f => hashFile(path.join(bin, f)) !== hashes[prefix + f])) throw new Error();
-    return identity(id, builder, treeHash(bin), commit);
+    return identity(id, builder, treeHash(bin), commit, installedSource(dir, release));
   }
   throw new Error();
 }

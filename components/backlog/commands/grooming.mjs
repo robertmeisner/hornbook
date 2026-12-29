@@ -11,7 +11,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -504,15 +504,11 @@ export default {
     const adviceEntry = (receipt, { id, severity, text }) => ({
       receipt, id, text: adviceText({ severity, text: hasExplanation(text) ? text : lookup(receipt, id) }),
     });
-    // Code advice: a counted code receipt's advice and every finding but its blockers, which never block (DH-1282); a
-    // finding already listed (an accepted one owed repair) is not repeated.
+    // A finding already listed (an accepted one owed repair) is not repeated as advice.
     const listed = new Set(findings.map((f) => `${f.receipt}#${f.finding}`));
     const advice = subject === 'code'
-      ? countedReceipts(model, t.id).valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
-        .flatMap((r) => [
-          ...(r.advice ?? []).map(({ id, text }) => ({ receipt: r.file, id, text })),
-          ...(r.findings ?? []).filter((f) => f.severity !== 'blocker').map((f) => adviceEntry(r.file, f)),
-        ])
+      ? codeAdvice(countedReceipts(model, t.id).valid)
+        .map(({ receipt, finding, plain }) => plain ? { receipt, id: finding.id, text: finding.text } : adviceEntry(receipt, finding))
         .filter((f) => !listed.has(`${f.receipt}#${f.id}`))
       : (d.advice ?? []).map((f) => {
         // The derived task advice already includes the severity notice. Check the original explanation first.

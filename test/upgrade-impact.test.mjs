@@ -416,7 +416,7 @@ test('a candidate must have been activated on the first-parent line before impor
   for (const file of ['lib/state.mjs', 'commands/grooming.mjs']) {
     fs.writeFileSync(path.join(silent, file), fs.readFileSync(path.join(silent, file), 'utf8').replaceAll('codeAdvice', 'unstatedRule'));
   }
-  manifest(p, '1.0.1', silent);
+  manifest(p, '1.0.4', silent);
   const unstated = await buildRelease(p);
   install(p, unstated.dir);
   commitSetup(p);
@@ -522,6 +522,8 @@ test('the offline selection honors disabled components and the exact cached Git 
   assert.equal(report.candidate.sourceRevision, commit);
   assert.equal(report.candidate.readerHash, pins.components.other.treeSha256);
   // Once installed, the release's own lock still names that commit.
+  manifest.components.other.licenseDecision = 'this fixture is hb itself';
+  writeJson(file, manifest);
   const pinned = await buildRelease(p);
   install(p, pinned.dir);
   commitSetup(p);

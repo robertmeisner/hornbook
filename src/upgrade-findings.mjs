@@ -18,13 +18,14 @@ const optional = (a) => a === undefined ? [] : list(a);
 const time = (s) => checked(s, typeof s === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s));
 const hold = (h) => h == null ? null : { at: time(h.at), by: token(h.by), until: h.until == null ? null : token(h.until) };
 
-function taskFacts(id, d, valid) {
+function taskFacts(id, d, valid, codeAdvice) {
   checked(d, d.id === id && Object.hasOwn(d, 'claim') && d.inputs && typeof d.inputs === 'object');
   const tip = d.inputs.taskBranch;
   const facts = {
     stage: d.stage, condition: d.condition == null ? null : token(d.condition),
     claim: d.claim == null ? null : { holder: token(d.claim.actor.id), receipt: receipt(d.claim.receipt, id) },
-    pause: d.paused == null ? null : time(d.paused.at), groomHold: hold(d.groomHold), startHold: hold(d.startHold),
+    // An older reader knows that a task is paused but not since when.
+    pause: d.paused == null ? (d.condition === 'PAUSED' ? 'unknown' : null) : time(d.paused.at), groomHold: hold(d.groomHold), startHold: hold(d.startHold),
     taskTip: tip == null ? null : checked(tip, isId(tip)),
   };
   const gap = d.inputs.integration === null || d.historyFetch || optional(d.historicalGaps).length || list(d.gates).some(g =>
@@ -36,11 +37,9 @@ function taskFacts(id, d, valid) {
   const owed = d.open.owed === undefined ? optional(d.repairs).filter(f => !f.repair) : list(d.open.owed);
   const blocking = new Set([...list(d.open.task), ...list(d.open.code), ...owed].map(f => ref(f.receipt, f.finding)));
   const advice = new Set(optional(d.advice).map(f => ref(f.receipt, f.id)));
-  // As in the findings command, only this reader's counted reviews and code rechecks establish code advice.
-  for (const r of valid) {
-    if (r.type !== 'review' && !(r.type === 'recheck' && r.subject === 'code')) continue;
-    for (const f of [...optional(r.advice), ...optional(r.findings).filter(f => f.severity !== 'blocker')]) advice.add(ref(r.file, f.id));
-  }
+  // Which code findings are advice is this reader's own rule. One that does not state it proves only what a receipt lists.
+  const code = valid.filter(r => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'));
+  for (const { receipt: file, finding } of codeAdvice ? list(codeAdvice(valid)) : code.flatMap(r => optional(r.advice).map(finding => ({ receipt: r.file, finding })))) advice.add(ref(file, finding.id));
   return { facts, blocking, advice, gap: !!gap };
 }
 
@@ -108,7 +107,7 @@ export function deriveFacts(state, model, repo, trackPatches) {
       // Kept apart from the facts, so what a finished task's receipts hold can never make it count as active.
       task.stage = checked(d.stage, typeof d.stage === 'string' && Object.hasOwn(STAGE, d.stage));
       const valid = state.countedReceipts ? state.countedReceipts(model, id).valid : [];
-      Object.assign(task, taskFacts(id, d, valid));
+      Object.assign(task, taskFacts(id, d, valid, typeof state.codeAdvice === 'function' ? state.codeAdvice : null));
       const start = valid.findLast(r => r.type === 'start-hold');
       if (start?.until && !start.cleared && start.until !== id && tasks.has(start.until) && ['REFINING', 'READY'].includes(d.stage)) {
         // Hold checks copy the stack. Keep the original verdict and replay only this task's queries with the target already on the stack.
@@ -162,7 +161,10 @@ export function compareTasks(project, a, b, patches) {
       const change = next.blocking.has(ref) ? 'newly blocking' : next.advice.has(ref) ? 'moved to advice' : 'no longer blocking';
       findings.push({ ref, change });
     }
-    if (!findings.length && JSON.stringify(before) === JSON.stringify(after)) continue;
+    // Both readers say paused and one cannot say since when: that alone is no change.
+    const paused = before.condition === 'PAUSED' && after.condition === 'PAUSED' && [before, after].some(f => f.pause === 'unknown');
+    const same = f => JSON.stringify(paused ? { ...f, pause: null } : f);
+    if (!findings.length && same(before) === same(after)) continue;
     const direction = before.stage === after.stage ? 'unchanged' : after.stage === 'CLOSED' ? 'closed' : before.stage === 'CLOSED' ? 'reopened'
       : STAGE[before.stage] < STAGE[after.stage] ? 'advance' : 'regress';
     changes.push({ id, before, after, direction, advancesWhileClaimed: !!before.claim && direction === 'advance', findings });

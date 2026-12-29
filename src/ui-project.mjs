@@ -13,7 +13,7 @@ import { projectBrand } from './ui-brand.mjs';
 import { answerInChild } from './ui-own-runs.mjs';
 import { dropLessons } from './ui-improvements.mjs';
 import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
-import { storeOf, transport } from './ui-remote-git.mjs';
+import { hasStore, storeOf, transport } from './ui-remote-git.mjs';
 import { readJson, sha256, userHome } from './util.mjs';
 
 // DH-1024: a project's manifest may add entries to the page menu, each validated here before any server starts, so
@@ -170,9 +170,10 @@ export const fetchedAt = (project) => lastFetch(commonDir(project.dir), runRoute
 // DH-2982: fetches the project's ledger in a child process. hb's limits end a silent remote within about a minute; the
 // bound here is for a hung child, far above a slow transfer that still moves.
 const FETCH_MS = 15 * 60000;
-// DH-3071: of a project opened by its address `beside` asks for its recorded runs and documents, after its backlog.
+// DH-3071: of a project opened by its address `beside` asks for its recorded runs and documents, after its backlog. The
+// address goes along in the environment, as other users of the computer can read the arguments of a program.
 export const fetchAside = (project, { signal, beside }) =>
-  answerInChild(path.join(builderRoot, 'src/ui-fetch-child.mjs'), { dir: project.dir, address: project.address, beside }, { ms: FETCH_MS, key: 'fetched', what: 'the backlog fetch', signal });
+  answerInChild(path.join(builderRoot, 'src/ui-fetch-child.mjs'), { dir: project.dir, beside }, { ...(project.address && { env: { HB_UI_ADDRESS: project.address } }), ms: FETCH_MS, key: 'fetched', what: 'the backlog fetch', signal });
 
 // DH-1578: the page's start report, read by `read` (a child process of its own, never the project's worker, so the Tasks
 // list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
@@ -197,7 +198,7 @@ const waitsOf = (report) => ({ ...splitWaiting(report.needsYou ?? []), waiting: 
 // DH-1399: the project's local ledger tip, with no fetch. The ref listing is read afresh, because refs() keeps one
 // listing per process and other hb commands move the ref while the page runs.
 export function ledgerTip(project) {
-  if (project.remote && !fs.existsSync(project.dir)) return null;
+  if (project.remote && !hasStore(project.dir)) return null;
   staleRefs(project.dir);
   return tip(project.dir, runRoute(project.dir));
 }

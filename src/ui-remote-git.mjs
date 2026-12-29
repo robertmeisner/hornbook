@@ -17,6 +17,16 @@ import { sha256, userHome } from './util.mjs';
 // Beside the user store, never inside it: a project may not lie there (assertStoreSeparate, src/names.mjs).
 export const storeOf = (address) => path.join(userHome(), '.hornbook-remotes', sha256(address).slice(0, 16));
 
+// Whether `dir` holds a store Git can read. A first start that was cut off leaves half of one, and an earlier hb on Windows
+// one marked as having no work tree, which hb's readers refuse. The next fetch makes both whole and keeps what is there.
+export function hasStore(dir) {
+  const read = (name) => fs.readFileSync(path.join(dir, '.git', name), 'utf8');
+  try { return !!read('HEAD') && !/^\s*bare = true\s*$/m.test(read('config')); } catch { return false; }
+}
+
+// What the pages say of the part beside the backlog that could not be read.
+export const UNREAD = { runs: 'The recorded runs could not be read.', documents: 'Git could not fetch the documents of the default branch.' };
+
 const LEDGER = originRoute.ref(BRANCH), CODE = 'refs/hb/code', REMOTE = 'hb-address';
 const invalid = () => new Error('Use an HTTPS, SSH or local file repository address without passwords, tokens or query parameters.');
 
@@ -55,7 +65,8 @@ function environments(base, protocol, dir, address) {
       || /^GIT_(SHALLOW_FILE|GRAFT_FILE|NAMESPACE|REPLACE_REF_BASE|PREFIX|QUARANTINE_PATH)$/i.test(key)) delete clean[key];
   }
   const query = withLongPaths({
-    ...clean, ...quietHostedTrace, GIT_DIR: dir,
+    // With forward slashes on every system: from another spelling `git init` makes a store without a work tree.
+    ...clean, ...quietHostedTrace, GIT_DIR: dir.split(path.sep).join('/'),
     GIT_ALLOW_PROTOCOL: protocol, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1',
     GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never',
     GCM_INTERACTIVE: 'never', HB_NO_QUESTIONS: '1',
@@ -146,7 +157,7 @@ export async function fetchBacklog(project, options = {}) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(dir, 0o700);
     dropOldLocks(store);
-    if (!fs.existsSync(path.join(store, 'HEAD'))) await run(['init', '--quiet', '--template='], { cwd: dir, env: query });
+    if (!hasStore(dir)) await run(['init', '--quiet', '--template='], { cwd: dir, env: query });
   });
   await said(refusal, async () => {
     const config = String(await run(['config', '--null', '--get-regexp', `^protocol(\\.${protocol})?\\.allow$`], { cwd: dir, env: query }));
@@ -170,9 +181,9 @@ export async function fetchBacklog(project, options = {}) {
 export async function fetchBeside(project, code, options = {}) {
   const { ask, bytes, fetch, has } = storeGit(project, options), { dir } = project;
   const failure = (words, work) => said(words, work).then(() => null, (e) => e.message);
-  const runs = await failure('The recorded runs could not be read.', () => writeRecordedRuns(dir, bytes, LEDGER));
+  const runs = await failure(UNREAD.runs, () => writeRecordedRuns(dir, bytes, LEDGER));
   if (!code || await has('HEAD') === code) return { runs, documents: null };
-  const documents = await failure('Git could not fetch the documents of the default branch.', async () => {
+  const documents = await failure(UNREAD.documents, async () => {
     await fetch(['--depth=1', '--filter=blob:none'], [`+HEAD:${CODE}`]);
     const at = await has(CODE), wanted = wantedDocuments(await ask(['ls-tree', '-r', '-z', at]));
     const held = await ask(['cat-file', '--batch-check=%(objectname) %(objecttype)'], `${wanted.join('\n')}\n`);

@@ -44,6 +44,7 @@ import { newAddress } from './ui-old-addresses.mjs';
 import { historyReader } from './ui-backlog-history.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
+import { UNREAD } from './ui-remote-git.mjs';
 import { releaseBanner, shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
@@ -587,7 +588,8 @@ export async function openUi(named = [], options = {}) {
     await state.starting.get(project);
     if (!project.ledger || ended) return;
     try { Object.assign(project.reading, { code: (await ask(project)).code, failed: null }); } catch (e) {
-      if (!ended) project.reading.failed = e.message;
+      // Runs and documents that were never read since this start wait for the backlog, so they failed with it.
+      if (!ended) Object.assign(project.reading, { ...UNREAD, ...project.reading, failed: e.message });
       return;
     }
     unfetched.delete(project);

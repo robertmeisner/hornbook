@@ -33,7 +33,8 @@ const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');
 // read fails, so a hung child never keeps its read in flight. `what` names the read in its errors. A test names in `ready`
 // the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting. DH-2343: an
 // aborted `signal` (the page stopping) ends the child's tree at once and fails the read after its close, so it is collected.
-export function answerInChild(script, input, { ms, ready = '', key, what, signal }) {
+// `env` is added to the child's environment, for what its arguments must not hold (DH-3071).
+export function answerInChild(script, input, { ms, ready = '', key, what, signal, env }) {
   return new Promise((resolve, reject) => {
     const stoppedError = () => new Error(`the page stopped the read of ${what}`);
     if (signal?.aborted) { reject(stoppedError()); return; }
@@ -55,9 +56,10 @@ export function answerInChild(script, input, { ms, ready = '', key, what, signal
       else reject(failure ?? new Error(answer?.error ?? `${what} reader ended without an answer`));
     };
     let child;
+    const given = { ...process.env, ...env };
     const stop = () => { stopped = true; cancel(); clearTimeout(timer); endTree(child, { graceMs: 0 }); };
     try {
-      child = spawn(process.execPath, [script, JSON.stringify({ ...input, out })], { ...startEnv(process.env), stdio: 'ignore', detached: DETACHED, windowsHide: true });
+      child = spawn(process.execPath, [script, JSON.stringify({ ...input, out })], { env: given, ...startEnv(given), stdio: 'ignore', detached: DETACHED, windowsHide: true });
     } catch (e) { done(e); return; }
     child.on('error', done);
     child.on('close', () => done());

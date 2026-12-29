@@ -7,7 +7,8 @@ import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { runRoute } from './archon.mjs';
 import { fetchBacklog, fetchBeside } from './ui-remote-git.mjs';
 
-const { dir, address, beside, out } = JSON.parse(process.argv[2]);
+const { dir, beside, out } = JSON.parse(process.argv[2]), address = process.env.HB_UI_ADDRESS;
+delete process.env.HB_UI_ADDRESS; // no program started here inherits it
 Object.assign(process.env, { GIT_TERMINAL_PROMPT: '0', HB_NO_QUESTIONS: '1' });
 let answer;
 try {

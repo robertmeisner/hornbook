@@ -21,7 +21,7 @@ import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, checkTaskId, parseTaskArgs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, parseTaskArgs, taskWritesWorkflowRefs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -329,6 +329,7 @@ export function callerGroups(model) {
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
 export function guardReadOnly() {
+  if (recorded()) throw new Error('this copy holds the backlog without the code, so it can only be read; make this change from a checkout of the project');
   // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
   // use their own throwaway remotes, so they still work; "1" makes every ledger read-only.
   const readonly = call.env.HB_READONLY;
@@ -1381,6 +1382,8 @@ function prepare(args, sync) {
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
+  // Before anything is fetched; the other writers come to the same guard (DH-3071).
+  if (recorded() && taskWritesWorkflowRefs(args)) guardReadOnly();
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());

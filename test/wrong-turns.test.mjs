@@ -73,7 +73,8 @@ const TURNS = [
   [['task', 'claim', 'dh-2', '--on', 'dh-1', '--as', 'claude:coord'], /run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
   [['task', 'claim', 'DH-2', '--on', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
   // The id as a plain word.
-  [['run', 'hornbook-groom', 'dh-1'], /run (hb run hornbook-groom DH-1)$/, project, GATED],
+  [['run', 'hornbook-groom', 'dh-1'], /run (hb run hornbook-groom DH-1 --as <host>:<name>)$/, project, GATED],
+  [['run', 'hornbook-groom', '--task', 'dh-1'], /run (hb run hornbook-groom --task DH-1 --as <host>:<name>)$/, project, GATED],
   [['run', 'hornbook-groom', 'dh-1', 'shorten', 'it'], /run the same command with DH-1 in place of dh-1$/],
   [['lane', 'prep', 'dh-1'], /run (hb lane prep DH-1)$/, project, GATED],
   [['lane', 'split', 'DH-2', 'dh-1', '--json'], /run (hb lane split DH-2 DH-1 --json)$/, project, GATED],

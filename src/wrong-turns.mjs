@@ -99,11 +99,11 @@ function runWorkflow(project, [workflow, ...rest], opts, typed, tokens) {
   if (!workflow) return ['hb run needs a workflow; to build a task run hb run hornbook-task --task <id> --as <host>:<name>, and to read a run hb run --check <run-id>'];
   const id = idHere(project, opts.task), message = rest.join(' ').trim();
   // A message can be long, so the answer then names only the id to correct.
-  if (id) return [`${writesIds([id])}; run ${rest.length ? `the same command with --task ${id}` : command(typed, tokens, idsAt(project, typed, valuesAt(tokens, 'task')))}`];
+  if (id) return [`${writesIds([id])}; run ${rest.length ? `the same command with --task ${id}` : command(typed, tokens, idsAt(project, typed, valuesAt(tokens, 'task')), asOption(opts))}`];
   // A refinement also takes its task as the first word of the message (groomRunTarget in archon.mjs).
   if (!opts.task && currentWorkflow(workflow) === 'hornbook-groom') {
     const [word] = message.split(/\s/), own = idHere(project, word);
-    if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }) : `the same command with ${own} in place of ${word}`}`];
+    if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }, asOption(opts)) : `the same command with ${own} in place of ${word}`}`];
   }
   // A build of nothing would only cost money. An empty --task, as from a variable that is not set, names no task either.
   if (currentWorkflow(workflow) === 'hornbook-task' && !opts.task && !message && opts['message-file'] === undefined && !opts.preflight) {

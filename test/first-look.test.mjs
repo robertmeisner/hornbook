@@ -18,7 +18,7 @@ const SHARED = path.resolve(import.meta.dirname, '../components/workflows/.share
 const POSIX = process.platform !== 'win32';
 const scratch = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
 const run = (cmd, args, options = {}) => {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, ...options });
+  const r = spawnSync(cmd, args, { encoding: 'utf8', ...options, windowsHide: true });
   assert.equal(r.status, 0, `${cmd} ${args.join(' ')}: ${r.error ?? r.stderr}`);
   return r.stdout.trim();
 };
@@ -197,7 +197,7 @@ test('a look that cannot happen ends its step with 0 and gives the review the re
     fs.writeFileSync(path.join(holder, 'agent.mjs'), "import fs from 'node:fs'; fs.writeFileSync(import.meta.dirname + '/on', ''); setInterval(() => {}, 1000);\n");
     const held = programs({ file: path.join(holder, 'agent.mjs') }, { HB_HOME: env.HB_HOME });
     const holding = agentPoolEnv(dir, held, { workflow: 'hornbook-task', fastLane: false, artifacts: art });
-    const child = spawn(holding.CLAUDE_BIN_PATH, ['work'], { env: holding, stdio: 'ignore' });
+    const child = spawn(holding.CLAUDE_BIN_PATH, ['work'], { env: holding, stdio: 'ignore', windowsHide: true });
     try {
       await until(() => fs.existsSync(path.join(holder, 'on')), 'the holder');
       const clock = handClock();
@@ -260,7 +260,7 @@ test('the look leaves nothing behind: no process, no folder, no file in the proj
   const { dir, art } = project('First look: run: node make.mjs | open: out/page.txt | who: a visitor', { 'make.mjs': `
     import { spawn } from 'node:child_process'; import fs from 'node:fs';
     fs.mkdirSync('out'); fs.writeFileSync('out/page.txt', 'Made just now'); fs.writeFileSync('office.mjs', 'changed'); fs.writeFileSync(process.env.TMPDIR + '/more', 'x');
-    const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); server.unref();
+    const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', windowsHide: true }); server.unref();
     fs.writeFileSync(process.env.SERVER, String(server.pid));` });
   const server = path.join(scratch('server'), 'pid');
   const folders = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('hb-first-look-'));

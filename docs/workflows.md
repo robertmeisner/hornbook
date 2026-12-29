@@ -1005,7 +1005,7 @@ In the run's artifacts folder: `provenance.json`, `change.json`, `viewpoints.jso
 
 ### Time and tokens
 
-The first run took 65 minutes, cost about 10 dollars at list price, and found nine smaller faults. Four tryouts made by hand before it took 23 to 65 minutes each.
+The first run took 65 minutes, cost about 10 dollars at list price, and found nine smaller faults. Four tryouts made by hand before it took 23 to 65 minutes each. A new project stops a run at 10 dollars, although work on a subscription does not count toward that by default: [what a tryout costs](guide/tryout.md#what-it-costs).
 
 ## `hornbook-task`: Implement and review a task
 

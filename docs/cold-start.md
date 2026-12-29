@@ -19,7 +19,7 @@ node --version; git --version
 git clone <the repository URL> hornbook && git -C hornbook checkout "$(git -C hornbook tag --list 'v*' --sort=-v:refname | head -n 1)"   # only when it is not on disk; takes the newest published version
 npm install -g <the hornbook folder>              # per project instead: npm install --save-dev <folder>, then npx hb ...
 hb --version
-hb brief                                          # prints: no harness yet; its question about a shared hb is answered already, so do not ask it again
+hb brief                                          # prints: no harness yet, and the two commands that set one up
 git rev-parse --show-prefix                       # an empty line in the top folder of the repository; anything else: stop and ask
 git status -sb                                    # the person's own unfinished work and commits not pushed yet: ask about them first
 git check-ignore <each file with keys or passwords>   # prints nothing: offer to add the file to .gitignore

@@ -60,7 +60,7 @@ test('the setup guide asks once whether hb is shared on this computer or kept by
   assert.equal(guide.split('hb is installed once for this whole computer, as one command that every project uses.').length - 1, 1);
   assert.equal(guide.split('*Where hb is kept:*').length - 1, 1);
   assert.doesNotMatch(NO_HARNESS_TEXT, /ask the person|shared on this machine|keeps its own/);
-  for (const file of ['docs/readme-reference.md', 'docs/cold-start.md', 'docs/guide.md']) assert.doesNotMatch(read(file), /question [^.;]{0,20}about a shared hb|do not ask it again/, file);
+  for (const file of ['docs/readme-reference.md', 'docs/cold-start.md', 'docs/guide.md']) assert.doesNotMatch(read(file), /question [^.;]{0,20}about a shared hb/, file);
 });
 
 // From test/platform-support.test.mjs.

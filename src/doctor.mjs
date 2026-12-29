@@ -563,7 +563,10 @@ export function gitSnapshotWarnings(version, project) {
 
 // The release's own record, or null for one that is missing or damaged: hb doctor names the damage and reads on (DH-3080).
 function releaseRecord(project, id) {
-  try { return readJson(path.join(releasePath(project, id), 'release.json')) ?? null; } catch { return null; }
+  try {
+    const record = readJson(path.join(releasePath(project, id), 'release.json'));
+    return record && typeof record === 'object' ? record : null;
+  } catch { return null; }
 }
 
 // The release's Archon facts, or those of harness.json before a release: what claudeConfig reads to tell whether a Claude step runs.
@@ -901,8 +904,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const damage = releaseDamage(project, { route: routed.route, target: compared.target });
     report.damaged = Boolean(damage);
     if (damage) report.damage = damage;
-    const saving = damage || report.drift.length ? null : activationStep(project, compared.target, routed.route);
-    report.release = { ...compared, setup: setupStep(project, routed.route) ?? saving };
+    const saving = () => setupStep(project, routed.route) ?? (report.drift.length ? null : activationStep(project, compared.target, routed.route));
+    report.release = { ...compared, setup: damage ? null : saving() };
   }
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);

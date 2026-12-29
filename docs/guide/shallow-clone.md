@@ -16,6 +16,10 @@ A task that has not landed shows at IMPLEMENTING in a clone with all branches, e
 
 A task that really waits for its landing keeps its usual next step. The counts per stage in the brief's flow section and the views of `hb ui` still show the task at VERIFY.
 
+## What hb doctor says
+
+`hb doctor` cannot compare the project's release with the integration branch in such a clone. Its first line says that the clone holds only part of the history, and the `next:` line names a `git fetch --unshallow` command that also fetches the other branches, the backlog among them.
+
 ## How to repair it
 
 Run the command hb names, in the clone:

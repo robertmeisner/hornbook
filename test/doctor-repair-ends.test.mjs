@@ -122,19 +122,24 @@ test('after hb apply --force the setup is named as not saved, then as not pushed
 });
 
 test('after hb activate finished an interrupted activation the saved setup ends the state', async () => {
-  const dir = await project();
-  const manifest = path.join(dir, 'hornbook.json');
-  writeJson(manifest, { ...readJson(manifest), version: '1.0.1' });
-  const built = await buildRelease(dir);
-  install(dir, built.dir, { activateNow: false });
-  writeJson(statePath(dir, 'pending.json'), { target: 'shop-1.0.1', from: 'shop-1.0.0', action: 'activate', files: {} });
-  assert.equal(follow(dir), 'hb activate shop-1.0.1');
-  const lines = says(dir);
-  assert.match(lines[0], /release shop-1\.0\.1 is active; the setup is not saved yet/);
-  follow(dir, lines);
-  healthy(dir, 'after the setup was saved and pushed');
-  assert.equal(git(dir, 'status', '--porcelain'), '');
-  assert.equal(git(dir, 'ls-files', RELEASE), '', 'the older release folder is out of Git');
+  for (const [components, step] of [
+    [{}, /^git add .*shop-1\.0\.1.*\ngit rm .*shop-1\.0\.0/],
+    // More files than a line should hold: the command that lists them stands in their place.
+    [{ delivery: { ...part('delivery'), kind: 'skills' } }, /^hb activate shop-1\.0\.1 and the git add commands it lists\ngit commit /],
+  ]) {
+    const dir = await project(), manifest = path.join(dir, 'hornbook.json'), old = readJson(manifest);
+    writeJson(manifest, { ...old, version: '1.0.1', components: { ...old.components, ...components } });
+    const built = await buildRelease(dir);
+    install(dir, built.dir, { activateNow: false });
+    writeJson(statePath(dir, 'pending.json'), { target: 'shop-1.0.1', from: 'shop-1.0.0', action: 'activate', files: {} });
+    assert.equal(follow(dir), 'hb activate shop-1.0.1');
+    const lines = says(dir);
+    assert.match(lines[0], /release shop-1\.0\.1 is active; the setup is not saved yet/);
+    assert.match(follow(dir, lines), step);
+    healthy(dir, 'after the setup was saved and pushed');
+    assert.equal(git(dir, 'status', '--porcelain'), '');
+    assert.equal(git(dir, 'ls-files', RELEASE), '', 'the older release folder is out of Git');
+  }
 });
 
 test('one step repairs a damaged release: changed in the folder only, staged, committed and pushed', async () => {

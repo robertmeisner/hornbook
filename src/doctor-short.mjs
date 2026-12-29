@@ -73,7 +73,7 @@ export function shortDoctorLines(r) {
     ...r.drift.map((d) => `drift ${d}`),
     ...(r.manual ?? []),
     ...(r.nextStepsNote ? [r.nextStepsNote] : []),
-    ...(r.release?.next && !r.release.setup ? [comparisonLine(r.release)] : []),
+    ...(r.release?.next && !r.release.setup && !r.release.short ? [comparisonLine(r.release)] : []),
     // Before the steps: the last line of hb doctor is what to do next.
     'every row, with the reason and the check of each step: hb doctor --all',
     ...mine.map((i) => `you: ${i.step}`),

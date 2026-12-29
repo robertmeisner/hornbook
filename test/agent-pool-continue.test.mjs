@@ -13,6 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { agentPoolProblem } from '../src/agent-pool.mjs';
 import { codexSession } from '../src/agent-pool-continue.mjs';
 import { PassThrough } from 'node:stream';
+import { isDeepStrictEqual } from 'node:util';
 import { projectIo } from '../src/pump.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 import { validate } from '../src/manifest.mjs';
@@ -23,13 +24,14 @@ let seq = 0;
 const scratch = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
 const ARTIFACTS = path.join(TEST_TMP, 'artifacts');
 // ThreadForkParams of `codex app-server generate-json-schema` (codex-cli 0.177.3).
-const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'excludeTurns', 'lastTurnId', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadId', 'threadSource'];
+const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'attachToSource', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'excludeTurns', 'lastTurnId', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadId', 'threadSource'];
 const LIMITS = { idleSeconds: 600, contextTokens: 20000 };
 
 // The fake app-server: thread/start and thread/fork make a new thread, thread/resume attaches to the one it names; a
 // resume or fork of an unknown thread, or a fork parameter Codex's thread/fork does not take, is answered with an error
 // as Codex does. Each thread is a file under CODEX_HOME/threads listing the folders that attached to it, so a test sees
 // whose turns a thread would hold. It reports FAKE_CONTEXT tokens for the thread and exits 0 at the end of its input.
+// FAKE_REFUSE ([method, 'error' or 'no id']) refuses the requests hb adds to hide a session (DH-3063), never Archon's own.
 const CODEX = path.join(scratch('agent'), 'fake-codex');
 fs.writeFileSync(CODEX, `#!${process.execPath}
 const fs = require('fs');
@@ -38,17 +40,22 @@ const FORK_KEYS = ${JSON.stringify(FORK_KEYS)};
 const log = (x) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(x) + '\\n');
 const send = (x) => process.stdout.write(JSON.stringify(x) + '\\n');
 log({ argv: process.argv.slice(2) });
-let rest = '';
+const [refuse, how] = JSON.parse(process.env.FAKE_REFUSE ?? '[]');
+const added = (m) => ({ initialize: m.params?.capabilities?.experimentalApi, 'thread/start': typeof m.id !== 'number', 'thread/name/set': true, 'thread/fork': m.params?.attachToSource })[m.method];
+let rest = '', experimental = false, made = 0;
 process.stdin.on('data', (d) => {
   rest += d;
   for (let i; (i = rest.indexOf('\\n')) >= 0; rest = rest.slice(i + 1)) {
     const m = JSON.parse(rest.slice(0, i));
     log({ request: m });
+    if (m.method === refuse && added(m)) { send({ id: m.id, ...(how === 'error' ? { error: { code: -32600, message: 'PRIVATE DETAIL' } } : { result: {} }) }); continue; }
+    if (m.method === 'initialize') experimental = m.params.capabilities?.experimentalApi === true;
+    if (m.params?.attachToSource && !experimental) { send({ id: m.id, error: { code: -32600, message: 'attachToSource requires experimentalApi capability' } }); continue; }
     if (!['thread/start', 'thread/resume', 'thread/fork'].includes(m.method)) { send({ id: m.id, result: {} }); continue; }
     const file = (t) => path.join(process.env.CODEX_HOME, 'threads', t + '.json');
     const bad = m.method === 'thread/fork' && Object.keys(m.params).find((k) => !FORK_KEYS.includes(k));
     if (bad || (m.method !== 'thread/start' && !fs.existsSync(file(m.params.threadId)))) { send({ id: m.id, error: { code: -32600, message: bad ? 'unknown field ' + bad : 'no rollout found for thread id ' + m.params.threadId } }); continue; }
-    const id = m.method === 'thread/resume' ? m.params.threadId : 'thread-' + process.pid + '-' + Date.now();
+    const id = m.method === 'thread/resume' ? m.params.threadId : 'thread-' + process.pid + '-' + Date.now() + '-' + ++made;
     const thread = fs.existsSync(file(id)) ? JSON.parse(fs.readFileSync(file(id), 'utf8')) : { forkedFrom: m.method === 'thread/fork' ? m.params.threadId : null, folders: [] };
     thread.folders.push(m.params.cwd);
     fs.mkdirSync(path.dirname(file(id)), { recursive: true });
@@ -80,10 +87,10 @@ const startParams = (cwd, effort = 'low') => ({ cwd, sandbox: 'danger-full-acces
 
 // Starts one Codex step through the pool's shim as Archon would and writes `requests` (JSON-RPC, one per line) on its
 // input; `release` ends the input, so the agent exits 0. Resolves the step's pool line and the fake's log.
-function step(env, node, requests, { context = 5000, account, provider = 'codex', argv = ARGV, run = `run-continue-${++seq}` } = {}) {
+function step(env, node, requests, { context = 5000, account, provider = 'codex', argv = ARGV, run = `run-continue-${++seq}`, refuse = [] } = {}) {
   const log = path.join(scratch('log'), 'log.jsonl');
   const child = spawn(provider === 'claude' ? env.CLAUDE_BIN_PATH : env.CODEX_BIN_PATH, argv, {
-    env: { ...env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }), FAKE_LOG: log, FAKE_CONTEXT: String(context), CODEX_HOME: account ?? path.join(TEST_TMP, 'codex-home') },
+    env: { ...env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }), FAKE_LOG: log, FAKE_CONTEXT: String(context), FAKE_REFUSE: JSON.stringify(refuse), CODEX_HOME: account ?? path.join(TEST_TMP, 'codex-home') },
     stdio: 'pipe', windowsHide: true,
   });
   let stdout = '', stderr = '';
@@ -91,10 +98,9 @@ function step(env, node, requests, { context = 5000, account, provider = 'codex'
   child.stderr.on('data', (d) => { stderr += d; });
   const exited = new Promise((resolve) => child.once('close', (code) => resolve(code)));
   for (const r of requests) child.stdin.write(`${JSON.stringify(r)}\n`);
-  // Answered once the fake has replied to the last request, so the session is known before the input ends.
+  // Answered once every request has its reply, so the session is known before the input ends.
   const answered = () => new Promise((resolve, reject) => {
-    const want = requests.at(-1)?.id;
-    const check = () => { if (want === undefined || stdout.split('\n').some((l) => parseLine(l)?.id === want)) { clearTimeout(timer); child.off('text', check); resolve(); } };
+    const check = () => { const replies = stdout.split('\n').map((l) => parseLine(l)?.id); if (requests.every((r) => replies.includes(r.id))) { clearTimeout(timer); child.off('text', check); resolve(); } };
     const timer = setTimeout(() => reject(new Error(`${node}: no answer within ${WAIT_MS} ms; stdout ${JSON.stringify(stdout)}, stderr ${JSON.stringify(stderr)}`)), WAIT_MS);
     child.on('text', check);
     check();
@@ -106,11 +112,25 @@ function step(env, node, requests, { context = 5000, account, provider = 'codex'
     const line = read(path.join(ARTIFACTS, run, 'agent-pool.jsonl')).at(-1);
     const logged = read(log);
     const session = stdout.split('\n').map(parseLine).find((m) => m?.result?.thread)?.result.thread.id;
-    return { run, line, argv: logged[0].argv, requests: logged.slice(1).map((l) => l.request), session };
+    return { run, line, argv: logged[0].argv, requests: logged.slice(1).map((l) => l.request), session, stdout, stderr };
   };
   return { run, answered, release, sendTurn() { const request = turn(stdout.split('\n').map(parseLine).find((m) => m?.result?.thread).result.thread.id); requests.push(request); child.stdin.write(JSON.stringify(request) + '\n'); } };
 }
 const once = async (env, node, requests, opts) => { const s = step(env, node, requests, opts); await s.answered(); return s.release(); };
+// Archon's requests as Codex gets them when hb hides the session (DH-3063): the handshake names the experimental API, and
+// a fresh start becomes a holder session, its name, and Archon's own request as a fork attached to that holder.
+const EXPERIMENTAL = { capabilities: { requestAttestation: false, experimentalApi: true } };
+const attached = (request) => ({ ...request, params: { ...request.params, attachToSource: true } });
+function assertHidden(got, [init, start, ...later]) {
+  const one = (method) => { const all = got.filter((r) => r.method === method); assert.equal(all.length, 1, method); return all[0]; };
+  const [first, holder, name, fork] = ['initialize', 'thread/start', 'thread/name/set', 'thread/fork'].map(one);
+  assert.deepEqual(first, { ...init, params: EXPERIMENTAL });
+  assert.deepEqual(holder, { ...start, id: holder.id });
+  assert.equal(typeof holder.id, 'string', 'never one of Archon\'s own request ids');
+  assert.deepEqual(fork, attached({ ...start, method: 'thread/fork', params: { ...start.params, threadId: name.params.threadId, excludeTurns: true } }));
+  assert.deepEqual(got.filter((r) => ![first, holder, name, fork].includes(r)), later);
+  return name.params.threadId;
+}
 const startReq = (cwd, effort) => [{ id: 0, method: 'initialize', params: {} }, { id: 1, method: 'thread/start', params: startParams(cwd, effort) }];
 
 test('setting: continue takes codex only, with both limits as whole numbers in range', () => {
@@ -150,8 +170,8 @@ test('carried: the next implement agent of another run continues the idle sessio
   // A round suffix is dropped: implement-r2 of another run is the same step.
   const second = await once(env, 'implement-r2', startReq('/work/run-b'));
   assert.deepEqual(second.argv, ARGV, 'the command line is unchanged');
-  assert.deepEqual(second.requests[1], { id: 1, method: 'thread/fork', params: { ...startParams('/work/run-b'), threadId: session, excludeTurns: true } });
-  assert.deepEqual(second.requests[0], startReq()[0]);
+  assert.deepEqual(second.requests, [{ ...startReq()[0], params: EXPERIMENTAL },
+    attached({ id: 1, method: 'thread/fork', params: { ...startParams('/work/run-b'), threadId: session, excludeTurns: true } })]);
   assert.deepEqual({ start: second.line.start, from: second.line.from, freshBecause: second.line.freshBecause }, { start: 'carried', from: session, freshBecause: undefined });
   assert.deepEqual(thread(second.session), { forkedFrom: session, folders: ['/work/run-b'] });
   // The fork is idle after the second agent; the record it was carried from is gone.
@@ -202,7 +222,7 @@ test('resumed: Archon\'s own continuation passes unchanged and its session is ne
   const { session } = first;
   const resume = [{ id: 0, method: 'initialize', params: {} }, { id: 1, method: 'thread/resume', params: { threadId: session, cwd: '/work/a', excludeTurns: true } }];
   const own = await once(env, 'implement-continue', resume);
-  assert.deepEqual(own.requests, resume);
+  assert.deepEqual(own.requests, [{ ...resume[0], params: EXPERIMENTAL }, resume[1]]);
   assert.deepEqual(own.argv, ARGV);
   assert.deepEqual([own.line.start, own.line.from, own.line.freshBecause], ['resumed', undefined, undefined]);
   // Its earlier idle record is gone, so the next implement agent cannot take it as well.
@@ -219,19 +239,19 @@ test('carried, then the owner resumes: the earlier run\'s thread holds only its 
   // Run A's own next try resumes its thread after run B carried it.
   const resume = [{ id: 0, method: 'initialize', params: {} }, { id: 1, method: 'thread/resume', params: { threadId: session, cwd: '/work/a', excludeTurns: true } }];
   const own = await once(env, 'implement-continue', resume, { run: first.run });
-  assert.deepEqual(own.requests, resume);
+  assert.deepEqual(own.requests, [{ ...resume[0], params: EXPERIMENTAL }, resume[1]]);
   assert.equal(own.line.start, 'resumed');
-  assert.deepEqual(thread(session), { forkedFrom: null, folders: ['/work/a', '/work/a'] });
+  assert.deepEqual(thread(session), { forkedFrom: assertHidden(first.requests, startReq('/work/a')), folders: ['/work/a', '/work/a'] });
   assert.deepEqual(thread(other.session), { forkedFrom: session, folders: ['/work/b'] });
   // Both are idle now, each once: run B's fork and run A's thread as its resume left it.
   assert.deepEqual(records(env).map((r) => [r.session, r.run]), [[other.session, other.run], [session, first.run]]);
 });
 
-test('lines without the setting: a Codex session request passes unchanged and the start is named, Claude too', posixOnly, async () => {
+test('lines without the setting: a Codex session starts fresh and the start is named, Claude too', posixOnly, async () => {
   const env = poolEnv(project({ total: 2 }));
   const first = await once(env, 'implement', startReq('/work/a'));
   const second = await once(env, 'implement', startReq('/work/b'));
-  assert.deepEqual(second.requests, startReq('/work/b'));
+  assertHidden(second.requests, startReq('/work/b'));
   assert.deepEqual([first.line.start, second.line.start, second.line.freshBecause], ['fresh', 'fresh', undefined]);
   assert.ok(!fs.existsSync(idleDir(env)), 'no idle record is kept without the setting');
   const resumed = await once(env, 'implement', [{ id: 1, method: 'thread/resume', params: { threadId: 'x', cwd: '/work/a' } }]);
@@ -242,6 +262,45 @@ test('lines without the setting: a Codex session request passes unchanged and th
   assert.equal(claude.line.start, 'resumed');
   const fresh = await once(on, 'review', [], { provider: 'claude', argv: ['-p'] });
   assert.deepEqual([fresh.line.start, fresh.line.freshBecause], ['fresh', 'agentPool.continue covers Codex only']);
+});
+
+// DH-3063: where Codex does not hide a session, the step starts as it did before and one line says the session is listed.
+const forkReq = (threadId) => [startReq()[0], { id: 1, method: 'thread/fork', params: { ...startParams('/work/b'), threadId, excludeTurns: true } }];
+for (const [what, kind, refuse] of [
+  ['the handshake', 'fresh', ['initialize', 'error']],
+  ['the holder', 'fresh', ['thread/start', 'error']], ['the holder', 'fresh', ['thread/start', 'no id']],
+  ['the holder\'s name', 'fresh', ['thread/name/set', 'error']],
+  ['the attached fork', 'fresh', ['thread/fork', 'error']], ['the attached fork', 'fresh', ['thread/fork', 'no id']],
+  ['a fork Archon asks for', 'fork', ['thread/fork', 'error']], ['a fork Archon asks for', 'fork', ['thread/fork', 'no id']],
+  ['a carried fork', 'carried', ['thread/fork', 'error']], ['a carried fork', 'carried', ['thread/fork', 'no id']],
+  ['a start with a setting no fork takes', 'other', []],
+]) {
+  test(`not hidden: ${what}${refuse.length ? ` is answered with ${refuse[1]}` : ''}, so the original request reaches Codex once and one line names the listed session`, posixOnly, async () => {
+    const env = poolEnv(project({ total: 2, ...(kind === 'carried' && { continue: { codex: LIMITS } }) }));
+    const first = ['fork', 'carried'].includes(kind) ? await once(env, 'implement', startReq('/work/a')) : null;
+    const requests = kind === 'fork' ? forkReq(first.session) : startReq('/work/b');
+    if (kind === 'other') requests[1].params.newSetting = true;
+    const s = await once(env, 'implement', requests, { refuse });
+    const original = kind === 'carried' ? forkReq(first.session)[1] : requests[1];
+    assert.equal(s.requests.filter((r) => isDeepStrictEqual(r, original)).length, 1, JSON.stringify(s.requests));
+    assert.equal(s.line.start, { fork: 'resumed', carried: 'carried' }[kind] ?? 'fresh');
+    const answers = s.stdout.split('\n').map(parseLine).filter((m) => m && 'id' in m);
+    assert.deepEqual(answers.map((m) => [m.id, m.error]), [[0, undefined], [1, undefined]], 'Archon gets one good answer to each request');
+    assert.deepEqual(thread(s.session).folders, ['/work/b']);
+    const said = s.stderr.split('\n').filter(Boolean);
+    assert.equal(said.length, 1, s.stderr);
+    assert.match(said[0], /^hb: .*chat list/);
+    assert.ok(said[0].includes(s.session), said[0]);
+    assert.doesNotMatch(said[0], /PRIVATE/);
+  });
+}
+
+test('a session Codex never saves is left as it is, without a line', posixOnly, async () => {
+  const requests = startReq('/work/a');
+  requests[1].params.ephemeral = true;
+  const s = await once(poolEnv(project({ total: 2 })), 'implement', requests);
+  assert.deepEqual(s.requests[1], requests[1]);
+  assert.equal(s.stderr, '');
 });
 
 const economy = (workflow) => ({ ...poolEnv(project({ total: 3, continue: { codex: LIMITS } }), workflow), HB_AGENT_POOL_ECONOMY: '1' });
@@ -267,7 +326,7 @@ for (const [workflow, node] of [['task', 'review'], ['recheck', 'review'], ['gro
     await once(env, node, startReq('/a'));
     const requests = [...startReq('/b'), turn('other')];
     const next = await once(env, node + '-r2', requests);
-    assert.deepEqual(next.requests, requests);
+    assertHidden(next.requests, requests);
     assert.equal(next.line.start, 'fresh');
   });
 }
@@ -328,8 +387,9 @@ test('economy wrapper delivers the notice in the existing turn only on carry', p
     s.sendTurn();
     await s.answered();
     const { requests, session } = await s.release();
+    if (cwd === '/a') { assertHidden(requests, [...startReq(cwd), turn(session)]); continue; }
     assert.equal(requests.length, 3);
-    if (cwd === '/b') assert.match(requests[2].params.input.shift().text, /Only the current assignment/);
+    assert.match(requests[2].params.input.shift().text, /Only the current assignment/);
     assert.deepEqual(requests[2], turn(session));
   }
 });
@@ -370,7 +430,7 @@ for (const action of ['answer', 'resume']) {
     const continued = { ...env, HB_AGENT_POOL_ECONOMY: marker };
     const review = await once(continued, 'review-r1', startReq('/current'), { run });
     assert.equal(review.line.start, 'fresh');
-    assert.deepEqual(review.requests, startReq('/current'));
+    assertHidden(review.requests, startReq('/current'));
     const requests = [{ id: 1, method: 'thread/resume', params: { threadId: review.session, cwd: '/current' } }];
     const own = await once(continued, 'review-r2', requests, { run });
     assert.equal(own.line.start, 'resumed');

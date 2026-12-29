@@ -73,13 +73,21 @@ test.afterEach(async () => {
 });
 const lines = (run) => fs.readFileSync(path.join(TEST_TMP, 'artifacts', run, 'agent-pool.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
-test('pool off: a project without agentPool keeps the Archon environment it has today', () => {
+test('pool off: a project without agentPool changes only the Codex launcher in the Archon environment (DH-3063)', () => {
   const [dir] = project(undefined);
   const env = baseEnv();
   const out = agentPoolEnv(dir, env, { workflow: 'hornbook-task', fastLane: () => assert.fail('the lane is not read with the pool off') });
-  assert.equal(out.CLAUDE_BIN_PATH, AGENT);
-  assert.equal(out.CODEX_BIN_PATH, AGENT);
-  assert.equal(out, env);
+  assert.deepEqual({ ...out, CODEX_BIN_PATH: AGENT }, env);
+  assert.match(path.basename(out.CODEX_BIN_PATH), process.platform === 'win32' ? /^hb-agent-codex-[0-9a-f]{12}\.exe$/ : /^hb-agent-codex-[0-9a-f]{12}$/);
+  // Without a Codex, or where the launcher cannot be written, the launch keeps what it has; the second says so once.
+  const { CODEX_BIN_PATH: _none, ...withoutCodex } = env;
+  assert.equal(agentPoolEnv(dir, withoutCodex), withoutCodex);
+  const file = path.join(scratch('no-home'), 'file'), warned = [];
+  fs.writeFileSync(file, '');
+  const blocked = { ...env, HB_HOME: file };
+  assert.equal(agentPoolEnv(dir, blocked, { warn: (l) => warned.push(l) }), blocked);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /^hb: warning: .*Codex.*chat list/);
 });
 
 test('pool on: the launch points both agent executables at wrapper shims that name the real ones', posixOnly, () => {
@@ -97,9 +105,15 @@ test('pool on: the launch points both agent executables at wrapper shims that na
   fs.writeFileSync(archonEnvFile, 'CLAUDE_BIN_PATH=/opt/claude\n');
   const { CLAUDE_BIN_PATH: _unset, ...withoutClaude } = baseEnv();
   assert.throws(() => agentPoolEnv(dir, withoutClaude, { configFiles: [archonEnvFile] }), /named only in Archon's own files.*CLAUDE_BIN_PATH .*environment that starts hb/);
+  // Windows still gets its Codex launcher: a program, since Archon starts Codex there without a shell.
   const warned = [];
-  assert.equal(agentPoolEnv(dir, withoutClaude, { platform: 'win32', warn: (l) => warned.push(l) }), withoutClaude);
-  assert.match(warned.join('\n'), /not offered on Windows \(win32\)/);
+  const build = (source, exe) => fs.writeFileSync(exe, source);
+  const onWindows = agentPoolEnv(dir, withoutClaude, { platform: 'win32', warn: (l) => warned.push(l), shimOptions: { build } });
+  assert.deepEqual({ ...onWindows, CODEX_BIN_PATH: AGENT }, withoutClaude);
+  assert.match(path.basename(onWindows.CODEX_BIN_PATH), /^hb-agent-codex-[0-9a-f]{12}\.exe$/);
+  assert.equal(fs.existsSync(path.join(path.dirname(onWindows.CODEX_BIN_PATH), 'hb')), false, 'the launcher lies outside the folder on a step\'s PATH');
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /not offered on Windows \(win32\)/);
 });
 
 test('roles: the default map, a dropped round suffix and the fast lane', () => {

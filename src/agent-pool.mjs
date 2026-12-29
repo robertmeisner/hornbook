@@ -166,16 +166,16 @@ function nodeOf(env) {
 // step, DH-2209) its standard output is passed through a pipe, and an agent that writes nothing on it within `limit` ms
 // of its start is stopped (SIGTERM, then SIGKILL) with one line on standard error; the result then has `timedOut`.
 // shortcut: the first byte stops the timer, while Archon waits for the first SDK message; upgrade if agents hang between.
-// With `input` or `output` (a pooled Codex app-server, DH-2265) standard input or output pass through those streams.
-function runReal(real, args, env, { limit = 0, input, output } = {}) {
+// Standard input and output pass through the streams in `input` and `output`, in that order (a Codex app-server, DH-2265).
+function runReal(real, args, env, { limit = 0, input = [], output = [] } = {}) {
   return new Promise((resolve) => {
     const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
-    const piped = limit || output;
-    const child = spawn(cmd, argv, { stdio: [input ? 'pipe' : 'inherit', piped ? 'pipe' : 'inherit', 'inherit'], env, windowsHide: true });
-    if (input) {
+    const piped = limit || output.length;
+    const child = spawn(cmd, argv, { stdio: [input.length ? 'pipe' : 'inherit', piped ? 'pipe' : 'inherit', 'inherit'], env, windowsHide: true });
+    if (input.length) {
       // An agent that stopped reading is no reason to fail the wrapper; its exit says how it ended.
       child.stdin.on('error', () => {});
-      process.stdin.pipe(input).pipe(child.stdin);
+      [process.stdin, ...input, child.stdin].reduce((from, to) => from.pipe(to));
     }
     const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
     const timers = [];
@@ -192,13 +192,14 @@ function runReal(real, args, env, { limit = 0, input, output } = {}) {
     if (limit) child.stdout.once('data', () => clearTimeout(timers[0]));
     // A reader that went away reaches the agent as it would without the pipe.
     process.stdout.on('error', () => child.stdout.destroy());
-    (output ? child.stdout.pipe(output) : child.stdout).pipe(process.stdout);
+    const written = [child.stdout, ...output].reduce((from, to) => from.pipe(to));
+    written.pipe(process.stdout);
     // Ends once the agent has exited and its output has ended and been written on; a process the agent left holding its
     // output gets 5 s. The output's own end is awaited, not the agent's close: a stream between them may still hold bytes,
     // and a piped input stays open until Archon ends it.
     let exited = null, drained = false, ended = false;
     const end = () => { if (exited && drained && !ended) { ended = true; process.stdout.write('', () => done(exited)); } };
-    (output ?? child.stdout).once('end', () => { drained = true; end(); });
+    written.once('end', () => { drained = true; end(); });
     child.once('exit', (code, signal) => {
       exited = { code, signal };
       end();
@@ -220,16 +221,24 @@ function finish({ code, signal, error, timedOut }, real) {
 }
 
 // The wrapper: `hb __agent-pool <provider> <real executable> [args...]`. With no pool in its environment (a nested
-// process, a test, a helper call such as a version probe) it runs the real executable straight through, without a place and without a line.
+// process, a test, a helper call such as a version probe) it runs the real executable straight through, without a place and
+// without a line. With or without a pool the sessions of a Codex app-server stay out of the chat list (codex-chat-list.mjs).
 export async function agentPoolMain([provider, real, ...args], env = process.env) {
   // The agent gets neither the pool's settings, so a process it starts through a shim runs straight through, nor a
   // BUN_BE_BUN the hb shim set for hb itself, which would turn a Bun-built agent CLI into Bun.
   // It gets back the first-output limit hb handed over in place of Archon's, so a nested Archon call keeps that limit.
   const own = Object.fromEntries(Object.entries(env).filter(([k]) => !Object.values(POOL_ENV).includes(k) && k !== 'BUN_BE_BUN'));
   if (env[POOL_ENV.firstOutput]) own[FIRST_OUTPUT] = env[POOL_ENV.firstOutput];
+  // Codex and its tools see the Codex they had without the wrapper.
+  if (provider === 'codex' && real && env.CODEX_BIN_PATH) own.CODEX_BIN_PATH = real;
+  const appServer = provider === 'codex' && args[0] === 'app-server' && !isHelperCall(provider, args);
+  // Loaded here, because hb's other commands load this module too and never need the filter.
+  const hidden = appServer ? (await import('./codex-chat-list.mjs')).hideFromChatList((line) => process.stderr.write(`${line}\n`)) : null;
   let setting = null;
   try { setting = JSON.parse(env[POOL_ENV.setting] ?? 'null'); } catch { /* no pool */ }
-  if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || isHelperCall(provider, args)) return finish(await runReal(real, args, own), real);
+  if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || isHelperCall(provider, args)) {
+    return finish(await runReal(real, args, own, hidden ? { input: [hidden.input], output: [hidden.output] } : {}), real);
+  }
   const dir = env[POOL_ENV.dir];
   const { run, node } = nodeOf(env);
   const role = roleOf(env[POOL_ENV.workflow], node, env[POOL_ENV.fastLane] === '1');
@@ -244,12 +253,13 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   // Admission still defaults to build when the task lookup failed. Reuse requires a known lane.
   const key = { workflow: env[POOL_ENV.workflow] ?? '', step: node, run, account: codexAccount(own),
     role: role === 'build' && env[POOL_ENV.fastLane] !== '' ? null : role };
-  const session = provider === 'codex' && args[0] === 'app-server'
+  const session = appServer
     ? codexSession({ dir, limits: carry, economy: env[POOL_ENV.economy] === '1', key, takenAt })
     : null;
   const result = await runReal(real, args, own, {
     limit: provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0,
-    input: session?.input, output: carry ? session?.output : undefined,
+    // Hiding comes last on the way in and first on the way out, so the pool sees Archon's requests and Codex's answers to them.
+    ...(session && { input: [session.input, hidden.input], output: [hidden.output, ...(carry ? [session.output] : [])] }),
   });
   fs.rmSync(place, { force: true });
   const givenAt = Date.now();

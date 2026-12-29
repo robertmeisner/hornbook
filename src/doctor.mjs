@@ -21,7 +21,8 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
-import { setupStep } from './setup-saved.mjs';
+import { activationStep, setupStep } from './setup-saved.mjs';
+import { releaseDamage } from './release-damage.mjs';
 import { askedBy } from './sign-in.mjs';
 import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
@@ -68,7 +69,15 @@ import { manifestName, manifestPath, showState, statePath, stateRel, workflowLay
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
 
-function backlogReport(project, { route, error } = routeOf(project)) {
+const TIPS_DIFFER = 'backlog ledger tips differ';
+
+// A write between two of the reads gives them different tips, which is no fault: the backlog is read once more (DH-3080).
+function backlogReport(project, routed = routeOf(project)) {
+  const first = readBacklog(project, routed);
+  return first.reason === TIPS_DIFFER ? readBacklog(project, routed) : first;
+}
+
+function readBacklog(project, { route, error }) {
   const script = statePath(project, 'bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
   if (error) return { state: 'unavailable', reason: error };
@@ -97,7 +106,7 @@ function backlogReport(project, { route, error } = routeOf(project)) {
     results.push(data);
   }
   const [list, who, verifyResult] = results;
-  if (results.some((r) => r.ledger !== list.ledger)) return { state: 'unavailable', reason: 'backlog ledger tips differ' };
+  if (results.some((r) => r.ledger !== list.ledger)) return { state: 'unavailable', reason: TIPS_DIFFER };
   const counts = new Map();
   // Parents are not work: their stage follows their children. A row without `children` (an older script) is a leaf.
   const leaves = list.tasks.filter((t) => !t.children?.length);
@@ -552,12 +561,20 @@ export function gitSnapshotWarnings(version, project) {
   return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
 }
 
+// The release's own record, or null for one that is missing or damaged: hb doctor names the damage and reads on (DH-3080).
+function releaseRecord(project, id) {
+  try {
+    const record = readJson(path.join(releasePath(project, id), 'release.json'));
+    return record && typeof record === 'object' ? record : null;
+  } catch { return null; }
+}
+
 // The release's Archon facts, or those of harness.json before a release: what claudeConfig reads to tell whether a Claude step runs.
 function archonFacts(project) {
   try {
     const id = readActive(project).release;
-    const file = id && path.join(releasePath(project, id), 'release.json');
-    if (file && exists(file)) return readJson(file).archon;
+    const release = id && releaseRecord(project, id);
+    if (release) return release.archon;
     const manifest = loadManifest(project);
     const entries = (readModels(project, providerTable(manifest)) ?? (manifest.modelSet ? readModelSet(manifest.modelSet) : null))?.entries ?? [];
     return { provider: manifest.archon?.provider, ...(entries.length && { models: { all: Object.fromEntries(entries.map((e, i) => [i, e])) } }) };
@@ -828,8 +845,8 @@ function manifestNextSteps(project, probe, env) {
 export function nextSteps(project, { probe, env = process.env, manifestOnly = false } = {}) {
   probe ??= doctorProbe(project, env);
   const id = readActive(project).release;
-  const file = id && !manifestOnly ? path.join(releasePath(project, id), 'release.json') : null;
-  const steps = file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
+  const release = id && !manifestOnly ? releaseRecord(project, id) : null;
+  const steps = release ? releaseNextSteps(project, id, release, probe, env) : manifestNextSteps(project, probe, env);
   // `hb init` lists only what exists before a release, so the hb on PATH is not its concern.
   const cli = manifestOnly ? null : probe.cli?.();
   // A clone run by path updates by tag, never by a global install, so its next steps leave the shared step out (DH-1140).
@@ -881,9 +898,15 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const routed = routeOf(project);
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
-  if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
-  // Whether the active release still holds the files hb recorded for it; one that cannot be read holds them no more (DH-3072).
-  if (active.release) try { report.damaged = !readRelease(project, active.release).release; } catch { report.damaged = true; }
+  if (active.release) {
+    const compared = releaseComparison(project, active.release, routed.route ?? null, { backlog: report.backlog.state !== 'not installed' });
+    // Whether the active release is the one hb run takes and the project saved (DH-3072, DH-3080). A repair comes before its result is saved.
+    const damage = releaseDamage(project, { route: routed.route, target: compared.target });
+    report.damaged = Boolean(damage);
+    if (damage) report.damage = damage;
+    const saving = () => setupStep(project, routed.route) ?? (report.drift.length ? null : activationStep(project, compared.target, routed.route));
+    report.release = { ...compared, setup: damage ? null : saving() };
+  }
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -936,8 +959,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const unheld = untrackedActiveWarning(project, active.release);
   if (unheld) keyWarning(report, unheld, 'active release not in Git');
   const steps = nextSteps(project, { probe, env });
-  const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
-  const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
+  const manualRelease = active.release ? releaseRecord(project, active.release) : null;
   // The pinned tools of the active release, else of the builder's profile, say which platforms hb supports.
   const pinned = manualRelease ? manualRelease.tools ?? {} : builderTools();
   report.platform = { platform: probe.platform ?? hostPlatform(), supported: supportedPlatforms(pinned) };
@@ -1050,7 +1072,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);
     return report;
   }
-  const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  const release = manualRelease;
+  if (!release) return report;
   report.piWorkflows = [release.archon, ...(release.providerProfiles?.profiles ?? [])].some((mapping) => releaseProviders(mapping).includes('pi'));
   // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
@@ -1346,12 +1369,13 @@ export function doctorNext(r) {
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
-  if (r.damaged) out.push(`git checkout -- ${stateRel(r.project, `releases/${r.active}`)} restores the committed copy of the release (without one, copy that folder from another copy of the project); then hb doctor again`);
+  if (r.damage) out.push(r.damage.step);
+  if (r.release?.short) out.push(`${r.release.next}; then hb doctor again`);
   if (r.versions?.base?.order === 'newer') out.push(`${r.versions.base.line}; then hb doctor again`);
   if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
   // An upgrade waits until the first setup is saved, so the missing commit or push stays the one step (DH-3065).
-  else if (r.versions?.order === 'newer') out.push(...(r.release?.setup ? [] : [r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`]));
+  else if (r.versions?.order === 'newer') out.push(...(r.damage || r.release?.setup ? [] : [r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`]));
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
   else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing

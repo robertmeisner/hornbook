@@ -16,13 +16,31 @@ The steps of `hb doctor` and `hb init` start with who does them: `you:` for the 
 The first line of `hb doctor` says `nothing needs repair` only when none of these is open; otherwise it names each one, and a line below says why or what to do:
 
 - a warning, an installed file or setting that is not as the release has it, a plugin with an error, or a step for a person or an agent;
-- a setup that is not saved or not pushed yet, or an active release that the integration branch is not confirmed to hold;
-- an active release with a changed or missing workflow file; the `next:` line says how to restore it;
+- a setup that is not saved or not pushed yet, after the first `hb apply` and after every later repair or change of the release, or an active release that the integration branch is not confirmed to hold;
+- a damaged active release: a file in its folder changed or missing against the copy your project saved, a file added there, or a release that `hb run` would refuse ([how to repair it](#a-damaged-release));
+- a clone that holds only part of the history, so the release cannot be compared; the `next:` line holds the `git fetch --unshallow` command that brings the rest;
 - an hb older than the release or than the base that supplies the workflows, or a checkout behind a newer release;
 - something hb could not read: the backlog, the remotes, the integration branch, or, with Archon installed, its project list or today's spend;
 - a task whose recorded branch is not the configured one, or a push to origin that is still open.
 
 A newer hb that offers an upgrade is no repair; the `next:` line names it.
+
+Do what the last `next:` line says, then run `hb doctor` again, until the first line says `nothing needs repair`. A project without the backlog component gets there too: hb then compares the release with the remote's default branch. When the backlog changes while `hb doctor` reads it, hb reads it once more before it says that it cannot be read.
+
+### A damaged release
+
+The release folder, such as `.hornbook/releases/shop-1.0.0`, never changes after it was built. When it did, one `next:` line repairs it, whether the damage is only in the folder, staged or already committed:
+
+```
+release shop-1.0.0 is damaged: files that are not part of it were added: notes.txt
+next: move notes.txt out of .hornbook/releases/shop-1.0.0 if you want to keep it, then remove what was added and restore the saved copy of the release: run git restore --source=HEAD --staged --worktree -- .hornbook/releases/shop-1.0.0, then git clean -ffdxq -- .hornbook/releases/shop-1.0.0; then hb doctor again
+```
+
+- hb takes the copy that your branch shares with the branch runs start from, or else the oldest undamaged one in the history of your branch. If the damage was committed, the line goes on with the commit that saves the repair and the push.
+- `git clean` deletes the added files for good, so move out first what you want to keep.
+- If Git holds no undamaged copy, as before the first commit of the setup, the line removes the folder, and the next `hb doctor` builds it again.
+
+hb repairs nothing by itself here; it only names the commands.
 
 ## How hb deliver ends
 
@@ -74,6 +92,16 @@ A run is cut from the project's remote, so a setup that only your checkout has s
 the Hornbook setup is not committed yet, and origin/main needs it: run hb apply and the git add commands it lists, then git commit -m "Set up Hornbook"
 the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main
 ```
+
+Later the same can happen to a repair: `hb apply --force`, `hb activate` and a new build with `hb apply` change files that the remote needs too. `hb doctor` then names the files that are still to be added, the commit and the push; with more than ten files it names the hb command that lists them:
+
+```
+the Hornbook setup has changes that are not committed yet, and origin/main needs them: run git add -f -- .hornbook/active.json, then git commit -m "Save the Hornbook release", then git push origin main
+```
+
+- If somebody else has pushed since, a `git pull` comes before the push.
+- On another branch than the one runs start from, the line asks you to bring the commit there first.
+- If that branch has got another activation meanwhile, `hb doctor` names no command and sends you to the coordinator, who compares the two ([which release a new task uses](release-target.md)).
 
 `git commit` takes everything you have staged. To keep other staged work out of the setup commit, [commit the setup by name](getting-started.md#commit-and-push).
 

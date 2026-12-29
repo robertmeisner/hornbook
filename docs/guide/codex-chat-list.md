@@ -8,7 +8,7 @@ The conversations Codex shows you, in its desktop app for example, are your own.
 - Nothing of yours. A conversation you start in Codex, in the desktop app or in a terminal, is listed as before.
 - Only the list changes. A step's session lies in the same Codex home as before, with the same sign-in, settings, instructions, tools, session id and log. hb archives, moves and deletes nothing.
 
-Sessions that workflow steps opened before your project ran with this feature stay in the list. Archive them in Codex if they are in your way. A step that resumes such a session leaves it listed. A protected recheck (`--require-step-boundary`) keeps its own Codex home and is started as before.
+Sessions that workflow steps opened before your project ran with this feature stay in the list, and a step can still resume them, which leaves them listed. A protected recheck (`--require-step-boundary`) keeps its own Codex home and is started as before.
 
 ## Going on with a hidden session
 
@@ -29,7 +29,7 @@ Codex leaves a session out of its list when it is a fork attached to another ses
 
 The wrapper also names Codex's experimental API when the connection opens, because attaching a fork belongs to it. Archon receives the answers to its own requests only.
 
-On Windows the wrapper is started by a small program, because Archon starts Codex there without a shell. hb compiles it once for each hb and Codex path with the C# compiler that is part of Windows (.NET Framework 4) and keeps it in hb's own `run-bin` folder.
+On Windows the wrapper is started by a small program, because Archon starts Codex there without a shell. hb compiles it once for each hb and Codex path with the C# compiler that is part of Windows (.NET Framework 4) and keeps it in hb's own `run-bin` folder, apart from the folder on a step's `PATH`.
 
 ## When a session shows in the list after all
 

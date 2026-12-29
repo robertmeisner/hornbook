@@ -17,11 +17,12 @@ refine(project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
 task(project, ['list']); // the first read fills the cache of the ledger, which is no write of a wrong turn
 const sub = path.join(project, 'docs', 'deep');
 fs.mkdirSync(sub, { recursive: true });
-// The settings, a workflow and the record of what the release installed, so hb trusts the task script and answers through it.
+// The settings, two workflows and the record of what the release installed, so hb trusts the task script and answers through it.
 function install(dir, more = {}) {
   writeJson(path.join(dir, 'hornbook.json'), { ...more, name: 'shop', version: '1.0.0', agents: ['claude'], checks: { ok: 'node -e 0' }, components: Object.fromEntries(['core', 'mine'].map((id) => [id, { kind: 'skills', source: { type: 'local', path: './own' } }])) });
-  writeFile(workflowFile(dir, 'hornbook-task', 'installed'), 'name: hornbook-task\n');
-  const installed = [...walk(statePath(dir, 'bin')).map((f) => `${stateRel(dir, 'bin')}/${f}`), path.relative(dir, workflowFile(dir, 'hornbook-task', 'installed')).split(path.sep).join('/')];
+  const workflows = ['hornbook-task', 'hornbook-groom'].map((name) => workflowFile(dir, name, 'installed'));
+  for (const file of workflows) writeFile(file, `name: ${path.basename(file, '.yaml')}\n`);
+  const installed = [...walk(statePath(dir, 'bin')).map((f) => `${stateRel(dir, 'bin')}/${f}`), ...workflows.map((file) => path.relative(dir, file).split(path.sep).join('/'))];
   writeJson(statePath(dir, 'ledger.json'), { release: 'test', files: Object.fromEntries(installed.map((f) => [f, hashFile(path.join(dir, f))])), preexisting: {}, reused: {} });
 }
 install(project);
@@ -88,8 +89,8 @@ const TURNS = [
   [['deliver', 'dh-1', 'DH-2', '--digest', 'abc'], /a digest confirms the weighing of one task.*DH-1 and DH-2.*run (hb deliver <id> --digest <digest> --as <host>:<name>)$/, project, GATED_DOCUMENT],
   [['deliver', 'DH-1', 'DH-2', '--digest=abc', '--as', 'claude:me', '--json'], /run (hb deliver <id> --digest=<digest> --as claude:me --json)$/, project, GATED_DOCUMENT],
   // A build of nothing costs money; one from a message alone starts as before.
-  [['run', 'hornbook-task'], /run (hb run hornbook-task --task <id> --as <host>:<name>).*run (hb run hornbook-task "<what to build>")$/, project, GATED],
-  [['run', 'hornbook-task', '--task', '', '--as', 'claude:me', '--branch', 'work'], /run (hb run hornbook-task --as claude:me --branch work --task <id>).*run (hb run hornbook-task --as claude:me --branch work "<what to build>")$/, project, GATED],
+  [['run', 'hornbook-task'], /run (hb run hornbook-task --task <id> --as <host>:<name>).*run (hb run hornbook-task "<what to build>")$/s, project, GATED],
+  [['run', 'hornbook-task', '--task', '', '--as', 'claude:me', '--branch', 'work'], /run (hb run hornbook-task --as claude:me --branch work --task <id>).*run (hb run hornbook-task --as claude:me --branch work "<what to build>")$/s, project, GATED],
   [['run', 'hornbook-task', 'fix the page'], GATED],
   [['run', 'hornbook-task', '--message-file', 'none.txt'], /cannot read --message-file none\.txt/],
   [['run', 'hornbook-task', '--preflight'], /no active harness in this project/],
@@ -103,18 +104,22 @@ const pasted = (command) => command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g).slice
 
 test('each wrong turn is answered in at most two lines with the right command, and the project stays as it was', () => {
   const wrong = [];
+  // A record shows in the remote before it shows here.
+  const state = () => [...contents(), git(remote, 'for-each-ref')].join('\n');
   for (const [args, names, cwd = project, then] of TURNS) {
-    const before = contents();
+    const before = state();
     const r = hb(args, cwd);
     const said = (r.stdout + r.stderr).trimEnd(), lines = said.split(/\r?\n/), where = `hb ${args.join(' ')}${cwd === sub ? ' in a subfolder' : ''}`;
     if (r.status === 0) wrong.push(`${where}: exits 0`);
     if (lines.length > 2) wrong.push(`${where}: ${lines.length} lines`);
     if (/undefined/.test(said)) wrong.push(`${where}: says undefined`);
     if (!names.test(said)) wrong.push(`${where}: does not name ${names}: ${lines.slice(0, 2).join(' / ').slice(0, 300)}`);
-    if (contents().join('\n') !== before.join('\n')) wrong.push(`${where}: changed the project`);
+    if (state() !== before) wrong.push(`${where}: changed the project`);
     for (const command of then ? names.exec(said)?.slice(1) ?? [] : []) {
       const back = hb(pasted(command), cwd);
       if (!then.test((back.stdout + back.stderr).trimEnd())) wrong.push(`${where}: ${command} pasted back says ${(back.stdout + back.stderr).slice(0, 300)}`);
+      // What the right command recorded is fetched here, not by the next wrong turn.
+      git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/hb/fetched/origin/hb/backlog');
     }
   }
   assert.deepEqual(wrong, []);

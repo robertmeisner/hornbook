@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { shellArg } from '../components/backlog/lib/format.mjs';
-import { nearest, rightId } from '../components/backlog/lib/nearest.mjs';
+import { nearest, retype, rightId, writesIds } from '../components/backlog/lib/nearest.mjs';
 import { noHarnessProject } from '../components/backlog/lib/no-harness.mjs';
 import { loadManifest, readProjectManifest } from './manifest.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
@@ -31,7 +31,7 @@ const NO_WORKFLOW = ['cancel', 'retire', 'park', 'answer', 'wait', 'check', 'rec
 
 // The project a folder lies in: the nearest folder above it with hb set up, inside the same Git checkout. A repository of
 // its own, or a folder outside Git, has none.
-function projectAbove(dir) {
+export function projectAbove(dir) {
   const top = git(dir, 'rev-parse', '--show-toplevel');
   if (!top.ok) return null;
   const root = fs.realpathSync(top.stdout.trim());
@@ -75,47 +75,87 @@ function component(project, [sub, id, key, value]) {
   return [`this project has no component '${id}', and nothing was changed; its components: ${[...known].sort().join(', ') || 'none'}; run hb component ${sub} <id>`];
 }
 
-// The typed command with each task id as the project writes it.
-const again = (typed, right) => `hb ${typed
-  .map((word) => { const [, option, id] = /^(--task=)?(.*)$/s.exec(word); return shellArg((option ?? '') + (right[id] ?? id)); }).join(' ')}`;
+// The places of the typed words that are no options, the command first, and of the values of one option. `tokens` is what
+// parseArgs read, so a word that only has the text of an id is told from one (DH-3085).
+const wordsAt = (tokens) => tokens.filter((t) => t.kind === 'positional').map((t) => t.index);
+const valuesAt = (tokens, name) => tokens.filter((t) => t.kind === 'option' && t.name === name).map((t) => (t.inlineValue ? t.index : t.index + 1));
+// The id this project writes, for each of these places that holds one in other letters.
+const idsAt = (project, typed, places) => Object.fromEntries(places.map((i) => [i, idHere(project, typed[i].replace(/^--[^=]+=/, ''))]).filter(([, id]) => id));
+// The command to type instead; without the -- when more follows, which would be read as words behind it.
+const command = (typed, tokens, at, more = '') => `hb ${retype(typed, more ? { ...at, ...Object.fromEntries(tokens.filter((t) => t.kind === 'option-terminator').map((t) => [t.index, null])) } : at)}${more}`;
+const asOption = (opts) => (opts.as ? '' : ' --as <host>:<name>');
 
-function runWorkflow(project, [workflow, ...rest], opts, typed) {
+// A project whose settings leave some shipped workflows out gets none of them from an upgrade.
+function shippedLater(project, workflow) {
+  if (!fs.existsSync(path.join(import.meta.dirname, '../components/workflows', workflow, `${workflow}.yaml`))) return false;
+  try {
+    const { include, enabled } = loadManifest(project, { locked: true, offline: true }).components.workflows ?? {};
+    return !include && enabled !== false;
+  } catch { return false; }
+}
+
+function runWorkflow(project, [workflow, ...rest], opts, typed, tokens) {
   if (NO_WORKFLOW.some((k) => opts[k] !== undefined)) return null;
   if (!workflow) return ['hb run needs a workflow; to build a task run hb run hornbook-task --task <id> --as <host>:<name>, and to read a run hb run --check <run-id>'];
-  const id = idHere(project, opts.task);
-  // A message can be long, so the answer then names only the option to correct.
-  if (id) return [`this project writes the task id ${id}; run ${rest.length ? `the same command with --task ${id}` : again(typed, { [opts.task]: id })}`];
+  const id = idHere(project, opts.task), message = rest.join(' ').trim();
+  // A message can be long, so the answer then names only the id to correct.
+  if (id) return [`${writesIds([id])}; run ${rest.length ? `the same command with --task ${id}` : command(typed, tokens, idsAt(project, typed, valuesAt(tokens, 'task')))}`];
+  // A refinement also takes its task as the first word of the message (groomRunTarget in archon.mjs).
+  if (!opts.task && currentWorkflow(workflow) === 'hornbook-groom') {
+    const [word] = message.split(/\s/), own = idHere(project, word);
+    if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }) : `the same command with ${own} in place of ${word}`}`];
+  }
+  // A build of nothing would only cost money. An empty --task, as from a variable that is not set, names no task either.
+  if (currentWorkflow(workflow) === 'hornbook-task' && !opts.task && !message && opts['message-file'] === undefined && !opts.preflight) {
+    const empty = tokens.flatMap((t) => (t.kind === 'positional' && !t.value.trim() ? [t.index] : t.kind === 'option' && t.name === 'task' ? [t.index, ...(t.inlineValue ? [] : [t.index + 1])] : []));
+    const form = (more) => command(typed, tokens, Object.fromEntries(empty.map((i) => [i, null])), more);
+    return [`hb run ${workflow} needs a task or an instruction, and nothing was started; for a task of the backlog run ${form(` --task <id>${asOption(opts)}`)}`,
+      `for a build without a task, whose work stays unpublished, run ${form(' "<what to build>"')}`];
+  }
   const folder = path.dirname(path.dirname(workflowFile(project, 'hornbook-task', 'installed')));
   if (currentWorkflow(workflow) !== workflow || !fs.existsSync(folder) || fs.existsSync(workflowFile(project, workflow, 'installed'))) return null;
+  if (shippedLater(project, workflow)) {
+    return [`the release of this project has no workflow '${workflow}' yet, and nothing was started; run hb upgrade --bump patch --as ${opts.as ?? '<host>:<name>'}${opts.project ? ` --project ${shellArg(opts.project.at(-1))}` : ''}, do the steps it names, then run the same command again`];
+  }
   const near = nearest(workflow, fs.readdirSync(folder).filter((name) => !name.startsWith('.')));
   return near && [`this project has no workflow '${workflow}', and nothing was started; run hb run ${near} with the same arguments`];
 }
 
-function deliverIds(project, args, opts, typed) {
-  const as = `--as ${opts.as ?? '<host>:<name>'}`;
-  if (!args.length) return opts.batch ? null : [`hb deliver needs a task id; run hb deliver <id> ${as}, and hb task list shows the ids`];
-  const right = Object.fromEntries(args.map((id) => [id, idHere(project, id)]).filter(([, id]) => id));
-  // Several ids with --digest or beside other words are no batch; the usage line answers those.
-  if (args.length > 1 && !opts.batch && opts.digest === undefined && args.every((id) => TASK_ID.test(id))) {
-    const batch = typed.flatMap((word) => (word === 'deliver' ? [word, '--batch'] : [word]));
-    return [`hb deliver takes one task; to build several and land them together run ${again(batch, right)}${opts.as ? '' : ` ${as}`}`];
+function deliverIds(project, args, opts, typed, tokens) {
+  if (!args.length) return opts.batch ? null : [`hb deliver needs a task id; run hb deliver <id> --as ${opts.as ?? '<host>:<name>'}, and hb task list shows the ids`];
+  const [cmdAt, ...at] = wordsAt(tokens), right = idsAt(project, typed, at);
+  // Several ids beside other words are no batch; the usage line answers those.
+  if (args.length > 1 && args.every((id) => TASK_ID.test(id))) {
+    if (opts.digest !== undefined) {
+      const one = { ...Object.fromEntries(at.map((i) => [i, null])), [at[0]]: '<id>', ...Object.fromEntries(valuesAt(tokens, 'digest').map((i) => [i, '<digest>'])) };
+      for (const t of tokens) if (t.kind === 'option' && t.name === 'batch') one[t.index] = null;
+      return [`a digest confirms the weighing of one task, and this names ${at.map((i) => right[i] ?? typed[i]).join(' and ')}; for the task the digest belongs to run ${command(typed, tokens, one, asOption(opts))}`];
+    }
+    if (!opts.batch) return [`hb deliver takes one task; to build several and land them together run ${command(typed, tokens, { ...right, [cmdAt]: 'deliver --batch' }, asOption(opts))}`];
   }
-  const [wrong] = Object.values(right);
-  return wrong ? [`this project writes the task id ${wrong}; run ${again(typed, right)}${opts.as ? '' : ` ${as}`}`] : null;
+  const wrong = Object.values(right);
+  return wrong.length ? [`${writesIds(wrong)}; run ${command(typed, tokens, right, asOption(opts))}`] : null;
 }
 
-/** The lines to print in place of the command, or null. `typed` is what followed hb, for the command to repeat. */
-export function wrongTurn({ project, cmd, args = [], opts = {}, typed }) {
+function lane(project, [word], typed, tokens) {
+  const near = LANE_WORDS.includes(word) ? word : nearest(word, LANE_WORDS);
+  if (!near) return null;
+  const [, wordAt, ...at] = wordsAt(tokens), right = ['prep', 'split'].includes(near) ? idsAt(project, typed, at) : {};
+  if (near !== word) return [`hb lane has no word '${word}'; run ${command(typed, tokens, { ...right, [wordAt]: near })}`];
+  const wrong = Object.values(right);
+  return wrong.length ? [`${writesIds(wrong)}; run ${command(typed, tokens, right)}`] : null;
+}
+
+/** The lines to print in place of the command, or null. `typed` is what followed hb, for the command to repeat, and
+ * `tokens` what parseArgs read in it. */
+export function wrongTurn({ project, cmd, args = [], opts = {}, typed, tokens }) {
   if (opts.help || opts.version || !cmd) return null;
   const inside = opts.project === undefined && !anywhere(cmd, args, opts) && subfolder(project, cmd);
   if (inside) return inside;
-  if (cmd === 'run') return runWorkflow(project, args, opts, typed);
-  if (cmd === 'deliver') return deliverIds(project, args, opts, typed);
+  if (cmd === 'run') return runWorkflow(project, args, opts, typed, tokens);
+  if (cmd === 'deliver') return deliverIds(project, args, opts, typed, tokens);
   if (cmd === 'component') return component(project, args);
   if (cmd === 'activate' && !args.length) return ['hb activate needs a release; run hb activate <release-id>, and hb doctor --all names the active and the previous one'];
-  if (cmd === 'lane' && args[0] && !LANE_WORDS.includes(args[0])) {
-    const near = nearest(args[0], LANE_WORDS);
-    return near && [`hb lane has no word '${args[0]}'; run hb lane ${[near, ...args.slice(1)].map(shellArg).join(' ')}`];
-  }
+  if (cmd === 'lane' && args[0]) return lane(project, args, typed, tokens);
   return null;
 }

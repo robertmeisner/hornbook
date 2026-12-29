@@ -1116,22 +1116,20 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       await onStderr(() => recoverRelease(project));
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-      if (opts.batch) {
-        const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile }));
-        show(batch);
-        for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
-        if (batch.outcome === 'blocked') {
-          process.exitCode = 1;
-          console.error(`hb: blocked: ${batch.reason}; next: ${batch.nextAction}`);
-        }
-        return;
-      }
-      const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, overrideQuota: opts['override-quota'], profile: opts.profile }));
-      show(result);
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      const { deliverLines, shortResult } = await import('../src/deliver-answer.mjs');
+      const options = { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile };
+      const result = await onStderr(() => (opts.batch ? deliverBatch(project, args, actor, options) : deliver(project, args[0], actor, { ...options, digest: opts.digest })));
+      show(opts.json ? result : shortResult(result));
+      for (const l of result.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
       if (result.outcome === 'blocked') {
         process.exitCode = 1;
-        console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
+        result.nextAction ??= `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`;
       }
+      // At acceptance the start screen and this stop give one command: hb task next-step is asked for the same actor.
+      let step;
+      if (result.outcome === 'acceptance-required') try { step = taskScript(project, ['next-step', result.task, '--no-fetch', '--as', actor, '--json']).steps?.[0]; } catch { /* the document's own next action */ }
+      for (const line of deliverLines(result, { actor, step })) console.error(line);
     },
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {

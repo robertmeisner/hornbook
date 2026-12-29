@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { deliverLines } from '../src/deliver-answer.mjs';
 import { importHost } from '../src/host.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
@@ -202,4 +203,21 @@ test('DH-3065: the stop for approval prints at most 25 lines and ends with what 
   assert.equal(all.status.id, 'DH-1');
   assert.deepEqual(Object.keys(answer), Object.keys(all).filter((k) => k !== 'status'));
   assert.deepEqual([answer.sections, answer.nextAction], [all.sections, all.nextAction]);
+});
+
+test('DH-3065: every other stop ends with its outcome and its first command, or with who acts', () => {
+  const said = (r, step) => deliverLines({ task: 'DH-1', ...r }, { actor: 'codex:worker', step });
+  const stop = (nextAction, more = {}) => said({ outcome: 'blocked', reason: 'why\nit stopped', nextAction, ...more });
+  // The condition before a command stays, what follows it goes, and punctuation inside quotes ends nothing.
+  assert.deepEqual(said({ outcome: 'fast-lane-proposed', nextAction: 'Inspect each criterion, then confirm with hb task fast-lane DH-1 --reason "a, b; c. d" --as codex:worker. To decline, run hb task fast-lane DH-1 --full.' }),
+    ['hb: DH-1 can take the fast lane, if you confirm it', 'next: inspect each criterion, then confirm with hb task fast-lane DH-1 --reason "a, b; c. d" --as codex:worker']);
+  assert.deepEqual(stop('hb run --check r1 --as codex:worker; hb run --check r2 --as codex:worker'), ['hb: blocked: why it stopped', 'next: run hb run --check r1 --as codex:worker']);
+  assert.equal(stop('run git push origin main, then run hb deliver DH-1 --as codex:worker again')[1], 'next: run git push origin main');
+  assert.equal(stop('Retry after the holder finishes.')[1], 'next: codex:worker acts: retry after the holder finishes.');
+  assert.match(said({ outcome: 'admission-required', nextAction: 'Assess the current active runs, then continue with hb deliver DH-1 --as codex:worker --admission "<decision>". Use existing authority.' })[1], /^next: assess .*--admission "<decision>"$/);
+  assert.match(said({ outcome: 'approval-required', version: 'a'.repeat(64), command: 'hb task ready DH-1', goalFitCommand: 'hb task goal-fit DH-1 yes "<reason>"' })[1], /^next: read the sections .*coordinator records the goal fit: hb task goal-fit DH-1 yes "<reason>"$/);
+  // A batch: the lane's own next step once something was built, and the first command of the landing.
+  assert.equal(stop('hb lane status; then hb lane land', { built: ['DH-1'], left: [{ task: 'DH-2', nextAction: 'hb run --check r1' }] })[1], 'next: run hb lane status');
+  assert.deepEqual(said({ outcome: 'landed', landed: ['DH-1'], left: [{ task: 'DH-2' }], lines: ['pushed', 'next: check the result on main, then:', 'next: hb task accept DH-1', 'next: hb task reject DH-1'] }),
+    ['hb: landed DH-1; left out DH-2', 'next: check the result on main, then: hb task accept DH-1']);
 });

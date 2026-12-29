@@ -71,7 +71,7 @@ test('AC 1: the activation path replays once under the candidate, and a differen
   assert.match(r.message, new RegExp(`fingerprint ${F}: 1 change\\(s\\) in 1 run\\(s\\)`));
   assert.match(r.fingerprint, /^[0-9a-f]{64}$/);
   assert.notEqual(r.fingerprint, F, 'it covers the candidate too');
-  assert.ok(r.message.endsWith(`hb upgrade --bump minor --accept ${r.fingerprint} --reason "<why>" --as <name>`), r.message);
+  assert.ok(r.message.endsWith(`hb upgrade --bump minor --project ${dir} --accept ${r.fingerprint} --reason "<why>" --as <name>`), r.message);
   assert.equal(readActive(dir).release, was, 'the previous release stays active');
   assert.deepEqual(snap(dir), before, 'manifest, lock, package files and active.json are byte-equal');
   assert.ok(fs.existsSync(statePath(dir, 'build', r.release)), 'the candidate stays built');

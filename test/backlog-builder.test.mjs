@@ -698,7 +698,9 @@ test('an accepted change of stage activates the release and leaves a record; any
   const both = await refused({ locked: true, replay });
   assert.match(both.message, /^backlog task DH-1: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; findings that would no longer block: \S+#B1\nbacklog task DH-2: active stage REVIEW, candidate stage VERIFY; claimed by codex:w1; paused/);
   assert.match(both.message, /r1 hornbook-task verdict: passed -> blocked/);
-  assert.match(both.message, /hb upgrade --locked --bump patch --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
+  // This call does not stand in the project's folder, so the command names the project too.
+  assert.match(both.message, /hb upgrade --locked --bump patch --project \S+ --accept [0-9a-f]{64} --reason "<why>" --as <name>$/);
+  assert.equal(both.message.match(/--project (\S+)/)[1], p);
   assert.equal(both.message.match(/--accept ([0-9a-f]{64})/)[1], both.fingerprint);
   assert.equal(new Set(both.message.match(/\b[0-9a-f]{64}\b/g)).size, 1, 'one fingerprint');
   assert.doesNotMatch(both.message, /--accept-replay/);
@@ -740,10 +742,24 @@ test('an accepted change of stage activates the release and leaves a record; any
   const before = stages();
   assert.deepEqual(before, ['REVIEW', 'REVIEW', 'REVIEW', 'IDEA']);
 
+  // What another clone wrote since is compared too, although this clone has not fetched it.
+  const elsewhere = (...args) => { const r = there(...args); assert.equal(r.status, 0, r.stderr); };
+  elsewhere('pause', 'DH-3', '--reason', 'look again', '--as', 'human:robert');
+  const unread = await refused(accept(third.fingerprint, 'claude:stand-in'));
+  assert.match(unread.message, /backlog task DH-3: [^\n]*; paused: [^]*the accepted fingerprint \S+ is not the current one/);
+
   // The command of the refusal with both differences, exactly as printed.
   const last = await refused({ locked: true, replay });
-  const [, lock, bump, fingerprint] = last.message.match(/hb upgrade --(locked) --bump (\S+) --accept (\S+) --reason/);
+  const [, lock, bump, fingerprint] = last.message.match(/hb upgrade --(locked) --bump (\S+) --project \S+ --accept (\S+) --reason/);
   const printed = { ...options, replay, locked: lock === 'locked', bump, ...accept(fingerprint, 'claude:stand-in') };
+
+  // A write that lands after the comparison, while the runs are replayed: nothing is recorded on a backlog nobody compared.
+  // It changes no listed fact, so the same command is taken below.
+  let during;
+  const raced = await outcome(upgrade(p, { ...printed, replay: () => { elsewhere('new', 'Another idea', '--as', 'claude:coord'); during = tip(); return replay(); } }));
+  assert.match(raced.message, /the backlog changed while the upgrade compared it; nothing was recorded or activated\. Run the same command again/);
+  assert.equal(tip(), during);
+  assert.equal(readActive(p).release, first.release);
 
   // A ledger that refuses the record keeps the old release active.
   const hook = path.join(remote, 'hooks/pre-receive');
@@ -757,6 +773,9 @@ test('an accepted change of stage activates the release and leaves a record; any
   fs.writeFileSync(foreign, 'not from a release\n');
   const stopped = await outcome(upgrade(p, printed));
   assert.match(stopped.message, /collision: \S+foreign\.txt/);
+  assert.match(stopped.message, /no project file was written[^]*\nThe acceptance is already recorded in the backlog\..*run the same command again; it adds no second record/);
+  assert.doesNotMatch(stopped.message, /nothing written/);
+  assert.deepEqual(stopped.error.acceptance, { recorded: true, fingerprint });
   assert.equal(readActive(p).release, first.release);
   fs.rmSync(foreign);
   const recorded = tip();
@@ -789,10 +808,15 @@ test('an accepted change of stage activates the release and leaves a record; any
     if (was) assert.deepEqual([row.actor.id, row.reason, row.from, row.to, row.moves.map((m) => m.id)], ['claude:stand-in', 'findings are advice now', first.release, result.release, ['DH-1', 'DH-2', 'DH-3']]);
   }
 
+  // The same acceptance by the same person for the same reason is one record; another person or another reason is a new one.
+  const { reason, from, to, moves } = JSON.parse(there('history', 'DH-1', '--json').stdout).history.find((r) => r.type === 'upgrade-accepted');
+  const again = (as, extra) => { const was = tip(); task(p, ['accept-upgrade', '--file', writeJsonFile(tmp(), 'a.json', { ledger: was, fingerprint, reason, from, to, tasks: moves, ...extra })], { as }); return tip() !== was; };
+  assert.deepEqual([again('claude:stand-in'), again('claude:coord'), again('claude:coord'), again('claude:coord', { reason: 'read by me too' })], [false, true, false, true]);
+
   // DH-4 names neither coordinator nor PO, so anyone may accept its move.
   useReader(p, movingReader(p, 'reader-idea', "d.stage === 'REVIEW' ? 'VERIFY' : d.stage === 'IDEA' ? 'REFINING' : d.stage"));
   const idea = await outcome(upgrade(p, options));
-  assert.match(idea.message, /^backlog task DH-4: active stage IDEA, candidate stage REFINING\n/);
+  assert.match(idea.message, /^backlog task DH-4: active stage IDEA, candidate stage REFINING\nbacklog task DH-5: /);
   const taken = await outcome(upgrade(p, { ...options, ...accept(idea.error.fingerprint, 'claude:anyone') }));
   assert.equal(taken.result?.activated, true, taken.message);
 

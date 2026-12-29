@@ -326,11 +326,6 @@ h3{font-size:var(--text-md)}
 /* DH-1880: the shared parts. Each takes its size, weight, spacing and corners from the tokens only; the helpers in
    src/ui-components.mjs write their markup (docs/designs/ui-design-system.md, Parts). */
 .panel{margin:0 0 var(--space-5);padding:var(--space-4) var(--space-5);background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.backlog-list{list-style:none;padding:0;margin:0}
-.backlog-list li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-3);padding:var(--space-2) 0;overflow-wrap:anywhere}
-.backlog-list li+li{border-top:1px solid var(--glass-line)}
-.backlog-list a{font-weight:var(--weight-strong)}
-.backlog-list span{font-size:var(--text-sm)}
 .panel>h2{margin:0 0 var(--space-3);font-size:var(--text-lg);font-weight:var(--weight-strong)}
 .label{display:block;margin:0 0 var(--space-1);font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .tabs{display:flex;flex-wrap:wrap;gap:var(--space-1);margin:0 0 var(--space-4);border-bottom:1px solid var(--glass-line)}

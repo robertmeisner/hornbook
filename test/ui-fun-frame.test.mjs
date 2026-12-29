@@ -9,7 +9,6 @@ import { withPage } from '../src/ui-inspect.mjs';
 import { git, importCommits } from './backlog-helpers.mjs';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { addWorld, clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
-import { remoteSources } from './ui-remote-fixture.mjs';
 
 const HOSTS = ['localhost', '127.0.0.1'], FRAME = '/hb-ui/fun/frame.html', BRANCH = 'refs/remotes/origin/hb/backlog';
 const under = (url, host) => { const at = new URL(url); at.hostname = host; return at.origin; };
@@ -185,8 +184,7 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
   });
 
   test('DH-2948: another project chosen inside a world opens in the same world, and so do all projects and the next one', async (t) => {
-    const { options } = remoteSources('ssh://example.invalid/team/books.git');
-    const { page } = await busy(t, 'stays', {}, options);
+    const { page } = await busy(t, 'stays', {});
     await remember(page, '_template');
     const inWorld = () => { const pick = document.getElementById('fun-project'); return document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && { pick: pick?.checkVisibility() ?? false, at: pick?.value, shown: document.querySelector('#fun-choice>summary').innerText.replace(/\s+/g, ' ').trim(), kept: localStorage.getItem('hb-fun-world') }; };
     const to = (id, key) => new Function(`const pick = document.getElementById('${id}'); pick.value = '${key}'; pick.dispatchEvent(new Event('change', { bubbles: true })); return true;`);
@@ -200,11 +198,6 @@ describe('a 3D world behind Live in a browser', { skip: lookup.reason ?? false }
       assert.equal((await across(see, at('/p/mill/live?world=_template', inWorld))).at, '/p/mill/live', 'and the other project can be chosen again');
       await leave(see, to('fun-project', '/live'));
       assert.deepEqual(await across(see, at('/live?world=_template', inWorld)), { pick: true, at: '/live', shown: '3D worlds Example world', kept: '_template' }, 'all projects stay in the world');
-      assert.deepEqual(await see(() => [...document.querySelectorAll('.backlog-list a')].map(link => {
-        link.scrollIntoView({ block: 'nearest' });
-        const { x, y, width, height } = link.getBoundingClientRect();
-        return document.elementFromPoint(x + width / 2, y + height / 2)?.textContent;
-      })), ['mill', 'shop', 'books'], 'every backlog link receives clicks above the world');
       await leave(see, to('fun-project', '/p/shop/live'));
       assert.equal((await across(see, at('/p/shop/live?world=_template', inWorld))).at, '/p/shop/live', 'and so does the next project');
       await leave(see, () => { document.querySelector('.fun-back').click(); return true; });

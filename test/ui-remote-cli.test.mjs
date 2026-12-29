@@ -11,14 +11,7 @@ import { pageRecordPath } from '../src/ui-state.mjs';
 import { git, makeProject, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { install } from './ui-page-helpers.mjs';
 
-// Observe each real reader's first reply so a request never races the initial fetch.
-const observe = encodeURIComponent(`
-  process.on('worker', worker => {
-    console.log('worker started');
-    worker.once('message', reply => { if (reply.source || reply.failed) console.log('reader answered'); });
-  });
-`);
-const cli = ['--import', 'data:text/javascript,' + observe, path.resolve(import.meta.dirname, '../bin/hb.mjs')];
+const cli = [path.resolve(import.meta.dirname, '../bin/hb.mjs')];
 const options = cwd => ({ cwd, timeout: 120000, env: { ...process.env, HB_HOME: tmp(), ARCHON_HOME: tmp() } });
 
 function backlog(title) {
@@ -39,16 +32,16 @@ async function dashboard(cwd, args, check) {
   const opts = options(cwd);
   const child = spawn(process.execPath, [...cli, 'ui', '--port', '0', ...args], { ...opts, windowsHide: true });
   const closed = once(child, 'close');
-  let stderr = '', stdout = '', url, pending = args.filter(a => a === '--remote').length;
+  let stderr = '', stdout = '', url, read = false;
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       stdout += line + '\n';
-      if (line === 'reader answered') pending--;
       if (line.startsWith('hb: ui: http')) url = new URL(line.slice(8));
-      if (url && !pending) break;
+      read ||= line.startsWith('hb: ui start reads done');
+      if (url && read) break;
     }
-    assert.ok(url && !pending, `waiting for loopback URL and first replies: ${stdout}${stderr}`);
+    assert.ok(url && read, `waiting for loopback URL and first readings: ${stdout}${stderr}`);
     assert.equal(url.hostname, '127.0.0.1');
     const page = await fetch(url);
     assert.equal(page.status, 200);
@@ -68,16 +61,17 @@ async function dashboard(cwd, args, check) {
   }
 }
 
-test('remote alone opens List from an empty folder and ignores even an installed project', async () => {
+test('remote alone opens from an empty folder and ignores even an installed project', async () => {
   const remote = address('West inventory');
   const empty = tmp();
   const local = install(backlog('Unrequested inventory'));
   for (const cwd of [empty, local]) {
-    await dashboard(cwd, ['--remote', remote], (url, html, registry) => {
-      assert.match(url.pathname, /^\/p\/remote-[\w-]+\/tasks$/);
-      assert.match(html, /West inventory/);
-      assert.doesNotMatch(html, /Unrequested inventory/);
-      assert.deepEqual([...html.matchAll(/<option value="(\/p\/[^"]+)"/g)].map(m => m[1]), [url.pathname]);
+    await dashboard(cwd, ['--remote', remote], async (url, html, registry) => {
+      const [, key] = /^\/p\/(remote-[\w-]+)\/live$/.exec(url.pathname);
+      assert.deepEqual([...new Set([...html.matchAll(/<option value="\/p\/([^/"]+)/g)].map(m => m[1]))], [key]);
+      const tasks = await (await fetch(new URL(`/p/${key}/tasks?layout=list`, url))).text();
+      assert.match(tasks, /West inventory/);
+      assert.doesNotMatch(tasks, /Unrequested inventory/);
       assert.ok(!fs.existsSync(pageRecordPath(cwd)));
       assert.ok(!fs.existsSync(registry));
     });
@@ -100,10 +94,10 @@ test('All projects links two local and two remote backlogs including a private r
   await dashboard(tmp(), args, async (url, html) => {
     assert.equal(url.pathname, '/live');
     assert.match(html, /All projects/);
-    const links = [...html.matchAll(/<li data-key="[^"]+"><a href="(\/p\/[^/"]+\/tasks)">([^<]+)<\/a>/g)];
-    assert.equal(new Set(links.map(m => m[2])).size, 4);
+    const keys = [...new Set([...html.matchAll(/<option value="\/p\/([^/"]+)/g)].map(m => m[1]))];
+    assert.equal(keys.length, 4);
     for (const [i, title] of ['Local', 'Private', 'West', 'East'].entries()) {
-      const page = await fetch(new URL(links[i][1] + '?layout=list', url));
+      const page = await fetch(new URL(`/p/${keys[i]}/tasks?layout=list`, url));
       assert.equal(page.status, 200);
       assert.ok((await page.text()).includes(title + ' inventory'), title);
     }
@@ -119,13 +113,14 @@ test('a forbidden helper address is refused before transfer without echoing it',
   const result = spawnSync(process.execPath, [...cli, 'ui', '--remote', 'ext::git init --bare ' + target], { ...opts, windowsHide: true });
   assert.ifError(result.error);
   assert.notEqual(result.status, 0);
-  assert.doesNotMatch(result.stdout + result.stderr, /synthetic-marker|worker started/);
+  assert.doesNotMatch(result.stdout + result.stderr, /synthetic-marker/);
   assert.deepEqual(fs.readdirSync(cwd), []);
+  assert.deepEqual(fs.readdirSync(opts.env.HB_HOME), [], 'and no store is made for it');
   assert.match(result.stderr.toString(), /repository address/i);
 });
 
 for (const args of [['ui', 'inspect', '/live'], ['version']]) {
-  test(args.join(' ') + ' rejects --remote before any reader starts', () => {
+  test(args.join(' ') + ' rejects --remote', () => {
     const result = spawnSync(process.execPath, [...cli, ...args, '--remote', 'file:///C:/project%20files/shop.git'], { ...options(tmp()), windowsHide: true });
     assert.ifError(result.error);
     assert.equal(result.status, 2);

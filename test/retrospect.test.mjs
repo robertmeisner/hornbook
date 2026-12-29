@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease } from '../src/build.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import {
-  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
+  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, STEP_NAMES, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
@@ -243,6 +243,50 @@ test('the slow-step detector compares input tokens with a 1,000,000-token floor'
   assert.match(detail({ bindings: { [node]: unsafe } }), /Requested unknown, resolved unknown/);
 });
 
+// The title of the slow-step finding of one step whose three earlier runs all had the usual figures.
+function slowTitle(step, usage, usual, workflow = 'hornbook-task') {
+  const [finding] = detect({ workflow, run: 'now', stepUsage: { [step]: usage } }, { history: () => [usual, usual, usual] });
+  return finding.title;
+}
+
+test('the title of a slow step says whether time or reading grew, how many times and against what', () => {
+  const usual = { durationMs: 10 * MIN, inputTokens: 1_000_000 };
+  const title = (usage, before = usual) => slowTitle('implement', usage, before);
+  const rows = [
+    // Slow, heavy, and both: the larger factor is named, and the time when the two are equal.
+    [{ durationMs: 40 * MIN, inputTokens: 1_000_000 }, usual, 'Building a task took 4 times as long as usual (40 min, usually 10)'],
+    [{ durationMs: 10 * MIN, inputTokens: 3_000_000 }, usual, 'Building a task read 3 times as many tokens as usual (3 million, usually 1 million)'],
+    [{ durationMs: 40 * MIN, inputTokens: 5_500_000 }, usual, 'Building a task read 5.5 times as many tokens as usual (5.5 million, usually 1 million)'],
+    [{ durationMs: 60 * MIN, inputTokens: 5_500_000 }, usual, 'Building a task took 6 times as long as usual (60 min, usually 10)'],
+    [{ durationMs: 40 * MIN, inputTokens: 4_000_000 }, usual, 'Building a task took 4 times as long as usual (40 min, usually 10)'],
+    // A whole number from 10 on and one decimal below; a usual figure that is very small still reads as a figure.
+    [{ durationMs: 31 * MIN }, { durationMs: 2.5 * MIN }, 'Building a task took 12 times as long as usual (31 min, usually 2.5)'],
+    [{ durationMs: 15 * MIN }, { durationMs: 2000 }, 'Building a task took 450 times as long as usual (15 min, usually under 0.1)'],
+    [{ inputTokens: 1_500_000 }, { inputTokens: 200_000 }, 'Building a task read 7.5 times as many tokens as usual (1.5 million, usually 200,000)'],
+  ];
+  assert.deepEqual(rows.map(([usage, before]) => title(usage, before)), rows.map(([, , expected]) => expected));
+  assert.doesNotMatch(title({ inputTokens: 1_500_000 }, { inputTokens: 0 }), /Infinity|NaN/);
+});
+
+test('no two steps share a title, and a step without a plain name shows its technical one', () => {
+  // The same step under the old workflow name, in another workflow and in two rounds: each is a step of its own.
+  const steps = [...Object.keys(STEP_NAMES), 'harness-task/implement', 'hornbook-recheck/review', 'hornbook-task/review-r1', 'hornbook-task/review-r2'];
+  const titles = Object.fromEntries(steps.map((key) => {
+    const [workflow, step] = key.split('/');
+    return [key, slowTitle(step, { durationMs: 40 * MIN }, { durationMs: 10 * MIN }, workflow)];
+  }));
+  assert.equal(new Set(Object.values(titles)).size, steps.length, JSON.stringify(titles, null, 2));
+  const grew = 'took 4 times as long as usual (40 min, usually 10)';
+  for (const [key, name] of Object.entries(STEP_NAMES)) assert.equal(titles[key], `${name} ${grew}`);
+  assert.equal(titles['hornbook-recheck/review'], `Step review of hornbook-recheck ${grew}`);
+  assert.equal(titles['hornbook-task/review-r2'], `Reviewing a task in round 2 ${grew}`);
+  // A renamed step would lose its plain name without a word, so every name belongs to a step of a shipped workflow.
+  for (const key of Object.keys(STEP_NAMES)) {
+    const [workflow, step] = key.split('/');
+    assert.match(fs.readFileSync(path.join(repoRoot, `components/workflows/${workflow}/${workflow}.yaml`), 'utf8'), new RegExp(`^\\s*- id: ${step}$`, 'm'), key);
+  }
+});
+
 test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {
   const sparse = (rows, steps) => {
     const p = project();
@@ -306,6 +350,18 @@ test('a cause seen in two runs is filed once; a third run reports it already ope
   assert.equal(task.calls.length, 1);
   assert.deepEqual(third.alreadyOpen, [{ cause: 'final-gate-failed', task: 'DH-101' }]);
   assert.match(third.line, /already open as DH-101/);
+
+  // The title of a slow step carries its figures, so a later run has another title: the cause still finds the open idea.
+  const steps = project();
+  stepHistory(steps, ['implement']);
+  const again = runner();
+  const [, filing, later] = [40, 50, 60].map((min, i) => afterRun(steps, { runTask: again, record: record(steps, `slow-${i}`, {
+    stepUsage: { implement: { durationMs: min * MIN, inputTokens: 200_000 } }, startedAt: `2026-11-05T1${i}:00:00.000Z` }) }));
+  const cause = 'slow-step:hornbook-task:implement';
+  assert.deepEqual(filing.filed, [{ cause, task: 'DH-101' }]);
+  assert.notEqual(later.findings[0].title, filing.findings[0].title);
+  assert.equal(again.calls.length, 1);
+  assert.deepEqual([later.filed, later.alreadyOpen], [[], [{ cause, task: 'DH-101' }]]);
 });
 
 test('without jev the call has no --judge; a Jev fallback is recorded and later runs still report the idea open', () => {

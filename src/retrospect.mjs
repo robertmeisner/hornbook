@@ -136,6 +136,34 @@ function slowStepDetail(record, node, comparison) {
     + (run ? `Inspect with \`archon workflow get ${run} --verbose --json\`` : 'Inspection command unknown.');
 }
 
+// The plain name of a step where a person has a clear one, by workflow and step without its round. Each name is used once:
+// an open idea is found by its cause or its title, so two causes must never share a title.
+export const STEP_NAMES = {
+  'hornbook-task/implement': 'Building a task',
+  'hornbook-task/review': 'Reviewing a task',
+  'hornbook-task/fix': 'Repairing a task after a review',
+  'hornbook-groom/draft': 'Drafting a task',
+  'hornbook-groom/grill-structure': 'Questioning the structure of a task',
+  'hornbook-groom/grill-risk': 'Questioning the risks of a task',
+};
+
+// A whole number from 10 on, one decimal below.
+const figure = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('en-US');
+const minutes = (ms) => { const n = figure(ms / 60_000); return n === '0' ? 'under 0.1' : n; };
+const tokenFigure = (n) => (n >= 1e6 ? `${figure(n / 1e6)} million` : figure(n));
+
+// time and tokens are { now, usual } for a measure that passed its limit, else null. The larger factor is named.
+function slowStepTitle(workflow, step, time, tokens) {
+  const [, base, round] = /^(.*?)(?:-r(\d+))?$/.exec(step);
+  const plain = STEP_NAMES[`${workflow}/${base}`];
+  const name = plain ? `${plain}${round ? ` in round ${round}` : ''}` : `Step ${step} of ${workflow}`;
+  // A usual figure of 0 counts as 1, so the factor stays a number.
+  const factor = (m) => (m ? m.now / Math.max(m.usual, 1) : 0);
+  return factor(time) >= factor(tokens)
+    ? `${name} took ${figure(factor(time))} times as long as usual (${minutes(time.now)} min, usually ${minutes(time.usual)})`
+    : `${name} read ${figure(factor(tokens))} times as many tokens as usual (${tokenFigure(tokens.now)}, usually ${tokenFigure(tokens.usual)})`;
+}
+
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
 // so no finding, event, file or model request carries a secret, an absolute path or an e-mail address.
 // history(workflow, node) returns the earlier steps of that workflow and node, never the run itself.
@@ -185,7 +213,8 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
       heavy && `${s.inputTokens} input tokens against a median of ${mt}`].filter(Boolean);
     const workflow = oneLine(record.workflow);
     const step = oneLine(node);
-    add('slow-step', `slow-step:${normalizeCause(workflow)}:${normalizeCause(step)}`, `Step ${step} of ${workflow} ran far above its usual size`,
+    add('slow-step', `slow-step:${normalizeCause(workflow)}:${normalizeCause(step)}`,
+      slowStepTitle(workflow, step, slow && { now: s.durationMs, usual: md }, heavy && { now: s.inputTokens, usual: mt }),
       'One workflow step took far longer or read far more than it usually does.', slowStepDetail(record, node, parts.join('; ')));
   }
   return found;

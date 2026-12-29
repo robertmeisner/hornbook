@@ -165,8 +165,8 @@ test('DH-1072: a second, hosted push URL warns on both fresh and repeated init w
   sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', bare);
   sh(dir, 'remote', 'set-url', '--add', '--push', 'origin', hosted);
 
-  const fresh = setup(dir, 'init', '--local-remote');
-  const repeat = setup(dir, 'init');
+  const fresh = setup(dir, 'init', '--local-remote', '--json');
+  const repeat = setup(dir, 'init', '--json');
   for (const [r, manifest] of [[fresh, 'created'], [repeat, 'exists']]) {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).manifest, manifest);
@@ -215,7 +215,7 @@ test('DH-1072 F1: init warns when a transport helper handles the managed-looking
   const { dir } = managedOrigin();
   sh(dir, 'config', 'remote.origin.vcs', 'fixture-helper');
   for (const manifest of ['created', 'exists']) {
-    const r = setup(dir, 'init');
+    const r = setup(dir, 'init', '--json');
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).manifest, manifest);
     assert.match(r.stderr, publicOrigin);

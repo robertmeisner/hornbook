@@ -17,13 +17,14 @@ export function setupStep(project, route = routeOf(project).route) {
   const target = releaseTarget(project, route);
   // Any activation the target branch holds means the first push happened; an upgrade has its own advice.
   // On a private route a person's own push moves the remote's ordinary tracking ref, and hb's next fetch the route's own.
-  const refs = [target.ref, target.branch && `refs/remotes/${route.alias}/${target.branch}`].filter(Boolean);
+  // While the integration branch is unknown here, the branch the line below names and the one the release check found count.
+  const here = git('branch', '--show-current').stdout.trim();
+  const branch = target.branch ?? here;
+  const refs = [target.ref, target.fallback?.tip, branch && `refs/remotes/${route.alias}/${branch}`].filter(Boolean);
   if (refs.some((ref) => committedState(project, ref, 'active.json').ok)) return null;
   const committed = committedState(project, 'HEAD', 'active.json').ok;
   if (committed && missingFromTree(project, 'HEAD').length) return null;
   try { if (!readRelease(project, release).release) return null; } catch { return null; }
-  const here = git('branch', '--show-current').stdout.trim();
-  const branch = target.branch ?? here;
   if (!branch) return null;
   const remote = git('remote', 'get-url', route.alias).ok, name = `${route.alias}/${branch}`;
   const elsewhere = here !== branch;

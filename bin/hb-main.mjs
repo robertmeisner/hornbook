@@ -41,8 +41,6 @@ import { cut } from '../src/cut.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { buildReceipts } from '../src/run-receipts.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { replayRuns, replayText } from '../src/replay.mjs';
-import { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } from '../src/ablation.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
@@ -68,12 +66,10 @@ import { LANE_WORDS } from '../src/wrong-turns.mjs';
 import { nearest } from '../components/backlog/lib/nearest.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
-import { formatOutdated, hornbookSource, outdatedReport } from '../src/outdated.mjs';
 import { listDeliverables, protectReference } from '../src/deliverables.mjs';
 import { storeGet, storePrune, storePut, storeVerify } from '../src/store.mjs';
 import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, runProbes, selectProbes } from '../src/probe.mjs';
 import { readQueue } from '../src/suggestions.mjs';
-import { intakeGithub } from '../src/intake.mjs';
 import { waitingLines, waitingReports } from '../src/retro-due.mjs';
 import { decisionText, retroDecide, retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs';
@@ -661,14 +657,16 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const result = report(project, { days: opts.days, end: opts.end, readReceipts: (first) => buildReceipts(project, first) });
       if (opts.json) show(result); else console.log(formatReport(result));
     },
-    replay: () => {
+    replay: async () => {
       if (args.length) throw new Error(`usage: ${HELP.replay}`);
       if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
+      const { replayRuns, replayText } = await import('../src/replay.mjs');
       const result = replayRuns(project, { limit: Number(opts.limit ?? 20), release: opts.release });
       if (opts.json) show(result); else console.log(replayText(result));
       if (!result.ok) process.exitCode = 1;
     },
-    ablate: () => {
+    ablate: async () => {
+      const { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } = await import('../src/ablation.mjs');
       if (args.length !== 1 || !['list', 'plan', 'report'].includes(args[0])) throw new Error(`usage: ${HELP.ablate}`);
       if (args[0] === 'list') {
         const items = ablationItems(project);
@@ -873,6 +871,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.exitCode = probeExit(results);
     },
     async outdated() {
+      const { formatOutdated, hornbookSource, outdatedReport } = await import('../src/outdated.mjs');
       const result = await outdatedReport(project, { hornbook: hornbookSource() });
       if (opts.json) show(result);
       else console.log(formatOutdated(result));
@@ -1018,8 +1017,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     // Every project this hb has run in, its active release and whether the hb it last used is this one.
     // Outside events: only the GitHub reader so far; it files through hb task intake and starts no run.
-    intake() {
+    async intake() {
       if (args[0] !== 'github' || args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.intake}`), { exitCode: 2 });
+      const { intakeGithub } = await import('../src/intake.mjs');
       const r = intakeGithub(project, { label: opts.label, actor: opts.as ?? process.env.HB_ACTOR });
       if (opts.json) return show(r);
       for (const f of r.filed) console.log(`filed ${f.task} from ${f.source}`);

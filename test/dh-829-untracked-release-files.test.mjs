@@ -11,6 +11,7 @@ import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { missingFromTree, rollback } from '../src/project.mjs';
+import { setupStep } from '../src/setup-saved.mjs';
 import { useArchon } from './integrate-helpers.mjs';
 import { assertSetupSteps, commitSetup, configure, COORD, hb, ok, plainProject } from './private-project-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -288,4 +289,9 @@ test('DH-3065: a setup that is not saved yet is named as one step, the commit an
   fs.rmSync(path.join(s.publicRepo, 'hooks/pre-receive'));
   const applied = ok(hb(s, ['apply', '--as', COORD])).stdout;
   assertSetupSteps(s, 'origin', () => commitSetup(s, applied, 'Set up Hornbook'));
+  // A clone whose copy of the backlog branch is missing cannot name the integration branch; a pushed setup stays pushed.
+  git(s.project, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+  assert.equal(setupStep(s.project), null);
+  git(s.project, 'switch', '-qc', 'work');
+  assert.equal(setupStep(s.project), null, 'also from another branch');
 });

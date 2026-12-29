@@ -110,7 +110,7 @@ supports_websockets = false
 function appServer(bin, env, cwd) {
   const child = spawn(bin, ['app-server'], { env, cwd, stdio: 'pipe', windowsHide: true });
   const closed = new Promise((resolve) => { child.once('error', () => resolve(null)); child.once('close', resolve); });
-  const waiting = new Map(), turns = new Set();
+  const waiting = new Map(), turns = new Set(), told = new Set();
   let rest = '', stderr = '', next = 0, turnDone = () => {};
   child.stdin.on('error', () => {});
   child.stderr.on('data', (d) => { stderr += d; });
@@ -118,6 +118,8 @@ function appServer(bin, env, cwd) {
     rest += d;
     for (let i; (i = rest.indexOf('\n')) >= 0; rest = rest.slice(i + 1)) {
       const m = JSON.parse(rest.slice(0, i));
+      const about = m.method && (m.params?.threadId ?? m.params?.thread?.id);
+      if (about) told.add(about);
       if (m.method === 'turn/completed') { turns.add(m.params.turn.id); turnDone(); }
       else if (!m.method) { assert.ok(waiting.has(m.id), `an answer nobody asked for: ${m.id}`); waiting.get(m.id)(m); waiting.delete(m.id); }
     }
@@ -133,6 +135,7 @@ function appServer(bin, env, cwd) {
   };
   return {
     tell, ask, stderr: () => stderr,
+    told: () => [...told], // the sessions Codex's notifications named
     // One turn of a session, to its end.
     async say(threadId, text) {
       const { turn } = await ask('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] });
@@ -160,6 +163,7 @@ for (const [name, pool] of pools) {
     assert.deepEqual(await w.listed(), [control], 'the list shows the person\'s session once and nothing of the step');
     assert.equal(await s.stop(), 0);
     assert.deepEqual(await w.listed(), [control], 'also once the step has ended');
+    assert.deepEqual(s.told(), [worker], 'Archon hears of its own session only');
     assert.doesNotMatch(s.stderr(), /chat list/);
   });
 }

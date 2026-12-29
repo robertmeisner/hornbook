@@ -203,8 +203,9 @@ function codexLauncherEnv(env, { rtk, platform, warn, shimOptions }) {
   try {
     const win = platform === 'win32';
     const dir = hbShimDir(env, { rtk, ...(!win && { agents: { codex: real } }), ...shimOptions });
+    if (!win) return { ...env, CODEX_BIN_PATH: path.join(dir, agentShimName('codex', real)) };
     const { mode, words } = hbCommand(shimOptions);
-    return { ...env, CODEX_BIN_PATH: win ? windowsLauncher(dir, [...words, '__agent-pool', 'codex', real], { bun: mode, build: shimOptions.build }) : path.join(dir, agentShimName('codex', real)) };
+    return { ...env, CODEX_BIN_PATH: windowsLauncher(dir, [...words, '__agent-pool', 'codex', real], { bun: mode, build: shimOptions.build }) };
   } catch (e) {
     warn(`hb: warning: the launcher for Codex could not be prepared (${e.message}), so the Codex sessions of this run will show in the Codex chat list; the run starts as usual`);
     return env;
@@ -212,9 +213,9 @@ function codexLauncherEnv(env, { rtk, platform, warn, shimOptions }) {
 }
 
 // The Archon environment of a launch with the agent pool on (DH-2142). When the project's own hornbook.json sets no
-// agentPool, and on Windows, only CODEX_BIN_PATH changes (codexLauncherEnv). CLAUDE_BIN_PATH and CODEX_BIN_PATH point at the pool's wrapper shims, which name the
-// real executables; the pool's settings, folder, the workflow, the fast-lane flag and the folder of the project's run
-// artifacts go to the wrapper in POOL_ENV. A bad setting refuses the launch; on Windows the pool stays off with one
+// agentPool, and on Windows, only CODEX_BIN_PATH changes (codexLauncherEnv). With the pool CLAUDE_BIN_PATH and
+// CODEX_BIN_PATH point at its wrapper shims, which name the real executables; the pool's settings, folder, the workflow,
+// the fast-lane flag and the folder of the project's run artifacts go to the wrapper in POOL_ENV. A bad setting refuses the launch; on Windows the pool stays off with one
 // line. A Claude Code executable named only in Archon's own files cannot be wrapped, so that launch is refused.
 // `fastLane` may be a function, asked only when the pool is on. A CODEX_BIN_PATH hb did not find is left to Archon.
 // Archon's first-output limit would count a wait for a place (DH-2209), so Archon gets the largest delay a timer takes and

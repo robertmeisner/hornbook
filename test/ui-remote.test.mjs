@@ -10,6 +10,7 @@ import { partOf, said } from './ui-fun-fixture.mjs';
 import { install, until } from './ui-page-helpers.mjs';
 import { addressOf, onMain, openPages, recordRun, shared } from './ui-remote-fixture.mjs';
 import { loadDocuments } from '../src/ui-documents.mjs';
+import { flow } from '../src/ui-assets/fun/flow.mjs';
 import { storeOf } from '../src/ui-remote-git.mjs';
 import { call } from '../src/ui-reads.mjs';
 
@@ -81,6 +82,20 @@ test('what only the other computer knows is named on every page, also minutes af
   assert.match(said(partOf(live, 'agents')), ONLY);
   assert.match(said(partOf(live, 'landing')), ONLY);
   assert.match(live, /<b>–<\/b> <span class="fun-name">Landing<\/span>/, 'how many tasks land is not known, not zero');
+  const [state, history] = await Promise.all(['now', 'history'].map(async (name) => JSON.parse((await page.get(`/hb-ui/fun/${name}.json`)).html)));
+  for (const way of ['Waiting to land:Landing', 'Landing:To accept']) {
+    const html = flow(state, { history, way }), link = html.match(/<a class="fun-way[\s\S]*?<\/a>/g).find((a) => a.includes(`data-way="${way}"`));
+    assert.match(link, /<span class="fun-count"><b>–<\/b><\/span>/, `${way}: past landings are not known, not zero`);
+    for (const name of ['aria-label', 'aria-description']) assert.match(new RegExp(`${name}="([^"]*)"`).exec(link)[1], /^(?!.*(No task|none| 0 )).*Known only on the computer that runs it\./, `${way}: ${name}`);
+    assert.doesNotMatch(link, /took them in|They are in the project/, 'nothing is told of tasks nobody knows of');
+    assert.match(said(/<div class="fun-went"[\s\S]*?<\/div>/.exec(html)[0]), /^(?!.*No task went).*Known only on the computer that runs it\./, `${way}: its list`);
+    assert.match(html, /aria-label="To accept to Done: \d in the last hour, \d in the last day"/, 'the ways the backlog records are counted as ever');
+  }
+  // A task whose first record of these days is its verification came out of a landing: that one move is known, no other.
+  const [past] = history.projects, verified = { kind: 'step', task: 'DH-9', step: 'verify', at: new Date(Date.parse(state.at) - 2 * 3600000).toISOString() };
+  const partly = flow(state, { history: { ...history, projects: [{ ...past, events: [...past.events, verified] }] }, way: 'Landing:To accept' });
+  assert.match(partly, /aria-label="Landing to To accept: 1 task on record in the last day\. Known only on the computer that runs it\."[^>]*>[\s\S]*?<b>–<\/b> · 1<\/span>/);
+  assert.match(said(/<div class="fun-went"[\s\S]*?<\/div>/.exec(partly)[0]), /DH-9.*Known only on the computer that runs it\./);
   assert.doesNotMatch(live, /In the project remote:/, 'no command is offered that names a project without a folder');
   const [{ remote: mode, landing }] = await now(page);
   assert.equal(mode.recorded, true);

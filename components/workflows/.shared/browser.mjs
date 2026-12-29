@@ -1,6 +1,7 @@
 // The headless browser hb draws pages with: found on this machine, driven over the Chrome DevTools protocol through a pipe
 // with Node's own modules, so no npm dependency is needed. `hb ui inspect` (src/ui-inspect.mjs), the drawn tests and the
-// first look of a task's run (first-look-shown.mjs) use it.
+// first look of a task's run (first-look-shown.mjs) use it. Two copies are shipped, byte-identical: components/backlog/lib (hb
+// itself) and components/workflows/.shared (a workflow step).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

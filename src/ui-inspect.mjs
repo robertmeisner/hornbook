@@ -1,11 +1,11 @@
 // DH-1943: `hb ui inspect <address>`. A view of a running hb ui is drawn at 1440 x 900 and as a 390 x 844 phone, each in
 // Light, Dark and Green; each shot saves a screenshot of the window and lists what five rules find in the drawn page. The
-// headless browser is components/workflows/.shared/browser.mjs, which the first look of a task's run draws with too.
+// headless browser is components/backlog/lib/browser.mjs, which the first look of a task's run draws with too.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { FRAMES, findBrowser, openBrowser, withPage } from '../components/workflows/.shared/browser.mjs';
+import { FRAMES, findBrowser, openBrowser, withPage } from '../components/backlog/lib/browser.mjs';
 
 export { findBrowser, openBrowser, withPage };
 

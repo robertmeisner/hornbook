@@ -91,6 +91,12 @@ test('the line in the Scope: what it asks for, and what makes it unreadable', ()
     assert.match(asked(`First look: ${line}`).problem, why, line);
   }
   assert.match(asked('First look: open: a | who: x\nFirst look: open: b | who: x').problem, /2 lines/);
+  // Every example a drafter or a person copies can be read.
+  for (const file of ['components/workflows/.shared/task-fields.md', 'docs/guide/first-look.md']) {
+    const examples = fs.readFileSync(path.resolve(import.meta.dirname, '..', file), 'utf8').match(/First look: \w+:[^`\n]+/g);
+    assert.ok(examples.length, file);
+    for (const example of examples) assert.equal(asked(example).problem, undefined, example);
+  }
 });
 
 test('alone: the agent gets the result, who it is and the goal, and nothing that names the task, the project or the run', async () => {

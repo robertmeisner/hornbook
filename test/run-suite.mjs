@@ -282,7 +282,7 @@ const TEXT_READERS = [
   [/^components\/delivery\/skills\/hb-delivery\//, 'dh-74-backlog-skill groom-split-state'],
   ['components/delivery/.claude-plugin/plugin.json', 'dh-74-backlog-skill'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
-  ['components/workflows/.shared/task-fields.md', 'groom-rounds groom-split-state run-suggestions'],
+  ['components/workflows/.shared/task-fields.md', 'first-look groom-rounds groom-split-state run-suggestions'],
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
   ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline ' +
     'groom-budget groom-context-pack groom-facts groom-restart groom-rounds groom-settle groom-split-state hb-archon jev-build round-wiring ' +
@@ -290,7 +290,7 @@ const TEXT_READERS = [
   ['components/workflows/hornbook-adjudicate/hornbook-adjudicate.yaml', 'jev-build'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
   ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],
-  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers hb-archon ' +
+  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers first-look hb-archon ' +
     'implement-complete implement-exhaustion jev-build retrospect review-contract review-range round-wiring run-suggestions task-size test-proof'],
   // DH-2796: tests that left the quick list and start their program by path, load it through a helper or with import(), or
   // import it although more than WIDE_MODULE test files do.
@@ -322,11 +322,12 @@ const TEXT_READERS = [
   [RUNNER,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
     'stall-dump stand-in-binary suite-agent-guard suite-case test-compile-cache test-concurrency test-durations-reporter test-timeout world-tests'],
-  [/^(?:package\.json|src\/(?:util|committed-state|names|ui-inspect)\.mjs|components\/workflows\/\.shared\/browser\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
+  [/^(?:package\.json|src\/(?:util|committed-state|names|ui-inspect)\.mjs|components\/backlog\/lib\/(?:browser|process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
   ['test/fixtures/integrate/fake-archon.cjs', 'integrate-fixture-publication'],
   ['test/fixtures/legacy-review-workflow.yaml', 'review-contract'],
+  ['test/fixtures/first-look/agent.mjs', 'first-look'],
   [/^components\/authoring\/hb-archon\//, 'hb-archon'],
   ['profiles/default/hornbook.json', 'component-info fun-worlds-component hb-archon plugin-prefix'],
   // DH-2654: metrics-cohorts, model-sets and skill-text read every shipped set, the others one set by name. recheck, which

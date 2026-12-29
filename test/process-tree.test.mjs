@@ -260,8 +260,8 @@ test('run names the signal that ended a command, and returns it', { skip: WINDOW
   assert.deepEqual([ok, status, signal], [false, null, 'SIGKILL']);
 });
 
-test('the backlog and workflow copies of process-tree.mjs are byte-identical', () => {
-  const copies = ['components/backlog/lib/process-tree.mjs', 'components/workflows/.shared/process-tree.mjs']
+for (const name of ['process-tree.mjs', 'browser.mjs']) test(`the backlog and workflow copies of ${name} are byte-identical`, () => {
+  const copies = [`components/backlog/lib/${name}`, `components/workflows/.shared/${name}`]
     .map((f) => fs.readFileSync(path.resolve(import.meta.dirname, '..', f)));
   assert.ok(copies[0].equals(copies[1]), 'the two copies differ');
 });

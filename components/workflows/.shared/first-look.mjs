@@ -199,7 +199,8 @@ export async function read(art, round, { clock = realClock } = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+const isMain = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
+if (isMain()) {
   const [command, art, number, provider, model] = process.argv.slice(2);
   const round = Number(number);
   if (!['look', 'read'].includes(command) || !art || !(Number.isInteger(round) && round > 0) || (command === 'look' && !(provider && model))) {

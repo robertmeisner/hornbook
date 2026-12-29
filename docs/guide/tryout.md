@@ -2,7 +2,7 @@
 
 `hb run hornbook-tryout` sends two or three agents to use a reviewed change the way its users will, lets another agent try to refute every fault they report, and gives you a short list of those that held up.
 
-A review reads a change; a user uses it. Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it, and the run records nothing on the ledger.
+A review reads a change; a user uses it. ([A first look](first-look.md) is smaller: one agent sees the finished result during the build and uses nothing.) Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it, and the run records nothing on the ledger.
 
 ## Start one
 

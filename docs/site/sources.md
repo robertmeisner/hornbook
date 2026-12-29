@@ -84,12 +84,13 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | 5. On another day, open a new chat in the same folder and ask it to go on as your coordinator | `docs/readme-reference.md:35`. Third round |
 | The commands, their order, and that they start no AI workflow | `README.md`, "Quickstart", up to `hb doctor`: only its last line, `hb deliver`, starts AI work, and the page leaves that one out. `test/site.test.mjs` compares the clone command. The implementer ran the README's block as written, without `hb deliver`, in a throwaway project: every line ended with exit code 0. Fifth round |
 | `npm install` makes `hb` a command for every project on this computer. It runs from the folder `hornbook`, which has to stay | `docs/readme-reference.md`, "Start here", step 3. Fifth round |
+| If npm may not write to its global folder (`EACCES`), leave the `npm install` line out and type `node ../hornbook/bin/hb.mjs` in place of `hb` | `README.md`, "Quickstart", the sentence below the block; `docs/readme-reference.md`, "Start here", step 3. The page shows no `bin/hb.mjs` line of its own |
 | `codex:builder` is the name under which hb records your coordinator, `claude:` or `codex:` and a word of your choice | `docs/readme-reference.md:10`, `docs/readme-reference.md:22`. Third round |
 | If `modelSet` is missing, the AI steps run on Codex | `docs/readme-reference.md:20`, `docs/guide/getting-started.md:144`. The reviewer of this page saw it missing in a new project |
 | `"modelSet": "sonnet-only"` runs them on Claude Code only | `docs/guide/models.md:87`, `docs/readme-reference.md:12`. Third round |
 | The name of a branch that is not called `main` goes into the line with `"target"` | `docs/readme-reference.md:21`, `docs/readme-reference.md:23`. The coordinator's trials: `hb init` wrote `main`, and it was changed to `master` in the third round and to `staging` in the fourth. Fourth round |
 | `--local-remote` makes a Git remote on your own computer and renames the only branch to `main`, leave it out if there is a remote | `docs/readme-reference.md:23`, `docs/guide/getting-started.md:38`. The trial: `master` became `main`. Fourth round |
-| Find out who can read your Git remote, because `apply` puts the list of tasks there. A second, private remote is set up first | `README.md:114`, `docs/readme-reference.md:24`, `docs/guide/getting-started.md:286-299`. Fourth round |
+| Find out who can read your Git remote, because `apply` puts the list of tasks there. A second, private remote is set up first | `README.md:132`, `docs/readme-reference.md:24`, `docs/guide/getting-started.md:286-299`. Fourth round |
 | Workflows see only what has been pushed, `apply` prints the commands that stage exactly these files | `docs/guide/getting-started.md:44`, `docs/guide/getting-started.md:48`, `docs/readme-reference.md:22`. Third round |
 | The README goes on to a first task | `README.md`, "Quickstart", from `hb task new` on. Fifth round |
 
@@ -149,7 +150,7 @@ Pictures of the app in its Dark theme, taken on 22 December 2026 from the demo p
 | With `hb pump`, new runs can start for hours after the chat is closed, or without an end with `--continuous` | `docs/guide/pump-detach.md:17`, `docs/guide/parallel.md:111`, `docs/guide/parallel.md:145`, `docs/guide/parallel.md:158` (360 cycles, about one minute apart), `docs/guide/pump-continuous.md:3`. Fourth round |
 | Decisions go there with the words you used | `docs/guide/tasks.md:17`. 0.12.719 |
 | The agents' commits carry the name and e-mail address that Git has for you | `docs/guide/landing-privacy.md:26`. A reader's trial: the commits of code carried them, the commits with the tasks did not. Third round |
-| Tasks, decisions and unfinished work go to the Git remote | `docs/readme-reference.md:24`, `README.md:114`. Fourth round |
+| Tasks, decisions and unfinished work go to the Git remote | `docs/readme-reference.md:24`, `README.md:132`. Fourth round |
 | A second, private remote can hold them, if the agent hears of it before the setup, because adding it in Git alone is not enough | `docs/readme-reference.md:24`, `docs/guide/getting-started.md:187`, `docs/guide/getting-started.md:291`. The coordinator's trial of the fourth round: with `workflowRemote` in `hornbook.json` before `hb apply`, the public remote did not change. Fourth round |
 | Finished work then goes there too, and you publish it yourself | `docs/guide/getting-started.md:304`, `docs/guide/getting-started.md:311`. Fourth round |
 

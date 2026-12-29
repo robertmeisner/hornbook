@@ -26,6 +26,11 @@ test('the quickstart block works from top to bottom up to a first task', () => {
   assert.equal(block.match(/^# COPY/gm).length, 1, 'one step is copied');
   // Each commit goes by names, so nothing else the person had staged is pushed with it.
   for (const commit of block.match(/^git commit .*$/gm)) assert.match(commit, /--pathspec-from-file=| -- /, commit);
+  // The lists they and the comment beside them name are the ones hb apply writes.
+  const written = readFileSync(new URL('../src/apply.mjs', import.meta.url), 'utf8');
+  const lists = [...block.matchAll(/--git-path ([\w-]+)/g)].map((m) => m[1]);
+  assert.equal(lists.length, 2);
+  for (const list of lists) assert.ok(written.includes(`'${list}'`), list);
 });
 
 // DH-2261: a person in a coding chat pastes one prompt that points the agent at the Start here script.

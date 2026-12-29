@@ -111,6 +111,8 @@ hb apply --as codex:builder
 # COPY THIS STEP: run the two `git add` commands that hb apply printed under "Setup files to save".
 # The two commits below take only the files those commands name, so other files you had staged stay out.
 git commit -m "Add Hornbook" --pathspec-from-file="$(git rev-parse --git-path hb-setup-paths)" --pathspec-file-nul
+# When the second `git add` names a file with a list, type this in place of the next line:
+#   git commit -m "Add the Hornbook release" --pathspec-from-file="$(git rev-parse --git-path hb-setup-paths-forced)" --pathspec-file-nul
 git commit -m "Add the Hornbook release" -- .hornbook/releases
 git push origin HEAD
 hb start --as codex:builder
@@ -123,9 +125,11 @@ hb task goal-fit APP-1 yes "Say why this helps the project" --as codex:builder
 hb deliver APP-1 --as codex:builder
 ```
 
+If npm may not write to its global folder (`EACCES`), leave the `npm install` line out and type `node ../hornbook/bin/hb.mjs` where the block says `hb`.
+
 `hb deliver` stops when it needs a decision and prints the command for it. The same line then goes on: it has the task built, reviewed, checked and merged, and you accept or send back the result.
 
-Leave out `--local-remote` when the project has a Git remote already. If others can read that remote, set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote) before `hb apply`. The folder `hornbook` is the program itself, so do not move or delete it. If the second `git add` command names a file with a list instead of a folder, [commit by that list](docs/guide/getting-started.md#commit-and-push).
+Leave out `--local-remote` when the project has a Git remote already. If others can read that remote, set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote) before `hb apply`. The folder `hornbook` is the program itself, so do not move or delete it.
 
 Be on the branch hb should merge into, normally `main`. If that one goes live by itself or takes changes only by pull request, [choose another branch](docs/guide/overview.md#where-work-goes-branches-and-releases) first.
 

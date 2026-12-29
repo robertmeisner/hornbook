@@ -11,7 +11,7 @@ import { commitOnTaskBranch, fixtures, git, importCommits, receiptFile, snapshot
 import * as state from '../components/backlog/lib/state.mjs';
 import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { hostRelease } from '../src/host.mjs';
-import { previewUpgrade } from '../src/upgrade-impact.mjs';
+import { formatImpact, previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { runRoute } from '../src/archon.mjs';
@@ -147,6 +147,14 @@ test('claimed review and binding on a pinned preview without an installed candid
   assert.equal(text.split(claim.receipt).length, 3);
   for (const f of findings) assert.ok(text.includes(f.ref + ' ' + f.change));
   assert.doesNotMatch(text, /#F4/);
+  assert.match(text, /hb upgrade [^\n]*--accept <fingerprint>/);
+  assert.doesNotMatch(text, /cannot be accepted/);
+  const reads = (before, after) => formatImpact({ ...result, changes: [{ ...change, before: { ...change.before, stage: before }, after: { ...change.after, stage: after } }] });
+  for (const [before, after] of [['REVIEW', 'DONE'], ['DONE', 'VERIFY'], ['CLOSED', 'IDEA']]) {
+    assert.match(reads(before, after), /cannot be accepted: DH-1 would finish or open again/);
+    assert.doesNotMatch(reads(before, after), /--accept/);
+  }
+  assert.doesNotMatch(reads('REVIEW', 'REVIEW'), /accept/, 'a finding alone changes no stage');
   git(p, 'update-ref', 'refs/heads/another', 'HEAD');
   const moved = await previewUpgrade(p);
   assert.notEqual(moved.refsDigest, result.refsDigest);

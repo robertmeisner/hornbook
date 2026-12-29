@@ -516,7 +516,7 @@ test('the command reads the ledger through the task script, prints the report an
   const text = run();
   assert.equal(text.status, 1);
   assert.match(text.stdout, /^preflight: failed - HEAD is on other, not main, the ledger's integration branch; check main out first$/m);
-  for (const [arg, pattern] of [['--no-activate', /--no-activate does not apply to hb release; nothing written/], ['--locked', /--locked does not apply/], ['extra', /takes no arguments/]]) {
+  for (const [arg, pattern] of [['--no-activate', /--no-activate does not apply to hb release; nothing written/], ['--locked', /--locked does not apply/], [`--accept=${'f'.repeat(64)}`, /--accept does not apply to hb release; nothing written/], ['extra', /takes no arguments/]]) {
     const refused = run(arg);
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, pattern);

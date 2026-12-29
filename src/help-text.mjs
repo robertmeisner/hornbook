@@ -12,7 +12,7 @@ export const HELP = {
   extract: 'hb extract <folder> | hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]',
   apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major | --dry-run]',
-  upgrade: 'hb upgrade --preview [--candidate <release-id>] [--json]\n       hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]',
+  upgrade: 'hb upgrade --preview [--candidate <release-id>] [--json]\n       hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept <fingerprint> --reason <text>] [--as <host:name>]',
   release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',
   diff: 'hb diff <release-a> <release-b> [--json]',

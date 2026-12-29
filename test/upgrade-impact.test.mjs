@@ -349,14 +349,22 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.deepEqual(result.changes.map(c => c.id), ['DH-3']);
   assert.equal(patches.size, 0);
   // The stage alone decides that, also where a receipt cannot be shown.
-  const derived = stage => {
+  const derived = (stage, more) => {
     const open = { task: [], code: [{ receipt: 'elsewhere', finding: 'S1' }], owed: [] };
-    const d = { id: 'DH-1', stage, claim: null, inputs: {}, gates: [], open };
+    const d = { id: 'DH-1', stage, claim: null, inputs: {}, gates: [], open, ...more };
     return deriveFacts({ deriveTask: () => d }, { tasks: new Map([['DH-1', {}]]), ask: {} }, root, false);
   };
   const reasons = (a, b) => compareTasks(root, derived(a), derived(b), patches).gaps.map(g => g.reason);
   assert.deepEqual(reasons('CLOSED', 'DONE'), []);
   assert.deepEqual(reasons('DONE', 'VERIFY'), ['incompatible reader evidence']);
+  // An older reader says that a task is paused but not since when: unknown, and no change while both sides say paused.
+  const at = '2026-01-02T03:04:05.000Z';
+  const paused = (since, stage = 'VERIFY') => derived(stage, { open: { task: [], code: [], owed: [] }, condition: 'PAUSED', ...(since && { paused: { at: since } }) });
+  assert.deepEqual(compareTasks(root, paused(null), paused(at), null), { changes: [], gaps: [] });
+  const [moved] = compareTasks(root, paused(null, 'REVIEW'), paused(at), null).changes;
+  assert.deepEqual([moved.before.pause, moved.after.pause], ['unknown', at]);
+  const resumed = derived('VERIFY', { open: { task: [], code: [], owed: [] } });
+  assert.equal(compareTasks(root, paused(null), resumed, null).changes.length, 1, 'a resumed task did change');
 });
 
 test('recursive evidence stays with the dependency or start hold target in either traversal order', () => {
@@ -402,6 +410,25 @@ test('recursive evidence stays with the dependency or start hold target in eithe
 test('a candidate must have been activated on the first-parent line before import', async () => {
   const { project: p, reader } = await reviewed();
   const active = readActive(p);
+  // This candidate's reader counts the findings no more but does not state its rule for code advice, so none is claimed for it.
+  const silent = path.join(p, 'silent');
+  fs.cpSync(shipped, silent, { recursive: true });
+  for (const file of ['lib/state.mjs', 'commands/grooming.mjs']) {
+    fs.writeFileSync(path.join(silent, file), fs.readFileSync(path.join(silent, file), 'utf8').replaceAll('codeAdvice', 'unstatedRule'));
+  }
+  manifest(p, '1.0.1', silent);
+  const unstated = await buildRelease(p);
+  install(p, unstated.dir);
+  commitSetup(p);
+  activate(p, active.release);
+  commitSetup(p);
+  const said = await previewUpgrade(p, { candidate: unstated.id });
+  assert.deepEqual([said.status, said.active.id, said.changes?.[0].after.stage], ['changes', active.release, 'VERIFY'], said.reason);
+  assert.deepEqual(said.changes[0].findings.map(f => f.change), Array(3).fill('no longer blocking'));
+  assert.equal(said.candidate.sourceRevision, null, 'a reader from a local folder has no source commit');
+  manifest(p, '1.0.1');
+  await lockProject(p);
+
   const built = await buildRelease(p);
   install(p, built.dir);
   commitSetup(p);
@@ -494,4 +521,10 @@ test('the offline selection honors disabled components and the exact cached Git 
   assert.equal(report.status, 'changes', report.reason);
   assert.equal(report.candidate.sourceRevision, commit);
   assert.equal(report.candidate.readerHash, pins.components.other.treeSha256);
+  // Once installed, the release's own lock still names that commit.
+  const pinned = await buildRelease(p);
+  install(p, pinned.dir);
+  commitSetup(p);
+  const installed = await previewUpgrade(p);
+  assert.deepEqual([installed.status, installed.active?.id, installed.active?.sourceRevision], ['agreement', pinned.id, commit], installed.reason);
 });

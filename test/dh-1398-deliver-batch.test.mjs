@@ -97,6 +97,16 @@ test('a merge owing a recheck, a task prep left out, a thrown lane error or an e
   assert.match(left.reason, /b: left out, src\/x conflict/);
   assert.match(left.nextAction, /^hb lane status/);
 
+  // No task joined, so there is nothing to check or land: the next step is the one hb lane status gives an empty lane.
+  const empty = fakeLane({ prep: (tasks) => ({ ok: false, lane: 'lane-1', missing: tasks, steps: [], createdEmpty: true, lines: tasks.map((t) => `${t}: left out, it is at REVIEW`) }) });
+  const { status } = empty;
+  empty.status = () => ({ ...status(), next: 'hb lane prep <task>... (or hb lane drop)' });
+  const none = await delivery.deliverBatch(TEST_TMP, ['a', 'b'], AS, { ...fakeDeliver(), lane: empty });
+  assert.deepEqual([named(empty.calls, 'check').length, named(empty.calls, 'land').length, none.outcome], [0, 0, 'blocked']);
+  assert.match(none.reason, /a: left out, it is at REVIEW/);
+  assert.match(none.nextAction, /hb lane drop/);
+  assert.doesNotMatch(none.nextAction, /hb lane (check|land)/);
+
   const thrown = fakeLane({ check: () => { throw new Error('release test configures no checks'); } });
   const refused = await delivery.deliverBatch(TEST_TMP, ['a', 'b'], AS, { ...fakeDeliver(), lane: thrown });
   assert.equal(named(thrown.calls, 'land').length, 0);

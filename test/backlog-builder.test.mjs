@@ -578,7 +578,9 @@ test('upgrade checks an existing ledger with both release readers and restores f
   advance(p, 'DH-1', 'REVIEW');
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REVIEW');
   const { batchBaseline: base } = task(p, ['status', 'DH-1', '--json']);
-  task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head: git(p, 'rev-parse', 'origin/hb/task/DH-1'), verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] })], { as: 'claude:reviewer' });
+  const { receipt } = task(p, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head: git(p, 'rev-parse', 'origin/hb/task/DH-1'), verdict: 'request changes', findings: ['B1', 'B2'].map((id) => ({ id, severity: 'blocker', text: 'breaks' })) }), '--json'], { as: 'claude:reviewer' });
+  // B1 is decided and waits for its repair, B2 for its decision: both keep the task at REVIEW.
+  task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'code', dispositions: [{ receipt, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.policy = { append: ['A changed policy.'] };
   writeJson(path.join(p, 'harness.json'), m);
@@ -592,7 +594,7 @@ test('upgrade checks an existing ledger with both release readers and restores f
   fs.cpSync(components('backlog'), reader, { recursive: true });
   const readerState = path.join(reader, 'lib/state.mjs');
   // It also counts no code finding as open, as a release that turns blocking findings into advice does.
-  fs.writeFileSync(readerState, allDone(fs.readFileSync(readerState, 'utf8')).replace("stage: 'DONE' }", "stage: 'DONE', open: { task: [], code: [] } }"));
+  fs.writeFileSync(readerState, allDone(fs.readFileSync(readerState, 'utf8')).replace("stage: 'DONE' }", "stage: 'DONE', open: { task: [], code: [], owed: [] } }"));
   changed.components.backlog.source.path = reader;
   writeJson(path.join(p, 'harness.json'), changed);
   const before = fs.readFileSync(path.join(p, 'harness.json'));
@@ -601,16 +603,16 @@ test('upgrade checks an existing ledger with both release readers and restores f
   const active = readActive(p);
   // Every task that would change stage is named, with its claim, in the text and as data bound to what was compared.
   task(p, ['new', 'Another task'], { as: 'claude:coord' });
+  task(p, ['pause', 'DH-2', '--reason', 'waiting'], { as: 'human:robert' });
   await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), (e) => {
-    assert.match(e.message, /^backlog task DH-1: active stage REVIEW, candidate stage DONE; claimed by codex:w1; findings that would no longer block: receipts\/DH-1\/\S+#B1\nbacklog task DH-2: active stage IDEA, candidate stage DONE\n.*nothing was activated/);
+    assert.match(e.message, /^backlog task DH-1: active stage REVIEW, candidate stage DONE; claimed by codex:w1; findings that would no longer block: receipts\/DH-1\/\S+#B2, receipts\/DH-1\/\S+#B1\nbacklog task DH-2: active stage REFINING, candidate stage DONE; paused: a person must resume it before a decision on it counts\n.*nothing was activated/);
     const { ledger, active: from, candidate, tasks } = e.stageChanges;
     assert.match(ledger, /^[0-9a-f]{40}$/);
     assert.equal(from, second.release);
     assert.notEqual(candidate, second.release);
-    assert.match(tasks[0].noLongerBlocking.join(), /^receipts\/DH-1\/\S+#B1$/);
     assert.deepEqual(tasks, [
-      { id: 'DH-1', active: 'REVIEW', candidate: 'DONE', claimant: 'codex:w1', paused: false, noLongerBlocking: tasks[0].noLongerBlocking },
-      { id: 'DH-2', active: 'IDEA', candidate: 'DONE', claimant: null, paused: false, noLongerBlocking: [] },
+      { id: 'DH-1', active: 'REVIEW', candidate: 'DONE', claimant: 'codex:w1', paused: false, noLongerBlocking: [`${receipt}#B2`, `${receipt}#B1`] },
+      { id: 'DH-2', active: 'REFINING', candidate: 'DONE', claimant: null, paused: true, noLongerBlocking: [] },
     ]);
     return true;
   });
@@ -655,15 +657,16 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   // A task finding counts like a code finding, and a reader that names no findings says nothing about them.
   refine(p, 'DH-1', 'claude:coord');
   task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'G1', severity: 'blocker', text: 'wrong' }] })], { as: 'claude:reviewer' });
-  for (const [variant, open, expected] of [['released', '{ task: [], code: [] }', [/#G1$/]], ['silent', 'undefined', null]]) {
+  // Nor does a stage before the present one: there the task waits, so nothing stops blocking it.
+  for (const [variant, open, expected, stage = 'DONE'] of [['released', '{ task: [], code: [] }', [/#G1$/]], ['silent', 'undefined', null], ['earlier', '{ task: [], code: [] }', [], 'IDEA']]) {
     const candidate = path.join(p, `candidate-${variant}`);
     fs.cpSync(components('backlog'), path.join(candidate, 'bin'), { recursive: true });
     const state = path.join(candidate, 'bin/lib/state.mjs');
-    fs.writeFileSync(state, allDone(fs.readFileSync(state, 'utf8')).replace("stage: 'DONE' }", `stage: 'DONE', open: ${open} }`));
+    fs.writeFileSync(state, allDone(fs.readFileSync(state, 'utf8')).replace("stage: 'DONE' }", `stage: '${stage}', open: ${open} }`));
     await assert.rejects(checkLedger(p, readActive(p), candidate), (e) => {
       const { noLongerBlocking: found } = e.stageChanges.tasks[0];
-      if (expected) { assert.equal(found.length, 1); assert.match(found[0], expected[0]); } else assert.equal(found, null);
-      assert.equal(e.message.includes('no longer block'), !!expected);
+      if (expected) { assert.equal(found.length, expected.length, `${found}`); expected.forEach((re, i) => assert.match(found[i], re)); } else assert.equal(found, null);
+      assert.equal(e.message.includes('no longer block'), !!expected?.length);
       return true;
     }, variant);
   }
@@ -672,6 +675,21 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
   const asked = hb('--preflight', 'DH-1');
   assert.match(asked.stdout, /^DH-1: human:nobody may not record it/, asked.stderr);
   assert.match(hb('DH-1').stderr, /cannot read this project's runs from Archon/);
+  // An installed script from before the option says so, and asks for nothing a record needs.
+  const older = path.join(p, 'older-script');
+  fs.cpSync(components('backlog'), older, { recursive: true });
+  const list = path.join(older, 'lib/task-args.mjs');
+  fs.writeFileSync(list, fs.readFileSync(list, 'utf8').replaceAll(/ preflight|, 'preflight'/g, ''));
+  const pinned = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  pinned.components.backlog.source.path = older;
+  writeJson(path.join(p, 'harness.json'), pinned);
+  await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  const tip = git(p, 'rev-parse', 'origin/hb/backlog');
+  const old = hb('--preflight', 'DH-1');
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, /installed task script.*--preflight.*hb upgrade/);
+  assert.doesNotMatch(old.stderr, /--range|--checks/);
+  assert.equal(git(p, 'ls-remote', 'origin', 'refs/heads/hb/backlog').split(/\s/)[0], tip);
 });
 
 test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {

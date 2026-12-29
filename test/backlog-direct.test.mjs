@@ -290,6 +290,9 @@ test('direct --preflight names, for each task, whether the actor may record it a
   refine(p.project, 'DH-2', OWNER, { dependencies: '[DH-1]' });
   assert.match(ask(['DH-2']).stdout, /open: dependency DH-1 is REFINING/);
   assert.doesNotMatch(ask(['DH-1', 'DH-2']).stdout, /dependency/);
+  assert.match(ask(['DH-1', 'DH-2'], PO).stdout, /open: dependency DH-1 is REFINING/, 'this actor may not record DH-1');
+  // The delegates are named beside the holders, so the asker knows everybody who may.
+  assert.match(ask(['DH-2'], 'human:nobody').stdout, /its PO \(human:robert\), its owner \(human:robert\) or a delegate either recorded \(claude:po, codex:coord\) may/);
   // It stays open when the batch cannot deliver it: the two wait for each other, or it is closed.
   refine(p.project, 'DH-1', OWNER, { po: 'codex:coord', dependencies: '[DH-2]' });
   const waiting = ask(['DH-1', 'DH-2']);
@@ -307,6 +310,68 @@ test('direct --preflight names, for each task, whether the actor may record it a
   // Evidence is not judged here, so none is taken: no one reads a preflight as a record.
   assert.match(ask(['DH-1', '--checks', p.checks]).stderr, /usage: direct --preflight <id>\.\.\./);
   assert.match(ask([]).stderr, /usage: direct --preflight <id>\.\.\./);
+
+  // The record of the same tasks agrees: what preflight calls open is what it refuses, and it takes the rest.
+  const q = project(14);
+  const agree = (ids, gaps, ranges = {}) => {
+    const asked = JSON.parse(runSync(['direct', '--preflight', ...ids, '--json', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout).tasks;
+    const recorded = direct(q, ['--from', q.from(ids.map((id) => ranges[id] ?? line(q, Number(id.slice(3)))))]);
+    assert.equal(recorded.status, gaps ? 1 : 0, recorded.stderr);
+    if (!gaps) assert.deepEqual(asked.map((t) => t.gaps), ids.map(() => []));
+    for (const [id, gap] of Object.entries(gaps ?? {})) {
+      const open = asked.find((t) => t.id === id).gaps;
+      assert.ok(open.length === 1 && gap.test(open[0]), `${id}: ${JSON.stringify(open)}`);
+      assert.match(recorded.stderr.split('\n').find((l) => l.startsWith(`  ${id}: `)) ?? '', gap);
+    }
+  };
+  const needs = (id, dep) => refine(q.project, id, OWNER, { dependencies: `[${dep}]` });
+  const skip = (id, dependency) => task(q.project, ['override', id, '--dependency', dependency, '--reason', 'it can land first'], { as: 'claude:coord' });
+  const found = (id) => read(q, ['history', id, '--json']).history.findLast((r) => r.type === 'review').receipt;
+  for (const i of [1, 2, 3, 4, 5, 6, 8, 9, 11, 12]) q.review(`DH-${i}`, i);
+  // Two tasks that wait for each other, one of them released from it by a recorded override.
+  needs('DH-1', 'DH-2');
+  needs('DH-2', 'DH-1');
+  skip('DH-2', 'DH-1');
+  agree(['DH-1', 'DH-2']);
+  // A loop through a task that has landed.
+  needs('DH-5', 'DH-3');
+  skip('DH-5', 'DH-3');
+  agree(['DH-5']);
+  needs('DH-3', 'DH-4');
+  needs('DH-4', 'DH-5');
+  agree(['DH-3', 'DH-4']);
+  // A loop through a parent stays closed; a parent whose children are all named is delivered with them.
+  link(q.project, 'DH-8', 'DH-7');
+  needs('DH-6', 'DH-7');
+  needs('DH-8', 'DH-6');
+  agree(['DH-6', 'DH-8'], { 'DH-6': /dependency DH-7 is in a cycle/, 'DH-8': /dependency DH-6 is in a cycle/ });
+  link(q.project, 'DH-11', 'DH-10');
+  link(q.project, 'DH-12', 'DH-10');
+  needs('DH-9', 'DH-10');
+  agree(['DH-9', 'DH-11', 'DH-12']);
+  // A finding a later review of the delivered range calls repaired, once somebody the record accepts wrote that review.
+  const blocker = { verdict: 'request changes', findings: [{ id: 'B1', severity: 'blocker', text: 'breaks' }] };
+  q.review('DH-13', 13, REVIEWER, blocker);
+  const settles = { base: q.commits[12], coverage: [{ receipt: found('DH-13'), finding: 'B1', result: 'resolved' }] };
+  const delivered = { 'DH-13': `DH-13 ${q.commits[12]} ${q.commits[14]} ${BUILDER}` };
+  q.review('DH-13', 14, PO, settles);
+  assert.match(runSync(['direct', '--preflight', 'DH-13', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout, /open: unadjudicated material findings \S+#B1/);
+  q.review('DH-13', 14, 'claude:second', settles);
+  agree(['DH-13'], null, delivered);
+  // A defect accepted under a claim that was given back unfinished, which no review has called repaired.
+  makeReady(q.project, 'DH-14');
+  task(q.project, ['claim', 'DH-14'], { as: 'codex:w1' });
+  q.review('DH-14', 14, REVIEWER, blocker);
+  const kept = found('DH-14');
+  task(q.project, ['record', 'DH-14', 'adjudication', '--file', q.json('accept.json', { subject: 'code', dispositions: [{ receipt: kept, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  task(q.project, ['release', 'DH-14', '--reason', 'reassigned'], { as: 'claude:coord' });
+  q.review('DH-14', 14, 'claude:second');
+  agree(['DH-14'], { 'DH-14': new RegExp(`accepted findings need independent repair evidence: ${kept}#B1`) });
+  // With no PO and no owner recorded, nobody is named and nobody can be asked.
+  refine(q.project, 'DH-6', OWNER, { po: '', owner: '' });
+  const nobody = runSync(['direct', '--preflight', 'DH-6', '--as', 'human:nobody'], { project: q.project, cwd: q.project, env: ENV }).stdout;
+  assert.match(nobody, /^DH-6: human:nobody may not record it/m);
+  assert.doesNotMatch(nobody, /\bnone\b|Ask a holder/);
 });
 
 test('direct refuses a range off the integration branch, empty or reversed, a review that is missing, the actor\'s or an implementer\'s, and checks that failed or ran elsewhere', () => {

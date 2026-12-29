@@ -13,7 +13,9 @@ import { git, readJson } from './util.mjs';
 
 // These work in any folder, so a subfolder of a project is no wrong turn for them.
 const ANYWHERE = ['version', 'projects', 'suggestions', 'help', 'trust', 'validate', 'world', 'metrics', 'profile', 'startup', 'slot', 'store', 'probe', 'shape'];
-const anywhere = (cmd, args, opts) => ANYWHERE.includes(cmd) || (cmd === 'guide' && args.length) || (cmd === 'ui' && opts.remote) || (cmd === 'doctor' && opts.pointer);
+const ANYWHERE_FORMS = ['ui inspect', 'ablate report', 'bench-replay report'];
+const anywhere = (cmd, args, opts) => ANYWHERE.includes(cmd) || ANYWHERE_FORMS.includes(`${cmd} ${args[0]}`) || (cmd === 'guide' && args.length)
+  || (cmd === 'ui' && opts.remote) || (cmd === 'doctor' && opts.pointer);
 const idHere = (project, id) => rightId(id, () => git(project, 'show', 'hb/backlog:config.yml').stdout);
 export const LANE_WORDS = ['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'];
 // A run is read or steered by its id: these forms name no workflow. The last line's options go with one of them, and

@@ -111,6 +111,9 @@ test('a command that needs no project works in a subfolder, and a task file name
     assert.doesNotMatch(r.stderr, /lies inside the project/, args.join(' '));
     if (args[0] !== 'ui') assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
   }
+  // Each of these reaches its own check of what was typed; port 0 stops the page look before any browser starts.
+  for (const [args, own] of [[['ui', 'inspect', '/', '--port', '0'], /usage: hb ui inspect/], [['ablate', 'report'], /ablate report needs --full/],
+    [['bench-replay', 'report', '--work', 'none'], /bench-replay report: .* holds no cards folder/]]) assert.match(hb(args, sub).stderr, own);
   const file = path.join(fs.realpathSync(sub), 'notes.json');
   writeFile(file, '{}\n');
   for (const named of [['--file', 'notes.json'], ['--file=notes.json']]) {

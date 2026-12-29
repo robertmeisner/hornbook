@@ -645,6 +645,7 @@ export async function deliver(project, id, actor, {
       const h = history();
       return h.history.filter((r) => r.type === 'draft').map((r) => receipt(h.ledger, r)).filter((r) => r.taskVersion === state.show.version).at(-1) ?? null;
     };
+    const leftOf = (draft, failed) => refinementLeft({ draft, declined: state.status.declined, regrill: state.status.regrill, failed });
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
       : null);
@@ -666,8 +667,14 @@ export async function deliver(project, id, actor, {
       const run = res?.run;
       const check = run ? `hb run --check ${run} --as ${actor}` : `hb task status ${id} --json`;
       const blocked = (why) => stop(`groom run ${run ?? '(not named)'} ${why}`, state, { ...(run && { run }), nextAction: check });
-      if (res?.verdict !== 'passed') return blocked(`${goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}${['failed', 'blocked', 'unsettled'].includes(res?.verdict) && !state.status.groomHold ? `: once the cause is fixed, refine it again with ${refineAgain}` : ''}`);
-      if (res.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
+      // Whether the text itself now asks for another refinement: open findings are weighed first, and a draft the run saved may wait for something else.
+      const again = () => {
+        if (hasOpen(state) || state.status.groomHold) return false;
+        try { return leftOf(draftReceipt(), true) === 'again'; } catch { return false; /* unread receipts say nothing about the text */ }
+      };
+      // A run at its round limit is recorded blocked, so it is told apart first.
+      if (res?.outcome === 'limit-reached') return blocked(`left ${id} unsettled: it reached its round limit${res.limit ? ` of ${res.limit} rounds` : ''}; read it with ${check}`);
+      if (res?.verdict !== 'passed') return blocked(`${goingOn(res) ? `is still ${res.status ?? 'running'}; wait for it with hb run --wait ${run} --as ${actor}` : `did not pass (${res?.verdict ?? 'no verdict'})`}${res?.problems?.length ? `: ${res.problems.join('; ')}` : res?.message ? `: ${res.message}` : ''}; read it with ${check}; delivery starts no second groom for this version of ${id}${['failed', 'blocked', 'unsettled'].includes(res?.verdict) && again() ? `: once the cause is fixed, refine it again with ${refineAgain}` : ''}`);
       // A stored passed verdict (readOnly) is a run the pump already recorded, possibly after retiring its worktree: the
       // ledger state below, not the re-read, says whether its proposal was applied (DH-1020).
       if (res.recorded?.refused || (!res.recorded?.proposalApplied && !res.readOnly)) return blocked(`applied no proposal${res.recorded?.refused ? ` (${res.recorded.refused})` : ''}; read it with ${check}`);
@@ -691,7 +698,7 @@ export async function deliver(project, id, actor, {
       if (onlyApproval(state)) return (by && splitStop(made, by.artifacts)) || approval();
       // A recorded groom that failed or was blocked on this very version: another groom could repeat it, so a person starts it.
       const failed = !made && rows.find((r) => r.verdict && !['passed', 'retired'].includes(r.verdict) && groomVersion(r.artifacts) === state.show.version);
-      const left = refinementLeft({ draft, declined: state.status.declined, regrill: state.status.regrill, failed });
+      const left = leftOf(draft, failed);
       const hold = state.status.groomHold;
       if (left && !(left === 'again' && hold)) {
         // A refined version the PO sent back, or one that waits for something a groom does not settle: the READY gate's own reasons stop the call.

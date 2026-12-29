@@ -81,7 +81,7 @@ test('a copy of hb inside another project\'s checkout reports no revision, and a
 });
 
 test('AC 2: the usage text lists --version, and hb version keeps its JSON fields', () => {
-  const usage = cliRun();
+  const usage = cliRun('--help');
   assert.equal(usage.status, 0);
   assert.match(usage.stdout, /^ {2}version, --version\b/m);
   const commands = [...usage.stdout.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);

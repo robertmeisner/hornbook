@@ -233,9 +233,9 @@ function staleTemplate() {
   // Each git process costs about a second on a busy Windows machine, so the history is made in as few as possible.
   const commit = (release) => {
     writeJson(path.join(p, '.harness/ledger.json'), { release, files: {}, preexisting: {}, reused: {} });
-    git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', release, '--', '.harness/ledger.json');
+    git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', release, '--', '.harness/active.json', '.harness/ledger.json');
   };
-  git(p, 'add', '.harness/ledger.json');
+  git(p, 'add', '.harness/active.json', '.harness/ledger.json');
   commit('rel-old');
   git(p, 'push', '-q', 'origin', 'HEAD:main', 'HEAD:refs/heads/hb/task/DH-1');
   commit('rel-1');

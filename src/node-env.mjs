@@ -9,7 +9,6 @@ import { sha256, storeDir } from './util.mjs';
 import { builderRoot, compareVersions, compiled, startEnv } from './identity.mjs';
 import { agentPoolProblem, FIRST_OUTPUT, MAX_TIMER_MS, POOL_ENV } from './agent-pool.mjs';
 import { manifestPath } from './names.mjs';
-import { windowsLauncher } from './windows-launcher.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 
 const CLI = path.join(builderRoot, 'bin/hb.mjs');
@@ -33,18 +32,19 @@ function hbCommand({ cli = CLI, node = process.execPath, bun, compiled: binary =
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
 // With `agents` ({ claude, codex }: the real executables) it also holds the agent pool's wrapper shims (DH-2142), each
 // named by the executable it starts and naming it itself, so a process that inherits the shim but not the pool's
-// settings still reaches the real executable.
+// settings still reaches the real executable. `apart` is for the Codex launcher of a run without the pool (DH-3063): a
+// folder beside that one with only the `agents` in it, because the first folder is on a step's PATH.
 export const agentShimName = (provider, real) => `hb-agent-${provider}-${sha256(real).slice(0, 12)}`;
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary, agents = {} } = {}) {
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary, agents = {}, apart = false } = {}) {
   const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
   const { mode, words } = hbCommand({ cli, node, bun, compiled: binary });
-  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}${mode ? `\0${mode}` : ''}`).slice(0, 16));
+  const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}${mode ? `\0${mode}` : ''}`).slice(0, 16) + (apart ? '-codex' : ''));
   const sh = (p) => `'${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
   const win = process.platform === 'win32';
   const [shPre, cmdPre] = mode === 'set' ? ['export BUN_BE_BUN=1\n', '@setlocal\r\n@set "BUN_BE_BUN=1"\r\n'] : mode === 'unset' ? ['unset BUN_BE_BUN\n', '@setlocal\r\n@set "BUN_BE_BUN="\r\n'] : ['', ''];
   const [shHb, cmdHb] = [words.map(sh).join(' '), words.map((w) => `"${w}"`).join(' ')];
   const files = {
-    hb: `#!/bin/sh\n${shPre}exec ${shHb} "$@"\n`, ...(win && { 'hb.cmd': `${cmdPre}@${cmdHb} %*\r\n` }),
+    ...(!apart && { hb: `#!/bin/sh\n${shPre}exec ${shHb} "$@"\n`, ...(win && { 'hb.cmd': `${cmdPre}@${cmdHb} %*\r\n` }) }),
     ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
     ...Object.fromEntries(Object.entries(agents).map(([provider, real]) => [agentShimName(provider, real), `#!/bin/sh\n${shPre}exec ${shHb} __agent-pool ${provider} ${sh(real)} "$@"\n`])),
   };
@@ -195,14 +195,101 @@ export function agentCliProblem(steps, { spawn, env = process.env, configFiles =
   return null;
 }
 
+// DH-3063: the program Archon starts as Codex on Windows. Archon starts CODEX_BIN_PATH without a shell, which rules out a
+// .cmd file, and drops NODE_OPTIONS, which rules out node.exe with a preload. So a small program is compiled once with the
+// C# compiler of the .NET Framework, a part of Windows. It starts the given command with its own arguments appended as
+// they were written and its own standard streams, and exits with that command's status. It lives in this module because
+// every hb command loads this one, and a module of its own would slow each of them (test/hb-help-light.test.mjs).
+const LAUNCHER_CHECK = '--hb-launcher-check';
+// A JSON string without letters outside ASCII is a C# string too.
+const csText = (s) => JSON.stringify(s).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// The job ends the started process when this program is killed, as Node's own does for its children: only that process
+// is in it (0x3000, kill on close and silent breakaway), so what a step leaves running on purpose stays.
+const launcherSource = (words, bun) => `using System;
+using System.Runtime.InteropServices;
+static class Launcher {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct Startup { public int size; public string reserved, desktop, title; public int x, y, w, h, cols, rows, fill, flags; public short show, reserved2; public IntPtr reserved3, stdin, stdout, stderr; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct Started { public IntPtr process, thread; public int pid, tid; }
+  [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CreateProcessW(string app, System.Text.StringBuilder line, IntPtr a, IntPtr b, bool inherit, int flags, IntPtr env, string dir, ref Startup s, out Started p);
+  [DllImport("kernel32")] static extern IntPtr GetStdHandle(int n);
+  [DllImport("kernel32")] static extern bool SetHandleInformation(IntPtr h, int mask, int flags);
+  [DllImport("kernel32")] static extern IntPtr CreateJobObjectW(IntPtr a, IntPtr name);
+  [DllImport("kernel32")] static extern bool SetInformationJobObject(IntPtr job, int kind, IntPtr info, int size);
+  [DllImport("kernel32")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32")] static extern int ResumeThread(IntPtr thread);
+  [DllImport("kernel32")] static extern int WaitForSingleObject(IntPtr h, int ms);
+  [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
+  static IntPtr Std(int n) { IntPtr h = GetStdHandle(n); SetHandleInformation(h, 1, 1); return h; }
+  static int Main(string[] args) {
+    if (args.Length == 1 && args[0] == ${csText(LAUNCHER_CHECK)}) return 0;
+    string own = Environment.CommandLine;
+    int end = own.StartsWith("\\"") ? own.IndexOf('"', 1) + 1 : own.IndexOfAny(new[] { ' ', '\\t' });
+    string rest = end > 0 ? own.Substring(end) : "";
+    ${bun ? `Environment.SetEnvironmentVariable("BUN_BE_BUN", ${bun === 'set' ? '"1"' : 'null'});` : ''}
+    Startup s = new Startup();
+    s.size = Marshal.SizeOf(s); s.flags = 0x100; s.stdin = Std(-10); s.stdout = Std(-11); s.stderr = Std(-12);
+    Started p;
+    if (!CreateProcessW(${csText(words[0])}, new System.Text.StringBuilder(${csText(words.map((w) => `"${w}"`).join(' '))} + rest), IntPtr.Zero, IntPtr.Zero, true, 0x08000004, IntPtr.Zero, null, ref s, out p)) {
+      Console.Error.WriteLine("hb: the Codex launcher cannot start hb (Windows error " + Marshal.GetLastWin32Error() + ")");
+      return 127;
+    }
+    int size = IntPtr.Size == 8 ? 144 : 112;
+    IntPtr limits = Marshal.AllocHGlobal(size), job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+    Marshal.Copy(new byte[size], 0, limits, size);
+    Marshal.WriteInt32(limits, 16, 0x3000);
+    SetInformationJobObject(job, 9, limits, size);
+    AssignProcessToJobObject(job, p.process);
+    ResumeThread(p.thread);
+    WaitForSingleObject(p.process, -1);
+    int code;
+    GetExitCodeProcess(p.process, out code);
+    return code;
+  }
+}
+`;
+
+function compileLauncher(code, exe) {
+  const from = `${exe}.cs`;
+  const framework = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET');
+  const csc = ['Framework64', 'Framework'].map((f) => path.join(framework, f, 'v4.0.30319', 'csc.exe')).find((f) => fs.existsSync(f));
+  if (!csc) throw new Error('the C# compiler of the .NET Framework is missing');
+  const run = (file, args) => {
+    const r = spawnSync(file, args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+    if (r.error || r.status !== 0) throw new Error(`${path.basename(file)}: ${r.error?.code ?? `exit status ${r.status}`}`);
+  };
+  fs.writeFileSync(from, code);
+  try {
+    run(csc, ['/nologo', '/target:exe', '/optimize+', `/out:${exe}`, from]);
+    run(exe, [LAUNCHER_CHECK]); // a rule that blocks unknown programs shows here, before a step needs it
+  } finally { fs.rmSync(from, { force: true }); }
+}
+
+// The launcher in `dir` for the command `words`, made when it is not there yet. `bun` is hb's own BUN_BE_BUN switch.
+function windowsLauncher(dir, words, { bun, build = compileLauncher } = {}) {
+  const code = launcherSource(words, bun);
+  const exe = path.join(dir, `hb-agent-codex-${sha256(code).slice(0, 12)}.exe`);
+  if (fs.existsSync(exe)) return exe;
+  const tmp = path.join(dir, `launcher-${process.pid}.exe`);
+  try {
+    build(code, tmp);
+    // Another launch may have put the same program there meanwhile, and a running one cannot be replaced.
+    try { fs.renameSync(tmp, exe); } catch (e) { if (!fs.existsSync(exe)) throw e; }
+  } finally { fs.rmSync(tmp, { force: true }); }
+  return exe;
+}
+
 // `env` with CODEX_BIN_PATH at hb's launcher, which keeps the sessions of workflow steps out of Codex's chat list
 // (DH-3063): the wrapper shim, or on Windows a program. A launcher that cannot be made never stops a run.
-function codexLauncherEnv(env, { rtk, platform, warn, shimOptions }) {
+function codexLauncherEnv(env, { platform, warn, shimOptions }) {
   const real = env.CODEX_BIN_PATH;
   if (!real) return env;
   try {
     const win = platform === 'win32';
-    const dir = hbShimDir(env, { rtk, ...(!win && { agents: { codex: real } }), ...shimOptions });
+    const dir = hbShimDir(env, { ...(!win && { agents: { codex: real } }), ...shimOptions, apart: true });
     if (!win) return { ...env, CODEX_BIN_PATH: path.join(dir, agentShimName('codex', real)) };
     const { mode, words } = hbCommand(shimOptions);
     return { ...env, CODEX_BIN_PATH: windowsLauncher(dir, [...words, '__agent-pool', 'codex', real], { bun: mode, build: shimOptions.build }) };
@@ -222,7 +309,7 @@ function codexLauncherEnv(env, { rtk, platform, warn, shimOptions }) {
 // the wrapper gets the limit (the person's value, else 180000 ms), which it counts from the agent's start.
 export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk, configFiles = [], platform = process.platform, warn = (line) => console.error(line), shimOptions = {} } = {}) {
   const file = manifestPath(project);
-  const withoutPool = () => codexLauncherEnv(env, { rtk, platform, warn, shimOptions });
+  const withoutPool = () => codexLauncherEnv(env, { platform, warn, shimOptions });
   let setting;
   try { setting = JSON.parse(fs.readFileSync(file, 'utf8')).agentPool; } catch { return withoutPool(); }
   if (setting === undefined) return withoutPool();

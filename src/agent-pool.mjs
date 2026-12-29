@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { processStart, withSlotGuard } from '../components/backlog/lib/heavy-checks.mjs';
 import { argsResume, codexAccount, codexSession, continueProblem } from './agent-pool-continue.mjs';
-import { hideFromChatList } from './codex-chat-list.mjs';
 
 export const POOL_ROLES = ['build', 'small-fix', 'review', 'refine'];
 export const POOL_ENV = {
@@ -233,7 +232,8 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   // Codex and its tools see the Codex they had without the wrapper.
   if (provider === 'codex' && real && env.CODEX_BIN_PATH) own.CODEX_BIN_PATH = real;
   const appServer = provider === 'codex' && args[0] === 'app-server' && !isHelperCall(provider, args);
-  const hidden = appServer ? hideFromChatList((line) => process.stderr.write(`${line}\n`)) : null;
+  // Loaded here, because hb's other commands load this module too and never need the filter.
+  const hidden = appServer ? (await import('./codex-chat-list.mjs')).hideFromChatList((line) => process.stderr.write(`${line}\n`)) : null;
   let setting = null;
   try { setting = JSON.parse(env[POOL_ENV.setting] ?? 'null'); } catch { /* no pool */ }
   if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || isHelperCall(provider, args)) {

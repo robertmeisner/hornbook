@@ -54,9 +54,9 @@ You cannot start or change anything from these pages. hb writes nothing to the b
 
 ## How fresh a page is
 
-Every page says how old its reading is. hb reads again about once a minute while somebody looks, and a page updates itself. After five minutes without a look, the readings rest until you return.
+Live, Workflows and Metrics say how old the reading is. On every page of the project the mark `runs not known` in the top bar says it when you point at it, and from two minutes on the top bar shows it, as `Backlog 12 min old`. hb reads again about once a minute while somebody looks, and a page updates itself. After five minutes without a look, the readings rest until you return.
 
-When a reading fails, the page names it and keeps the last state. When the first reading fails, the page says that the backlog cannot be read, and hb goes on trying each minute; other projects do not wait for it. If it keeps failing, check the address, the branch and your Git access. In another terminal, run `git ls-remote --exit-code <URL> refs/heads/hb/backlog` with the same address, and sign in there if Git asks. If you need a different address, restart with the corrected command.
+When a reading fails, the same places name it and the pages keep the last state. When the first reading fails, the page says that the backlog cannot be read, and hb goes on trying each minute; other projects do not wait for it. If it keeps failing, check the address, the branch and your Git access. In another terminal, run `git ls-remote --exit-code <URL> refs/heads/hb/backlog` with the same address, and sign in there if Git asks. If you need a different address, restart with the corrected command.
 
 ## What stays on this computer
 

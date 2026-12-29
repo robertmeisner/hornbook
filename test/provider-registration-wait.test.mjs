@@ -2,11 +2,13 @@
 // time change its plugins and refuses another; hb waits for the first and then adds only what is still missing. The Archon
 // here is made up: `node provider add <ids>` runs the provider.js of the project folder, on every platform.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { registerProviders } from '../src/archon.mjs';
+import { gone, registerProviders } from '../src/archon.mjs';
 import { run, runAsync, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -31,6 +33,8 @@ for (const id of process.argv.slice(3)) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ tag, descriptor: { id, protocol: 8 } }));
   fs.appendFileSync('added', id + '\\n');
+  // A download that takes long: this one is at work, with the lock folder held, until somebody ends it.
+  if (process.env.HOLD) { fs.writeFileSync('at-work', String(process.pid)); Atomics.wait(nap, 0, 0, 60000); }
 }
 fs.rmdirSync(lock);
 `;
@@ -123,4 +127,42 @@ test('another failure of Archon is told at once', () => {
   assert.throws(() => s.register({ before: () => { throw new Error('no network'); } }), /no network/);
   assert.equal(s.calls.length, 1);
   assert.deepEqual(s.waits(), []);
+});
+
+async function until(what, done) {
+  for (const end = performance.now() + 30000; !done(); await delay(20)) assert.ok(performance.now() < end, `not in 30 seconds: ${what}`);
+}
+const end = (pid) => { try { process.kill(pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; } };
+
+// A real hb and the made-up Archon it started, which has added claude and holds the lock folder; then hb is killed.
+async function cutOff(t, s) {
+  writeFile(path.join(s.project, 'register.mjs'), `
+import { registerProviders } from ${JSON.stringify(pathToFileURL(path.resolve('src/archon.mjs')).href)};
+registerProviders(process.cwd(), ${JSON.stringify(release)}, '0.20.0', process.execPath);
+`);
+  const hb = spawn(process.execPath, ['register.mjs'], { cwd: s.project, env: { ...process.env, HOLD: '1' }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const closed = new Promise((resolve) => { hb.once('close', resolve); });
+  let stderr = '';
+  hb.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
+  const file = path.join(s.project, 'at-work');
+  await until('Archon at work', () => fs.existsSync(file) && fs.readFileSync(file, 'utf8'));
+  const engine = Number(fs.readFileSync(file, 'utf8'));
+  t.after(() => end(engine));
+  hb.kill('SIGKILL');
+  await closed;
+  return { engine, stderr };
+}
+
+test('a registration that was cut off is gone on with at once, in one line, with only what is missing', async (t) => {
+  const s = setup();
+  const { engine, stderr } = await cutOff(t, s);
+  end(engine);
+  await until('the end of Archon', () => gone(engine));
+  assert.ok(fs.existsSync(s.lock));
+  s.register({ asleep: () => assert.fail('waits for a command that has ended') });
+  assert.deepEqual(s.calls, [['codex', 'pi']]);
+  assert.equal(s.said.filter((line) => line.includes('has ended')).length, 1, s.said.join('\n'));
+  assert.deepEqual(s.waits(), []);
+  assert.equal(fs.existsSync(s.lock), false);
+  assert.match(stderr, /registering providers claude, codex, pi .*run the same command again/);
 });

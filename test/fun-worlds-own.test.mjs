@@ -96,6 +96,7 @@ describe('a world from a git repository, in a project where the worlds that come
     setComponent(mill.dir, 'pond', { enabled: true });
     const release = await mill.upgrade();
     const { body, headers } = await page.get('/p/mill/live'), told = worldsIn(body);
+    assert.equal(headers.connection, 'close', 'a read after a long build has a connection of its own');
     assert.deepEqual(told.worlds.map((w) => [w.id, w.name, w.offered]), [['pond', 'Lantern pond', true]], 'the added world and none of those that are off');
     assert.deepEqual(listed(body), ['plain', 'pond']);
     assert.match(body, /From a git repository on this computer/);

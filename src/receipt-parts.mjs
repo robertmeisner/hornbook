@@ -17,7 +17,8 @@ export function gitFailure({ error, signal, status, stderr }, limit = ANSWER) {
 
 const ask = (dir, mode, names, opts) => {
   const r = run('git', ['cat-file', mode], { cwd: dir, allowFail: true, input: names.map((name) => `${name}\n`).join(''), ...opts });
-  if (!r.ok) throw new Error(`git cat-file failed: ${gitFailure(r, opts.maxBuffer)}`);
+  // Git can exit 0 just before the limit ends it: the answer is cut off all the same, and only `error` tells.
+  if (!r.ok || r.error) throw new Error(`git cat-file failed: ${gitFailure(r, opts.maxBuffer)}`);
   return r.stdout;
 };
 

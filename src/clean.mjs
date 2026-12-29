@@ -92,7 +92,7 @@ const statusFailed = (dir, st) => (exists(dir) ? `git status failed: ${tail(st) 
 
 function must(cwd, args, what) {
   const r = git(cwd, ...args);
-  if (!r.ok) throw new Error(`${what}: ${gitFailure(r)}`);
+  if (!r.ok || r.error) throw new Error(`${what}: ${gitFailure(r)}`); // an answer over the limit can come with exit 0
   return r.stdout;
 }
 

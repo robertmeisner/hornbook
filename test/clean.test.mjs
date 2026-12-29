@@ -734,11 +734,14 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
     const sizes = receipts.map((r) => Number(r[3]));
     const partBytes = Math.max(...sizes) + 200;
     assert.ok(sizes.reduce((a, b) => a + b) > 2 * partBytes, 'the receipts need several parts');
-    const inParts = (limit) => withAnswerLimit(limit, () => inProcess(f, () => cleanPlan(p, { partBytes })));
+    const inParts = (limit, how) => withAnswerLimit(limit, () => inProcess(f, () => cleanPlan(p, { partBytes })), how);
     const { remove, keep } = inParts(partBytes);
     assert.deepEqual({ remove, keep }, { remove: out.remove, keep: out.keep });
     // An answer git could not finish stops the plan and names the limit.
-    assert.throws(() => inParts(100), /^Error: git cat-file failed: .*larger than the limit of \d+ bytes/);
+    for (const exits0 of [false, true]) assert.throws(() => inParts(100, { exits0 }), /^Error: git cat-file failed: .*larger than the limit of \d+ bytes/);
+
+    // So does a list of the receipts that was cut off: a missing one might protect a branch.
+    assert.throws(() => inParts(100, { call: ['ls-tree'], exits0: true }), /^Error: git ls-tree failed: .*larger than the limit of \d+ bytes/);
 
     const r = await here(f, { yes: true });
     assert.equal(r.status, 0, r.stderr);

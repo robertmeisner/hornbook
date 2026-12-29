@@ -841,8 +841,8 @@ test('hb start in a folder with no harness prints the setup route', () => {
   const res = spawnSync(process.execPath, [HB, 'start', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stderr, '');
-  // The install question comes first, where the agent meets hb in a project without one.
-  assert.match(res.stdout, /^no harness yet\n {2}first ask the person whether this project uses the hb shared on this machine \(one update moves every project to a new hb\) or keeps its own \(.*; it changes only when this project updates it\), and install nothing before the answer; then run hb init .*, then hb apply --as <host>:<name>\n/);
+  // Whoever reads this has hb already: the setup guide asked where hb is kept before it was installed.
+  assert.match(res.stdout, /^no harness yet\n {2}run hb init \(--local-remote if there is no origin\), then hb apply --as <host>:<name>\n/);
   // The import writes people into roles, so the person runs it as themselves.
   assert.match(res.stdout, /the person then imports a Markdown task list one time, as themselves, .*\(an agent shows them the line\): hb task migrate .* --as human:<name>\n/);
 });

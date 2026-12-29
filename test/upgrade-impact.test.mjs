@@ -629,6 +629,57 @@ test('a candidate must have been activated on the first-parent line before impor
   }
 });
 
+// DH-3084: a preview that cannot read the active release names the file and the step, and answers again once the step ran.
+const activeReason = (p) => JSON.parse(cli(p, ['--preview', '--json'], 1)).reason.replace('active release or committed activation unavailable: ', '');
+const previewWorks = (p) => assert.equal(JSON.parse(cli(p, ['--preview', '--json'])).active.id, readActive(p).release);
+const runPrinted = (p, command) => {
+  const r = spawnSync('sh', ['-c', command], { cwd: p, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, `${command}\n${r.stderr}`);
+};
+
+test('a preview names the changed file of the active release and the step that puts it back', async () => {
+  const { project: p } = await reviewed();
+  const folder = `.harness/releases/${readActive(p).release}`, bin = `${folder}/bin/lib/state.mjs`, step = 'run hb doctor, which names the step that puts it back';
+  const bytes = fs.readFileSync(path.join(p, bin));
+  // Git does not hold this release folder: only the record of what was installed can tell which file changed.
+  fs.appendFileSync(path.join(p, bin), '// edited\n');
+  assert.equal(activeReason(p), `a file of the active release was changed: ${folder}, its copy of .harness/bin/lib/state.mjs; ${step}`);
+  fs.writeFileSync(path.join(p, bin), bytes);
+  git(p, 'add', '-f', folder);
+  git(p, 'commit', '-qm', 'keep the release');
+  git(p, 'push', '-q', 'origin', 'main');
+  previewWorks(p);
+  for (const damage of [() => fs.appendFileSync(path.join(p, bin), '// edited\n'), () => fs.rmSync(path.join(p, bin))]) {
+    damage();
+    assert.equal(activeReason(p), `a file of the active release was changed: ${bin}; ${step}`);
+    const doctor = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'doctor', '--project', p], { cwd: p, encoding: 'utf8', env: { ...process.env, HB_HOME: tmp() }, windowsHide: true });
+    runPrinted(p, /: run (git restore .+); then hb doctor again/.exec(doctor.stdout)?.[1] ?? assert.fail(doctor.stdout + doctor.stderr));
+    previewWorks(p);
+  }
+});
+
+test('a preview names the activation that is not committed and the commit that saves it', async () => {
+  const { project: p } = await reviewed();
+  git(p, 'add', '-Af', '.harness', '.claude', '.agents', '.gitignore');
+  git(p, 'commit', '-qm', 'keep the release');
+  git(p, 'push', '-q', 'origin', 'main');
+  previewWorks(p);
+  writeJson(path.join(p, '.harness/active.json'), { ...readActive(p), previous: 'fixture-0.9.0' });
+  const said = activeReason(p);
+  assert.match(said, /^the activation of the active release is not committed: \.harness\/active\.json; run git add -f -- \.harness\/active\.json, then git commit -m "Save the Hornbook release", then git push origin main$/);
+  runPrinted(p, said.split('; run ')[1].split(', then ').join(' && '));
+  previewWorks(p);
+});
+
+test('a preview names the activation the integration branch lacks and the push that brings it there', async () => {
+  const { project: p } = await reviewed();
+  const before = git(p, 'rev-parse', 'HEAD~1');
+  git(p, 'update-ref', 'refs/remotes/origin/main', before);
+  assert.equal(activeReason(p), 'the activation of the active release is not pushed to origin/main: .harness/active.json; run git push origin main');
+  runPrinted(p, 'git push -q origin main');
+  previewWorks(p);
+});
+
 test('CLI refuses incompatible options and unsafe Git evidence without leaking private inputs or invoking helpers', async () => {
   const { project: p } = await reviewed();
   const args = ['--preview', '--json'];

@@ -362,10 +362,9 @@ test('direct --preflight names, for each task, whether the actor may record it a
   assert.match(runSync(['direct', '--preflight', 'DH-13', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout, /open: unadjudicated material findings \S+#B1/);
   q.review('DH-13', 14, 'claude:second', settles);
   // It names the range it judged the findings for, since the record may be given another one.
-  const judged = runSync(['direct', '--preflight', 'DH-5', 'DH-13', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout.split('\n').filter((l) => l.includes('findings judged'));
-  assert.deepEqual(judged.map((l) => l.includes(`${q.commits[12].slice(0, 12)}..${q.commits[14].slice(0, 12)}`)), [true], judged.join('\n'));
-  assert.deepEqual(JSON.parse(runSync(['direct', '--preflight', 'DH-7', 'DH-13', '--json', '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout).tasks.map((t) => t.judged),
-    [null, { base: q.commits[12], head: q.commits[14] }]);
+  const judged = (...more) => runSync(['direct', '--preflight', 'DH-13', 'DH-15', ...more, '--as', PO], { project: q.project, cwd: q.project, env: ENV }).stdout;
+  assert.deepEqual(JSON.parse(judged('--json')).tasks.map((t) => t.judged), [{ base: q.commits[12], head: q.commits[14] }, null], 'nobody reviewed DH-15');
+  assert.deepEqual([...judged().matchAll(/code findings judged for (\w+)\.\.(\w+)/g)].map((m) => [m[1], m[2]]), [[q.commits[12].slice(0, 12), q.commits[14].slice(0, 12)]]);
   agree(['DH-13'], null, delivered);
   // A defect accepted under a claim that was given back unfinished, which no review has called repaired.
   makeReady(q.project, 'DH-14');

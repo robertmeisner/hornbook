@@ -1961,9 +1961,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // and record evidence at its own head never does (DH-883, DH-884).
   const laneRechecks = new Set(independentRechecks.filter((r) => !branchRechecks.includes(r) && !onIntegration(r.head)));
   const same = { held: valid, lane: laneRechecks };
-  // A finding kept over a change of hands counts while the task branch holds its reviewed commit; receipts alone cannot tell,
-  // so there it counts until a claim says otherwise. Once confirmed before the release it asks nothing of the verify.
-  const keptHere = kept.filter((e) => ledgerOnly || onBranch(e.source.head, true));
+  // A finding kept over a change of hands counts while the task branch holds its reviewed commit, or a cut-off history cannot
+  // tell. Receipts alone never can, so it takes no part in whether a release ended finished work: the branch may have been
+  // rewritten since the claim. Once confirmed before the release it asks nothing of the verify.
+  const keptHere = ledgerOnly ? [] : kept.filter((e) => onBranch(e.source.head, true) || ask().shallow?.());
   const keptOwed = (evidence) => keptRepairs(keptStanding(keptHere.filter((e) => e.gate), valid, evidence, implementers)).filter((r) => !r.repair || valid.some((x) => x.file === r.repair.receipt));
   const allRepairs = [...keptOwed([...reviews, ...independentRechecks]), ...codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers, same)];
   const branchRepairs = [...keptOwed([...branchSources, ...integrationRepairEvidence]), ...codeRepairs(branchSources, codeAdjudications, [...branchSources, ...integrationRepairEvidence].sort((a, b) => a.order - b.order), implementers, same)];
@@ -2136,6 +2137,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...directReach()];
   const directed = directOn && !directMissing.length;
+  // The record counted the review of its own range as repair evidence for every accepted finding.
+  if (directed) open.owed = [];
   if (directOn) gates.length = 0;
   if (directOn && !directed) gates.push({ into: 'READY', ok: false, reasons: directMissing.map((m) => `direct record ${direct.file}: ${m}`), direct: true });
   if (directed) {
@@ -2222,7 +2225,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // Its preflight asks for the unmet dependencies too, which the gates name only once READY is met.

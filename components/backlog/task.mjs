@@ -1146,7 +1146,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        direct; each goes to ACCEPTANCE for the owner. Run it as hb task direct
   direct --preflight <id>...           read only: whether --as may record each task directly, who may (delegates included), and what
                                        is open now: dependencies not named here too, undecided findings and accepted defects
-                                       awaiting repair; exits 1 when it cannot record one of them
+                                       awaiting repair, with the review range they were judged for; exits 1 when it cannot
+                                       record one of them
   landed <id>... --on <branch> --commit <sha> [--pr <url>] --channel "<words>" [--same-tree]
                                        the coordinator, PO or a delegate records that tasks at DONE later landed on another branch by
                                        this full commit id on origin's branch (after a squash or rebase merge, the merge commit):

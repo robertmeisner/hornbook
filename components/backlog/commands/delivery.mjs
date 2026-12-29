@@ -65,7 +65,8 @@ function directPreflight(opts, actor) {
   const delivered = new Set();
   const waits = (id) => standings.get(id).d.unmetDependencies().filter((reason) => {
     const dep = /^dependency (\S+) is (?!in a cycle)/.exec(reason)?.[1];
-    const met = (x) => delivered.has(x) || (model.children.has(x) && model.children.get(x).every((k) => met(k) || landed(model.derived(k).stage) || ended(model.derived(k).stage)));
+    // A parent whose children are all closed is CLOSED: nothing was delivered.
+    const met = (x) => delivered.has(x) || (model.children.has(x) && model.derived(x).stage !== CLOSED && model.children.get(x).every((k) => met(k) || landed(model.derived(k).stage) || ended(model.derived(k).stage)));
     return !dep || !met(dep);
   });
   for (let size = -1; size !== delivered.size;) {
@@ -75,17 +76,20 @@ function directPreflight(opts, actor) {
   let ask = false; // whether another actor could record one of them
   const tasks = [...standings].map(([id, { t, d, valid, role = null, over, gaps }]) => {
     if (d && !role && !over && (holderOf(model, t, 'po') || ownerHolder(model, t))) ask = true;
+    let judged = null; // the range the code findings were judged for
     if (d) {
       // The range is not known yet: the newest review the record could take names the one it would be asked for.
       const builders = new Set(recordedBuilders(valid));
       const review = valid.filter((r) => approves(r) && r.base && r.head && r.actor.id !== actor.id && !builders.has(r.actor.id)).at(-1);
-      gaps.push(...directGaps(t, valid, builders, review && { base: review.base, head: review.head }, d.settled, d.kept), ...waits(id));
+      if (review) judged = { base: review.base, head: review.head };
+      gaps.push(...directGaps(t, valid, builders, judged ?? undefined, d.settled, d.kept), ...waits(id));
     }
-    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, gaps };
+    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, judged, gaps };
   });
   const eligible = tasks.every((x) => x.eligible);
   print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [
-    ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`)]),
+    ...tasks.flatMap((x) => [`${x.id}: ${x.eligible ? `${actor.id} may record it as ${x.role}` : x.gaps[0]}`, ...x.gaps.slice(x.eligible ? 0 : 1).map((g) => `  open: ${g}`),
+      ...(x.judged ? [`  code findings judged for ${x.judged.base.slice(0, 12)}..${x.judged.head.slice(0, 12)}, the range of the newest approving review the record could take; for another range the record may answer differently`] : [])]),
     ...(ask ? ['Ask a holder named above to record it. Another actor may only once a person with that role appoints it, by a handover or a delegation.'] : []),
     'Nothing was written and no permission is given. The record itself still needs each task\'s range on its integration branch, who built it, an independent approving review of that range, passed checks, the owner\'s authorisation and no unfinished run.',
   ].join('\n'));

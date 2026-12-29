@@ -77,6 +77,11 @@ describe('backlog claims', () => {
     const again = commitOnTaskBranch(project, 'DH-1');
     record(project, 'recheck', { subject: 'code', head: again, findings: [], coverage: [{ receipt, finding: 'B1', result: 'unresolved' }] }, 'claude:third');
     assert.deepEqual([status(project).stage, owed(project)], ['REVIEW', refs]);
+    // Only the defect is in the way, so this release keeps the later work as finished work, and the defect with it.
+    release(project);
+    task(project, ['claim', 'DH-1'], { as: 'codex:w3' });
+    assert.deepEqual([status(project).stage, owed(project)], ['REVIEW', refs]);
+    assert.throws(() => approval(project, receipt, 'resolved', { as: 'codex:w2' }), /independent of the implementer/);
   });
 
   test('an accepted defect stays owed whoever reviewed it, whenever the work began and wherever the reviewed commit went', () => {

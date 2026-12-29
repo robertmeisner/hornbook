@@ -225,7 +225,7 @@ test('caps: helper calls that start no session run straight through while every 
   const holder = step(env, 'claude', 'implement');
   await holder.started();
   const helpers = [['claude', ['plugin', 'list', '--json']], ['claude', ['mcp', 'list']], ['claude', ['config', 'get', 'x']], ['claude', ['doctor']], ['claude', ['update']], ['claude', ['--help']],
-    ['codex', ['--version']], ['codex', ['version']], ['codex', ['help']], ['codex', ['login', 'status']], ['codex', ['mcp', 'list']]];
+    ['codex', ['--version']], ['codex', ['version']], ['codex', ['help']], ['codex', ['login', 'status']], ['codex', ['mcp', 'list']], ['codex', ['features', 'list']]];
   for (const [provider, args] of helpers) {
     const r = await helperCall(env, provider, args);
     assert.deepEqual({ waited: r.waited, code: r.code, stdout: r.stdout }, { waited: false, code: 3, stdout: `started ${args.join(' ')}\n` }, `${provider} ${args.join(' ')}`);

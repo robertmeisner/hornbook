@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const repo = path.resolve(import.meta.dirname, '..');
-const FILES = ['test/ps-stat.mjs', 'test/changed-names.mjs', 'test/test-seconds.mjs', 'test/world-tests.mjs', 'test/find-browser.mjs', 'src/util.mjs', 'src/ui-inspect.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs', 'components/backlog/lib/settings-fault.mjs', 'components/backlog/lib/silent-remote.mjs'];
+const FILES = ['test/ps-stat.mjs', 'test/changed-names.mjs', 'test/test-seconds.mjs', 'test/world-tests.mjs', 'test/find-browser.mjs', 'src/util.mjs', 'src/ui-inspect.mjs', 'components/workflows/.shared/browser.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs', 'components/backlog/lib/settings-fault.mjs', 'components/backlog/lib/silent-remote.mjs'];
 
 // Copies those modules into a fixture project at the paths the repository uses.
 export function copyRunnerImports(project) {

@@ -322,7 +322,7 @@ const TEXT_READERS = [
   [RUNNER,
     'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
     'stall-dump stand-in-binary suite-agent-guard suite-case test-compile-cache test-concurrency test-durations-reporter test-timeout world-tests'],
-  [/^(?:package\.json|src\/(?:util|committed-state|names|ui-inspect)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
+  [/^(?:package\.json|src\/(?:util|committed-state|names|ui-inspect)\.mjs|components\/workflows\/\.shared\/browser\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
   [/^test\/scan\//, 'changed-tier-send-backs'],
   ['test/fixtures/integrate/fake-archon.cjs', 'integrate-fixture-publication'],

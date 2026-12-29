@@ -374,7 +374,7 @@ function staleOf(project, backlog, active, route = originRoute) {
     const branch = `hb/task/${claim.task}`;
     const ref = route.ref(branch);
     if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
-      out.push({ task: claim.task, branch, release: null, active: active ?? null, note: 'hb run hornbook-task prints the fix' });
+      out.push({ task: claim.task, branch, release: null, active: active ?? null, note: `hb run hornbook-task --task ${claim.task} prints the fix` });
       continue;
     }
     const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
@@ -382,7 +382,7 @@ function staleOf(project, backlog, active, route = originRoute) {
     if (shown.ok) {
       try { release = JSON.parse(shown.stdout)?.release ?? null; } catch { /* unreadable ledger */ }
     }
-    if (!release || release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: 'hb run hornbook-task prints the fix' });
+    if (!release || release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: `hb run hornbook-task --task ${claim.task} prints the fix` });
   }
   return out;
 }

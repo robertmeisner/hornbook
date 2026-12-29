@@ -825,7 +825,7 @@ describe('hb brief: the whole project', () => {
     // Only the local remote-tracking ref goes; no branch on origin is touched.
     git(missing.project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
     assert.deepEqual(brief(missing.project, { fetch: false, now: NOW, archon: emptyArchon }).staleBranches, [
-      { task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task prints the fix' },
+      { task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task --task DH-1 prints the fix' },
     ]);
     const other = fixtures.claimed();
     const { project } = other;
@@ -839,8 +839,8 @@ describe('hb brief: the whole project', () => {
     git(project, 'checkout', '-q', 'main');
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
-    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: 'rel-A', active: 'rel-B', note: 'hb run hornbook-task prints the fix' }]);
-    assert.match(briefText(result), /task branches on another release\n {2}DH-1 hb\/task\/DH-1 holds rel-A; active rel-B; hb run hornbook-task prints the fix/);
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: 'rel-A', active: 'rel-B', note: 'hb run hornbook-task --task DH-1 prints the fix' }]);
+    assert.match(briefText(result), /task branches on another release\n {2}DH-1 hb\/task\/DH-1 holds rel-A; active rel-B; hb run hornbook-task --task DH-1 prints the fix/);
   });
 
   test('spend is read from the first Total row of docs/costs.md', () => {
@@ -1165,7 +1165,7 @@ test('unreadable task branch facts are reported while other runs remain visible'
   assert.equal(result.runs.toRecord.entries[0].run, 'run-other');
   assert.match(result.runs.toRecord.unavailable[0], /^task-run run-head: cannot compare head/);
   assert.match(briefText(result), /unavailable: task-run run-head: cannot compare head/);
-  assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task prints the fix' }]);
+  assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run hornbook-task --task DH-1 prints the fix' }]);
   assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release/);
 });
 
@@ -1181,7 +1181,7 @@ test('malformed and release-less task ledgers report an unreadable release', () 
     git(project, 'commit', '-qm', 'task ledger');
     git(project, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', 'HEAD');
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
-    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: 'rel-active', note: 'hb run hornbook-task prints the fix' }]);
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: 'rel-active', note: 'hb run hornbook-task --task DH-1 prints the fix' }]);
     assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release; active rel-active/);
   }
 });

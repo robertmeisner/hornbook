@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixtures, git, ledgerTip, makeProject, makeReady, run, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, ledgerTip, makeProject, makeReady, refine, run, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const taskFile = (p, id) => path.join(p, 'backlog/tasks', fs.readdirSync(path.join(p, 'backlog/tasks')).find((f) => f.startsWith(`${id.toLowerCase()} - `)));
@@ -113,6 +113,7 @@ describe('dry run', () => {
     assert.match(migrate.stdout, /^dry run: would write/);
 
     const { remote, project } = setup(3);
+    refine(project, 'DH-3', 'claude:coord', { dependencies: '[DH-1]' });
     for (const id of ['DH-1', 'DH-2']) makeReady(project, id);
     task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
     task(project, ['pause', 'DH-3', '--reason', 'hold'], { as: 'claude:coord' });
@@ -139,7 +140,7 @@ describe('dry run', () => {
       [['reject', 'DH-1', '--to', 'REFINING', '--reason', 'r', '--channel', 'c'], 'human:robert'],
       [['scope-change', 'DH-1', '--reason', 'r', '--channel', 'c'], 'human:robert'],
       [['delegate', '*', '--role', 'po', '--delegate', 'claude:x', '--channel', 'c'], 'human:robert'],
-      [['override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--channel', 'c'], 'claude:coord'],
+      [['override', 'DH-3', '--dependency', 'DH-1', '--reason', 'r', '--channel', 'c'], 'claude:coord'],
     ];
     for (const [args, as, out = 'dry run: would write'] of cases) {
       const res = run(project, [...args, '--dry-run'], { as });

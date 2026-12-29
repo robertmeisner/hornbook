@@ -90,7 +90,7 @@ test('forwarded task help and ordinary task commands stay light', () => {
 });
 
 test('everyday commands start without the dashboard, the health report, the benchmarks and the web modules', () => {
-  for (const args of [['brief'], ['run', 'hornbook-task'], ['lane', 'status']]) {
+  for (const args of [['brief'], ['run', 'hornbook-task', 'x'], ['lane', 'status']]) {
     const command = `hb ${args.join(' ')}`;
     const { modules, web } = trace(root, [...args, '--project', TEST_TMP]);
     console.log(`${command}: ${modules.size} modules`);

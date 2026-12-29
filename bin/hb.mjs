@@ -439,8 +439,9 @@ async function answerWrongTurn(turn) {
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
+  const { asksHelp } = await import('../components/backlog/lib/task-args.mjs');
   await answerWrongTurn({ project: path.resolve(taskAt > 2 ? process.argv[taskAt - 1] : '.'), cmd: 'task', typed: process.argv.slice(2),
-    opts: process.argv.includes('--help') || process.argv.includes('--project') ? { help: true } : {} });
+    opts: asksHelp(process.argv.slice(taskAt + 1)) || process.argv.includes('--project') ? { help: true } : {} });
   const { forwardTask } = await import('./hb-project.mjs');
   await forwardTask(taskAt);
 }
@@ -456,7 +457,7 @@ function usageFailure(err) {
 }
 
 const invocationStarted = Math.floor(performance.timeOrigin);
-let opts, positionals;
+let opts, positionals, tokens;
 try {
   const options = {
     preview: { type: 'boolean' }, candidate: { type: 'string' },
@@ -488,7 +489,7 @@ try {
     && ['bench', 'bench-replay'].includes(parseArgs({ args: argv, options, strict: false, allowPositionals: true }).positionals[0]);
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
-  ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  ({ values: opts, positionals, tokens } = parseArgs({ args: argv, options, allowPositionals: true, tokens: true }));
   if (opts.preview || opts.candidate !== undefined) {
     if (positionals.length !== 1 || positionals[0] !== 'upgrade' || !opts.preview ||
         Object.keys(opts).some(k => !['preview', 'candidate', 'project', 'as', 'json'].includes(k)) ||
@@ -583,7 +584,7 @@ const asked = opts.help || cmd === 'help';
 const versionProbe = process.env.HB_VERSION_PROBE === '1' && process.argv.length === 3 && cmd === 'version';
 let probeBuilder;
 const probeIdentity = async () => probeBuilder ??= builderIdentity({ writeCache: false, probe: true });
-if (cmd && !asked && !versionProbe) await answerWrongTurn({ project, cmd, args, opts, typed: process.argv.slice(2) });
+if (cmd && !asked && !versionProbe) await answerWrongTurn({ project, cmd, args, opts, typed: process.argv.slice(2), tokens });
 const main = cmd && !asked && !versionProbe ? await import('./hb-main.mjs') : null;
 if (main && opts.startup !== undefined) {
   try {

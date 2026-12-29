@@ -11,8 +11,8 @@ import { TEST_TMP } from './temp-root.mjs';
 const repo = path.resolve(import.meta.dirname, '..');
 const gate = '.archon/workflows/hornbook/.shared/gate.mjs';
 
-function run(program, args, cwd, env = process.env) {
-  const result = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout: 120_000, windowsHide: true });
+function run(program, args, cwd, env = process.env, timeout = 120_000) {
+  const result = spawnSync(program, args, { cwd, env, encoding: 'utf8', timeout, windowsHide: true });
   if (result.error && result.error.code !== 'ENOENT') throw result.error;
   return result;
 }
@@ -51,8 +51,10 @@ async function installFixture(name) {
 function check({ scratch, project }, attempt, env, { name, command, exit, output }) {
   const artifacts = path.join(scratch, attempt);
   fs.mkdirSync(artifacts);
+  // The gate ends a check at the fixture's own limit; the test waits longer, so a slow check shows hb's refusal and not the end of this test.
+  const wait = (readJson(path.join(project, 'harness.json')).checkLimitSeconds + 30) * 1000;
   // The nested gate runs a native fixture test without competing for the outer suite's slots.
-  const result = run(process.execPath, [gate, 'checks', artifacts], project, { ...env, HB_HEAVY_CHECKS: '0' });
+  const result = run(process.execPath, [gate, 'checks', artifacts], project, { ...env, HB_HEAVY_CHECKS: '0' }, wait);
   expectExit(result, exit);
   const checks = readJson(path.join(artifacts, 'checks.json'));
   assert.equal(checks.length, 1);

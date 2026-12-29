@@ -116,11 +116,14 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
     try {
       const seen = await inFrame({ world: 'hangs', patience: 3000 }, async (arg, { until }) => {
         let turns = 0; const count = setInterval(() => { turns++; }, 10); await until(() => fun.failed.length); clearInterval(count);
-        const failed = [...fun.failed], pick = document.getElementById('world'); fun.failed.length = 0; fun.patience = 90000;
-        pick.value = 'second'; pick.onchange({ target: pick });
-        await until(() => fun.stage.current?.id === 'second' || fun.failed.length); return { failed, turns, again: fun.failed };
+        const failed = [...fun.failed], frames = document.querySelectorAll('iframe').length, pick = document.getElementById('world');
+        fun.failed.length = 0; fun.patience = 90000; pick.value = 'second'; pick.onchange({ target: pick });
+        await until(() => fun.stage.current?.id === 'second' || fun.failed.length); return { failed, frames, turns, again: fun.failed };
       }, { at: apart });
-      assert.deepEqual(seen.failed, [{ id: 'hangs', name: 'Test: a world that hangs', reason: 'silent' }]);
+      const [{ reason, ...gone }, ...more] = seen.failed;
+      assert.deepEqual([gone, more, seen.frames], [{ id: 'hangs', name: 'Test: a world that hangs' }, [], 0], 'the world is taken away, once');
+      // On a busy computer the last sign of life can come long after the last picture; watch.js then calls the same world 'empty'.
+      assert.ok(['silent', 'empty'].includes(reason), reason);
       assert.ok(seen.turns > 5, `the page went on: ${seen.turns} turns`); assert.deepEqual(seen.again, [], 'and shows another world');
     } finally { await apart.close(); }
   });

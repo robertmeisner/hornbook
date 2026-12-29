@@ -114,18 +114,25 @@ export function prospectiveReader(project, builder, dest) {
     checkSourceUrl(id, component.source);
     const pin = lock.components[id];
     const local = component.source.type === 'local', base = manifest.bases[manifest.componentBases[id]]?.commit ?? null;
+    // The lock file pins no commit for a folder the project itself names. It does for a local source inside a base from Git,
+    // which checkLockedComponents passes over.
+    const folder = local && !base;
+    if (local && base && pin?.source?.path !== component.source.path) throw new Error();
     if (!local && (component.source.type !== 'git' || (component.source.commit && component.source.commit !== pin.commit))) throw new Error();
     problem = `the pinned source is not in hb's cache: ${READER}; run hb build --dry-run, which downloads it`;
     if (!local && !storedSnapshot(pin.commit)) throw new Error();
-    const unpinned = file => `the pinned source in hb's cache does not match its pin: ${file}; delete the folder of the pinned commit under cache/git in hb's store and run hb build --dry-run, which downloads it again`;
-    problem = local ? "the backlog component's folder cannot be read; correct its source.path in the project settings" : unpinned(READER);
+    const unpinned = file => `the pinned source in hb's cache does not match its pin: ${file}; delete every folder under cache/git in hb's store whose name starts with the pinned commit, then run hb build --dry-run, which downloads it again`;
+    problem = folder ? "the backlog component's folder cannot be read; correct its source.path in the project settings" : unpinned(READER);
     const { root, files } = componentContent(id, component, pin, { offline: true });
-    const step = local && !base ? "take hb and the component's folder from the same commit" : `run the preview from a fresh checkout of hb at the commit that ${lockName} pins`;
+    if (folder && !files.length) throw new Error();
+    const step = folder ? "take hb and the component's folder from the same commit" : `run the preview from a fresh checkout of hb at the commit that ${lockName} pins`;
     problem = `the files of this hb cannot be read: ${READER}; ${step}`;
     const own = path.join(builderRoot, READER);
     const shipped = selectFiles(own);
-    const difference = firstDifference(root, files, own, shipped, !local);
-    if (!local && treeHash(root, files) !== pin.treeSha256) {
+    // A base can also name this hb's own folder, which is no copy in the cache.
+    const pinned = !folder && root !== fs.realpathSync(own);
+    const difference = firstDifference(root, files, own, shipped, pinned);
+    if (pinned && treeHash(root, files) !== pin.treeSha256) {
       problem = unpinned(difference?.file ?? READER);
       throw new Error();
     }

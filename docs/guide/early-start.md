@@ -15,7 +15,7 @@ The first task must be the one dependency that has not landed, and it must:
 - be at VERIFY, so its work is reviewed, and not paused;
 - have a branch of its own, so it is not a parent task;
 - land on the same branch as the second task;
-- hold the same harness release as that branch. If a release was activated in between, land the first task first;
+- hold the same harness release as that branch. If a release was activated in between, land the first task first: the refusal names the first task's coordinator, the landing commands hb gives them, and the plain claim that works once it has landed;
 - not be started early itself on a task that has not landed.
 
 A refused claim says which of these is missing and that nothing was claimed. A plain `hb task claim` that meets one dependency at VERIFY names the command with `--on`.

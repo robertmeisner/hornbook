@@ -58,15 +58,15 @@ function records(git, tip) {
 }
 
 // Older installations may still have a useful origin ref. It never substitutes for the ledger target.
-function fallback(git, defaultBranch) {
-  const refs = git('for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/origin').stdout.split(/\r?\n/).filter((r) => r && r !== 'HEAD');
-  if (!refs.length) return { unavailable: git('remote', 'get-url', 'origin').ok
-    ? 'integration unknown: origin is configured but none of its branches is fetched; run git fetch origin'
+function fallback(git, defaultBranch, remote = 'origin') {
+  const refs = git('for-each-ref', '--format=%(refname:strip=3)', `refs/remotes/${remote}`).stdout.split(/\r?\n/).filter((r) => r && r !== 'HEAD');
+  if (!refs.length) return { unavailable: git('remote', 'get-url', remote).ok
+    ? `integration unknown: ${remote} is configured but none of its branches is fetched; run git fetch ${remote}`
     : 'no git remote: worktree runs need one (or --no-worktree)' };
   const upstream = git('rev-parse', '--symbolic-full-name', '@{upstream}').stdout.trim();
-  const branch = [defaultBranch, 'main', upstream.replace(/^refs\/remotes\/origin\//, '')].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : null);
-  const tip = branch && tipOf(git, `refs/remotes/origin/${branch}`);
-  return tip ? { fallback: { name: `origin/${branch}`, tip, ...records(git, tip) } } : {};
+  const branch = [defaultBranch, 'main', upstream.replace(`refs/remotes/${remote}/`, '')].find((r) => refs.includes(r)) ?? (refs.length === 1 ? refs[0] : null);
+  const tip = branch && tipOf(git, `refs/remotes/${remote}/${branch}`);
+  return tip ? { fallback: { name: `${remote}/${branch}`, tip, ...records(git, tip) } } : {};
 }
 
 export function targetBranch(project, route, settings) {
@@ -74,7 +74,9 @@ export function targetBranch(project, route, settings) {
   return setting?.startsWith('-') || setting === 'HEAD' ? null : setting;
 }
 
-export function releaseTarget(project, route = routeOf(project).route) {
+// `backlog: false` is a project without the backlog component (DH-3080): no ledger names its branch and none ever will, so the
+// branch runs start from is the target itself.
+export function releaseTarget(project, route = routeOf(project).route, { backlog = true } = {}) {
   if (!route) return { unavailable: 'workflow route unavailable' };
   const git = localGit(project);
   const remote = route.alias;
@@ -83,6 +85,8 @@ export function releaseTarget(project, route = routeOf(project).route) {
   const defaultBranch = head.startsWith(prefix) && tipOf(git, head) ? head.slice(prefix.length) : null;
   const branch = targetBranch(project, route);
   const target = { remote, defaultBranch, branch, cached: true };
+  const only = !branch && !backlog && fallback(git, defaultBranch, remote).fallback;
+  if (only) return { ...target, branch: only.name.slice(remote.length + 1), ref: `refs/remotes/${only.name}`, ...only };
   if (!branch) return { ...target, unavailable: `${remote} integration branch is unavailable; inspect the ledger`,
     ...(!route.key && fallback(git, defaultBranch)) };
   const ref = route.ref(branch), name = `${remote}/${branch}`;
@@ -130,7 +134,7 @@ function contains(git, commit, tip) {
   if (!commit || !tip) return null;
   const result = git('merge-base', '--is-ancestor', commit, tip);
   if (result.ok) return true;
-  return result.status === 1 && line(git('rev-parse', '--is-shallow-repository')) === 'false' ? false : null;
+  return result.status === 1 && !shallow(git) ? false : null;
 }
 
 function activationCommit(git) {
@@ -142,7 +146,10 @@ function activationCommit(git) {
   return raw.ok && /^tree [0-9a-f]+\n(?!parent )/.test(raw.stdout) ? commit : null;
 }
 
-export function releaseComparison(project, id, route = routeOf(project).route) {
+const shallow = (git) => line(git('rev-parse', '--is-shallow-repository')) !== 'false';
+
+// `next` is null when the target branch holds this activation. `short` marks a clone whose history ends before it can tell.
+export function releaseComparison(project, id, route = routeOf(project).route, options) {
   const git = localGit(project);
   const head = git('symbolic-ref', '--quiet', 'HEAD');
   const branch = line(head).replace(/^refs\/heads\//, '') || null;
@@ -157,15 +164,17 @@ export function releaseComparison(project, id, route = routeOf(project).route) {
   const saved = releaseId(json(git, `HEAD:${path}`)?.release);
   const committed = !status.ok || (!saved && !status.stdout.trim()) ? null : saved === id && !status.stdout.trim();
   const activation = saved && activationCommit(git);
-  const target = releaseTarget(project, route);
+  const target = releaseTarget(project, route, options);
   const pushTip = !route || !pushRef ? null : pushRef === target.ref ? target.tip : tipOf(git, pushRef);
   const reached = contains(git, activation, pushTip);
   const pushed = !pushRef && !upstream ? 'no upstream' : reached === null ? 'unknown' : reached ? 'pushed' : 'not pushed';
   target.containsActivation = pushTip === target.tip ? reached : contains(git, activation, target.tip);
-  const next = target.unavailable ? verifyTarget(target)
+  const short = Boolean(route && (target.unavailable || target.containsActivation === null) && git('rev-parse', '--is-inside-work-tree').ok && shallow(git));
+  const next = short ? `this clone holds only part of the history, so its release cannot be compared: run git fetch --unshallow ${route.alias} "+refs/heads/*:${route.ref('*')}"`
+    : target.unavailable ? verifyTarget(target)
     : !committed || !target.containsActivation || target.release !== id
       ? `ask the coordinator to compare the activation with ${target.name} before updating it` : null;
-  return { id, branch, detached: head.status === 1, upstream, localUpstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
+  return { id, branch, detached: head.status === 1, upstream, localUpstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next, ...(short && { short }) };
 }
 
 // `setup` is the one step a setup that was never pushed still needs (src/setup-saved.mjs); nothing else matters before it.

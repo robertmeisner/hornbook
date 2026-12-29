@@ -265,7 +265,8 @@ test('hb doctor calls the active release damaged when one of its workflow files 
   const file = path.join(at, 'archon/hornbook/hornbook-task/hornbook-task.yaml');
   writeFile(file, 'name: hornbook-task\n');
   writeJson(path.join(at, 'release.json'), release({ content: releaseContent(at) }));
-  const step = () => doctorNext(report(dir)).find((l) => l.startsWith('git checkout -- .harness/releases/fixture-1.0.0 '));
+  // Without Git nothing holds another copy; test/doctor-repair-ends.test.mjs follows the steps of a project in Git.
+  const step = () => doctorNext(report(dir)).find((l) => l.endsWith('remove that folder; hb doctor then builds it again'));
   assert.equal(report(dir).damaged, false);
   assert.equal(step(), undefined);
   for (const damage of [() => fs.appendFileSync(file, '# more\n'), () => fs.rmSync(file)]) {
@@ -456,9 +457,10 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
   assert.match(cli.stderr, /No provider CLI this release needs is installed/);
 });
 
-test('DH-3065: an unsaved setup is the one step hb doctor names, also while a newer hb is installed', () => {
+test('DH-3065: an unsaved setup or a damaged release is the one step hb doctor names, also while a newer hb is installed', () => {
   const line = 'the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main';
   const versions = { order: 'newer', differs: true };
   assert.deepEqual(doctorNext({ warnings: [], versions, release: { setup: { line } } }), [line]);
+  assert.deepEqual(doctorNext({ warnings: [], versions, release: {}, damage: { step: 'restore it' } }), ['restore it']);
   assert.match(doctorNext({ warnings: [], versions }).join('\n'), /^the project's coordinator can plan hb upgrade/);
 });

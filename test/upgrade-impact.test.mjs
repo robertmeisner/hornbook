@@ -346,7 +346,11 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
       return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
     }, false],
     ['beside a compared file that was deleted since', () => { git(p, 'rm', '-q', compared); return rule(beside); }, true],
-    ['the same folder without the file', () => () => {}, false],
+    ['there, when the folder is a repository of its own now', () => {
+      const remove = rule(beside), inner = path.join(p, folder);
+      git(inner, 'init', '-q');
+      return () => { remove(); fs.rmSync(path.join(inner, '.git'), { recursive: true }); };
+    }, false],
   ]) {
     const undo = prepare();
     if (counts) assert.equal(withDrivers(1).reason, declined + 'attribute diff=astextplain', name);

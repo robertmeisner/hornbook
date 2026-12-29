@@ -96,7 +96,7 @@ ${cardOrder(views).map((view) => viewCard(project.key, view)).join('\n')}
 ${panel('Project selection and links', `<p>Choose a project in the Project dropdown. All projects shows Live of every project together. A project opened by its address stands in the same list. The sidebar and phone menu show the selected project's name and logo from <code>ui.brand.name</code> and <code>ui.brand.logo</code> in <code>hornbook.json</code>. Each defaults to Hornbook. Use a project-relative PNG up to 64 KiB and 512 pixels per side. Restart <code>hb ui</code> after changing or removing either setting. All projects keeps the Hornbook name and logo. Dropdown labels, addresses, tab titles and the Hornbook page icon stay the same.</p>
 <p>Each record has a stable address, <code>/p/&lt;project&gt;/task/&lt;id&gt;</code>, so a link opens that task at once. A local project’s key is the manifest name made URL-safe, and a name two projects share is shown with its folder.</p>
 `, 'help-box')}
-${panel('A project opened by its address', remoteGuide, 'help-box')}
+${projects.some((p) => p.remote) ? panel('A project opened by its address', remoteGuide, 'help-box') : ''}
 ${panel('How to read the backlog', `<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
 <li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>

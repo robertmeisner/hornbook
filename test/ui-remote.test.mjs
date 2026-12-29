@@ -88,6 +88,7 @@ test('what only the other computer knows is named on every page, also minutes af
   const bar = said(/<header[\s\S]*?<\/header>/.exec((await page.get(`/p/${key}/tasks`)).html)[0]);
   assert.match(bar, /runs not known/);
   assert.doesNotMatch(bar, /\d runs? /);
+  assert.match(await page.main(`/p/${key}/help`), /<h2>A project opened by its address<\/h2>/, 'Help says how it works, only where one is shown');
   for (const at of ['open/console', 'open/board', 'media/one/two']) assert.equal((await page.get(`/p/${key}/${at}`)).status, 404, 'nothing is started or read here for it');
 });
 

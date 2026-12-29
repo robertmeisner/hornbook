@@ -77,10 +77,13 @@ test('the first upgrade stages every release file, and a plain commit leaves the
   assert.match(text, new RegExp(`The setup is staged: ${first.setup.paths.length} path\\(s\\), ${first.setup.untracked.length} release file\\(s\\) new to Git; a plain \`git commit\` now includes it\\.`));
   assert.ok(!text.includes('Stage them with:'));
   assert.ok(!text.includes('New files Git does not track yet'));
-  // HEAD still lacks them until the staged setup is committed: the doctor and a run launch both say which.
-  // The warning names ten files and the count; the printed command carries them all, the guide's topic files among them (DH-992).
-  assert.match(headWarnings()[0], /lacks \d+ file\(s\) the active release needs.*save them: git add -f -- .*:\(literal\)\.harness\/bin\/lib\/acceptance\.mjs/);
+  // HEAD holds no activation until the staged setup is committed: the doctor and a run launch both name that one step
+  // instead of the files (DH-3065); the next test holds the list for a commit that lacks some of them.
+  assert.deepEqual(headWarnings(), []);
+  const step = 'the Hornbook setup is not committed yet: run git commit -m "Set up Hornbook"';
+  assert.equal(doctor(dir, { probe: doctorProbe(dir) }).release.setup.line, step);
   assert.equal(refusal().refusal, 'release-files-unsaved');
+  assert.equal(refusal().message, step);
   // No git add first: the upgrade staged the setup, so the plain commit saves it.
   git(dir, 'commit', '-qm', 'Activate');
   assert.deepEqual(headWarnings(), []);

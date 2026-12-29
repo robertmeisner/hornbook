@@ -168,7 +168,9 @@ export function releaseComparison(project, id, route = routeOf(project).route) {
   return { id, branch, detached: head.status === 1, upstream, localUpstream, pushBranch, pushTip, committed, saved, activation, pushed, target, next };
 }
 
-export function comparisonLine({ id, branch, detached, upstream, localUpstream, pushBranch, committed, saved, pushed, target, next }) {
+// `setup` is the one step a setup that was never pushed still needs (src/setup-saved.mjs); nothing else matters before it.
+export function comparisonLine({ setup, id, branch, detached, upstream, localUpstream, pushBranch, committed, saved, pushed, target, next }) {
+  if (setup) return `next: ${setup.line}`;
   const here = branch ?? (detached ? 'detached HEAD' : 'branch unknown');
   const state = committed === null ? 'commit unknown' : committed ? 'committed' : 'uncommitted';
   const work = `${here} ${id} (${state}`;

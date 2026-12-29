@@ -498,7 +498,8 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
   try {
     const code = err?.refusal;
     if (!code) return { skipped: 'no-cause' };
-    if (code === 'claim-missing' || code === 'actor-missing') return { skipped: 'caller-step' };
+    // A setup nobody has committed yet is the person's next step, not a defect of a release (DH-3065).
+    if (code === 'claim-missing' || code === 'actor-missing' || err.setupStep) return { skipped: 'caller-step' };
     const id = readActive(project).release;
     const found = id ? readRelease(project, id) : { missing: true };
     if (!found.release) return { skipped: 'no-release' };

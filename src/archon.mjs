@@ -42,7 +42,7 @@ import { ledgerProblems, missingFromTree, missingText, readActive, readLedger, r
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
-import { taskSourceLines } from './release-target.mjs';
+import { releaseTarget, routeOf, taskSourceLines } from './release-target.mjs';
 import { readInProcess } from './task-reads.mjs';
 import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
@@ -71,6 +71,7 @@ import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundary
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { claudeAccount, codexAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaStop } from './quota-admission.mjs';
+import { setupStep } from './setup-saved.mjs';
 import { signInStop } from './sign-in.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
@@ -2649,6 +2650,10 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   // A hornbook-task run checks the task branch it is cut from and a --task groom its integration branch (DH-1127); any
   // other worktree run is cut from this checkout's commit.
   const ownBase = task && (kind === 'hornbook-task' || kind === 'hornbook-groom' || kind === CONFLICT);
+  // A run cut from this checkout needs the commit only; one cut from the workflow remote needs the push too.
+  const setup = noWorktree ? null : ownBase ? unsavedSetup(project, route) : setupStep(project, route);
+  if (setup?.state === 'commit') throw Object.assign(refused(setup.line, 'release-files-unsaved'), { oneLine: true, setupStep: true });
+  if (setup && ownBase) throw Object.assign(deferredLaunch(setup.line), { oneLine: true });
   if (!noWorktree && !ownBase) refuseUnsaved(project, 'HEAD');
   if (kind === CONFLICT && !task) throw new Error(`${CONFLICT} needs --task`);
   let integration, sourceFacts, recovery, effortCard, economyTask, large = false;
@@ -3541,6 +3546,15 @@ export function buildQuotaStop(project, profile, env = process.env) {
   const selection = resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps: installed, env });
   if (selection) return quotaStop(release, selection, profileSteps(project, release, selection), profileEnv(selection, env).env);
   return quotaStop(release, null, installed, claudeEnv(claudeConfig(release.archon, env), env).env);
+}
+
+// The step a setup never pushed still needs before a run is cut from the workflow remote, or null (DH-3065). Another
+// checkout may have pushed it, so the branch is fetched before a push is asked for.
+export function unsavedSetup(project, route = routeOf(project).route) {
+  const step = setupStep(project, route);
+  if (step?.state !== 'push') return step;
+  fetchBranch(project, releaseTarget(project, route).branch ?? git(project, 'branch', '--show-current').stdout.trim(), route);
+  return setupStep(project, route);
 }
 
 // The sign-in stop of a workflow a delivery is about to start, read before it claims or launches anything (DH-3065). What

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { setupStep } from './setup-saved.mjs';
 import { deferredLaunch } from './task-launch.mjs';
 import { engineHome } from './archon-home.mjs';
 import { parsedModels, providerProfileFacts } from './models.mjs';
@@ -282,6 +283,9 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   if (anchor !== 'HEAD' && !git(project, 'cat-file', '-e', `${anchor}^{commit}`).ok) refuse(`run baseline commit ${anchor} is not in this checkout`, true);
   const at = (file) => {
     const result = committedState(project, anchor, `${file}.json`);
+    // Before the first commit there is nothing to restore: the person's next step is that commit (DH-3065).
+    const setup = !result.ok && anchor === 'HEAD' && setupStep(project);
+    if (setup?.state === 'commit') throw Object.assign(new Error(setup.line), { oneLine: true });
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };

@@ -1,0 +1,39 @@
+// The one step still missing between hb apply and the first push (DH-3065). A run is cut from the workflow remote, so a
+// setup that only this checkout has stops every launch; hb start, hb doctor, hb run and hb deliver all name it with these words.
+import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
+import { committedState } from './committed-state.mjs';
+import { stateRel } from './names.mjs';
+import { missingFromTree, readActive, readRelease } from './project.mjs';
+import { localGit, releaseTarget, routeOf } from './release-target.mjs';
+
+const COMMIT = 'git commit -m "Set up Hornbook"';
+
+// null when the setup is saved, or when something else is wrong and has its own message: no readable release, or a commit
+// that lacks some of its files. Else { state: 'commit' | 'push', command, line }. Only local refs are read.
+export function setupStep(project, route = routeOf(project).route) {
+  const git = localGit(project);
+  const { release } = readActive(project);
+  if (!route || !release || !git('rev-parse', '--is-inside-work-tree').ok) return null;
+  const target = releaseTarget(project, route);
+  // Any activation the target branch holds means the first push happened; an upgrade has its own advice.
+  // On a private route a person's own push moves the remote's ordinary tracking ref, and hb's next fetch the route's own.
+  const refs = [target.ref, target.branch && `refs/remotes/${route.alias}/${target.branch}`].filter(Boolean);
+  if (refs.some((ref) => committedState(project, ref, 'active.json').ok)) return null;
+  const committed = committedState(project, 'HEAD', 'active.json').ok;
+  if (committed && missingFromTree(project, 'HEAD').length) return null;
+  try { if (!readRelease(project, release).release) return null; } catch { return null; }
+  const here = git('branch', '--show-current').stdout.trim();
+  const branch = target.branch ?? here;
+  if (!branch) return null;
+  const remote = git('remote', 'get-url', route.alias).ok, name = `${route.alias}/${branch}`;
+  const elsewhere = here !== branch;
+  if (!committed) {
+    // hb apply stages the setup; a person who unstaged it runs hb apply again first.
+    const staged = git('ls-files', '--error-unmatch', '--', stateRel(project, 'active.json')).ok;
+    return { state: 'commit', command: staged ? COMMIT : 'hb apply',
+      line: `the Hornbook setup is not committed yet${remote ? `, and ${name} needs it` : ''}: ${elsewhere ? `on ${branch}, ` : ''}run ${staged ? COMMIT : `hb apply, which stages it, then ${COMMIT}`}` };
+  }
+  if (!remote) return null;
+  const command = `git push ${route.alias} ${bashQuote(branch)}`;
+  return { state: 'push', command, line: `the Hornbook setup is committed but not pushed to ${name} yet: ${elsewhere ? `bring the setup commit to ${branch}, then ` : ''}run ${command}` };
+}

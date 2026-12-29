@@ -9,7 +9,7 @@ import { repairDue } from '../components/backlog/lib/state.mjs';
 import { groomVersion } from '../components/backlog/lib/groom.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
-import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, workflowSignInStop, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, unsavedSetup, waitRun, workflowSignInStop, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
 import { launchFailureOf } from './launch-failure.mjs';
@@ -220,9 +220,11 @@ export async function deliver(project, id, actor, {
     // launcher repeats the check, and existing runs keep the profile they started with (DH-1171).
     const profiled = profile === undefined ? {} : { profile };
     if (overrideQuota) profiled.overrideQuota = true;
-    // The same for a program that says it is signed out (DH-3065).
+    // The same for a setup that was never pushed and a program that says it is signed out (DH-3065).
     const launchRefusal = (workflow, state) => {
       if (profile !== undefined) try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
+      const setup = unsavedSetup(project);
+      if (setup) return stop(setup.line, state, { nextAction: `run ${setup.command}, then run hb deliver ${id} --as ${actor} again` });
       const signIn = workflowSignInStop(project, workflow, profile);
       return signIn && stop(signIn.message, state, { nextAction: `run ${signIn.command}, then run hb deliver ${id} --as ${actor} again` });
     };

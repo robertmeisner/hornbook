@@ -21,6 +21,7 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { checkoutMerge, integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { comparisonLine, localGit, releaseComparison, releaseTarget, routeOf } from './release-target.mjs';
+import { setupStep } from './setup-saved.mjs';
 import { appWorktrees } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 import { keyWarning, warningLines } from './doctor-warnings.mjs';
@@ -360,7 +361,8 @@ export function workflowPluginWarnings(project, release, route, target = release
 }
 
 export function pushState(project, id, route, comparison = releaseComparison(project, id, route)) {
-  const { target, next } = comparison;
+  const { target } = comparison;
+  const next = comparison.setup?.line ?? comparison.next;
   const { name, release, fallback, unavailable } = target;
   if (!name) {
     if (!target.remote) return `${unavailable}. ${next}`;
@@ -879,7 +881,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const routed = routeOf(project);
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
-  if (active.release) report.release = releaseComparison(project, active.release, routed.route ?? null);
+  if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
+  const uncommitted = report.release?.setup?.state === 'commit';
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -930,7 +933,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const tracked = trackedReleasesWarning(project, active.release);
   if (tracked) keyWarning(report, tracked, 'tracked inactive releases');
   const unheld = untrackedActiveWarning(project, active.release);
-  if (unheld) keyWarning(report, unheld, 'active release not in Git');
+  if (unheld && !uncommitted) keyWarning(report, unheld, 'active release not in Git');
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -998,7 +1001,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     if (copies.length) report.warnings.push(`${copies.length} harness file(s) differ from the active release's copy only in line endings, first ${copies[0][0]}; drift ignores line endings, and hb apply rewrites them with the release's bytes`);
   } catch {}
   const unsaved = missingFromTree(project, 'HEAD');
-  if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
+  if (unsaved.length && !uncommitted) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
   // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
   if (pointer) report.pointerMissing = pointer;
@@ -1363,6 +1366,7 @@ export function doctorNext(r) {
       ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
       : `hb activate ${target} finishes the interrupted activation`);
   }
+  if (r.release?.setup) out.push(r.release.setup.line);
   // With a manifest and no active release hb start would only refuse: the release comes first (DH-2722).
   if (!out.length) out.push(!r.active && r.project && exists(manifestPath(r.project)) ? 'hb apply --as <host>:<name>' : 'hb start --as <host>:<name>');
   return [...new Set(out)];

@@ -116,7 +116,7 @@ export function taskSourceLines(project, active, { route, branch, target, baseli
 }
 
 export function verifyTarget(target) {
-  if (!target.remote) return 'verify the workflow remote with hb doctor';
+  if (!target.remote) return 'verify the workflow remote with hb doctor --all';
   if (!target.tip && target.name && target.remote === 'origin') {
     const ref = `refs/heads/${target.branch}:${target.ref}`;
     const command = (quote) => `git fetch origin ${quote(ref)}`;

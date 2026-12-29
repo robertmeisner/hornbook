@@ -522,9 +522,9 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
   const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
   const dest = statePath(b, 'releases', rel.id);
   const cli = path.join(repoRoot, 'bin/hb.mjs');
-  for (const cmd of ['sync', 'tools', 'doctor', 'run']) {
+  for (const [cmd, ...args] of [['sync'], ['tools'], ['doctor'], ['run', 'absent-workflow']]) {
     fs.rmSync(dest, { recursive: true, force: true });
-    const result = spawnSync(process.execPath, [cli, cmd, '--project', b], { encoding: 'utf8', windowsHide: true });
+    const result = spawnSync(process.execPath, [cli, cmd, ...args, '--project', b], { encoding: 'utf8', windowsHide: true });
     assert.doesNotMatch(result.stdout + result.stderr, /ENOENT/);
     assert.ok(fs.existsSync(dest), cmd);
     if (cmd === 'doctor') assert.match(result.stdout, /rebuilt successfully/);

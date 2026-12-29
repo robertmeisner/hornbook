@@ -638,7 +638,7 @@ function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   const codexWhy = 'the project runs AI steps on Codex (hb init picks the model set from the tools signed in: a project that runs on Claude Code only gets "modelSet": "sonnet-only" in the manifest; to change the set later, edit "modelSet" there, then hb build --bump patch and hb apply)';
   if (has('codex') && !probe.onPath('codex')) items.push(nextStep('codex-cli', PROVIDER_CLI.codex.title, codexWhy, 'person', PROVIDER_CLI.codex.install, 'codex --version'));
   const folder = probe.claude?.() ?? {};
-  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor no longer lists claude-login'));
+  if (has('claude') && !deepseek && probe.onPath('claude') && folder.error) items.push(nextStep('claude-login', 'the Claude config folder of a run is unusable', 'the project runs AI steps on Claude Code', 'person', folder.error, 'hb doctor --all no longer lists claude-login'));
   else if (has('claude') && !deepseek && probe.onPath('claude') && !probe.auth().claude) items.push(folder.named
     ? nextStep('claude-login', `Claude Code is not signed in in ${folder.named}`, 'the project runs AI steps on Claude Code', 'person', claudeLoginCommand(folder.named), `claude auth status, run with CLAUDE_CONFIG_DIR=${shellFolder(folder.named)}, reports "loggedIn": true`)
     : nextStep('claude-login', 'Claude Code is not signed in', 'the project runs AI steps on Claude Code', 'person', 'claude auth login', 'claude auth status reports "loggedIn": true'));
@@ -646,9 +646,9 @@ function providerSteps({ providers, deepseek, keys = [], probe, env }) {
   // A key is judged in the environment a run gets, which the Claude config folder may have stripped of it.
   const gets = folder.env ? folder : { env };
   for (const { vendor, key } of keys) {
-    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor reports no ${vendor}-key`));
+    if (!(gets.env[key] ?? '').trim()) items.push(nextStep(`${vendor}-key`, `${key} is not set`, `the project maps AI steps to ${vendor}`, 'person', `set ${key} in the shell profile or the system environment, not in a file${removedNote(key, gets.removed)}`, `hb doctor --all reports no ${vendor}-key`));
   }
-  if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor reports no deepseek-key'));
+  if (deepseek && !(env.DEEPSEEK_API_KEY ?? '').trim()) items.push(nextStep('deepseek-key', 'DEEPSEEK_API_KEY is not set', 'every AI step is mapped to DeepSeek', 'person', 'set DEEPSEEK_API_KEY in the shell profile or the system environment, not in a file', 'hb doctor --all reports no deepseek-key'));
   return items;
 }
 
@@ -662,7 +662,7 @@ function noteFor(providers, probe) {
 
 function jevStep(jev, probe) {
   return jev && !probe.jevLauncher()
-    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor shows no jev-launcher')
+    ? nextStep('jev-launcher', 'the Jev launcher is not configured or its file is missing', 'Jev is on for this project; without a launcher every Jev decision falls back to the agent', 'person', 'set HB_JEV_LAUNCHER to the full path of the launcher file (jev.mjs), or install the shared launcher at %LOCALAPPDATA%\\Jev\\bin\\jev.mjs, the default where LOCALAPPDATA is set', 'the launcher file exists and hb doctor --all shows no jev-launcher')
     : null;
 }
 
@@ -706,7 +706,7 @@ function profileTrustSteps(status, release, probe, env) {
   return [...folders.values()].filter((f) => f.trust === 'open' && !f.own).map(({ dir, named, ids }) => nextStep(`claude-trust-${ids[0]}`,
     `Claude Code has not been trusted in this folder under ${dir} (profile ${ids.join(', ')})`, 'a run on this profile is refused while the hb-* plugins do not load there', 'person',
     // The default folder's trust is read only without the variable (claudeEnv), which this shell may have set.
-    named ? claudeTrustStep(named) : `with CLAUDE_CONFIG_DIR unset (env -u CLAUDE_CONFIG_DIR claude), ${claudeTrustStep(null)}`, `hb doctor no longer lists claude-trust-${ids[0]}`));
+    named ? claudeTrustStep(named) : `with CLAUDE_CONFIG_DIR unset (env -u CLAUDE_CONFIG_DIR claude), ${claudeTrustStep(null)}`, `hb doctor --all no longer lists claude-trust-${ids[0]}`));
 }
 
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
@@ -720,7 +720,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
   }
   // An installed Archon whose engine home lacks a provider the release binds: a run refuses until hb tools registers it.
   const gap = !unsupported && probe.providerGap?.(release);
-  if (gap) items.push(nextStep('archon-providers', `the Archon home ${gap.home} holds no provider for ${gap.missing.join(', ')}`, 'the release runs on these providers, and a run refuses to start without them', 'agent', 'hb tools', 'hb doctor no longer lists archon-providers'));
+  if (gap) items.push(nextStep('archon-providers', `the Archon home ${gap.home} holds no provider for ${gap.missing.join(', ')}`, 'the release runs on these providers, and a run refuses to start without them', 'agent', 'hb tools', 'hb doctor --all no longer lists archon-providers'));
   const jevItem = jevStep(jev, probe);
   if (jevItem) items.push(jevItem);
   if (plugins.length && probe.onPath('claude')) {
@@ -750,10 +750,10 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
     // passes once the tracked file holds the entry.
     const tracked = probe.codexHookTracked?.() ?? null;
     if (!tracked) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it', 'agent', 'hb sync', 'the rtk row of hb doctor --all says "codex: project hook"'));
-    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor no longer lists codex-rtk-hook'));
+    else if (!tracked.present) items.push(nextStep('codex-rtk-hook', 'the Codex project hook for RTK is missing', 'the release pins RTK and expects Codex commands to run through it; the project tracks its own .codex/hooks.json, which hb sync never changes', 'agent', `add ${CODEX_HOOK_ENTRY} to the hooks.PreToolUse list of the project's .codex/hooks.json and commit it (rtk must be on PATH)`, 'hb doctor --all no longer lists codex-rtk-hook'));
   }
   if (codex && agents.includes('codex') && probe.onPath('codex') && probe.codexTrusted() === false) {
-    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor no longer lists codex-trust'));
+    items.push(nextStep('codex-trust', 'the project is not trusted by Codex', 'without trust Codex does not load the project policy or run its hooks', 'person', codexTrustStep, 'hb doctor --all no longer lists codex-trust'));
   }
   return items;
 }

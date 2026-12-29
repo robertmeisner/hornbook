@@ -87,7 +87,7 @@ export function wrongTurn({ project, cmd, args = [], opts = {}, typed }) {
   if (cmd === 'run') return runWorkflow(project, args, opts);
   if (cmd === 'deliver') return deliverIds(args, opts);
   if (cmd === 'component') return component(project, args);
-  if (cmd === 'activate' && !args.length) return ['hb activate needs a release; run hb activate <release-id>, and hb doctor names the active and the previous one'];
+  if (cmd === 'activate' && !args.length) return ['hb activate needs a release; run hb activate <release-id>, and hb doctor --all names the active and the previous one'];
   if (cmd === 'install' && !args.length) return ['hb install needs a built release; run hb install <release-folder>, the folder hb build prints'];
   if (cmd === 'lane' && args[0] && !LANE_WORDS.includes(args[0])) {
     const near = nearest(args[0], LANE_WORDS);

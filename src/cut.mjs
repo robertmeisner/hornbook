@@ -12,8 +12,9 @@ import { showState, statePath } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { originPushOff } from './origin-push.mjs';
 import { holds } from './promote.mjs';
+import { readObjects, sizedObjects } from './receipt-parts.mjs';
 import { soak, soakLines } from './soak.mjs';
-import { exists, git, run } from './util.mjs';
+import { exists, git } from './util.mjs';
 import { versionNotes } from './version-notes.mjs';
 
 const FULL = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
@@ -44,22 +45,12 @@ function originTags(project) {
   return { names: new Set(commits.keys()), published };
 }
 
-// Each receipt's parsed JSON at the ledger commit, in one `git cat-file --batch`; null for one that cannot be read.
-export function readReceipts(project, ledger, files) {
-  if (!files.length) return [];
-  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: Buffer.from(files.map((f) => `${ledger}:${f}\n`).join('')), encoding: 'buffer', allowFail: true });
-  const out = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0);
-  let at = 0;
-  return files.map(() => {
-    const end = out.indexOf(10, at);
-    if (end < 0) return null;
-    const header = out.subarray(at, end).toString('utf8').split(' ');
-    at = end + 1;
-    if (header[1] !== 'blob') return null;
-    const size = Number(header[2]);
-    const body = out.subarray(at, at + size).toString('utf8');
-    at += size + 1;
-    try { return JSON.parse(body); } catch { return null; }
+// Each receipt's parsed JSON at the ledger commit, read in parts of about partBytes; null for one that is missing or no
+// JSON. Throws when git itself fails, so no receipt is left out silently.
+export function readReceipts(project, ledger, files, partBytes) {
+  const objects = sizedObjects(project, files.map((f) => `${ledger}:${f}`));
+  return Array.from(readObjects(project, objects, { partBytes }), ([, body]) => {
+    try { return body && JSON.parse(body.toString('utf8')); } catch { return null; }
   });
 }
 
@@ -175,7 +166,8 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
   const last = new Map();
   for (const r of history) if ((r.type === 'verify' || r.type === 'direct') && r.task !== '*') last.set(r.task, r.receipt);
   const titles = new Map(listed.tasks.map((t) => [t.id, t.title]));
-  const read = readReceipts(project, ledger, [...last.values()]);
+  let read;
+  try { read = readReceipts(project, ledger, [...last.values()]); } catch (e) { return { ok: false, causes: [`cannot read the receipts of the delivered tasks: ${e.message}`] }; }
   const delivered = [], unreadable = [];
   [...last.keys()].forEach((task, i) => {
     const integrated = read[i]?.integrated;

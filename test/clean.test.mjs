@@ -12,6 +12,7 @@ import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from 
 import { DEAD_PID } from './dead-pid.mjs';
 import { withAnswerLimit } from './git-answer-limit.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
+import { gitFailure } from '../src/receipt-parts.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -905,7 +906,7 @@ describe('hb clean re-reads a URL origin from the listing to the first removal',
 });
 
 describe('hb clean names a receipt git cannot read', () => {
-  test('(u) a receipt whose object is missing stops the plan and is named with the object', () => {
+  test('(bb) a receipt whose object is missing stops the plan and is named with the object', () => {
     const f = runBranchFixture({ backlog: true });
     const pushed = pushLedger(f, OTHER_UPDATE);
     assert.equal(pushed.status, 0, pushed.stderr);
@@ -914,6 +915,9 @@ describe('hb clean names a receipt git cannot read', () => {
     const id = git(f.project, 'rev-parse', `origin/hb/backlog:${file}`);
     fs.rmSync(path.join(f.project, '.git/objects', id.slice(0, 2), id.slice(2)), { force: true });
     assert.throws(() => plan(f), (e) => e.message.startsWith(`cannot read receipt ${file} at `) && e.message.endsWith(`: git has no readable object ${id}`));
+    // A git that printed nothing still has a reason.
+    assert.equal(gitFailure({ status: null, signal: 'SIGKILL', stderr: '' }), 'git was ended by signal SIGKILL');
+    assert.equal(gitFailure({ status: 128, signal: null, stderr: '' }), 'git printed no error and ended with exit status 128');
   });
 });
 

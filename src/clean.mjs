@@ -16,6 +16,7 @@ import { pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remo
 import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, fetchBranch, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { committedMedia } from './committed-media.mjs';
 import { ignoredMedia } from './ignored-media.mjs';
+import { gitFailure, readObjects, sizedObjects } from './receipt-parts.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
@@ -91,7 +92,7 @@ const statusFailed = (dir, st) => (exists(dir) ? `git status failed: ${tail(st) 
 
 function must(cwd, args, what) {
   const r = git(cwd, ...args);
-  if (!r.ok) throw new Error(`${what}: ${tail(r)}`);
+  if (!r.ok) throw new Error(`${what}: ${gitFailure(r)}`);
   return r.stdout;
 }
 
@@ -503,7 +504,8 @@ function verifyProblem(list, id, j, where = 'the fetched backlog') {
 // Every receipt at L, historical and invalidated ones included, as [path, parsed] pairs; a receipt that cannot be read
 // or parsed stops the plan, because its branch names might be the only thing protecting a ref.
 // On recheck, only changed receipts still present at L need reading.
-function receipts(project, L, changed) {
+function receipts(project, L, changed, partBytes) {
+  // About 150 bytes for each receipt, so this list stays small.
   const tree = must(project, ['ls-tree', '-r', '-z', L, '--', 'receipts/'], 'git ls-tree failed');
   const names = [], ids = [];
   for (const entry of tree.split('\0')) {
@@ -514,24 +516,17 @@ function receipts(project, L, changed) {
     names.push(name);
     ids.push(entry.slice(0, tab).split(' ')[2]);
   }
-  if (!names.length) return [];
-  // Batch in tree order by id so Git need not walk the tree again for each path.
-  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: ids.join('\n') + '\n', allowFail: true, encoding: null });
-  if (!r.ok) throw new Error(`git cat-file failed: ${String(r.stderr || r.stdout).trim().split('\n').pop()}`);
+  // Read in tree order by id so Git need not walk the tree again for each path.
   const out = [];
-  let pos = 0;
-  for (const name of names) {
-    const end = r.stdout.indexOf(10, pos);
-    const [, type, size] = end < 0 ? [] : r.stdout.subarray(pos, end).toString('utf8').split(' ');
-    if (type !== 'blob' || !/^\d+$/.test(size ?? '') || end + 1 + Number(size) + 1 > r.stdout.length) throw new Error(`cannot read receipt ${name} at ${L}`);
-    const body = r.stdout.subarray(end + 1, end + 1 + Number(size)).toString('utf8');
-    pos = end + 1 + Number(size) + 1;
-    try { out.push([name, JSON.parse(body)]); } catch { throw new Error(`receipt ${name} is not valid JSON`); }
+  for (const [{ id }, body] of readObjects(project, sizedObjects(project, ids), { partBytes })) {
+    const name = names[out.length];
+    if (!body) throw new Error(`cannot read receipt ${name} at ${L}: git has no readable object ${id}`);
+    try { out.push([name, JSON.parse(body.toString('utf8'))]); } catch { throw new Error(`receipt ${name} is not valid JSON`); }
   }
   return out;
 }
 
-// The paths under dir at ledger commit L.
+// The paths under dir at ledger commit L: names only, about 100 bytes for each file, so the list stays small.
 const ledgerPaths = (project, L, dir) => must(project, ['ls-tree', '-r', '-z', '--name-only', L, '--', dir], 'git ls-tree failed').split('\0').filter(Boolean);
 
 // Branch names a receipt names: a claim's top-level branch, a migrated claim's nested claim.branch, a non-commit string
@@ -575,10 +570,10 @@ function receiptRefs(list) {
 // null when there is no backlog. L is origin/hb/backlog's commit as the fetch left it, from the same ref listing as
 // the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known. With
 // lazy the stages are read when first asked for, and that read fails the same way.
-function backlog(project, L, taskCache, lazy = false) {
+function backlog(project, L, taskCache, lazy = false, partBytes) {
   if (!L) return null;
   // Receipts first: a malformed one stops the plan before the task script reads, and so before a removal writes the task cache.
-  const all = receipts(project, L);
+  const all = receipts(project, L, null, partBytes);
   const files = taskFiles(project, L);
   let stages = lazy ? null : stagesAt(project, L, taskCache);
   return { get stages() { return stages ??= stagesAt(project, L, taskCache); }, files, refs: receiptRefs(all), receipts: all };
@@ -690,8 +685,9 @@ const landingsKey = (alias) => (alias ? { landingsOnly: alias } : {});
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). only (a run's retirement) says which
 // items to plan, by kind and by name or path: no other item is examined, and the task stages are read when a planned task
 // branch first needs one (DH-2786). It also leaves old releases and builds (DH-2317), the workflow copies of finished runs
-// (DH-2320) and the report of unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', only, completedWorktreesOnly = false } = {}) {
+// (DH-2320) and the report of unused engine homes and programs (DH-2321, engines; it removes nothing) unread. partBytes
+// is about how much of the receipts one git call reads (readObjects).
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', only, completedWorktreesOnly = false, partBytes } = {}) {
   if (completedWorktreesOnly && archive) throw new Error('completed worktrees cannot be combined with archive');
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
@@ -718,7 +714,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const latest = !archive && releases ? new Map() : null;
   const checked = verdicts(project, latest);
   const ledger = origin.get('hb/backlog');
-  const tasks = landings ? null : backlog(project, ledger, taskCache, Boolean(only));
+  const tasks = landings ? null : backlog(project, ledger, taskCache, Boolean(only), partBytes);
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.

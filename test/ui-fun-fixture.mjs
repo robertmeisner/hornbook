@@ -94,6 +94,17 @@ export function project(name, time, { tasks = [], needsYou = [], waiting, done =
     },
     // A receipt on the backlog's branch, as another hb command records one: only its file name may be read.
     receipt: (task, kind) => importCommits(dir, 'refs/remotes/origin/hb/backlog', [{ files: { [`receipts/${task}/${time.iso().replace(/[-:.]/g, '')}-${kind}-37b9ad13.json`]: 'this text is never read' } }]),
+    // The work goes on at another computer: the journal here ends `worked` days ago, and the newest record of the backlog
+    // came by a fetch `fetched` days ago.
+    elsewhere: ({ worked = 13, fetched = 1 } = {}) => {
+      const ref = 'refs/remotes/origin/hb/backlog', common = path.join(dir, '.git'), at = time.ms() - fetched * 24 * 60 * MIN, date = `${Math.floor(at / 1000)} +0000`;
+      const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } }).trim();
+      p.ran(90, 'DH-90', { from: worked * 24 * 60 + 30, ago: worked * 24 * 60 });
+      const record = git('commit-tree', `${ref}^{tree}`, '-p', ref, '-m', 'a record of another computer');
+      write(path.join(common, 'logs', ref), '');
+      git('update-ref', ref, record);
+      write(path.join(common, 'hb', 'last-fetch'), `${at}\n`);
+    },
     release: (release) => write(statePath(dir, 'active.json'), JSON.stringify({ release, content: 'c', history: [{ action: 'activate', release, at: time.iso() }] })),
     // The project runs another release from now on, which records the 3D worlds as on or off; null leaves them out, as an older release does.
     worlds: (on) => {

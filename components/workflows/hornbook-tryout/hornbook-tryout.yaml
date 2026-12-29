@@ -28,6 +28,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
     output_format:
       type: object
       properties:
@@ -68,6 +69,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
     output_format:
       type: object
       properties:
@@ -121,6 +123,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
     output_format:
       type: object
       properties:
@@ -175,6 +178,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
     output_format:
       type: object
       properties:
@@ -240,6 +244,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
+    #hb-claude plugins: {{workflowPlugins}}
     output_format:
       type: object
       properties:

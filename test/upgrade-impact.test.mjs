@@ -563,15 +563,15 @@ test('the offline selection honors disabled components and the exact cached Git 
   const manifest = JSON.parse(fs.readFileSync(file)), pins = JSON.parse(fs.readFileSync(lock));
   manifest.components.backlog.enabled = false;
   writeJson(file, manifest);
-  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.equal((await previewUpgrade(p)).reason, refusal + 'the project settings do not enable exactly one backlog component; enable only the one to preview');
   const commit = git(p, 'rev-parse', 'HEAD'), dir = snapshotDir(commit);
   const source = { type: 'git', repo: 'fixture/reader', path: 'reader', commit };
   manifest.components.other = { kind: 'backlog', source };
   pins.components.other = { kind: 'backlog', source, version: commit.slice(0, 12), commit, treeSha256: treeHash(shipped) };
   writeJson(file, manifest);
-  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.equal((await previewUpgrade(p)).reason, refusal + 'harness.lock.json does not pin the backlog component as the project settings name it; run hb update');
   writeJson(lock, pins);
-  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.equal((await previewUpgrade(p)).reason, refusal + "the pinned source is not in hb's cache: components/backlog; run hb build --dry-run, which downloads it");
   assert.ok(!fs.existsSync(dir));
   fs.cpSync(shipped, path.join(dir, 'reader'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.hb-complete'), '');

@@ -232,7 +232,7 @@ test('a workflow session works like a plain one: same home, sign-in, instruction
     seen.push({ authorization, model: body.model, instructions: body.instructions, input: body.input.map(({ role, content }) => ({ role, content })), tools: body.tools });
   }
   const text = JSON.stringify(seen[0]);
-  for (const part of ['Bearer not-a-key', 'PERSONAL-INSTRUCTIONS', JSON.stringify(w.cwd).slice(1, -1), 'step_note']) assert.ok(text.includes(JSON.stringify(part).slice(1, -1)), `the plain session sends ${part}`);
+  for (const part of ['Bearer not-a-key', 'PERSONAL-INSTRUCTIONS', w.cwd, 'step_note']) assert.ok(text.includes(JSON.stringify(part).slice(1, -1)), `the plain session sends ${part}`);
   assert.deepEqual(seen[1], seen[0]);
 });
 

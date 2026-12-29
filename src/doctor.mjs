@@ -900,7 +900,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
   if (active.release) {
     const compared = releaseComparison(project, active.release, routed.route ?? null, { backlog: report.backlog.state !== 'not installed' });
-    // Whether hb run takes the active release as it stands here (DH-3072, DH-3080). A repair comes before its result is saved.
+    // Whether the active release is the one hb run takes and the project saved (DH-3072, DH-3080). A repair comes before its result is saved.
     const damage = releaseDamage(project, { route: routed.route, target: compared.target });
     report.damaged = Boolean(damage);
     if (damage) report.damage = damage;
@@ -1375,7 +1375,7 @@ export function doctorNext(r) {
   if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
   // An upgrade waits until the first setup is saved, so the missing commit or push stays the one step (DH-3065).
-  else if (r.versions?.order === 'newer') out.push(...(r.release?.setup ? [] : [r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`]));
+  else if (r.versions?.order === 'newer') out.push(...(r.damage || r.release?.setup ? [] : [r.release?.next ?? `the project's coordinator can plan hb upgrade --bump patch for ${r.release?.target.name ?? 'the verified integration branch'}, then hb changes and hb start --as <host>:<name>`]));
   else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
   else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing

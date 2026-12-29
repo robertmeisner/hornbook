@@ -457,9 +457,10 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
   assert.match(cli.stderr, /No provider CLI this release needs is installed/);
 });
 
-test('DH-3065: an unsaved setup is the one step hb doctor names, also while a newer hb is installed', () => {
+test('DH-3065: an unsaved setup or a damaged release is the one step hb doctor names, also while a newer hb is installed', () => {
   const line = 'the Hornbook setup is committed but not pushed to origin/main yet: run git push origin main';
   const versions = { order: 'newer', differs: true };
   assert.deepEqual(doctorNext({ warnings: [], versions, release: { setup: { line } } }), [line]);
+  assert.deepEqual(doctorNext({ warnings: [], versions, release: {}, damage: { step: 'restore it' } }), ['restore it']);
   assert.match(doctorNext({ warnings: [], versions }).join('\n'), /^the project's coordinator can plan hb upgrade/);
 });

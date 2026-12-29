@@ -160,6 +160,41 @@ test('one step repairs a damaged release: changed in the folder only, staged, co
   assert.deepEqual(wrong, []);
 });
 
+// Neither the content hash nor the ledger covers these files, so only the saved copy shows the damage.
+test('a changed file that hb run does not check is restored from the saved copy, never named as setup to save', async () => {
+  const wrong = [];
+  for (const [name, file, damage, state] of [
+    ['a changed lock', 'harness.lock.json', (f) => fs.writeFileSync(f, 'zzz\n'), 'folder'],
+    ['a deleted lock', 'harness.lock.json', (f) => fs.rmSync(f), 'committed'],
+    ['an altered record that is valid JSON', 'release.json', (f) => writeJson(f, { ...readJson(f), archon: {} }), 'staged'],
+    ['a changed guide', 'skills/hb-guide/guide.md', (f) => fs.appendFileSync(f, 'edited\n'), 'committed'],
+    ['a file added to the guide', 'skills/hb-guide/notes.md', (f) => fs.writeFileSync(f, 'mine\n'), 'folder'],
+  ]) {
+    const dir = await project(), saved = git(dir, 'rev-parse', `HEAD:${RELEASE}`);
+    damage(path.join(releaseDir(dir), file));
+    if (state !== 'folder') git(dir, 'add', '-u');
+    if (state === 'committed') git(dir, 'commit', '-qm', 'damage');
+    const lines = says(dir);
+    if (!/the active release is damaged/.test(lines[0])) { wrong.push(`${name}: ${lines[0]}\n${lines.at(-1)}`); continue; }
+    follow(dir, lines);
+    healthy(dir, name);
+    assert.equal(git(dir, 'status', '--porcelain'), '', name);
+    assert.equal(git(path.join(path.dirname(dir), 'origin.git'), 'rev-parse', `main:${RELEASE}`), saved, name);
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('a release folder that hb doctor built again ends healthy, also in a project that saved the new copy', async () => {
+  for (const save of [false, true]) {
+    const dir = await project();
+    fs.rmSync(releaseDir(dir), { recursive: true });
+    hb(dir, 'doctor');
+    assert.notEqual(git(dir, 'status', '--porcelain'), '', 'the record of the new copy differs from the saved one');
+    if (save) { git(dir, 'add', '-f', RELEASE); git(dir, 'commit', '-qm', 'built again'); git(dir, 'push', '-q', 'origin', 'main'); } else follow(dir);
+    healthy(dir, save ? 'the project saved the new copy' : 'the saved copy is back');
+  }
+});
+
 test('a file added to the release folder is named with the step that removes it, in Git or not', async () => {
   for (const state of ['folder', 'committed']) {
     const dir = await project();

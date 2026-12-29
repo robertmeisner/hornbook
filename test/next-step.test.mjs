@@ -246,6 +246,30 @@ for (const [label, o, mine, lines] of SOLO_TABLE) {
   test(`next step, one actor holding every role: ${label}`, () => assert.deepEqual(nextStep(view(o)), { mine, lines }));
 }
 
+// DH-3064: under admission auto the coordinator whom hb deliver accepts gets that one command to refine and build, also
+// when a person is the owner. The rows of TABLE without admission stay as they are: a project with declared admission.
+const AUTO = { admission: 'auto', roles: ['coordinator'] };
+const GROOM = (as) => [`hb run hornbook-groom --task APP-1 --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, 'hb task status APP-1'];
+const FIT = 'hb task goal-fit APP-1 yes|partly|no "<the goals it serves and why>" --as claude:coord';
+const ONE = DELIVER(false, 'claude:coord');
+const AUTO_TABLE = [
+  ['IDEA without a goal fit', { ...AUTO, stage: 'IDEA', goalFit: false }, true, [FIT, ONE]],
+  ['REFINING, also the product owner', { ...AUTO, stage: 'REFINING', po: 'claude:coord', roles: ['coordinator', 'po'] }, true, [ONE, ...CLOSE('claude:coord')]],
+  ['REFINING with open grill findings, which hb deliver weighs', { ...AUTO, stage: 'REFINING', openTask: true }, true, [ONE]],
+  ['REFINING, only the PO approval missing: as before', { ...AUTO, stage: 'REFINING', onlyPo: true }, true,
+    ['ask human:pat in the chat whether APP-1 is approved READY, and record their answer under your own name:', `hb task ready APP-1 ${WORDS('human:pat')}`]],
+  ['READY, may also implement', { ...AUTO, roles: ['coordinator', 'implementer'] }, true, [ONE]],
+  ['READY, still holds a claim from before the new version', { ...AUTO, claimant: 'claude:coord', roles: ['coordinator', 'implementer', 'claimant'] }, true, ['hb task claim APP-1 --as claude:coord', ONE]],
+  ['READY, may not implement: as before', AUTO, false, ['APP-1 is READY for its implementer (pool:agents): hb task claim APP-1 --as <an implementer>']],
+  ['REFINING, a delegate whom hb deliver refuses: as before', { ...AUTO, stage: 'REFINING', actor: 'claude:delegate', lead: false }, true, GROOM('claude:delegate')],
+  ['REFINING, a PO who does not coordinate: as before', { ...AUTO, stage: 'REFINING', actor: 'human:pat', roles: ['po', 'owner'] }, false,
+    ['APP-1 is being refined by its coordinator (claude:coord); hb task status APP-1 names what READY lacks', ...CLOSE('human:pat')]],
+  ['REFINING, admission declared: as before', { ...AUTO, stage: 'REFINING', admission: 'declared' }, true, GROOM('claude:coord')],
+];
+for (const [label, o, mine, lines] of AUTO_TABLE) {
+  test(`next step, a coordinator under admission auto: ${label}`, () => assert.deepEqual(nextStep(view(o)), { mine, lines }));
+}
+
 // Two READY tasks for a project's start screen; two tasks at VERIFY for its coordinator.
 const twoAtVerify = () => snapshot('next-step two at verify', () => {
   const p = setup(2);
@@ -284,7 +308,7 @@ test('the start screen gives the coordinator the foreground route, and an unname
   const { project } = fixtures.ready();
   const coord = start(project, 'claude:coord').stdout;
   assert.match(coord, /\nyou: claude:coord: coordinator of 1 open task\(s\); may claim 1 READY task\(s\)\n/);
-  assert.match(coord, /\n {2}hb task claim DH-1 --as claude:coord\n {2}hb deliver DH-1 --as claude:coord\n/);
+  assert.match(coord, /\nnext, for DH-1 at READY:\n {2}hb deliver DH-1 --as claude:coord\nnever:/);
   assert.match(coord, /\nload \(required for your role\): hb-guide, hb-coordinator, hb-implementer; also hb-delivery \(the stages and gates\); hb-batch/);
   const nobody = start(project).stdout;
   assert.match(nobody, /\nyou: not named yet\./);
@@ -444,19 +468,18 @@ test('a person made every role by hb task role-default gets the one hb deliver l
   const created = lines(run(project, ['new', 'Solo'], { as: me }).stdout);
   const next = lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout);
   const screen = run(project, ['start', '--as', me]).stdout.split('\n');
-  // The one line first, then the PO's two close lines; none of the separate steps.
-  for (const l of [created, next]) assert.deepEqual([l[0], l.length], [single(true), 3]);
+  // The one line, none of the separate steps; how to close the task follows where it is asked for, not at its creation.
+  assert.deepEqual(created, [single(true)]);
+  assert.deepEqual([next[0], next.length], [single(true), 3]);
   assert.equal(screen[screen.indexOf('next, for DH-1 at IDEA:') + 1], `  ${single(true)}`);
   assert.ok(!screen.some((l) => /hb run hornbook-groom|hb task goal-fit|hb run --wait/.test(l)), screen.join('\n'));
   // The explicit opt-out restores the typed declaration.
   task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: me });
   assert.equal(lines(run(project, ['next-step', 'DH-1'], { as: me }).stdout)[0], single(false));
-  // The owner is part of the setup: where nobody is named owner the same person keeps today's lines.
+  // The owner is part of the setup: where nobody is named owner, the goal fit comes first.
   const unowned = fixtures.tasks(0).project;
   task(unowned, roles(false), { as: me });
-  const roleless = lines(run(unowned, ['new', 'Solo'], { as: me }).stdout);
-  assert.equal(roleless[0], `hb task goal-fit DH-1 yes|partly|no "<the goals it serves and why>" --as ${me}`);
-  assert.equal(roleless[1], `hb run hornbook-groom --task DH-1 --as ${me}`);
+  assert.deepEqual(lines(run(unowned, ['new', 'Solo'], { as: me }).stdout), [`hb task goal-fit DH-1 yes|partly|no "<the goals it serves and why>" --as ${me}`, single(true)]);
 });
 
 test('the start screen names hb-guide and the required skill of every role the actor holds', () => {
@@ -525,12 +548,23 @@ test('the coordinator of an agent set-up is told the one owner question and how 
   for (const s of [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
     'hb task role-default owner=human:<name> --channel "<their words and where>" --as claude:coord',
     'no task yet; the first one:', "write the project's goal at the head of docs/goals.md", 'hb task new "<title>" --as claude:coord',
-    'hb task goal-fit <id> yes "<the goals it serves>" --as claude:coord', 'hb run hornbook-groom --task <id> --as claude:coord']) assert.ok(out.includes(s), `${s}\n${out}`);
+    'hb task goal-fit <id> yes "<the goals it serves>" --as claude:coord', 'hb deliver <id> --as claude:coord']) assert.ok(out.includes(s), `${s}\n${out}`);
   // Anyone else is told who asks.
   assert.match(start(project, 'codex:w1').stdout, /\nthe owner is still to be named: the coordinator \(claude:coord\) asks the person/);
-  // hb task new ends with the coordinator's own next commands: the goal fit, then the groom.
-  const created = run(project, ['new', 'The first'], { as: 'claude:coord' }).stdout;
-  assert.match(created, /\nnext: hb task goal-fit DH-1 yes\|partly\|no "<the goals it serves and why>" --as claude:coord\nnext: hb run hornbook-groom --task DH-1 --as claude:coord\n/);
+  // hb task new ends with two lines, also when a person is the owner: the goal fit, then the one command.
+  task(project, ['role-default', 'owner=human:ann', '--channel', 'chat: "I accept as ann"'], { as: 'claude:coord' });
+  const next = (...args) => run(project, args, { as: 'claude:coord' }).stdout.split('\n').filter((l) => l.startsWith('next: ')).map((l) => l.slice(6));
+  const fit = 'hb task goal-fit DH-1 yes|partly|no "<the goals it serves and why>" --as claude:coord', deliver = 'hb deliver DH-1 --as claude:coord';
+  assert.deepEqual(next('new', 'The first'), [fit, deliver]);
+  const step = next('next-step', 'DH-1');
+  assert.deepEqual([step.slice(0, 2), step.length], [[fit, deliver], 4], 'asked for the next step, the way to close the task stays');
+  assert.equal(next('goal-fit', 'DH-1', 'yes', 'G1')[0], deliver);
+  // With declared admission every launch needs a typed decision, so today's separate steps stay, here and on the start screen.
+  task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: 'human:ann' });
+  assert.equal(next('new', 'The second')[1], 'hb run hornbook-groom --task DH-2 --as claude:coord');
+  const declared = agentSetUp().project;
+  task(declared, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: 'human:ann' });
+  assert.match(start(declared, 'claude:coord').stdout, /\n {2}hb run hornbook-groom --task <id> --as claude:coord\n/);
 });
 
 test('role defaults: an agent records the first setup and, as coordinator, the owner once; a person changes any role in one command', () => {

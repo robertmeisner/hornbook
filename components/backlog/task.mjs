@@ -804,12 +804,12 @@ export function stepView(model, id, actor) {
 
 // The next step for the actor that ran a write, as `next:` lines at the end of its text. --json and --out stay exactly
 // as they were, for scripts; working the step out never fails the write that already happened.
-export function printNext(opts, ids, actor, model) {
+export function printNext(opts, ids, actor, model, how) {
   if (opts.json || opts.out) return;
   let lines;
   try {
     const m = model ?? load({ ...opts, noFetch: true });
-    lines = ids.flatMap((id) => nextStep(stepView(m, id, actor)).lines);
+    lines = ids.flatMap((id) => nextStep(stepView(m, id, actor), how).lines);
   } catch { lines = ids.map((id) => `hb task status ${id} names what ${id} needs`); }
   for (const line of lines) out('stdout', `next: ${line}\n`);
 }

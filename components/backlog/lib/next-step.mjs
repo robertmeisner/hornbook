@@ -61,9 +61,9 @@ export const unsettledLines = (as, holders) => {
 // The coordinator's one question while no owner is named, and the command that records the answer under its own name.
 export const ownerLines = (as, form) => [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, ${form === 'summary' ? 'as a summary of the decision' : 'with their words'}, under your own name:`,
   `hb task role-default owner=human:<name> ${channelOption(form, '<their words and where>')} --as ${as}`];
-// How the first task is made, for a coordinator with none.
-export const firstTask = (as) => ['no task yet; the first one:', '  write the project\'s goal at the head of docs/goals.md', `  hb task new "<title>" --as ${as}`,
-  `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, `  hb run hornbook-groom --task <id> --as ${as}`];
+// How the first task is made, for a coordinator with none; where hb deliver admits its launches itself, it refines and builds.
+export const firstTask = (as, admission) => ['no task yet; the first one:', '  write the project\'s goal at the head of docs/goals.md', `  hb task new "<title>" --as ${as}`,
+  `  hb task goal-fit <id> yes "<the goals it serves>" --as ${as}`, admission === 'auto' ? `  hb deliver <id> --as ${as}` : `  hb run hornbook-groom --task <id> --as ${as}`];
 export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
 // A person's decision given in the chat, recorded under the agent's own name with their words (DH-1114, DH-1116), or, in a
@@ -117,6 +117,11 @@ const deliver = (v, as) => `hb deliver ${v.id} --as ${as}${v.admission === 'auto
 // An actor who holds every role of the task decides all of it, so one hb deliver does the steps between its stops (DH-896).
 // It needs the task's own coordinator or PO field too, as hb deliver does (lead).
 const solo = (v) => v.lead && ['po', 'owner', 'coordinator', 'implementer'].every((r) => v.roles.has(r));
+// The coordinator whom hb deliver accepts, where it admits its launches itself: one command refines and builds, whoever
+// owns the task (DH-3064). Under declared admission each launch needs a typed decision, so the separate steps stay.
+const drives = (v) => v.admission === 'auto' && v.lead && v.roles.has('coordinator');
+
+const goalFitLine = (v, as) => `hb task goal-fit ${v.id} yes|partly|no "<the goals it serves and why>" --as ${as}`;
 
 // The commands a delegate may not run, said plainly with the names that may.
 const leadOnly = (v, what) => `as a delegate you may not ${what}: it needs ${v.id}'s own coordinator (${v.coordinator || 'none'}) or PO (${v.po || 'none'})`;
@@ -164,11 +169,13 @@ export const cancelLines = (id, runs, as) => (runs ?? []).flatMap((run) => [
 export const groomHoldLine = (id, h) => `${id} is held from grooming (${h.reason}); clear it with hb task groom-hold ${id} --clear --reason "<why>"`;
 export const startHoldLine = (id, h) => `${startHoldText(id, h)}; clear with hb task start-hold ${id} --clear --reason "<why>"`;
 
-export function nextStep(v) {
+// close: false leaves the way to close the task out of the step of an actor whom one hb deliver takes on (drives), as hb task new
+// prints it for the task it just made.
+export function nextStep(v, { close = true } = {}) {
   const step = stepFor(v);
   // A product owner at IDEA, REFINING or READY (no claim yet) may also close the task; a held one waits, so closing it is
   // not offered in the hold's place.
-  if (!step.held && v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
+  if ((close || !drives(v)) && !step.held && v.roles.has('po') && ['IDEA', 'REFINING', 'READY'].includes(v.stage) && !v.claimant && !v.paused && !v.children?.length && v.coordinator) {
     step.lines.push(...closeLines(v.id, v.actor ?? '<host>:<name>'));
   }
   // Should findings of a task review are advice: shown, never a stop for READY (DH-726).
@@ -221,7 +228,7 @@ function stepFor(v) {
       // The hold keeps back the refining alone: open findings are still weighed and a groomed text still approved.
       if (v.groomHold && !v.openTask && !v.onlyPo) return held(groomHoldLine(id, v.groomHold));
       // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too.
-      if (solo(v) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), deliver(v, as));
+      if ((solo(v) || drives(v)) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), ...(solo(v) || v.goalFit ? [] : [goalFitLine(v, as)]), deliver(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);
@@ -233,7 +240,7 @@ function stepFor(v) {
       }
       // Grooming is the coordinator's: a PO who does not coordinate waits for the draft and approves it.
       if (has('coordinator')) {
-        return mine(...cancelLines(id, v.pausedRuns, as), ...(v.goalFit ? [] : [`hb task goal-fit ${id} yes|partly|no "<the goals it serves and why>" --as ${as}`]),
+        return mine(...cancelLines(id, v.pausedRuns, as), ...(v.goalFit ? [] : [goalFitLine(v, as)]),
           `hb run hornbook-groom --task ${id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`);
       }
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);
@@ -241,7 +248,7 @@ function stepFor(v) {
       if (v.startHold && !v.claimant) return held(startHoldLine(id, v.startHold));
       if (v.waits) return wait(`${id} waits: ${v.waits}`);
       // A claim kept across a new version (a claimed groom) is renewed with hb task claim first; hb deliver claims only an unclaimed task.
-      if (solo(v) && !v.claimant) return mine(deliver(v, as));
+      if ((solo(v) || (drives(v) && has('implementer'))) && !v.claimant) return mine(deliver(v, as));
       if (has('implementer')) return mine(`hb task claim ${id} --as ${as}`, ...build(v, as));
       return wait(`${id} is READY for its implementer (${v.implementer || 'none'}): hb task claim ${id} --as <an implementer>`);
     case 'IMPLEMENTING':

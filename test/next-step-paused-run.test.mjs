@@ -1,5 +1,5 @@
 // DH-2382: while hb's run journal records a paused run of an IDEA or REFINING task, that run puts off every new start of
-// the task, so the task's next step names its cancel first, before the groom line or the hb deliver line. Fixture
+// the task, so the task's next step names its cancel first, before the hb deliver line. Fixture
 // ledgers and a hand-written run journal; no Archon, provider or network.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,11 +19,11 @@ const before = (lines, first, then) => {
   assert.ok(a >= 0 && b > a, `${first} before ${then}:\n${lines.join('\n')}`);
 };
 
-test('a coordinator who grooms a REFINING task is told to cancel its paused run before the groom', () => {
+test('the coordinator of a REFINING task is told to cancel its paused run before hb deliver', () => {
   const { project } = fixtures.tasks(1);
   paused(project);
   const lines = nextLines(project, ['DH-1'], 'claude:coord');
-  before(lines, 'hb run --cancel run-paused-1 --as claude:coord', 'hb run hornbook-groom --task DH-1');
+  before(lines, 'hb run --cancel run-paused-1 --as claude:coord', 'hb deliver DH-1');
   assert.match(lines.join('\n'), /run-paused-1 of DH-1 is paused/);
 });
 
@@ -40,7 +40,7 @@ test('an IDEA task with a paused run names the cancel first too', () => {
   task(project, ['new', 'An idea'], { as: 'claude:coord' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'IDEA');
   paused(project);
-  before(nextLines(project, ['DH-1'], 'claude:coord'), 'hb run --cancel run-paused-1', 'hb run hornbook-groom --task DH-1');
+  before(nextLines(project, ['DH-1'], 'claude:coord'), 'hb run --cancel run-paused-1', 'hb deliver DH-1');
 });
 
 test('the cancel goes only to the task whose run is paused, and a task with none keeps its lines', () => {

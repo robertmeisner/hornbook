@@ -27,6 +27,28 @@ test('hb task ready on a task missing several fields refuses once, with a line a
   assert.equal(ledgerTip(remote), tip);
 });
 
+test('hb task ready on a task never refined names hb deliver and its coordinator; declared admission and a groom hold keep the list', () => {
+  const { project, remote } = setup(0);
+  const coordinator = 'claude:coord';
+  task(project, ['role-default', `coordinator=${coordinator}`, `po=${coordinator}`, 'implementer=pool:agents'], { as: coordinator });
+  const id = task(project, ['new', 'Bare', '--json'], { as: coordinator }).id;
+  const ready = () => task(project, ['ready', id, ...CH], { as: coordinator, fail: true });
+  const tip = ledgerTip(remote);
+  const text = ready();
+  assert.ok(text.includes(`${id} is not READY: it was never refined`) && text.includes(`hb deliver ${id} --as ${coordinator} `) && text.includes(`hb task status ${id} `), text);
+  assert.doesNotMatch(text, /is empty|hb task save/);
+  assert.equal(ledgerTip(remote), tip);
+  assert.match(task(project, ['status', id]), /field paths is empty/, 'the status still lists what is missing');
+  const listed = () => assert.match(ready(), new RegExp(`${id} is not READY:\\n[^]*  - field paths is empty; write e\\.g\\. [^]*  - no grill receipt`));
+  // hb deliver would stop at once for a held task and ask for a typed decision under declared admission.
+  task(project, ['groom-hold', id, '--reason', 'waits'], { as: coordinator });
+  listed();
+  task(project, ['groom-hold', id, '--clear', '--reason', 'goes on'], { as: coordinator });
+  assert.match(ready(), /never refined/);
+  task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: PO });
+  listed();
+});
+
 // These preflights read a real task ledger but start no Archon or model step.
 function groomProject() {
   const p = setup(0);

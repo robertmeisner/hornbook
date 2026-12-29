@@ -11,7 +11,7 @@ import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
-import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
+import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
@@ -229,6 +229,15 @@ const hasHints = (reasons) => reasons.some((r) => withHint(r) !== r);
 const notReady = (id, reasons) => hasHints(reasons)
   ? `${id} is not READY:\n${reasons.map((r) => `  - ${withHint(r)}`).join('\n')}\n  fix them in the task file, then run hb task save ${id} --as <actor>`
   : `${id} is not READY: ${reasons.join('; ')}`;
+
+// A task nobody refined yet: hb deliver writes and grills its text, so no list of fields to fill in by hand (DH-3064).
+// Null where that command would stop at once: no single coordinator, declared admission, or a groom hold.
+function neverRefined(model, id, reasons) {
+  if (!hasHints(reasons) || (model.receipts.get(id) ?? []).some((r) => r.type === 'grill')) return null;
+  const coordinator = holderOf(model, task(model, id), 'coordinator');
+  if (!coordinator || /,|^pool:/.test(coordinator) || admissionSetting(model).value !== 'auto' || model.derived(id).groomHold) return null;
+  return `${id} is not READY: it was never refined. hb deliver ${id} --as ${coordinator} writes its text, has it checked and stops when it is ready to approve; hb task status ${id} lists what is missing`;
+}
 
 const emptyLines = (model, id) => model.derived(id).gates.find((g) => g.into === 'READY').reasons.filter((r) => hasHints([r])).map((r) => `\n  - ${withHint(r)}`).join('');
 
@@ -950,7 +959,7 @@ export default {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
         const reasons = gate.ok ? [] : [...gate.reasons];
         if (listed.length && !reasons.some((r) => r.startsWith('unadjudicated material findings'))) reasons.push(`unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
-        if (reasons.length) throw refuse(notReady(id, reasons));
+        if (reasons.length) throw refuse(neverRefined(model, id, reasons) ?? notReady(id, reasons));
         for (const field of TARGET_FIELDS) assertTaskTarget(id, field, t.meta[field]);
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel, ...(said && { said }) }, actor, 'po')] };

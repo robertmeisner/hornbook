@@ -82,7 +82,7 @@ test('the next step names the hold, and the start screen offers the next free ta
   assert.doesNotMatch(task(project, ['start'], { as: 'codex:w1' }), /is held from grooming/);
   // The hold is advice on refining alone: its end brings the command back, and a groomed text still asks for its approval.
   task(project, ['groom-hold', 'DH-1', '--clear', '--reason', 'C'], { as: COORD });
-  assert.match(step(COORD), /hb run hornbook-groom --task DH-1/);
+  assert.match(step(COORD), /^next: hb deliver DH-1 --as /m);
   task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   assert.equal(status(project, 'DH-2').groomHold.reason, 'waits for the other project');
   assert.match(step(PO, 'DH-2'), /^next: hb task ready DH-2 --channel /m);

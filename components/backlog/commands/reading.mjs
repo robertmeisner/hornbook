@@ -445,6 +445,8 @@ function startOf(loaded, actor, store) {
   const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER,
     keepsQuotes: keepQuotesSetting(model).value !== false, ownerNamed: fields.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
   if (!actor) return { ...base, roles: null, next: null, also: [], required: ['hb-guide'], missingSkills: [], load: ['hb-delivery (the stages and gates)'] };
+  // The way to a first task depends on it; stepView reads it for every other task.
+  if (!open.length) { try { base.admission = admissionSetting(model).value; } catch { /* a damaged setting is named by hb task status */ } }
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
   const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
@@ -594,7 +596,7 @@ function startText(s) {
     }
     if (s.appointmentScope) lines.push(`if the owner has explicitly appointed you to coordinate existing tasks, record it: hb task appoint-coordinator ${s.appointmentScope === '*' ? "'*'" : s.appointmentScope} --delegate ${s.actor} --channel "<appointment and where>" --as ${s.actor} (limited to your human-issued owner delegation)`);
     // The coordinator of a project with no task yet: how the first one is made.
-    if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor));
+    if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor, s.admission));
     if (s.roles.po || s.roles.delegations.includes('po') || s.roles.defaults.includes('po')) {
       lines.push('your decisions as product owner: approve READY (hb task ready), decline a version (ready --decline), change scope (hb task scope-change), delegate (hb task delegate), close what the project will not do (hb task close) and bring it back (hb task reopen)');
     }

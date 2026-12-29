@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { git, task } from './backlog-helpers.mjs';
+import { preflightRun } from '../src/archon.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { COORD, fixture, message } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
 test('only task conflicts: prep, the hand-off and status say nothing lands and give hb lane drop, then the conflict run', () => {
-  const p = fixture({ file: 'app.mjs' });
+  const p = fixture({ file: 'app.mjs', base: { '.harness/ledger.json': '{"release":"test"}\n' } });
   // DH-1's change of the long line is on origin's main already, so DH-2 conflicts with the branch itself.
   git(p.remote, 'update-ref', 'refs/heads/main', 'refs/heads/hb/task/DH-1');
   const prep = lanePrep(p.project, ['DH-2']);
@@ -38,11 +39,14 @@ test('only task conflicts: prep, the hand-off and status say nothing lands and g
   const refusals = () => [() => laneCheck(p.project), () => laneLand(p.project, { actor: COORD }), () => laneRefresh(p.project)].map(message);
   const named = (said, at) => { for (const part of ['hb lane drop', 'hb run hornbook-conflict --task DH-2', at]) assert.ok(said.includes(part), said); };
   for (const said of refusals()) named(said, record);
+  const [, workflow, conflicted, actor] = refusals()[1].match(/hb run (\S+) --task (\S+) --as (\S+) \(/);
   // A prep that stops on an unknown task leaves the lane open, and says so with that route.
   named(message(() => lanePrep(p.project, ['DH-99'])), record);
 
   assert.equal(laneDrop(p.project).ok, true);
   assert.equal(fs.existsSync(record), true);
+  // The command as hb lane land prints it, up to the start of a model: hb run takes it once the lane is dropped.
+  assert.equal(preflightRun(p.project, workflow, '', { task: conflicted, actor }).message, 'DH-2');
 
   const suffixed = lanePrep(p.project, ['DH-2'], { bootstrapSuffix: '[skip ci]' });
   for (const said of refusals()) named(said, suffixed.conflicts[0].record);

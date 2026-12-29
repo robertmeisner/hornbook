@@ -837,6 +837,42 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   await first.done;
 });
 
+// DH-3083: the commands printed after a failed first refinement, each run exactly as printed, with the stand-in as the engine.
+test('after a failed refinement hb deliver prints the command that starts the next one, and the next step then prints its wait', async (t) => {
+  t.after(cleanup);
+  const project = deliveryProject();
+  const artifacts = path.join(root, 'failed-groom');
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'task.json'), JSON.stringify({ version: task(project, ['show', 'DH-1', '--json']).version }));
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), [{ run: otherId, task: 'DH-1', workflow: 'hornbook-groom' },
+    { run: otherId, workflow: 'hornbook-groom', verdict: 'failed', at: '2026-12-01T00:00:00Z', artifacts }].map((row) => `${JSON.stringify(row)}\n`).join(''));
+  publishStandInState(fs, STATE, { runs: [{ id: otherId, workflow_name: 'hornbook-groom', user_message: 'DH-1\nRun input: none', status: 'failed', metadata: { workflow_source: { origin: project } } }] });
+  const printed = (line) => launchCli(project, ...line.replace(/^hb /, '').split(' ')).done;
+  const lineOf = (text, start) => text.split('\n').map((l) => l.replace(/^next: (run )?/, '')).find((l) => l.startsWith(start)) ?? assert.fail(text);
+
+  const delivered = await launchCli(project, 'deliver', 'DH-1', '--as', 'claude:coord', '--admission', 'fixture capacity').done;
+  const again = lineOf(delivered.stderr, 'hb run hornbook-groom');
+  assert.equal(again, 'hb run hornbook-groom --task DH-1 --as claude:coord');
+  assert.equal(calls('run').length, 0, 'hb deliver starts no second refinement itself');
+  const checked = await printed(delivered.stderr.match(/hb run --check \S+ --as \S+?(?=,)/)[0]);
+  assert.match(checked.stdout + checked.stderr, new RegExp(otherId));
+  const started = await printed(again);
+  assert.equal(started.code, 0, started.stderr);
+  assert.equal(calls('run').length, 1);
+  const run = await peer('run');
+
+  const next = await launchCli(project, 'task', 'next-step', 'DH-1', '--as', 'claude:coord').done;
+  assert.ok(!next.stdout.includes('hornbook-groom'), next.stdout);
+  const wait = printed(lineOf(next.stdout, 'hb run --wait'));
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  state.runs.find((row) => row.id === UUID).status = 'failed';
+  publishStandInState(fs, STATE, state);
+  run.sock.end();
+  const waited = await wait;
+  // The stand-in run leaves no evidence to judge, so the wait finds the run, sees it ended and says what it lacks.
+  assert.match(waited.stdout + waited.stderr, new RegExp(UUID));
+});
+
 test('a complete scope fallback distinguishes a linked worktree from a foreign task and refuses an incomplete list', async (t) => {
   t.after(cleanup);
   const project = deliveryProject(4);

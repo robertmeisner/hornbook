@@ -1111,7 +1111,7 @@ async function runView(project, ctx, id, q, query, titles) {
   // DH-2897: nothing is known of the steps of an ended run with no readable record that Archon does not list. The panel of a
   // refused record says why; without a record here, one line says so.
   const unread = Boolean(first) && !inProgressState(runState) && (project.remote || (!sources.record && !listed)), elsewhere = unread && (project.remote || !first.record);
-  const page = { detail: runDetail(project, id, { row: verdictRow(journal, id) ?? (artifacts ? withHome(journal, id, { artifacts }) : undefined), readRecord, q, full: query?.get('log') === 'full',
+  const page = { detail: project.remote ? { reason: 'No artifacts here', html: '' } : runDetail(project, id, { row: verdictRow(journal, id) ?? (artifacts ? withHome(journal, id, { artifacts }) : undefined), readRecord, q, full: query?.get('log') === 'full',
     only: String(query?.get('logstep') ?? '').slice(0, 200), working: !first && inProgressState(runState), elsewhere, now: ctx.now }),
     step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
@@ -1138,7 +1138,7 @@ async function runView(project, ctx, id, q, query, titles) {
 ${elsewhere ? '<p class="run-elsewhere">The details of this run are not on this computer.</p>\n' : ''}${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources: own, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota, why, newer, title: titles.get(task), head, unread })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(task ?? heading)}</p>
 ${now || awaitingVerdict ? `<div data-live="run-${summary.liveKey}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
-<details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
+${project.remote ? '' : `<details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>`}
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}
 ${featured(project, journal, taskOfRun(journal.launches.get(id)), id)}

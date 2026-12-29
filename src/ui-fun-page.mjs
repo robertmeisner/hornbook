@@ -26,7 +26,7 @@ const data = (id, value) => `<script type="application/json" id="${id}">${JSON.s
 // The empty live part lets the frame's refresh follow the counters and the marks of the menu and leaves the rest to page.mjs.
 function page(chosen, state, worlds, projects) {
   const css = [...FILES.keys()].filter((name) => name.endsWith('.css') && (worlds || name !== 'world.css')).map((name) => `<link rel="stylesheet" href="${BASE}${name}">`).join('');
-  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key, worldPrompts(chosen?.name).map((p) => ({ ...p, blanks: Object.values(BLANKS) })))}${projectChoice(projects, chosen?.key)}</header>` : ''}
+  return `${css}<div data-live="live"></div><div class="fun-page">${worlds ? `<header class="fun-top"><a class="fun-back" href="${escapeHtml(addressOf(chosen?.key, PLAIN))}" data-world="${PLAIN}">Back to Live</a>${chooser(worlds, chosen?.key, worldPrompts(chosen?.remote ? undefined : chosen?.name).map((p) => ({ ...p, blanks: Object.values(BLANKS) })))}${projectChoice(projects, chosen?.key)}</header>` : ''}
 <p class="fun-lost" id="fun-lost" role="status" hidden></p>${worlds ? '<p class="fun-lost" id="fun-world-said" role="status" hidden></p>' : ''}
 <div class="fun-stage" id="fun-stage">${draw(state)}</div></div>
 <div class="fun-sky" id="fun-moments" aria-hidden="true"></div><p class="sr-only" id="fun-said" role="status"></p><div class="fun-about" id="fun-about" role="tooltip" hidden></div>

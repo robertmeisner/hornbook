@@ -275,7 +275,7 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   const calls = stubShow(w, { roles, roleSources });
   const result = cli(w, ['demo', '--task', 'DH-1', '--as', 'human:test', '--no-worktree', '--preflight', '--json'], {
     HOME: w.home, USERPROFILE: w.home, CODEX_HOME: path.join(w.home, '.codex'), CLAUDE_CONFIG_DIR: path.join(w.home, '.claude'),
-    HB_TEST_SIGNED_IN: '1', DEEPSEEK_API_KEY: 'test-key',
+    HB_TEST_SIGNED_IN: '1', HB_SIGN_IN_CHECK: '', CLAUDE_BIN_PATH: '', DEEPSEEK_API_KEY: 'test-key',
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const taskReport = JSON.parse(result.stdout);
@@ -681,6 +681,7 @@ test('DH-3065: hb run stops in one line that names the sign-in command when a pr
     const env = { CODEX_HOME: path.join(w.root, 'own-codex') };
     const report = start(login, ['--preflight'], env);
     assert.equal(report.status, 0, report.stdout + report.stderr);
+    assert.match(report.stdout, /login not asked about \(hb guide short-answers#sign-in-first\)/, 'hb does not call a login present that it never asked about');
     const payload = path.join(w.root, 'payload-own');
     const out = start(login, [], { ...env, HB_PAYLOAD: payload });
     assert.ok(fs.existsSync(payload), out.stdout + out.stderr);

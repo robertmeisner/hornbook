@@ -3166,11 +3166,12 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // The launch's own question (signInStop): in the engine's home, and only of a program whose sign-in is not known already.
   const launch = { ...effective.env, ARCHON_HOME: archonEnv(release).ARCHON_HOME };
   const elsewhere = (provider) => !selection && !refusal && needsLogin(provider) && signInElsewhere(provider, launch, project);
-  const known = { claude: claudeKey || elsewhere('claude'), codex: elsewhere('codex') };
-  const ask = { claude: claudeLogin && !known.claude, codex: codexLogin && !known.codex };
+  const unasked = { claude: elsewhere('claude'), codex: elsewhere('codex') };
+  const ask = { claude: claudeLogin && !unasked.claude, codex: codexLogin && !unasked.codex };
   const authState = !refusal && (ask.codex || ask.claude)
     ? auth(ask.codex ? launch : null, ask.claude ? launch : null, project) ?? {} : {};
-  for (const provider of ['claude', 'codex']) if (known[provider]) authState[provider] = true;
+  if (claudeKey) authState.claude = true;
+  for (const provider of ['claude', 'codex']) if (unasked[provider]) authState[provider] = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
   const needs = new Map();
@@ -3179,7 +3180,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     const need = stepNeed(step, authState, effective.env, effective.named, effective.removed);
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
-    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : need.missing ?? 'missing'}`);
+    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${unasked[need.id] ? 'not asked about (hb guide short-answers#sign-in-first)' : need.present ? 'present' : need.missing ?? 'missing'}`);
   }
   if (codexLogin) {
     const state = refusal ? 'unknown' : codexState(project, effective.env);

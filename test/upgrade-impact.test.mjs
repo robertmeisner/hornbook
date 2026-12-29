@@ -22,6 +22,7 @@ import { RELEASE_LOCK } from '../src/names.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const shipped = path.join(root, 'components/backlog');
 const marker = 'PRIVATE_MARK';
+const refusal = 'pinned backlog reader refused: ';
 const declined = 'unsafe or unavailable local Git configuration: ';
 const local = (kind, dir) => ({ kind, source: { type: 'local', path: dir } });
 function manifest(p, version, reader = shipped) {
@@ -556,7 +557,7 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   assert.equal((await previewUpgrade(p)).status, 'unavailable');
 });
 
-test('the offline selection honors disabled components and the exact cached Git pin', async () => {
+test('the offline selection honors disabled components and the exact cached Git pin, and names what differs from it', async () => {
   const { project: p } = await reviewed();
   const file = path.join(p, 'harness.json'), lock = path.join(p, 'harness.lock.json');
   const manifest = JSON.parse(fs.readFileSync(file)), pins = JSON.parse(fs.readFileSync(lock));
@@ -568,6 +569,7 @@ test('the offline selection honors disabled components and the exact cached Git 
   manifest.components.other = { kind: 'backlog', source };
   pins.components.other = { kind: 'backlog', source, version: commit.slice(0, 12), commit, treeSha256: treeHash(shipped) };
   writeJson(file, manifest);
+  assert.equal((await previewUpgrade(p)).status, 'unavailable');
   writeJson(lock, pins);
   assert.equal((await previewUpgrade(p)).status, 'unavailable');
   assert.ok(!fs.existsSync(dir));
@@ -577,6 +579,60 @@ test('the offline selection honors disabled components and the exact cached Git 
   assert.equal(report.status, 'changes', report.reason);
   assert.equal(report.candidate.sourceRevision, commit);
   assert.equal(report.candidate.readerHash, pins.components.other.treeSha256);
+
+  // A copy of hb runs here, so that its own files can differ from the pinned ones.
+  const hb = path.join(tmp(), marker), cached = path.join(dir, 'reader'), own = path.join(hb, 'components/backlog');
+  for (const part of ['bin', 'src', 'package.json', 'components/backlog', 'profiles']) {
+    fs.cpSync(path.join(root, part), path.join(hb, part), { recursive: true, filter: f => part !== 'src' || fs.statSync(f).isDirectory() || f.endsWith('.mjs') });
+  }
+  const copy = await import(pathToFileURL(path.join(hb, 'src/upgrade-impact.mjs')).href);
+  const { prospectiveReader } = await import(pathToFileURL(path.join(hb, 'src/upgrade-readers.mjs')).href);
+  const plain = f => fs.readFileSync(path.join(shipped, f), 'utf8').replaceAll('\r\n', '\n');
+  const windows = f => plain(f).replaceAll('\n', '\r\n');
+  const converted = ['lib/cache.mjs', 'lib/state.mjs'], edited = 'lib/ledger.mjs';
+  for (const base of [cached, own]) for (const f of [...converted, edited]) fs.writeFileSync(path.join(base, f), plain(f));
+  const same = await copy.previewUpgrade(p);
+  assert.equal(same.status, 'changes', same.reason);
+  assert.deepEqual([same.changes, same.candidate.readerHash], [report.changes, report.candidate.readerHash]);
+  for (const f of converted) fs.writeFileSync(path.join(own, f), windows(f));
+  assert.deepEqual(await copy.previewUpgrade(p), same, 'Windows line endings in this hb change nothing');
+  const copied = tmp();
+  prospectiveReader(p, builderIdentity(), copied);
+  // The tree hash reads both line endings as one, so only the bytes show which files were taken.
+  for (const f of converted) assert.equal(fs.readFileSync(path.join(copied, 'bin', f), 'utf8'), plain(f));
+
+  const fresh = '; run the preview from a fresh checkout of hb at the commit that harness.lock.json pins';
+  const again = "; delete the folder of the pinned commit under cache/git in hb's store and run hb build --dry-run, which downloads it again";
+  const at = 'components/backlog/';
+  const edit = (base, f, text) => () => fs.writeFileSync(path.join(base, f), text);
+  const mixed = plain(edited).replace('\n', '\r\n');
+  // The two converted files stay converted, and come first in the list: the reason names the file that really differs.
+  for (const [name, change, reason] of [
+    ['a real edit', edit(own, edited, plain(edited) + '// ' + marker), 'the content of a file differs: ' + at + edited + fresh],
+    ['an edit beside line endings', edit(own, edited, windows(edited) + '// ' + marker), 'the content of a file differs: ' + at + edited + fresh],
+    ['a missing file', () => fs.unlinkSync(path.join(own, edited)), 'the lists of files differ: ' + at + edited + ' is missing from this hb' + fresh],
+    ['an added file', edit(own, 'lib/added.mjs', marker), 'the lists of files differ: ' + at + 'lib/added.mjs is only in this hb' + fresh],
+    ['a carriage return in the pinned file', () => { edit(cached, edited, mixed)(); edit(own, edited, windows(edited))(); }, 'the content of a file differs: ' + at + edited + fresh],
+    ['a carriage return only in the pinned file', edit(cached, edited, mixed), 'the content of a file differs: ' + at + edited + fresh],
+    ['an edit in the cache', edit(cached, edited, plain(edited) + '// ' + marker), "the pinned source in hb's cache does not match its pin: " + at + edited + again],
+    ['another pin', () => writeJson(lock, { ...pins, components: { ...pins.components, other: { ...pins.components.other, treeSha256: sha256('') } } }),
+      "the pinned source in hb's cache does not match its pin: components/backlog" + again],
+    ['a local folder', () => {
+      fs.cpSync(cached, path.join(p, 'own-reader'), { recursive: true });
+      writeJson(file, { ...manifest, components: { ...manifest.components, other: local('backlog', 'own-reader') } });
+    }, 'the content of a file differs: ' + at + converted[0] + "; take hb and the component's folder from the same commit"],
+  ]) {
+    change();
+    const r = await copy.previewUpgrade(p);
+    assert.deepEqual([r.status, r.reason, r.candidate, r.changes], ['unavailable', refusal + reason, null, null], name);
+    const said = JSON.stringify(r) + copy.formatImpact(r);
+    for (const secret of [marker, path.dirname(hb), dir, p]) assert.ok(!said.includes(secret) && !said.includes(JSON.stringify(secret).slice(1, -1)), name);
+    for (const base of [cached, own]) edit(base, edited, plain(edited))();
+    fs.rmSync(path.join(own, 'lib/added.mjs'), { force: true });
+    writeJson(lock, pins);
+    writeJson(file, manifest);
+  }
+  assert.deepEqual(await copy.previewUpgrade(p), same);
   // Once installed, the release's own lock still names that commit.
   manifest.components.other.licenseDecision = 'this fixture is hb itself';
   writeJson(file, manifest);

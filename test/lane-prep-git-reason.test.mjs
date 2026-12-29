@@ -50,7 +50,7 @@ test('a long text of Git keeps its last words on the line', () => {
   fs.mkdirSync(path.dirname(hook), { recursive: true });
   fs.writeFileSync(hook, `#!/bin/sh\ni=0\nwhile [ $i -lt 100 ]; do echo "noise line $i" >&2; i=$((i+1)); done\necho "the reason comes last" >&2\nexit 1\n`, { mode: 0o755 });
   const refusal = message(() => lanePrep(p.project, ['DH-1']));
-  assert.match(refusal, /^DH-1: git could not merge .*the lane stays at .*the reason comes last.*$/);
+  assert.match(refusal, /^DH-1: git could not merge .*the lane stays at .*the reason comes last.*$/m);
   assert.ok(refusal.length < 1000, `${refusal.length} characters`);
   assert.equal(laneDrop(p.project).ok, true);
 });

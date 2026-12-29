@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { git, task } from './backlog-helpers.mjs';
 import { laneDrop, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
-import { COORD, fixture } from './lane-fixture.mjs';
+import { COORD, fixture, message } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -66,7 +66,9 @@ test('a new lane that every task was left out of names its inspection, its drop 
   assert.equal(laneDrop(p.project).ok, true);
 
   // A task number that does not exist stops the prep after its lane was made: the refusal says what to do with it.
-  assert.throws(() => lanePrep(p.project, ['DH-3', 'DH-99']), (e) => /DH-99/.test(e.message) && /stays open.*hb lane drop/s.test(e.message));
+  const refusals = [1, 2].map(() => message(() => lanePrep(p.project, ['DH-3', 'DH-99'])));
+  assert.match(refusals[0], /DH-99[^]*stays open.*hb lane drop/);
+  assert.equal(refusals[1], refusals[0], 'the same words the second time, so the pump says them once');
   assert.match(laneStatus(p.project).next, /^hb lane prep <task>\.\.\. \(.*hb lane drop/);
   assert.equal(laneDrop(p.project).ok, true);
 

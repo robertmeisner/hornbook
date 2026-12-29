@@ -1154,7 +1154,7 @@ export async function deliverBatch(project, ids, actor, {
   const at = { lane: prep.r.lane, built, left };
   const missing = prep.r.missing ?? [];
   if (missing.length) return blocked(`lane ${at.lane} left out ${missing.join(' ')}: ${(prep.r.lines ?? []).filter((l) => missing.some((t) => l.startsWith(`${t}: `))).join('; ') || 'hb lane prep gave no reason'}; nothing was checked or landed`,
-    `hb lane status; to land the joined tasks, hb lane check, then hb lane land --as ${actor}`, at);
+    (prep.r.steps ?? []).length || (prep.r.contained ?? []).length ? `hb lane status; to land the joined tasks, hb lane check, then hb lane land --as ${actor}` : await next(), at);
   const owed = (prep.r.steps ?? []).filter((s) => s.samePatch === false).map((s) => s.task);
   if (owed.length) return blocked(`lane ${at.lane}: the merge of ${owed.join(' ')} differs from the reviewed patch and needs an independent recheck; nothing was checked or landed`,
     `hb lane recheck --as ${actor} beside hb lane check, then hb lane land --as ${actor}`, at);

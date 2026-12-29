@@ -22,6 +22,7 @@ import { RELEASE_LOCK } from '../src/names.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const shipped = path.join(root, 'components/backlog');
 const marker = 'PRIVATE_MARK';
+const refusal = 'pinned backlog reader refused: ';
 const declined = 'unsafe or unavailable local Git configuration: ';
 const local = (kind, dir) => ({ kind, source: { type: 'local', path: dir } });
 function manifest(p, version, reader = shipped) {
@@ -556,27 +557,93 @@ test('CLI refuses incompatible options and unsafe Git evidence without leaking p
   assert.equal((await previewUpgrade(p)).status, 'unavailable');
 });
 
-test('the offline selection honors disabled components and the exact cached Git pin', async () => {
+const converted = ['lib/cache.mjs', 'lib/state.mjs'], edited = 'lib/ledger.mjs', at = 'components/backlog/';
+const plain = f => fs.readFileSync(path.join(shipped, f), 'utf8').replaceAll('\r\n', '\n');
+const windows = f => plain(f).replaceAll('\n', '\r\n');
+const edit = (base, f, text) => () => fs.writeFileSync(path.join(base, f), text);
+const fresh = '; run the preview from a fresh checkout of hb at the commit that harness.lock.json pins';
+const again = "; delete every folder under cache/git in hb's store whose name starts with the pinned commit, then run hb build --dry-run, which downloads it again";
+
+// A copy of hb runs, so that its own files can differ from the pinned ones in `cached`.
+async function hbCopy(cached) {
+  const hb = path.join(tmp(), marker), own = path.join(hb, 'components/backlog');
+  for (const part of ['bin', 'src', 'package.json', 'components/backlog', 'profiles']) {
+    fs.cpSync(path.join(root, part), path.join(hb, part), { recursive: true, filter: f => part !== 'src' || fs.statSync(f).isDirectory() || f.endsWith('.mjs') });
+  }
+  const copy = await import(pathToFileURL(path.join(hb, 'src/upgrade-impact.mjs')).href);
+  const { prospectiveReader } = await import(pathToFileURL(path.join(hb, 'src/upgrade-readers.mjs')).href);
+  for (const base of [cached, own]) for (const f of [...converted, edited]) edit(base, f, plain(f))();
+  return { hb, own, copy, prospectiveReader };
+}
+
+async function refused(copy, p, reason, name, folders) {
+  const r = await copy.previewUpgrade(p);
+  assert.deepEqual([r.status, r.reason, r.candidate, r.changes], ['unavailable', refusal + reason, null, null], name);
+  const said = JSON.stringify(r) + copy.formatImpact(r);
+  for (const secret of [marker, p, ...folders]) assert.ok(!said.includes(secret) && !said.includes(JSON.stringify(secret).slice(1, -1)), name);
+}
+
+test('the offline selection honors disabled components and the exact cached Git pin, and names what differs from it', async () => {
   const { project: p } = await reviewed();
   const file = path.join(p, 'harness.json'), lock = path.join(p, 'harness.lock.json');
   const manifest = JSON.parse(fs.readFileSync(file)), pins = JSON.parse(fs.readFileSync(lock));
   manifest.components.backlog.enabled = false;
   writeJson(file, manifest);
-  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.equal((await previewUpgrade(p)).reason, refusal + 'the project settings do not enable exactly one backlog component; enable only the one to preview');
   const commit = git(p, 'rev-parse', 'HEAD'), dir = snapshotDir(commit);
   const source = { type: 'git', repo: 'fixture/reader', path: 'reader', commit };
   manifest.components.other = { kind: 'backlog', source };
   pins.components.other = { kind: 'backlog', source, version: commit.slice(0, 12), commit, treeSha256: treeHash(shipped) };
   writeJson(file, manifest);
+  assert.equal((await previewUpgrade(p)).reason, refusal + 'harness.lock.json does not pin the backlog component as the project settings name it; run hb update');
   writeJson(lock, pins);
-  assert.equal((await previewUpgrade(p)).status, 'unavailable');
+  assert.equal((await previewUpgrade(p)).reason, refusal + "the pinned source is not in hb's cache: components/backlog; run hb build --dry-run, which downloads it");
   assert.ok(!fs.existsSync(dir));
   fs.cpSync(shipped, path.join(dir, 'reader'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.hb-complete'), '');
-  const report = await previewUpgrade(p);
+  const report = await previewUpgrade(p), cached = path.join(dir, 'reader');
   assert.equal(report.status, 'changes', report.reason);
   assert.equal(report.candidate.sourceRevision, commit);
   assert.equal(report.candidate.readerHash, pins.components.other.treeSha256);
+
+  const { hb, own, copy, prospectiveReader } = await hbCopy(cached);
+  const same = await copy.previewUpgrade(p);
+  assert.equal(same.status, 'changes', same.reason);
+  assert.deepEqual([same.changes, same.candidate.readerHash], [report.changes, report.candidate.readerHash]);
+  for (const f of converted) fs.writeFileSync(path.join(own, f), windows(f));
+  assert.deepEqual(await copy.previewUpgrade(p), same, 'Windows line endings in this hb change nothing');
+  const copied = tmp();
+  prospectiveReader(p, builderIdentity(), copied);
+  // The tree hash reads both line endings as one, so only the bytes show which files were taken.
+  for (const f of converted) assert.equal(fs.readFileSync(path.join(copied, 'bin', f), 'utf8'), plain(f));
+
+  const mixed = plain(edited).replace('\n', '\r\n');
+  // The two converted files stay converted, and come first in the list: the reason names the file that really differs.
+  for (const [name, change, reason] of [
+    ['a real edit', edit(own, edited, plain(edited) + '// ' + marker), 'the content of a file differs: ' + at + edited + fresh],
+    ['an edit beside line endings', edit(own, edited, windows(edited) + '// ' + marker), 'the content of a file differs: ' + at + edited + fresh],
+    ['a missing file', () => fs.unlinkSync(path.join(own, edited)), 'the lists of files differ: ' + at + edited + ' is missing from this hb' + fresh],
+    ['an added file', edit(own, 'lib/added.mjs', marker), 'the lists of files differ: ' + at + 'lib/added.mjs is only in this hb' + fresh],
+    ['a carriage return in the pinned file', () => { edit(cached, edited, mixed)(); edit(own, edited, windows(edited))(); }, 'the content of a file differs: ' + at + edited + fresh],
+    ['a carriage return only in the pinned file', edit(cached, edited, mixed), 'the content of a file differs: ' + at + edited + fresh],
+    ['an edit in the cache', edit(cached, edited, plain(edited) + '// ' + marker), "the pinned source in hb's cache does not match its pin: " + at + edited + again],
+    ['another pin', () => writeJson(lock, { ...pins, components: { ...pins.components, other: { ...pins.components.other, treeSha256: sha256('') } } }),
+      "the pinned source in hb's cache does not match its pin: components/backlog" + again],
+    ['a local folder', () => {
+      fs.cpSync(cached, path.join(p, 'own-reader'), { recursive: true });
+      writeJson(file, { ...manifest, components: { ...manifest.components, other: local('backlog', 'own-reader') } });
+    }, 'the content of a file differs: ' + at + converted[0] + "; take hb and the component's folder from the same commit"],
+    ['a local folder that does not exist', () => writeJson(file, { ...manifest, components: { ...manifest.components, other: local('backlog', marker) } }),
+      "the backlog component's folder cannot be read; correct its source.path in the project settings"],
+  ]) {
+    change();
+    await refused(copy, p, reason, name, [path.dirname(hb), dir]);
+    for (const base of [cached, own]) edit(base, edited, plain(edited))();
+    fs.rmSync(path.join(own, 'lib/added.mjs'), { force: true });
+    writeJson(lock, pins);
+    writeJson(file, manifest);
+  }
+  assert.deepEqual(await copy.previewUpgrade(p), same);
   // Once installed, the release's own lock still names that commit.
   manifest.components.other.licenseDecision = 'this fixture is hb itself';
   writeJson(file, manifest);
@@ -591,4 +658,52 @@ test('the offline selection honors disabled components and the exact cached Git 
     const unknown = await previewUpgrade(p);
     assert.deepEqual([unknown.status, unknown.active?.sourceRevision], ['agreement', null], `${broken}: ${unknown.reason}`);
   }
+});
+
+test('a reader of a shared base from Git goes on with Windows line endings in this hb, and stops on any other difference', async () => {
+  const { project: p } = await reviewed();
+  const file = path.join(p, 'harness.json'), lock = path.join(p, 'harness.lock.json');
+  const ref = 'git:fixture/base@0.12//profiles/default', commit = 'b'.repeat(40), dir = snapshotDir(commit);
+  const cached = path.join(dir, 'components/backlog');
+  fs.cpSync(shipped, cached, { recursive: true });
+  writeJson(path.join(dir, 'profiles/default/harness.json'), { name: 'base', version: '0.12.0', components: { backlog: local('backlog', '../../components/backlog') } });
+  fs.writeFileSync(path.join(dir, '.hb-complete'), '');
+  const { hb, own, copy, prospectiveReader } = await hbCopy(cached);
+  const manifest = JSON.parse(fs.readFileSync(file));
+  delete manifest.components.backlog;
+  writeJson(file, { ...manifest, extends: ref });
+  writeJson(lock, { components: {}, bases: { [ref]: { version: '0.12.0', tag: 'v0.12.0', commit } } });
+  await lockProject(p);
+  const pins = JSON.parse(fs.readFileSync(lock)), pin = pins.components.backlog;
+  const same = await copy.previewUpgrade(p);
+  assert.deepEqual([same.status, same.candidate?.sourceRevision, same.candidate?.readerHash], ['changes', commit, pin.treeSha256], same.reason);
+
+  for (const f of converted) edit(own, f, windows(f))();
+  assert.deepEqual(await copy.previewUpgrade(p), same, 'Windows line endings in this hb change nothing');
+  const copied = tmp();
+  prospectiveReader(p, builderIdentity(), copied);
+  for (const f of converted) assert.equal(fs.readFileSync(path.join(copied, 'bin', f), 'utf8'), plain(f));
+
+  const locked = entry => () => writeJson(lock, { ...pins, components: { ...pins.components, backlog: entry } });
+  const unlike = "the pinned source in hb's cache does not match its pin: components/backlog";
+  const stale = 'harness.lock.json does not pin the backlog component as the project settings name it; run hb update';
+  const wrong = locked({ ...pin, treeSha256: sha256('') });
+  // This hb has Windows line endings in every row but the last, where its files equal the cached ones.
+  for (const [name, change, reason] of [
+    ['a real edit', edit(own, edited, windows(edited) + '// ' + marker), 'the content of a file differs: ' + at + edited + fresh],
+    ['an edit in the cache', edit(cached, edited, plain(edited) + '// ' + marker), unlike + '/' + edited + again],
+    ['another checksum in the lock file', wrong, unlike + again],
+    ['a lock file of the time when the project named its own folder', locked({ ...pin, source: { type: 'local', path: 'own-reader' } }), stale],
+    ['no component in the lock file', locked(undefined), stale],
+    ['another checksum beside equal files', () => { for (const f of converted) edit(own, f, plain(f))(); wrong(); }, unlike + again],
+  ]) {
+    change();
+    await refused(copy, p, reason, name, [path.dirname(hb), dir]);
+    for (const base of [cached, own]) edit(base, edited, plain(edited))();
+    writeJson(lock, pins);
+  }
+  // A base can also name the folder of the running hb. That is no copy in the cache, so another version of hb is no damage.
+  writeJson(path.join(dir, 'profiles/default/harness.json'), { name: 'base', version: '0.12.0', components: { backlog: local('backlog', own) } });
+  locked({ ...pin, source: { type: 'local', path: own }, treeSha256: sha256('') })();
+  assert.deepEqual(await copy.previewUpgrade(p), same);
 });

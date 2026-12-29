@@ -8,7 +8,7 @@ import { builderRoot } from './identity.mjs';
 import { loadManifest } from './manifest.mjs';
 import { lockPath, RELEASE_LOCK, STATE_DIRS, statePath } from './names.mjs';
 import { ledgerProblems, readLedger, releasePath } from './project.mjs';
-import { checkSourceUrl, componentContent, lockFingerprint, selectFiles } from './resolve.mjs';
+import { checkSourceUrl, componentContent, lockFingerprint, selectFiles, storedSnapshot } from './resolve.mjs';
 import { copyTree, git, hashFile, readJson, treeHash } from './util.mjs';
 
 const releaseId = id => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
@@ -83,24 +83,69 @@ export function installedReader(project, id, integration, dest, current) {
   throw new Error();
 }
 
+const READER = 'components/backlog';
+
+// The first file in which this hb's reader differs from the pinned one, or null. Git can leave Windows line endings in a
+// checkout it calls clean. With `endings` those alone are no difference, unless the pinned file has a carriage return itself.
+function firstDifference(root, files, own, shipped, endings) {
+  const single = [...files.filter(f => !shipped.includes(f)), ...shipped.filter(f => !files.includes(f))].sort()[0];
+  if (single) return { file: `${READER}/${single}`, list: files.includes(single) ? 'is missing from this hb' : 'is only in this hb' };
+  const changed = files.find(f => {
+    const [pinned, running] = [root, own].map(dir => fs.readFileSync(path.join(dir, f), 'latin1'));
+    return running !== pinned && !(endings && !pinned.includes('\r') && running.replaceAll('\r\n', '\n') === pinned);
+  });
+  return changed ? { file: `${READER}/${changed}` } : null;
+}
+
+// Every refusal carries `problem`: what is wrong, the first file by its path inside hb and one repair. It never holds the
+// message of a caught error, which can name a folder of this computer.
 export function prospectiveReader(project, builder, dest) {
-  const manifest = loadManifest(project, { locked: true, offline: true });
-  const entries = Object.entries(manifest.components).filter(([, c]) => c.kind === 'backlog' && c.enabled !== false);
-  if (entries.length !== 1) throw new Error();
-  const [[id, component]] = entries;
-  const lock = readJson(lockPath(project));
-  checkLockedComponents(manifest, lock.components);
-  checkSourceUrl(id, component.source);
-  const pin = lock.components[id];
-  const { root, files } = componentContent(id, component, pin, { offline: true });
-  const local = component.source.type === 'local';
-  if (!local && (component.source.type !== 'git' || treeHash(root, files) !== pin.treeSha256 ||
-      (component.source.commit && component.source.commit !== pin.commit))) throw new Error();
-  const trusted = path.join(builderRoot, 'components/backlog');
-  const shipped = selectFiles(trusted);
-  if (!isDeepStrictEqual(files, shipped) || files.some(f => !fs.readFileSync(path.join(root, f)).equals(fs.readFileSync(path.join(trusted, f))))) throw new Error();
-  copyTree(trusted, path.join(dest, 'bin'), shipped);
-  const hash = treeHash(trusted, shipped);
-  if (treeHash(path.join(dest, 'bin')) !== hash) throw new Error();
-  return identity(null, builder, hash, null, local ? manifest.bases[manifest.componentBases[id]]?.commit ?? null : pin.commit);
+  let problem = "the project settings or a shared base they extend cannot be read from hb's cache; run hb build --dry-run, which downloads what is missing or names the mistake";
+  try {
+    const manifest = loadManifest(project, { locked: true, offline: true });
+    problem = 'the project settings do not enable exactly one backlog component; enable only the one to preview';
+    const entries = Object.entries(manifest.components).filter(([, c]) => c.kind === 'backlog' && c.enabled !== false);
+    if (entries.length !== 1) throw new Error();
+    const [[id, component]] = entries;
+    const lockFile = lockPath(project), lockName = path.basename(lockFile);
+    problem = `${lockName} does not pin the backlog component as the project settings name it; run hb update`;
+    const lock = readJson(lockFile);
+    checkLockedComponents(manifest, lock.components);
+    checkSourceUrl(id, component.source);
+    const pin = lock.components[id];
+    const local = component.source.type === 'local', base = manifest.bases[manifest.componentBases[id]]?.commit ?? null;
+    // The lock file pins no commit for a folder the project itself names. It does for a local source inside a base from Git,
+    // which checkLockedComponents passes over.
+    const folder = local && !base;
+    if (local && base && pin?.source?.path !== component.source.path) throw new Error();
+    if (!local && (component.source.type !== 'git' || (component.source.commit && component.source.commit !== pin.commit))) throw new Error();
+    problem = `the pinned source is not in hb's cache: ${READER}; run hb build --dry-run, which downloads it`;
+    if (!local && !storedSnapshot(pin.commit)) throw new Error();
+    const unpinned = file => `the pinned source in hb's cache does not match its pin: ${file}; delete every folder under cache/git in hb's store whose name starts with the pinned commit, then run hb build --dry-run, which downloads it again`;
+    problem = folder ? "the backlog component's folder cannot be read; correct its source.path in the project settings" : unpinned(READER);
+    const { root, files } = componentContent(id, component, pin, { offline: true });
+    if (folder && !files.length) throw new Error();
+    const step = folder ? "take hb and the component's folder from the same commit" : `run the preview from a fresh checkout of hb at the commit that ${lockName} pins`;
+    problem = `the files of this hb cannot be read: ${READER}; ${step}`;
+    const own = path.join(builderRoot, READER);
+    const shipped = selectFiles(own);
+    // A base can also name this hb's own folder, which is no copy in the cache.
+    const pinned = !folder && root !== fs.realpathSync(own);
+    const difference = firstDifference(root, files, own, shipped, pinned);
+    if (pinned && treeHash(root, files) !== pin.treeSha256) {
+      problem = unpinned(difference?.file ?? READER);
+      throw new Error();
+    }
+    if (difference) {
+      const { file, list } = difference;
+      problem = `${list ? `the lists of files differ: ${file} ${list}` : `the content of a file differs: ${file}`}; ${step}`;
+      throw new Error();
+    }
+    problem = 'the reader could not be copied to the temporary folder; free some space there';
+    // The pinned bytes run. The tree hash reads both line endings as one, so it is the same for this hb's files.
+    copyTree(root, path.join(dest, 'bin'), files);
+    const hash = treeHash(own, shipped);
+    if (treeHash(path.join(dest, 'bin')) !== hash) throw new Error();
+    return identity(null, builder, hash, null, local ? base : pin.commit);
+  } catch { throw Object.assign(new Error(), { problem }); }
 }

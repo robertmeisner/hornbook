@@ -53,7 +53,7 @@ hb upgrade --preview --json
 hb upgrade --preview --candidate my-project-0.2.0
 ```
 
-The first two commands compare the active release with the **prospective** backlog reader for `hb upgrade --locked`. No candidate build is needed. Preview resolves the enabled component in the merged settings offline. Any required external pins and cached sources must be available, and every selected reader file must match this hb’s shipped copy. A custom reader with different bytes cannot run this way.
+The first two commands compare the active release with the **prospective** backlog reader for `hb upgrade --locked`. No candidate build is needed. Preview resolves the enabled component in the merged settings offline. Any required external pins and cached sources must be available, and every selected reader file must match this hb’s shipped copy. Windows line endings alone are [no difference](#when-the-preview-refuses-the-pinned-reader) for a source or a shared base pinned from Git. A custom reader with different bytes cannot run this way.
 
 Use `--candidate` for a release ID already installed in this checkout. Both installed readers need matching activation and setup records together on the selected integration branch’s first-parent history. Preview uses the [default task branch](release-target.md) from the frozen ledger settings. A settings object that omits `integration` selects `main` even when another branch is checked out. Missing or invalid settings stop preview before either reader loads. The active checkout must also match its records at HEAD. An installation alone, even from `--no-activate`, or an activation found only on a merged task branch cannot establish that trust.
 
@@ -64,6 +64,26 @@ Use `--candidate` for a release ID already installed in this checkout. Both inst
 **Files in Git LFS** do not stop the preview, wherever your project or your Git configuration sets LFS up. For such a file hb compares the small pointer text that Git records, as the upgrade itself does. It never reads or downloads the large file, and the LFS commands are switched off while the preview runs.
 
 **Document conversion can stop it.** Git for Windows registers `astextplain`, which turns documents into text, even in projects that never use it. Preview accepts that while no file it compares uses it. It isolates the standard system document rules and checks the paths in both readers’ compared patches. If a patch touches a matching file, preview reports unavailable evidence because converting it could change the result. It never runs the converter. Conversion helpers set in the project's own Git configuration, other than those of LFS, and unsupported attribute rules can also prevent preview. The reason then names the setting or the attribute, such as `diff.word.textconv` or `diff=astextplain`, and never its value. A `*` in that name stands for a part that could hold an address or a path.
+
+<a id="when-the-preview-refuses-the-pinned-reader"></a>
+**When the preview refuses the pinned reader.** The reader is the part of hb that reads the backlog, in `components/backlog`. The preview runs it only when this hb and the source your lock file pins hold the same files. The reason then starts with `pinned backlog reader refused` and says what is wrong, names the first file by its path inside hb and gives one repair. It never shows the content of a file or a folder of your computer.
+
+| The reason says | What it means | What to do |
+| --- | --- | --- |
+| `the pinned source is not in hb's cache` | This computer has not downloaded the pinned source yet. A preview never downloads. | Run `hb build --dry-run`. It downloads the source and changes nothing in the project. |
+| `the pinned source in hb's cache does not match its pin` | The downloaded copy was changed or damaged, or the lock file was edited by hand. The file named is the first that differs from this hb. Only the folder is named when no file does. | Delete every folder under `cache/git` in [hb's user store](overview.md) whose name starts with the pinned commit, then run `hb build --dry-run`, which downloads it again. If the preview still gives this reason, the lock file was changed: put its last committed version back. |
+| `the lists of files differ` | This hb lacks a file of the pinned source or has one more. | Run the preview from a fresh checkout of hb at the pinned commit. |
+| `the content of a file differs` | A file of this hb was edited, or this hb is another version than the pinned one. | The same. Or let the project take the newest version its settings allow with `hb update`, and use hb at that version. |
+| `the files of this hb cannot be read` | `components/backlog` of this hb holds a link or a file that cannot be opened. | Run the preview from a fresh checkout of hb at the pinned commit. |
+| `the backlog component's folder cannot be read` | The settings name a local folder that does not exist, is empty or lies outside the project. | Correct `source.path` of the component in the project settings. |
+| `does not pin the backlog component as the project settings name it` | The settings changed after the lock file was written, or the lock file has no entry for the component. | Run `hb update`. |
+| `the project settings do not enable exactly one backlog component` | None or several are enabled, so there is no one reader to preview. | Enable only the one to preview. |
+| `the project settings or a shared base they extend cannot be read from hb's cache` | A setting is wrong, or a shared base is not downloaded yet. | Run `hb build --dry-run`. If it finds nothing wrong, run `hb update`, which renews the pins. |
+| `the reader could not be copied to the temporary folder` | The preview works on a copy and could not write it. | Free some space there. |
+
+To use a fresh checkout, clone hb into a new folder, check out the commit that the lock file records for the component or its base, and run `node <that folder>/bin/hb.mjs upgrade --preview` in your project.
+
+**Windows line endings do not stop the preview.** Git can leave files of hb with Windows line endings and still call the checkout clean. When such line endings are the only difference and the downloaded files match the checksum in the lock file, the preview goes on with the pinned files and gives the same result as a fresh checkout. This holds for a component from Git and for a project that extends [a shared base from Git](customising.md#making-it-yours), such as `"extends": "git:owner/repo@0.12//profiles/default"`. It does not apply to a pinned file that holds a carriage return itself. Nor does it apply to a component from a folder your project names, because the lock file holds no commit for it. There, take hb and the component from the same commit and check them out with the same line endings.
 
 | JSON `status` | Exit | Meaning |
 | --- | --- | --- |

@@ -62,7 +62,7 @@ export async function previewUpgrade(project, opts = {}) {
         const old = path.join(scratch, 'active'), next = path.join(scratch, 'candidate');
         reason = 'active release or committed activation unavailable';
         report.active = installedReader(project, active.release, report.integration, old, active);
-        reason = opts.candidate ? 'candidate release or committed activation unavailable' : 'pinned backlog reader unavailable or different from this hb';
+        reason = opts.candidate ? 'candidate release or committed activation unavailable' : 'pinned backlog reader refused';
         report.candidate = opts.candidate ? installedReader(project, opts.candidate, report.integration, next) : prospectiveReader(project, builder, next);
         reason = route.key ? 'incompatible reader or unreadable evidence on private workflow route' : 'incompatible reader or unreadable backlog evidence';
         const patches = conversions.size ? new Set() : null;
@@ -76,7 +76,8 @@ export async function previewUpgrade(project, opts = {}) {
     });
   } catch (error) {
     report.status = 'unavailable';
-    report.reason = error.setting ? `${reason}: ${error.setting}` : reason;
+    const detail = error.setting ?? error.problem;
+    report.reason = detail ? `${reason}: ${detail}` : reason;
   }
   return report;
 }

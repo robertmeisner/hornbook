@@ -107,7 +107,7 @@ Know four things before you start, whether an agent sets hb up or you do it your
 To run hb yourself instead, you need:
 
 - Node.js 22 or newer and Git 2.38 or newer; on Windows, use Git Bash.
-- A supported computer: Windows (`win32-x64`), Linux (`linux-x64`) or a Mac with Apple silicon (`darwin-arm64`). The whole test suite passes on Windows, Linux and Macs with Apple silicon before a version is published. See the [support matrix](docs/capabilities.md#supported-platforms).
+- One of the supported platforms: `win32-x64` (Windows), `linux-x64` (Linux) or `darwin-arm64` (a Mac with Apple silicon). The whole test suite passes on Windows, Linux and Macs with Apple silicon before a version is published. See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a check: a command that fails when the work is wrong, such as your tests. For a project of texts [a link check](docs/guide/checks.md#a-link-check-for-texts) is enough. Set hb up in its top folder, not in a subfolder.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.

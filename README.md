@@ -19,7 +19,7 @@ Hornbook lets a team hand work to AI coding agents and require independent revie
 - **Work you can trust.** An agent that did not write the change reviews it, and your project's own tests and checks decide whether it goes in. [How a task moves from idea to done](docs/guide/features.md#how-work-moves)
 - **You choose who decides.** You accept finished work or send it back. The agent that coordinates the work approves the plans, unless you keep that for yourself too. [Who does what on a task](docs/guide/overview.md#the-people-on-a-task)
 - **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded in your repository, so the next agent and the next person find it there. [Where the work is kept](docs/guide/overview.md#where-work-goes-branches-and-releases)
-- **Used on itself.** Hornbook is built with Hornbook: by 29 December 2026 it had finished 2,463 of its own tasks. [What each version brought](CHANGELOG.md#changelog)
+- **Used on itself.** Hornbook is built with Hornbook: by 29 December 2026 it had finished 2,463 of its own tasks. [How the tasks were counted](docs/site/sources.md#how-the-2463-finished-tasks-were-counted)
 
 <picture>
   <source media="(max-width: 700px)" srcset="site/img/live-small-dark.webp">

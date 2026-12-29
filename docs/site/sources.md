@@ -63,7 +63,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | The checks run first, then another agent reviews, and what it finds is repaired and reviewed again | The picture, drawn from `components/workflows/hornbook-task/hornbook-task.yaml`, and `docs/guide/tasks.md`, "A task from idea to done", step 5: up to three rounds. Sixth round |
 | Decisions are kept with the task, in the project's Git repository | `docs/guide/overview.md`, "Where work goes: branches and releases". Sixth round |
 
-`node scripts/product-pictures.mjs` takes all pictures of the app, in its Dark theme: `live-*`, `board-*`, `steps-*` and `decision-*`, each for a wide window and, with `small` in its name, for a phone. The made-up project is called postcard and continues the example of this page: POST-2 is in work while other tasks wait, are ready or are done. The script chooses the part of the page that a picture shows and leaves out the bar at the top of the wide ones, because it shows how busy the computer is. Nothing in a picture is changed afterwards. The README shows the same files. The logo is a smaller copy of the project's own `docs/assets/logo.png`. The photo behind the title, `trails-dark.webp`, is the one behind the title of the app's task pages, the same file as in `src/ui-assets/`. `THIRD-PARTY-NOTICES.md` names its author and licence under that name; the link picture holds it too.
+`node scripts/product-pictures.mjs` takes all pictures of the app, in its Dark theme: `live-*`, `board-*`, `steps-*` and `decision-*`, each for a wide window and, with `small` in its name, for a phone. The made-up project is called postcard and continues the example of this page: POST-2 is in work while other tasks wait, are ready or are done. The script chooses the part of the page that a picture shows. The wide pictures show the bar at the top of the app, but without its figures on how busy the computer is, because the script gives the app none. Nothing in a picture is changed afterwards. The README shows the same files. The logo is a smaller copy of the project's own `docs/assets/logo.png`. The photo behind the title, `trails-dark.webp`, is the one behind the title of the app's task pages, the same file as in `src/ui-assets/`. `THIRD-PARTY-NOTICES.md` names its author and licence under that name; the link picture holds it too.
 
 ## Start with one message
 
@@ -143,7 +143,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | A tool that shortens what commands print | RTK: `docs/guide/runs.md`, the paragraph on `hb-rtk` in "Running hb inside a workflow node". Sixth round |
 | A small task is checked by one reviewer instead of two | `docs/guide/tasks.md`, "A task from idea to done", step 3: a small task gets one combined grill, a single reviewer that does both reviews. This is the check of the task before the build. Sixth round |
 | A shorter route for small fixes that you can switch on | `docs/guide/overview.md`, "Fast lane for small changes": optional, a person or a delegate enables it. Sixth round |
-| In more than 2,000 finished tasks on Hornbook itself, 95 of every 100 input tokens came from the cache | `docs/costs.md`, "Per task", for the tasks that `hb task list --all --json` shows at DONE. Counted on 29 December 2026: 2,463 tasks at DONE, 2,322 of them with both figures, 25.3 billion input tokens, 95.0 percent of them cached. Sixth round |
+| In more than 2,000 finished tasks on Hornbook itself, 95 of every 100 input tokens came from the cache | The part [How the 2,463 finished tasks were counted](#how-the-2463-finished-tasks-were-counted), below this table. Sixth round |
 | Claude and Codex bill the cache at about a tenth of the price | `docs/guide/agent-pool-continue.md`, the table of providers: a tenth, and a twentieth for some of the newest models. `docs/guide/models.md`, "Cache reads count a tenth toward the run limit". Sixth round |
 | **No clicking “allow” all day.** The agents work in a separate copy of the project for each run | `docs/guide/overview.md`, "Where things run": each run has its own Git worktree. Sixth round |
 | They run commands with your rights and without asking you. The copy is not a sandbox: an agent can reach your other files too | `docs/guide/models.md`, "What guards a Codex step" and "What guards a Pi step", `docs/capabilities.md`, "Tamper resistance against an agent in a run": agents have full access. Records of real steps, read for the first round: Claude Code ran with `permissionMode: bypassPermissions`, Codex with `approval_policy: never` and `danger-full-access`. Sixth round |
@@ -158,6 +158,12 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | The agents commit under the name and e-mail address Git has for you | `docs/guide/landing-privacy.md`, "hb doctor". A reader's trial of the third round: the commits of code carried them. Sixth round |
 | If others can read that remote, ask the agent before the setup for a second, private one | `docs/guide/getting-started.md`, "A private workflow remote", the heading that the link points to. `docs/readme-reference.md`, "Start here", step 4. Sixth round |
 | Finished work then goes there too, and you choose what to publish | `docs/guide/getting-started.md`, "What may reach origin": hb never writes to `origin` there, only the owner publishes. Sixth round |
+
+### How the 2,463 finished tasks were counted
+
+Counted on 29 December 2026 in Hornbook's own backlog: `hb task list --all --json` lists every task, and 2,463 of them stood at DONE. The README names this number.
+
+The share of the cache comes from the same tasks, with the figures of `docs/costs.md`, "Per task". 2,322 of the 2,463 have both figures, input tokens and cached input tokens: 25.3 billion input tokens together, 95.0 percent of them cached.
 
 ## Add your own rules, skills and workflows
 

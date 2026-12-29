@@ -6,7 +6,6 @@ import path from 'node:path';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { nearest, rightId } from '../components/backlog/lib/nearest.mjs';
 import { noHarnessProject } from '../components/backlog/lib/no-harness.mjs';
-import { SWITCHES } from '../components/backlog/lib/task-args.mjs';
 import { loadManifest, readProjectManifest } from './manifest.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -43,42 +42,14 @@ function projectAbove(dir) {
   return null;
 }
 
-// The options of hb task whose value is a file or folder it reads from the project's folder; some of them also take a text.
-const FILE_OPTIONS = ['proposal', 'artifacts', 'counts', 'strings', 'body', 'events', 'context', 'decision', 'consequences', 'authorization', 'manifest', 'batch', 'checks', 'from', 'image', 'repo'];
-
-// The typed words of hb task or hb component as they mean the same from the project's folder `root`: a path the command
-// records is written from there, a file it only reads in full, and every other word, a title included, stays as typed.
-function fromTop(folder, root, typed) {
-  const here = fs.realpathSync(folder), [cmd, sub] = typed;
-  const recorded = (file) => path.relative(root, path.resolve(here, file)).split(path.sep).join('/') || '.';
-  const read = (file) => { const full = path.resolve(folder, file); return fs.existsSync(full) ? full : file; };
-  let words = 0, option = null;
-  return typed.map((text) => {
-    const inline = /^--([a-z-]+)=(.*)$/s.exec(text);
-    if (!inline && !option && text.startsWith('--')) {
-      const name = text.slice(2);
-      if (name && !SWITCHES.has(name.replace(/-([a-z])/g, (_, c) => c.toUpperCase()))) option = name;
-      return text;
-    }
-    const [name, value] = inline ? inline.slice(1) : [option, text];
-    option = null;
-    if (!name) words++;
-    let said = value;
-    // hb task <command> <id> <path>...
-    if (cmd === 'task' && !name && words > 3 && ['paths', 'path-ownership'].includes(sub)) said = recorded(value);
-    else if (cmd === 'component' && name === 'local' && !path.isAbsolute(value)) said = recorded(value);
-    else if (cmd === 'task' && ['file', 'out'].includes(name)) said = path.resolve(folder, value);
-    else if (cmd === 'task' && (FILE_OPTIONS.includes(name) || (!name && words === 3 && sub === 'migrate'))) said = read(value);
-    return inline ? `--${name}=${said}` : said;
-  });
-}
-
-function subfolder(project, cmd, typed) {
+// The typed command is never repeated here: a path in it counts from another folder than the one it was typed in, and hb
+// cannot tell a path from a title (DH-3072).
+function subfolder(project, cmd) {
   if (!fs.existsSync(project) || !noHarnessProject(project)) return null;
   const root = projectAbove(project);
   if (!root) return null;
   return [`this folder lies inside the project ${root}; hb works from its top folder, and nothing was read or written`,
-    `next: hb ${fromTop(project, root, typed).map((word) => shellArg(idHere(root, word) ?? word)).join(' ')} --project ${shellArg(root)}${cmd === 'init' ? '; for a project of its own in this folder, add --project . instead' : ''}`];
+    `next: run cd ${shellArg(root)}, then the same command again; a file or folder in it then counts from there${cmd === 'init' ? '. For a project of its own in this folder, add --project . instead' : ''}`];
 }
 
 function component(project, [sub, id, key, value]) {
@@ -136,7 +107,7 @@ function deliverIds(project, args, opts, typed) {
 /** The lines to print in place of the command, or null. `typed` is what followed hb, for the command to repeat. */
 export function wrongTurn({ project, cmd, args = [], opts = {}, typed }) {
   if (opts.help || opts.version || !cmd) return null;
-  const inside = opts.project === undefined && !anywhere(cmd, args, opts) && subfolder(project, cmd, typed);
+  const inside = opts.project === undefined && !anywhere(cmd, args, opts) && subfolder(project, cmd);
   if (inside) return inside;
   if (cmd === 'run') return runWorkflow(project, args, opts, typed);
   if (cmd === 'deliver') return deliverIds(project, args, opts, typed);

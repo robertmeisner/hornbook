@@ -30,11 +30,20 @@ const from = (file, parse) => { try { return parse(fs.readFileSync(file, 'utf8')
 
 // Whether the person's Codex config selects a model provider of its own, at the top or in the profile it selects.
 function codexProvider(text) {
-  // shortcut: reads plain `key = "text"` lines and drops texts of several lines, use a TOML parser if a config needs more.
+  // shortcut: reads `key = "text"` lines and no inline table, use a TOML parser if a config needs more.
   const values = {};
-  let table = '';
-  for (const line of text.replace(/"""[^]*?"""|'''[^]*?'''/g, '').split('\n')) {
-    const head = /^\s*\[([^[\]]+)\]/.exec(line), set = /^\s*([\w."'\s-]+?)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
+  let table = '', depth = 0;
+  // One line per setting: comments go, a triple-quoted text becomes a plain one (none, when it has several lines), and a
+  // list over several lines is joined.
+  const plain = text.replace(/"""([^]*?)"""|'''([^]*?)'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[[\]\n]/g, (all, double, single) => {
+    const long = (double ?? single)?.replace(/^\r?\n/, '');
+    if (long !== undefined) return long.includes('\n') ? "''" : `'${long}'`;
+    if (all[0] === '#') return '';
+    depth += all === '[' ? 1 : all === ']' ? -1 : 0;
+    return all === '\n' && depth > 0 ? ' ' : all;
+  });
+  for (const line of plain.split('\n')) {
+    const head = /^\s*\[\[?(.+?)\]\]?\s*$/.exec(line), set = /^\s*([\w."'\s-]+?)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
     if (head) table = `${head[1]}.`;
     else if (set) values[(table + set[1]).replace(/["'\s]/g, '')] = set[2] ?? set[3];
   }
@@ -54,8 +63,10 @@ export function signInElsewhere(provider, env, project) {
   if (provider === 'claude') {
     for (const dir of [env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), path.join(project, '.claude')]) sources.push(from(path.join(dir, 'settings.json'), JSON.parse)?.env);
   } else if (from(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), codexProvider)) return true;
-  // Claude Code reads a switch such as CLAUDE_CODE_USE_BEDROCK set to one of these as off.
-  const has = (name) => sources.some((source) => !/^(?:0|false|no|off)?$/i.test(String(source?.[name] ?? '').trim()));
+  // The last source that sets a name wins, also when it empties it: Archon lays its .env files over the environment, and
+  // Claude Code the user's settings over that and the project's over both. A switch such as CLAUDE_CODE_USE_BEDROCK set
+  // to one of these words is off there.
+  const has = (name) => !/^(?:0|false|no|off)?$/i.test(String(sources.findLast((source) => source?.[name] !== undefined)?.[name] ?? '').trim());
   return PROGRAMS[provider].keys.some(has) || (provider === 'claude' && has('ANTHROPIC_BASE_URL') && has('ANTHROPIC_CUSTOM_HEADERS'));
 }
 

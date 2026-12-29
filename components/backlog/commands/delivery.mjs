@@ -13,7 +13,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -37,7 +37,7 @@ function directHolders(model, t) {
 // record and its --preflight share it, so both give the same answer (issue #461).
 function directStanding(model, id, actor) {
   const t = model.tasks.get(id);
-  if (!t) return { gaps: ['there is no such task'] };
+  if (!t) return { gaps: [`there is no such task${otherCase(model, id)}`] };
   const role = roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, withOwner(model, t), 'owner', actor.id) ? 'owner' : null;
   const kids = model.children.get(id);
   if (kids) {
@@ -682,7 +682,7 @@ export default {
       for (const id of ids) {
         const no = (why) => problems.push(`${id}: ${why}`);
         const t = model.tasks.get(id);
-        if (!t) { no('there is no such task'); continue; }
+        if (!t) { no(`there is no such task${otherCase(model, id)}`); continue; }
         const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : null;
         if (!role) no(`${actor.id} may not record it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}), its PO (${holderOf(model, t, 'po') || 'none'}) or a delegate of either may`);
         const d = model.derived(id);
@@ -761,7 +761,7 @@ export default {
       for (const { id, commit } of named) {
         const no = (why) => problems.push(`${id}: ${why}`);
         const t = model.tasks.get(id);
-        if (!t) { no('there is no such task'); continue; }
+        if (!t) { no(`there is no such task${otherCase(model, id)}`); continue; }
         if (!coordinatorFor(model, t, actor.id)) { no(`${actor.id} may not say it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}) or a delegate of theirs may`); continue; }
         const d = model.derived(id);
         if (d.stage !== 'VERIFY') no(`it is ${d.stage}, not VERIFY; a yes is given to a reviewed change`);
@@ -792,7 +792,7 @@ export default {
       // A hold is lifted at any stage, so one left from before a claim never outlives the reason for it.
       if (!cleared && !['REFINING', 'READY'].includes(d.stage)) throw refuse(`${id} is ${d.stage}; a start hold is recorded only on a REFINING or READY task`);
       if (until === id) throw refuse(`${id} cannot be held until itself`);
-      if (until !== undefined && !model.tasks.has(until)) throw refuse(`--until names no task ${until}`);
+      if (until !== undefined && !model.tasks.has(until)) throw refuse(`--until names no task ${until}${otherCase(model, until)}`);
       decides(model, id, actor, ['coordinator', 'po'], 'hold the start of');
       return { message: `${cleared ? 'Clear the start hold of' : 'Hold the start of'} ${id}`, changes: [newReceipt('start-hold', id, { reason, ...(until !== undefined && { until }), ...(cleared && { cleared: true }) }, actor, coordinatorFor(model, task(model, id), actor.id) ? 'coordinator' : 'po')] };
     });

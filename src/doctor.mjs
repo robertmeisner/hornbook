@@ -55,7 +55,7 @@ import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, neverActivated, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
+import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, neverActivated, readActive, readLedger, readLocal, readPending, readRelease, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
 import { ownCheckout, sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
@@ -882,6 +882,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const route = routed.route ?? originRoute;
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project, routed) };
   if (active.release) report.release = { ...releaseComparison(project, active.release, routed.route ?? null), setup: setupStep(project, routed.route) };
+  // Whether the active release still holds the files hb recorded for it; one that cannot be read holds them no more (DH-3072).
+  if (active.release) try { report.damaged = !readRelease(project, active.release).release; } catch { report.damaged = true; }
   // Each remote's role, by alias only (DH-1076).
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
@@ -1344,6 +1346,8 @@ export function doctorNext(r) {
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
+  if (r.damaged) out.push(`git checkout -- ${stateRel(r.project, `releases/${r.active}`)} restores the committed copy of the release (without one, copy that folder from another copy of the project); then hb doctor again`);
+  if (r.versions?.base?.order === 'newer') out.push(`${r.versions.base.line}; then hb doctor again`);
   if (r.versions?.merge) out.push(`confirm the checkout update with the coordinator before running ${r.versions.merge}, then hb changes and hb start --as <host>:<name>`);
   else if (r.versions?.integrationError) out.push(r.versions.integrationError);
   // An upgrade waits until the first setup is saved, so the missing commit or push stays the one step (DH-3065).

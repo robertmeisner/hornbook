@@ -7,12 +7,13 @@ import { comparisonLine } from './release-target.mjs';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// What hb could not read, each with its clause for the first line and the line with the reason (DH-3072). Without an
+// What hb could not read or verify, each with its clause for the first line and the line with the reason (DH-3072). Without an
 // installed Archon there is no project list or spend to read, so neither is an open item then.
 function unread(r) {
   const archon = (r.components ?? []).some((c) => c.id === 'archon' && c.installed === true);
   return [
     r.backlog?.state === 'unavailable' && ['the backlog cannot be read', `backlog unavailable: ${r.backlog.reason}`],
+    r.damaged && ['the active release is damaged', `release ${r.active} is damaged: some of its files are changed or missing`],
     r.remotes?.unavailable && ['the remotes cannot be read', `remotes unavailable: ${r.remotes.unavailable}`],
     archon && r.archonProjects?.unavailable && ["Archon's project list cannot be read", `archon projects unavailable: ${r.archonProjects.unavailable}`],
     archon && r.spend?.unavailable && ["today's spend cannot be read", `spend unavailable: ${r.spend.unavailable}`],
@@ -28,6 +29,7 @@ const shown = (r, line) => (r.release?.setup?.state === 'uncommitted' && line.in
 function releaseState({ release, versions }) {
   return [
     release?.setup && `the setup is not ${release.setup.state === 'unpushed' ? 'pushed' : 'saved'} yet`,
+    versions?.base?.order === 'newer' && 'this hb is older than the base that supplies the workflows',
     versions?.merge ? 'this checkout is behind a newer release'
       : versions?.integrationError ? 'the integration branch cannot be read'
         : versions?.order === 'older' ? 'this hb is older than the release'

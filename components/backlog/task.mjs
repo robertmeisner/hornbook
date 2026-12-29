@@ -253,9 +253,15 @@ export const idOrder = (a, b) => {
   return (x ? Number(x[2]) : 0) - (y ? Number(y[2]) : 0) || (a < b ? -1 : a > b ? 1 : 0);
 };
 
+// What follows "no such task" when the backlog holds the id in other letters; '' when it holds none like it (DH-3072).
+export const otherCase = (model, id) => {
+  const right = [...model.tasks.keys()].find((known) => known.toLowerCase() === String(id).toLowerCase());
+  return right && right !== id ? `; this project writes it ${right}, so run the same command with ${right}` : '';
+};
+
 export const task = (model, id) => {
   const t = model.tasks.get(id);
-  if (!t) throw new Error(`no task ${id}`);
+  if (!t) throw new Error(`no task ${id}${otherCase(model, id)}`);
   return t;
 };
 

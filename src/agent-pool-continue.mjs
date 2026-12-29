@@ -13,7 +13,7 @@ import { Transform } from 'node:stream';
 const LIMITS = { idleSeconds: [1, 3600], contextTokens: [1000, 1000000] };
 const CLAUDE_WHY = 'continued in another run\'s worktree, a Claude Code conversation loads its instructions again and carries its whole history along, which costs more than a fresh start';
 // The thread/start parameters a thread/fork also takes; a start that sets any other one starts fresh.
-const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadSource'];
+export const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadSource'];
 
 // Why an agentPool.continue value is refused, or null. Each message names agentPool.continue.
 export function continueProblem(value) {
@@ -41,12 +41,13 @@ export function argsResume(provider, args) {
 }
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
-const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
-const safeId = (id) => typeof id === 'string' && /^[\w-]{1,200}$/.test(id);
+export const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
+export const safeId = (id) => typeof id === 'string' && /^[\w-]{1,200}$/.test(id);
 
 // Splits a byte stream into lines and hands each whole line to `fn` until it returns false; the rest passes as is.
-// `rewrite` may return a replacement line. shortcut: a line is held until its newline, which every JSON-RPC message has.
-function lineStream(fn, rewrite) {
+// `fn` returns { watching, line }: another line in its place, or null to drop it. shortcut: a line is held until its
+// newline, which every JSON-RPC message has.
+export function lineStream(fn) {
   let rest = Buffer.alloc(0), watching = true;
   return new Transform({
     transform(chunk, _enc, done) {
@@ -57,7 +58,7 @@ function lineStream(fn, rewrite) {
         const line = buf.subarray(0, i);
         const r = fn(line.toString('utf8'));
         watching = r.watching;
-        out.push(rewrite && r.line !== undefined ? Buffer.from(`${r.line}\n`) : buf.subarray(0, i + 1));
+        if (r.line !== null) out.push(r.line !== undefined ? Buffer.from(`${r.line}\n`) : buf.subarray(0, i + 1));
       }
       if (watching) rest = Buffer.from(buf); else { out.push(buf); rest = Buffer.alloc(0); }
       done(null, Buffer.concat(out));
@@ -163,7 +164,7 @@ export function codexSession({ dir, limits, key, economy = false, takenAt, now =
     state.requestId = msg.id;
     const line2 = decide(msg);
     return { watching: economy && state.start === 'carried', line: typeof line2 === 'string' ? line2 : undefined };
-  }, true);
+  });
 
   // The agent's replies: the session id the session request answers with, and the last context size it reports.
   const output = lineStream((line) => {

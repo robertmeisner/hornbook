@@ -9,10 +9,20 @@ import { sha256, storeDir } from './util.mjs';
 import { builderRoot, compareVersions, compiled, startEnv } from './identity.mjs';
 import { agentPoolProblem, FIRST_OUTPUT, MAX_TIMER_MS, POOL_ENV } from './agent-pool.mjs';
 import { manifestPath } from './names.mjs';
+import { windowsLauncher } from './windows-launcher.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 
 const CLI = path.join(builderRoot, 'bin/hb.mjs');
 export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+
+// How a file starts this hb: the words of its command, and whether it sets or unsets BUN_BE_BUN first (null outside Bun).
+// Under Bun the start helper decides the switch: a compiled hb is started as a command (the binary with hb's arguments)
+// without BUN_BE_BUN, whatever the step's shell holds; an hb run from source under Bun is a script started with it.
+function hbCommand({ cli = CLI, node = process.execPath, bun, compiled: binary = compiled } = {}) {
+  const runtime = startEnv({}, { script: !binary, bun }).env;
+  const mode = !runtime ? null : runtime.BUN_BE_BUN ? 'set' : 'unset';
+  return { mode, words: binary && mode ? [node] : [node, cli] };
+}
 
 // A folder that holds hb: this installation's CLI, run with the Node that started the run. It goes first on a step's PATH,
 // so `hb task show` works in a step's shell whatever that shell's own PATH holds, and it is always the installation that
@@ -21,21 +31,18 @@ export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() ===
 // still finds the pinned one. The folder is named by what its files hold, so two installations never share one, and its
 // name covers the pinned file's path only when hb-rtk is written, so a missing pin uses the plain folder, which holds none.
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
-// Under Bun the start helper decides the switch: a compiled hb is started as a command (the binary with hb's arguments)
-// without BUN_BE_BUN, whatever the step's shell holds; an hb run from source under Bun is a script started with it.
 // With `agents` ({ claude, codex }: the real executables) it also holds the agent pool's wrapper shims (DH-2142), each
 // named by the executable it starts and naming it itself, so a process that inherits the shim but not the pool's
 // settings still reaches the real executable.
 export const agentShimName = (provider, real) => `hb-agent-${provider}-${sha256(real).slice(0, 12)}`;
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary = compiled, agents = {} } = {}) {
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary, agents = {} } = {}) {
   const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
-  const runtime = startEnv({}, { script: !binary, bun }).env;
-  const mode = !runtime ? null : runtime.BUN_BE_BUN ? 'set' : 'unset';
+  const { mode, words } = hbCommand({ cli, node, bun, compiled: binary });
   const dir = path.join(storeDir(env), 'run-bin', sha256(`${node}\0${cli}${rtkFile ? `\0${rtkFile}` : ''}${mode ? `\0${mode}` : ''}`).slice(0, 16));
   const sh = (p) => `'${p.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`;
   const win = process.platform === 'win32';
   const [shPre, cmdPre] = mode === 'set' ? ['export BUN_BE_BUN=1\n', '@setlocal\r\n@set "BUN_BE_BUN=1"\r\n'] : mode === 'unset' ? ['unset BUN_BE_BUN\n', '@setlocal\r\n@set "BUN_BE_BUN="\r\n'] : ['', ''];
-  const [shHb, cmdHb] = binary && mode ? [sh(node), `"${node}"`] : [`${sh(node)} ${sh(cli)}`, `"${node}" "${cli}"`];
+  const [shHb, cmdHb] = [words.map(sh).join(' '), words.map((w) => `"${w}"`).join(' ')];
   const files = {
     hb: `#!/bin/sh\n${shPre}exec ${shHb} "$@"\n`, ...(win && { 'hb.cmd': `${cmdPre}@${cmdHb} %*\r\n` }),
     ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
@@ -188,8 +195,24 @@ export function agentCliProblem(steps, { spawn, env = process.env, configFiles =
   return null;
 }
 
-// The Archon environment of a launch with the agent pool on (DH-2142), or `env` unchanged when the project's own
-// hornbook.json sets no agentPool. CLAUDE_BIN_PATH and CODEX_BIN_PATH point at the pool's wrapper shims, which name the
+// `env` with CODEX_BIN_PATH at hb's launcher, which keeps the sessions of workflow steps out of Codex's chat list
+// (DH-3063): the wrapper shim, or on Windows a program. A launcher that cannot be made never stops a run.
+function codexLauncherEnv(env, { rtk, platform, warn, shimOptions }) {
+  const real = env.CODEX_BIN_PATH;
+  if (!real) return env;
+  try {
+    const win = platform === 'win32';
+    const dir = hbShimDir(env, { rtk, ...(!win && { agents: { codex: real } }), ...shimOptions });
+    const { mode, words } = hbCommand(shimOptions);
+    return { ...env, CODEX_BIN_PATH: win ? windowsLauncher(dir, [...words, '__agent-pool', 'codex', real], { bun: mode, build: shimOptions.build }) : path.join(dir, agentShimName('codex', real)) };
+  } catch (e) {
+    warn(`hb: warning: the launcher for Codex could not be prepared (${e.message}), so the Codex sessions of this run will show in the Codex chat list; the run starts as usual`);
+    return env;
+  }
+}
+
+// The Archon environment of a launch with the agent pool on (DH-2142). When the project's own hornbook.json sets no
+// agentPool, and on Windows, only CODEX_BIN_PATH changes (codexLauncherEnv). CLAUDE_BIN_PATH and CODEX_BIN_PATH point at the pool's wrapper shims, which name the
 // real executables; the pool's settings, folder, the workflow, the fast-lane flag and the folder of the project's run
 // artifacts go to the wrapper in POOL_ENV. A bad setting refuses the launch; on Windows the pool stays off with one
 // line. A Claude Code executable named only in Archon's own files cannot be wrapped, so that launch is refused.
@@ -198,14 +221,15 @@ export function agentCliProblem(steps, { spawn, env = process.env, configFiles =
 // the wrapper gets the limit (the person's value, else 180000 ms), which it counts from the agent's start.
 export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk, configFiles = [], platform = process.platform, warn = (line) => console.error(line), shimOptions = {} } = {}) {
   const file = manifestPath(project);
+  const withoutPool = () => codexLauncherEnv(env, { rtk, platform, warn, shimOptions });
   let setting;
-  try { setting = JSON.parse(fs.readFileSync(file, 'utf8')).agentPool; } catch { return env; }
-  if (setting === undefined) return env;
+  try { setting = JSON.parse(fs.readFileSync(file, 'utf8')).agentPool; } catch { return withoutPool(); }
+  if (setting === undefined) return withoutPool();
   const problem = agentPoolProblem(setting);
   if (problem) throw new Error(`${file}: ${problem}; nothing launched`);
   if (platform === 'win32') {
     warn('hb: warning: agentPool is not offered on Windows (win32), so the agent pool stays off for this run');
-    return env;
+    return withoutPool();
   }
   let claude = claudeBinary(env, configFiles);
   if (claude === 'configured') {

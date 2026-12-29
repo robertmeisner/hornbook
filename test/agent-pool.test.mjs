@@ -107,8 +107,8 @@ test('pool on: the launch points both agent executables at wrapper shims that na
   assert.throws(() => agentPoolEnv(dir, withoutClaude, { configFiles: [archonEnvFile] }), /named only in Archon's own files.*CLAUDE_BIN_PATH .*environment that starts hb/);
   // Windows still gets its Codex launcher: a program, since Archon starts Codex there without a shell.
   const warned = [];
-  const compile = (source, exe) => fs.writeFileSync(exe, source);
-  const onWindows = agentPoolEnv(dir, withoutClaude, { platform: 'win32', warn: (l) => warned.push(l), shimOptions: { compile } });
+  const build = (source, exe) => fs.writeFileSync(exe, source);
+  const onWindows = agentPoolEnv(dir, withoutClaude, { platform: 'win32', warn: (l) => warned.push(l), shimOptions: { build } });
   assert.deepEqual({ ...onWindows, CODEX_BIN_PATH: AGENT }, withoutClaude);
   assert.match(path.basename(onWindows.CODEX_BIN_PATH), /^hb-agent-codex-[0-9a-f]{12}\.exe$/);
   assert.equal(warned.length, 1);

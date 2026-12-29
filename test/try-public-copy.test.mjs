@@ -105,7 +105,7 @@ test('one line says how many words hb printed from hb init to a first task, a fa
   const r = trial([{ version: 'new', command: 'apply', text: 'many more words: fetch failed', times: 1 }]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter((l) => /\bwords\b/.test(l)),
-    ['words hb printed up to a first task: 21 (init 3, apply 5, start 4, doctor 1, task new 5, task goal-fit 3); start ran without an agent session and prints more inside one']);
+    ['words hb printed up to a first task: 21 (init 3, apply 5, start 4, doctor 1, task new 5, task goal-fit 3); start ran without an agent session, so it printed the role rules in place of the list of files to read']);
 });
 
 test('the first failure exits 1 and names its step and the folder, which stays', () => {

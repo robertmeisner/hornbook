@@ -112,7 +112,7 @@ export async function main(argv, { wait = 30_000 } = {}) {
       .then((text) => { task = text.match(/\bcreated (\S+)/)?.[1]; return text; }));
     await step('new project: the first task has an id', () => ({ ok: Boolean(task), text: 'hb task new did not say which task it created' }));
     await counted('task goal-fit', hb('new project', first, 'hb-new', 'task', 'goal-fit', task, 'yes', 'It is the first thing the project is for', ...AS));
-    console.log(`words hb printed up to a first task: ${Object.values(words).reduce((a, b) => a + b, 0)} (${Object.entries(words).map(([name, n]) => `${name} ${n}`).join(', ')}); start ran without an agent session and prints more inside one`);
+    console.log(`words hb printed up to a first task: ${Object.values(words).reduce((a, b) => a + b, 0)} (${Object.entries(words).map(([name, n]) => `${name} ${n}`).join(', ')}); start ran without an agent session, so it printed the role rules in place of the list of files to read`);
     await hb('new project', first, 'hb-new', 'component', 'enable', 'fun-worlds', ...AS);
     await hb('new project', first, 'hb-new', 'upgrade', ...AS);
     await step('new project: 3D worlds are on', () => ({

@@ -342,6 +342,7 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
       return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
     }, false],
     ['beside a compared file that was deleted since', () => { git(p, 'rm', '-q', compared); return rule(beside); }, true],
+    ['a compared file deleted since, its folder too', () => { fs.rmdirSync(path.join(p, folder)); return () => {}; }, false],
     ['there, when the folder is a repository of its own now', () => {
       const remove = rule(beside), inner = path.join(p, folder);
       git(inner, 'init', '-q');

@@ -560,7 +560,14 @@ function addedIn(repo, revs) {
 export function addedOrder(repo, commit) {
   if (!commit) return new Map();
   const order = new Map();
-  addedIn(repo, commit).forEach(([p, c], index) => order.set(p, { index, commit: c }));
+  const added = addedIn(repo, commit);
+  // The one commit a recorded store began with (task.mjs, wrap) holds every older receipt; their names start with their time.
+  if (callEnv.HB_RECORDED === '1') {
+    const first = added[0]?.[1], old = added.filter(([, c]) => c === first);
+    const name = ([p]) => path.posix.basename(p);
+    added.splice(0, old.length, ...old.sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0)));
+  }
+  added.forEach(([p, c], index) => order.set(p, { index, commit: c }));
   return order;
 }
 

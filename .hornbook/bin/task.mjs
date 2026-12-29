@@ -21,7 +21,7 @@ import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, checkTaskId, parseTaskArgs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, parseTaskArgs, taskWritesWorkflowRefs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -96,9 +96,11 @@ export function harness() {
 const ownHash = () => (call.scriptHash ??= scriptHash());
 const ownMark = () => (call.answerMark ??= answerMark());
 const ownReadMark = () => (call.readMark ??= readMark());
+// A store that holds the backlog without the code (hb ui --remote, DH-3071): see wrap.
+const recorded = () => call.env.HB_RECORDED === '1';
 // HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file. So does a command
 // that opens the call's cache with readOnly before anything else does (sizes without --counts, DH-2886).
-export const cache = ({ readOnly = false } = {}) => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: readOnly || call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead }));
+export const cache = ({ readOnly = false } = {}) => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: readOnly || call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead, recorded: recorded() }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -206,8 +208,11 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.root = fs.realpathSync(call.project);
   model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead) : cache());
-  model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), ownReadMark(), longRead, recorded()) : cache());
+  // A recorded store asks Git nothing about the code: the card names the stage.
+  model.recorded = recorded();
+  if (model.recorded) model.ask = { ...Object.fromEntries(Object.entries(model.ask).map(([k, v]) => [k, typeof v === 'function' ? () => null : v])), hasCommit: () => false, shallow: () => true };
+  model.derived = (id) => deriveTask(model, id, { repo: model.recorded ? undefined : call.project, memo, historical: model.recorded });
   // The memo derived() writes to, which the view of finished tasks (lib/brief-ended.mjs) layers its stored entries over (DH-2294).
   model.memo = memo;
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
@@ -324,6 +329,7 @@ export function callerGroups(model) {
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
 export function guardReadOnly() {
+  if (recorded()) throw new Error('this copy holds the backlog without the code, so it can only be read; make this change from a checkout of the project');
   // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
   // use their own throwaway remotes, so they still work; "1" makes every ledger read-only.
   const readonly = call.env.HB_READONLY;
@@ -1376,6 +1382,8 @@ function prepare(args, sync) {
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
+  // Before anything is fetched; the other writers come to the same guard (DH-3071).
+  if (recorded() && taskWritesWorkflowRefs(args)) guardReadOnly();
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   // A project holding both names of its settings or pin file is refused before any command runs.
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());

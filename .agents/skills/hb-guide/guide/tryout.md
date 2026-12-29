@@ -45,7 +45,7 @@ Nothing is applied for you. Read the steps, decide which faults to repair, and t
 
 ## What it costs
 
-Four tryouts made by hand on 2026-12-29 took 23 to 65 minutes each, beside 19 to 27 minutes for one landing check of the same project. They confirmed six blockers and 43 smaller faults in tasks that had passed their review. The workflow itself is not yet measured.
+Four tryouts made by hand on 2026-12-29 took 23 to 65 minutes each, beside 19 to 27 minutes for one landing check of the same project. They confirmed six blockers and 43 smaller faults in tasks that had passed their review. The first run of the workflow itself took 65 minutes, cost about 10 dollars at list price, and found nine smaller faults after the tests and the review had passed.
 
 A run has four or five agent steps, or one fewer when no searcher reports anything. They use the models and the account of the [provider profile](models.md#provider-profiles) you start the run with. It is worth its time for a change many people will use, and seldom for a small internal one.
 

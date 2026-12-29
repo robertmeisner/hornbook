@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.863.
+Applies to builder 0.12.864.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, the [Live page of hb ui](../site/img/live-dark.webp) after the value points, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg), and the [task board](../site/img/board-dark.webp) and the [steps of a build](../site/img/steps-dark.webp) in hb ui. Each of these except the logo and the hero is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) and [before-and-after](assets/readme-before-after-narrow.svg) drawings. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all six diagrams, the four wide ones and the two narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -145,10 +145,10 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Continuing a stopped task run](guide/runs.md#continuing-a-stopped-task-run)
   - [Workflow deliverables](guide/runs.md#workflow-deliverables)
     - [Protected references](guide/runs.md#protected-references)
-- [`guide/ui-overview.md`](guide/ui-overview.md): This page says where you find each part of the former Overview page. For local projects, `hb ui` now opens on [Live](guide/ui-fun-mode.md), the first entry of the menu, and Overview is gone. The old addresses lead to the views listed below. A [remote backlog](guide/ui-remote.md) opens in List.
+- [`guide/ui-overview.md`](guide/ui-overview.md): This page says where you find each part of the former Overview page. `hb ui` now opens on [Live](guide/ui-fun-mode.md), the first entry of the menu, and Overview is gone. The old addresses lead to the views listed below.
   - [Where you find each part](guide/ui-overview.md#where-you-find-each-part)
   - [Old addresses](guide/ui-overview.md#old-addresses)
-- [`guide/ui-tasks.md`](guide/ui-tasks.md): A [remote backlog](guide/ui-remote.md) opens in List. Choose a row to read the recorded task and **Stable link** to return to it. Run details, artifacts, Board and Links require a local project.
+- [`guide/ui-tasks.md`](guide/ui-tasks.md): A project [opened by its address](guide/ui-remote.md) has the same layouts, tasks and history. A task there lists the runs that the backlog recorded.
   - [Links](guide/ui-tasks.md#links)
 - [`guide/ui-documents.md`](guide/ui-documents.md): This page describes the read-only, searchable Documents view of the committed Markdown.
 - [`guide/ui-decisions.md`](guide/ui-decisions.md): This page describes the read-only Decisions view: what waits for a decision, then each recorded decision in one row.
@@ -170,7 +170,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The optimisation log](guide/ui-improvements.md#the-optimisation-log)
 - [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the quiet "?" links, named "How this works: <section>", that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
-- [`guide/ui-not-found.md`](guide/ui-not-found.md): For a [remote backlog](guide/ui-remote.md), a task missing from the current revision gets a message in the List. An unsupported view returns 404 with **Back to Tasks**.
+- [`guide/ui-not-found.md`](guide/ui-not-found.md): A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.
 - [`guide/monitor.md`](guide/monitor.md): Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
   - [Event feed](guide/monitor.md#event-feed)
   - [Pump monitor](guide/monitor.md#pump-monitor)
@@ -345,7 +345,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The photos](guide/ui-look.md#the-photos)
   - [Green](guide/ui-look.md#green)
   - [Readable colours in every theme](guide/ui-look.md#readable-colours-in-every-theme)
-- [`guide/ui-sidebar.md`](guide/ui-sidebar.md): Selecting a [remote backlog](guide/ui-remote.md) opens the Tasks List. Its menu includes Help and leaves out local tools and activity counts.
+- [`guide/ui-sidebar.md`](guide/ui-sidebar.md): A project [opened by its address](guide/ui-remote.md) has the same menu. It leaves out the links to the console and the Backlog board, which need the project's folder.
   - [Fold the menu](guide/ui-sidebar.md#fold-the-menu)
   - [On a phone](guide/ui-sidebar.md#on-a-phone)
   - [With the keyboard](guide/ui-sidebar.md#with-the-keyboard)
@@ -579,7 +579,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What happens when the tasks land](guide/numbered-files.md#what-happens-when-the-tasks-land)
   - [What it costs](guide/numbered-files.md#what-it-costs)
   - [What hb leaves to people](guide/numbered-files.md#what-hb-leaves-to-people)
-- [`guide/ui-fun-mode.md`](guide/ui-fun-mode.md): Live is the first page of `hb ui` for local projects, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
+- [`guide/ui-fun-mode.md`](guide/ui-fun-mode.md): Live is the first page of `hb ui`, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
   - [What it shows](guide/ui-fun-mode.md#what-it-shows)
   - [Compare your projects](guide/ui-fun-mode.md#compare-your-projects)
   - [The counters in the top bar](guide/ui-fun-mode.md#the-counters-in-the-top-bar)
@@ -626,10 +626,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [A time limit for every trial](guide/change-proofs.md#a-time-limit-for-every-trial)
     - [Faults on the old code](guide/change-proofs.md#faults-on-the-old-code)
   - [What a refinement leaves to the build](guide/change-proofs.md#what-a-refinement-leaves-to-the-build)
-- [`guide/ui-remote.md`](guide/ui-remote.md): Use `hb ui --remote <URL>` to follow one or more backlogs from any folder. You need Git and read access to each backlog. You can include local projects in the same window.
+- [`guide/ui-remote.md`](guide/ui-remote.md): Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours, without a copy of its code. You need Git and read access to the repository, and you can show such projects beside your local ones.
   - [Open the page](guide/ui-remote.md#open-the-page)
-  - [Switch between backlogs](guide/ui-remote.md#switch-between-backlogs)
-  - [Follow changes and recover](guide/ui-remote.md#follow-changes-and-recover)
+  - [Several projects](guide/ui-remote.md#several-projects)
+  - [What the pages show](guide/ui-remote.md#what-the-pages-show)
+  - [How fresh a page is](guide/ui-remote.md#how-fresh-a-page-is)
+  - [What stays on this computer](guide/ui-remote.md#what-stays-on-this-computer)
   - [Stop or start again](guide/ui-remote.md#stop-or-start-again)
 - [`guide/release-target.md`](guide/release-target.md): Read the release line in `hb brief`, the plain `hb start` screen or `hb doctor --all`. For example, suppose you activated release B on `work` and pushed it to `origin/work`. The remote default is `main`, but the backlog ledger names `hb/integration` for new tasks.
   - [What the evidence means](guide/release-target.md#what-the-evidence-means)

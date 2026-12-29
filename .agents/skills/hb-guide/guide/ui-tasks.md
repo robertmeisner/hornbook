@@ -1,6 +1,6 @@
 # Hornbook guide: hb ui Tasks view
 
-A [remote backlog](ui-remote.md) opens in List. Choose a row to read the recorded task and **Stable link** to return to it. Run details, artifacts, Board and Links require a local project.
+A project [opened by its address](ui-remote.md) has the same layouts, tasks and history. A task there lists the runs that the backlog recorded.
 
 This page describes the local Tasks view at `/p/<project>/tasks`, which opens on the Links layout, its board of stage columns at `/p/<project>/tasks?layout=board`, its list layout and a task's stable address `/p/<project>/task/<id>`.
 

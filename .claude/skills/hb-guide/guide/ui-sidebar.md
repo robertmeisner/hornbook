@@ -1,6 +1,6 @@
 # Hornbook guide: hb ui sidebar cues
 
-Selecting a [remote backlog](ui-remote.md) opens the Tasks List. Its menu includes Help and leaves out local tools and activity counts.
+A project [opened by its address](ui-remote.md) has the same menu. It leaves out the links to the console and the Backlog board, which need the project's folder.
 
 In a local project's menu, a pulsing dot beside a number shows how much work is in progress. Amber numbers show how many tasks need your attention. Hover over a cue to see what it counts. Screen readers announce the same description.
 
@@ -12,11 +12,11 @@ Tasks and Decisions count each task once per view. Both pages also list work wai
 
 The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the landing page reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
-For local projects, **Live** stands first and shows [all work as it happens](ui-fun-mode.md). Choose another local project there, or All projects, and you stay on Live.
+**Live** stands first and shows [all work as it happens](ui-fun-mode.md). Choose another project there, or All projects, and you stay on Live.
 
 Among the sidebar's bottom links is **Star on GitHub**, a star icon that opens Hornbook's GitHub repository in a new tab, where you can star the project; its address is the `repository` field of Hornbook's `package.json`.
 
-On All projects (`/live`), Live shows the local projects. When you include remotes, **Backlogs** lists all sources. The menu shows no cues there: its other entries open one project, while the top bar counts only local projects. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Live, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+On All projects (`/live`), Live shows every project. The menu shows no cues there: its other entries open one project, while the top bar counts across all of them; runs of a project in [remote mode](ui-fun-mode.md#what-it-shows) are not known and not counted, and the count names it. A line in the menu says which project that is, as `The views below open acme`, and hovering an entry, Help, the Manual or a console link names it too. With [reports of your other systems](ui-run-sources.md) connected, Workflows there opens Runs on all systems instead and is the marked entry on that page. Live, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu
 

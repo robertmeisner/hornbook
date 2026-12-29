@@ -34,7 +34,7 @@ The explanation shows the sample time and age and stays open across updates. The
 
 In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it. If Windows still gives no processor, graphics or disk number, the line shows Linux's own readings of the WSL machine instead, and the explanation says they were **read inside WSL**.
 
-`hb ui` samples about once a minute while a local view is open. [Remote backlogs](ui-remote.md) show their read status without computer load or activity counters. Pages show the last reading without waiting for a new one. Live, Workflows and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
+`hb ui` samples about once a minute while a page of a local project is open. The load belongs to this computer, so a project in [remote mode](ui-fun-mode.md#what-it-shows) shows none. Pages show the last reading without waiting for a new one. Live, Workflows and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 
 ## How it moves
 

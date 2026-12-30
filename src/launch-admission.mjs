@@ -3,7 +3,8 @@
 // Bound once at the hb pump entry (observePump); without a profile the pump keeps its own unprofiled reads.
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, archonJson, renderedSteps, workflowSteps } from './archon.mjs';
+import { activeRelease, archonJson } from './archon.mjs';
+import { renderedSteps, workflowSteps } from './run-effort.mjs';
 import { workflowLayout } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { piChildVars, profileEnv, resolveRunProfile, variantText } from './provider-profiles.mjs';

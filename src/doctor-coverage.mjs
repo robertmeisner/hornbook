@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { launchedText } from './archon.mjs';
+import { launchedText } from './run-effort.mjs';
 import { recordedProfile } from './metrics-cohorts.mjs';
 import { workflowFile } from './names.mjs';
 import { readRelease, releasePath } from './project.mjs';

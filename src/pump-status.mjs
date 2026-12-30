@@ -8,7 +8,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { workflowSteps } from './archon.mjs';
+import { workflowSteps } from './run-effort.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
 import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { hashFile, sha256 } from '../src/util.mjs';
 import { validate } from '../src/manifest.mjs';
 import { compareReport, parseChange } from '../src/metrics-compare.mjs';
-import { rewriteEffort } from '../src/archon.mjs';
+import { rewriteEffort } from '../src/run-effort.mjs';
 import { cohortWindow, formatView, parseView, readCohorts, viewReport } from '../src/metrics-cohorts.mjs';
 import { formatMetrics, metricsReport, metricWindows, readMetricActivations, readMetricSources } from '../src/metrics.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';

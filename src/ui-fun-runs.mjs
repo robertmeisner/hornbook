@@ -1,7 +1,7 @@
 // The runs at work of one project for Fun mode (DH-2888): the run list the other pages keep, brought up to date by the
 // run journal (a run that has just started, stopped or ended) and by each run's own log (the step it is at).
 import path from 'node:path';
-import { launchedText } from './archon.mjs';
+import { launchedText } from './run-effort.mjs';
 import { runArtifactsOf } from './run-verify.mjs';
 import { archonLogFile } from './metrics-tools.mjs';
 import { currentWorkflow } from './names.mjs';

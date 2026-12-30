@@ -35,7 +35,7 @@ import { LANDING_STYLE, closedLandings, findLanding, landingCells, landingHref, 
 import { fromMemory } from './ui-reads.mjs';
 import { landedPrefix } from './metrics-landings.mjs';
 import { releasePath } from './project.mjs';
-import { launchedText } from './archon.mjs';
+import { launchedText } from './run-effort.mjs';
 import { runArtifactsOf } from './run-verify.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 import { hashFile, sha256 } from './util.mjs';

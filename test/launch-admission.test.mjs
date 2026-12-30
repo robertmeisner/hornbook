@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { workflowSteps } from '../src/archon.mjs';
+import { workflowSteps } from '../src/run-effort.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { compileProfiles } from '../src/models.mjs';
 import { statePath } from '../src/names.mjs';

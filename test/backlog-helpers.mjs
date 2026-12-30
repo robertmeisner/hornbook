@@ -35,8 +35,9 @@ const quiet = (dir) => { git(dir, 'config', 'maintenance.auto', 'false'); git(di
 
 export function clone(root, remote, name, options = []) {
   const dir = path.join(root, name);
-  // git takes --depth only from a URL, never from a plain local path.
-  git(root, 'clone', '-q', ...options, options.length ? pathToFileURL(remote).href : remote, dir);
+  // git takes --depth only from a URL, never from a plain local path. The URL holds the literal path: a private workflow
+  // remote takes no percent escape, and the folder of a test has a space.
+  git(root, 'clone', '-q', ...options, options.length ? decodeURI(pathToFileURL(remote).href) : remote, dir);
   git(dir, 'config', 'user.name', 'tester');
   git(dir, 'config', 'user.email', 'tester@example.com');
   git(dir, 'config', 'core.autocrlf', 'false');

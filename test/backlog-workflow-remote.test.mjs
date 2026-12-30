@@ -801,6 +801,13 @@ test('a linked worktree with a symlinked Git directory still uses the primary ma
   const ended = () => ledgerGit(linked, ['rev-parse'], { allowFail: true, ended: true });
   setGitSpawn({ spawn: () => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }) });
   try { assert.throws(() => workflowConfig(linked, ledgerGit), { message: new RegExp(`checkout root could not be identified: ${ended().ended}$`) }); } finally { setGitSpawn(); }
+  // DH-3105: Git names a folder of another owner first and the command that settles it last, so all it said is shown, and
+  // the signal that ended it after that.
+  const owner = "fatal: detected dubious ownership in repository at '/shop'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /shop";
+  for (const [signal, more] of [[null, ''], ['SIGKILL', '\nGit was ended by signal SIGKILL']]) {
+    setGitSpawn({ spawn: () => ({ status: signal ? null : 128, signal, stdout: '', stderr: `${owner}\n` }) });
+    try { assert.throws(() => workflowConfig(linked, ledgerGit), { message: `workflowRemote routing refused: the checkout root could not be identified: ${owner}${more}` }); } finally { setGitSpawn(); }
+  }
   fs.unlinkSync(pointer);
   fs.symlinkSync(admin, pointer, 'junction');
   writeJsonFile(linked, 'hornbook.json', { ...manifest, workflowRemote: 'origin' });

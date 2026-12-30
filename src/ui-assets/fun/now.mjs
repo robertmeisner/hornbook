@@ -22,6 +22,8 @@ export const once = (state) => (state.projects.length < 2 ? state : { ...state, 
 export const UNREADABLE = 'its backlog cannot be read';
 // Whether another computer builds there is not known then (DH-3104).
 export const unread = (project) => project.unknown.includes(UNREADABLE);
+// `the backlog of a` or `the backlogs of a and b`, those that cannot be read; '' without one.
+export const unreadOf = ({ projects }) => { const names = projects.filter(unread).map((p) => p.name); return names.length ? `the ${names.length === 1 ? 'backlog' : 'backlogs'} of ${list(names)}` : ''; };
 
 // A project in remote mode (DH-3077) is worked on from another computer, so its state holds `remote`: { fetched }, when its
 // backlog was last read, and nothing of this computer; what is built there is what the backlog says (`elsewhere`). These words are used wherever hb ui says so.
@@ -36,7 +38,6 @@ export const remoteWords = (modes) => [modes.some((m) => m.recorded) && RECORDED
 export const remoteLine = (mode, at) => [
   mode.fetched ? `The backlog was read ${minutes(Math.max(0, Math.floor((new Date(at) - new Date(mode.fetched)) / 60000)))} ago.` : 'The backlog has not been read yet.',
   mode.failed && `The last reading failed: ${mode.failed}`, remoteWords([mode])].filter(Boolean).join(' ');
-const areRemote = (projects, say) => `${list(projects.map((p) => p.name))} ${projects.length === 1 ? 'is' : 'are'} ${say}`;
 export const allRemote = ({ projects }) => projects.length > 0 && projects.every((p) => p.remote);
 // What stands in `unknown` for a project of which this computer cannot tell whether another one works on it.
 export const ONLY_HERE = 'only the runs of this computer are known';
@@ -58,6 +59,8 @@ const failedRuns = ({ lately, runs, elsewhere: away }) => lately.filter((e) => e
 // The open landing. One that holds no task yet, or no more, is told nowhere (DH-2935).
 export const landingNow = ({ landing }) => (landing?.tasks.length ? landing : null);
 
+// DH-3105: of several projects it only counts, or it grows with each of them. Which are not known stands under Not known,
+// and which are in remote mode in their rows.
 export function sentence({ projects }) {
   const agents = sum(projects, (p) => working(p).length), landings = projects.filter(landingNow).length;
   const files = sum(projects, (p) => landingNow(p)?.failures.length ?? 0), checks = projects.filter((p) => landingNow(p)?.failed && !p.landing.failures.length).length;
@@ -68,11 +71,13 @@ export function sentence({ projects }) {
     files && `${count(files, 'test file')} ${files === 1 ? 'has' : 'have'} failed`, checks && `${count(checks, 'landing check')} ${checks === 1 ? 'has' : 'have'} failed`,
     ended && `${count(ended, 'run')} ${ended === 1 ? 'has' : 'have'} failed`, still && `${count(still, 'agent')} ${still === 1 ? 'has' : 'have'} stopped`,
     waiting && `${count(waiting, 'thing')} ${waiting === 1 ? 'waits' : 'wait'} for a person`].filter(Boolean);
-  const dark = projects.filter((p) => p.runs === null).map((p) => p.name), blind = projects.filter(unread).map((p) => p.name);
-  const away = projects.filter((p) => p.remote), all = allRemote({ projects }), partly = dark.length || blind.length || projects.some((p) => p.unknown.includes(ONLY_HERE));
-  const lead = work.length ? list(work) : all ? `Remote mode: ${areRemote(away, 'worked on from another computer')}`
-    : `No workflow is running${partly ? ' that hb ui knows of' : away.length ? ' on this computer' : ''}`;
-  return `${lead}${more.length ? `${more.length === 1 ? ', and ' : ', '}${list(more)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}${blind.length ? `; builds of ${list(blind)} on another computer are not known` : ''}${away.length && !all ? `; ${areRemote(away, 'in remote mode')}` : ''}.`;
+  const name = projects[0]?.name, dark = projects.filter((p) => p.runs === null), blind = projects.filter(unread), missing = new Set([...dark, ...blind]).size;
+  const all = allRemote({ projects }), partly = missing || projects.some((p) => p.unknown.includes(ONLY_HERE));
+  const lead = work.length ? list(work) : all ? `Remote mode: ${projects.length > 1 ? 'all projects are' : `${name} is`} worked on from another computer`
+    : `No workflow is running${partly ? ' that hb ui knows of' : projects.some((p) => p.remote) ? ' on this computer' : ''}`;
+  const rest = projects.length > 1 ? (missing ? `; ${count(missing, 'project')} ${missing === 1 ? 'is' : 'are'} not fully known` : '')
+    : `${dark.length ? `; the runs of ${name} are not known` : ''}${blind.length ? `; builds of ${name} on another computer are not known` : ''}`;
+  return `${lead}${more.length ? `${more.length === 1 ? ', and ' : ', '}${list(more)}` : ''}${rest}.`;
 }
 
 // What must be seen before everything else, over all projects: failures, then stopped agents, then what waits for a

@@ -26,14 +26,16 @@ export const recorded = (file) => (command, args, env) => ({
   command: process.execPath, args: [path.join(builderRoot, 'src/registration-start.mjs'), file, command, ...args], env, ...startEnv(env),
 });
 
-// Only a process confirmed gone. Windows gives no start time here, so there only an id that no process has is proof: 0 is
-// no real start, and a running process, whose start cannot be read either, is never taken for gone.
+// Whether the process on record is confirmed gone; null where nothing here can tell. Windows gives no start time here, so
+// there only an id that no process has is proof: 0 is no real start, and a running process, whose start cannot be read
+// either, is never taken for gone.
 function ended(file) {
   try {
     const { host, processes: seen, engine } = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return host === os.hostname() && !!seen && seen === processes()
-      && identityGone(process.platform === 'win32' ? { ...engine, start: engine.start ?? 0 } : engine);
-  } catch { return false; }
+    const start = engine?.start ?? (process.platform === 'win32' ? 0 : null);
+    if (host !== os.hostname() || !seen || seen !== processes() || !engine || start === null) return null;
+    return identityGone({ ...engine, start });
+  } catch { return null; }
 }
 function records(home) {
   let names;
@@ -44,10 +46,11 @@ function records(home) {
 
 // Called while the lock folder is absent: what ended commands left on record says nothing about the next lock. A record of
 // another computer or container can never be proven ended and would make every later leftover be waited for, so without a
-// lock its age decides (DH-3101). An hour is far more than a registration takes: hb itself waits 15 minutes for one.
+// lock its age decides (DH-3101), and of such a one alone: a process still at work here keeps its record (DH-3105). An hour
+// is far more than a registration takes: hb itself waits 15 minutes for one.
 const LONGEST_MS = 60 * 60 * 1000;
 const outlived = (file) => { try { return Date.now() - fs.statSync(file).mtimeMs > LONGEST_MS; } catch { return false; } };
-export const dropEnded = (home) => { for (const file of records(home)) if (ended(file) || outlived(file)) dropRecord(file); };
+export const dropEnded = (home) => { for (const file of records(home)) if (ended(file) ?? outlived(file)) dropRecord(file); };
 
 // Removes the lock folder an ended registration left, and says whether it did. Every record of this home must be of an
 // ended process, since one that Archon refused stands beside the one at work. Of two commands that find the same

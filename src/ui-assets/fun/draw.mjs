@@ -4,7 +4,7 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { mediaIcons } from './media-icons.mjs';
-import { ELSEWHERE, ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, quiet, remoteLine, remoteWords, sentence, told, unread, working, worthTelling } from './now.mjs';
+import { ELSEWHERE, ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, quiet, remoteLine, remoteWords, sentence, told, unread, unreadOf, working, worthTelling } from './now.mjs';
 import { beside, projects } from './projects.mjs';
 
 export { minutes };
@@ -93,7 +93,8 @@ function left(state) {
 function agents(state, view) {
   // The backlog alone tells of a build elsewhere. Of an earlier time none is told, so nothing is missing there.
   const far = allRemote(state) && !past(view), blind = !past(view) && state.projects.some((p) => unread(p) || (far && !p.tasks));
-  const unseen = blind ? `Builds on another computer are not known until ${several(state) ? 'every' : 'the'} backlog is read.` : '', fold = left(state);
+  const lost = several(state) && escape(unreadOf(state));
+  const unseen = blind ? `Builds on another computer are not known until ${lost ? `${lost} ${lost.startsWith('the backlogs') ? 'are' : 'is'}` : `${several(state) ? 'every' : 'the'} backlog is`} read.` : '', fold = left(state);
   const none = far ? unseen || (fold ? 'No agent is known to be at work.' : 'No build on another computer is on record.') : blind ? `No agent is at work that hb ui knows of. ${unseen}` : rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.');
   const cards = state.projects.flatMap((project) => working(project).map((run) => (run.elsewhere ? built(run, project, state) : thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
     `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
@@ -156,7 +157,9 @@ export function headline(state, view) {
   // How old each backlog is stands on the page of its project, and an earlier time has no such age.
   const away = !allRemote(state) ? '' : several(state) || past(view) ? remoteWords(state.projects.map((p) => p.remote)) : remoteLine(state.projects[0].remote, state.at);
   const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
-  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
+  // DH-3105: a long sentence of several projects is set smaller and wider, so that it takes two lines on a desktop and not three.
+  const now = sentence(state);
+  return `<h1 class="fun-now${several(state) && now.length > 90 ? ' long' : ''}" id="fun-now-said" tabindex="-1">${then}${escape(now)}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
 }
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {

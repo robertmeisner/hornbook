@@ -368,6 +368,13 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
     ['a tracked folder that is now a link to one with a rule', () => linked('.gitattributes'), true],
     ['such a link, with the rule in a folder of a tracked file behind it', () => linked('er/.gitattributes'), true],
     ['such a link, with the rule where no tracked file is', () => linked('other/.gitattributes'), false],
+    // DH-3105: nothing lies behind such a link, so it is like a folder that is gone.
+    ['a tracked folder that is now a link to itself', () => {
+      const real = path.join(p, 'deep');
+      fs.renameSync(real, real + '-kept');
+      fs.symlinkSync(real, real, 'junction');
+      return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
+    }, false],
     ['beside a compared file that was deleted since', () => { git(p, 'rm', '-q', compared); return rule(beside); }, true],
     ['a compared file deleted since, its folder too', () => { fs.rmdirSync(path.join(p, folder)); return () => {}; }, false],
     ['there, when the folder is a repository of its own now', () => {

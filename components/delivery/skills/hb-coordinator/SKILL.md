@@ -109,7 +109,7 @@ Settings are the owner's: ask, for example for `hb task set parallel.max <n>`. O
 
 ### Landings
 
-A pump with `--land` waits a short while for a task that is almost ready, lands what is ready together and drops a landing whose check fails. Do not land by hand beside it without a reason. Step in when:
+On origin, when no pump runs, start one before you land by hand: `hb pump --as <you> --land --continuous --detach`. Without `--land` it lands nothing, without `--continuous` it ends at its cycle limit, without `--detach` it ends with the chat; after an update it goes on only once you have run `hb start`. A pump with `--land` waits a short while for a task that is almost ready, lands what is ready together and drops a landing whose check fails. Do not land by hand beside it without a reason. Step in when:
 
 1. A task has to land now: land it yourself, since a landing by hand never waits.
 2. The pump asks for something in a `NEEDS COORDINATOR:` line, such as a failed check or a recheck.

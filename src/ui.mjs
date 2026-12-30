@@ -44,7 +44,7 @@ import { DOCUMENTS_VIEW } from './ui-documents.mjs';
 import { newAddress } from './ui-old-addresses.mjs';
 import { historyReader } from './ui-backlog-history.mjs';
 import { boardTarget } from './ui-open-board.mjs';
-import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
+import { endReaders, pageReader, runScript, spawnScript, verifyScript } from './ui-reads.mjs';
 import { UNREAD } from './ui-remote-git.mjs';
 import { releaseBanner, shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
@@ -450,10 +450,17 @@ export async function openUi(named = [], options = {}) {
   const readAside = pageReader((project, args, opts) => track(reportRead(project, args, opts)), reads.signal);
   // DH-2982: the projects shown from an earlier fetch, with its time, until the remote answers.
   const unfetched = new Map();
+  // DH-3116: the projects that could not be pinned yet; the refresh tries them again.
+  const unpinned = new Set();
+  const pin = (project, how) => {
+    const at = pinProject(project, how), { ledger } = project;
+    if (at !== null) unfetched.set(project, at);
+    if (ledger) for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {});
+  };
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
     // start report does; DH-2344: with the all-tasks list its default Links layout draws.
-    try { const at = pinProject(project), { ledger } = project; if (at !== null) unfetched.set(project, at); if (ledger) for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
+    try { pin(project); healthy += 1; } catch (e) { project.error = e.message; unpinned.add(project); }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
@@ -550,6 +557,10 @@ export async function openUi(named = [], options = {}) {
   state.refresh = (project) => {
     if (ended || state.starting.has(project)) return null;
     if (failedStart.has(project)) return start(project);
+    if (unpinned.has(project)) {
+      if (!refreshing.has(project)) refreshing.set(project, pinLate(project).finally(() => refreshing.delete(project)));
+      return null; // no page waits for a remote that may never answer
+    }
     if (project.error) return null;
     if (!refreshing.has(project)) {
       const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
@@ -578,6 +589,27 @@ export async function openUi(named = [], options = {}) {
       .finally(() => state.starting.delete(project));
     state.starting.set(project, run);
     return run;
+  };
+  // DH-3116: pins a project that could not be read when the page started and reads it as the start does. Its script is
+  // checked before anything else, and a backlog that was never fetched is fetched in a process of its own.
+  const pinLate = async (project) => {
+    try {
+      if (!project.remote) {
+        verifyScript(project);
+        if (!ledgerTip(project)) {
+          if (signIn.has(project)) return;
+          if ((await ask(project))?.signIn) {
+            signIn.add(project);
+            throw new Error(`its remote asks for a sign-in; run hb --project ${arg(project.dir)} task list in a terminal and answer it there`);
+          }
+        }
+      }
+      if (ended) return;
+      pin(project, { fetch: false });
+      // The backlog arrived, so a sign-in its remote asked for was given.
+      for (const kept of [unpinned, signIn]) kept.delete(project);
+      start(project);
+    } catch (e) { if (!ended) project.error = e.message; }
   };
   // DH-2982: asks the remote of a project for its newest backlog, one fetch at a time; DH-3081: the ticker asks at every
   // tick somebody looks at the project, as another computer writes there too. After a failure the page shows the last state

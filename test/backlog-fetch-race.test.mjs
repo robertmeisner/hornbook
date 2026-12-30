@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { isLockRace } from '../components/backlog/lib/ledger.mjs';
-import { clone, git, ledgerTip, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, refine, run, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const COUNTER = preloadArgs(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs'));
 const REF = 'refs/remotes/origin/hb/backlog';
@@ -46,14 +46,17 @@ const lines = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(
 const fetchesOf = (log) => lines(log).filter((l) => l.args[0] === 'fetch');
 const updatesOf = (log) => lines(log).filter((l) => l.args[0] === 'update-ref');
 // Runs the task script in this process, counting its git processes with a spawnSync patch and writing the same log
-// lines test/count-git.mjs writes, so the assertions read one shape.
-const counted = (project, args, env = {}, as) => {
+// lines test/count-git.mjs writes, so the assertions read one shape. `before(args)` and `after(args, result)` run around
+// each git process.
+const counted = (project, args, env = {}, as, { before, after } = {}) => {
   const log = path.join(tmp(), 'git.log');
   const rows = [];
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, a, options) {
+    if (command === 'git') before?.(a);
     const start = performance.now();
     const result = original.call(this, command, a, options);
+    if (command === 'git') after?.(a, result);
     if (command === 'git') rows.push(JSON.stringify({ args: a, status: result.status, ms: Math.round(performance.now() - start) }));
     return result;
   };
@@ -248,25 +251,61 @@ describe('ledger fetch race', () => {
     for (let round = 1; round <= 3; round++) for (const t of [`Other ${round}`, `Mine ${round}a`, `Mine ${round}b`]) assert.ok(has(p.remote, t), `${t}: ${tasksOnOrigin(p.remote).join(', ')}`);
   });
 
-  test('a claim retries its fetch of the integration branch', async () => {
+  test('a claim retries its fetch of the integration branch', () => {
+    const p = race();
+    const land = () => {
+      fs.appendFileSync(path.join(p.other, 'app.txt'), 'more\n');
+      git(p.other, 'commit', '-qam', 'more');
+      git(p.other, 'push', '-q', 'origin', 'main');
+      return git(p.remote, 'rev-parse', 'refs/heads/main');
+    };
+    const lock = lockOf(p.project, 'refs/remotes/origin/main');
+    const own = (args) => args[0] === 'fetch' && args.includes(MAIN);
+    // The read of the backlog has brought main, so main moves once more and the lock is taken just before the claim's own
+    // fetch of it (DH-3116).
+    const meet = () => { let main = null; return { main: () => main, before: (args) => { if (main === null && own(args)) { main = land(); hold(lock); } } }; };
+    const throughout = meet();
+    const held = counted(p.project, ['claim', 'DH-1'], {}, 'codex:w1', throughout);
+    assert.equal(held.status, 1);
+    assert.match(held.stderr, /cannot fetch main from origin after 5 attempts/);
+    assert.equal(fetchesOf(held.log).filter((l) => own(l.args)).length, 5);
+    const claims = () => task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'claim');
+    fs.rmSync(lock);
+    assert.equal(claims().length, 0);
+    const once = meet();
+    const res = counted(p.project, ['claim', 'DH-1'], {}, 'codex:w1', { before: once.before, after: (args, { status }) => { if (own(args) && status !== 0) fs.rmSync(lock, { force: true }); } });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(failedThenOk(lines(res.log), (l) => own(l.args)), fs.readFileSync(res.log, 'utf8'));
+    assert.equal(claims().length, 1);
+    // The claim pushes its task branch at its baseline.
+    assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/task/DH-1'), once.main());
+  });
+
+  test('a lock held on the integration branch from the start ends a read after five tries and is named', () => {
     const p = race();
     fs.appendFileSync(path.join(p.other, 'app.txt'), 'v2\n');
     git(p.other, 'commit', '-qam', 'v2');
     git(p.other, 'push', '-q', 'origin', 'main');
-    const main = git(p.remote, 'rev-parse', 'refs/heads/main');
-    const lock = lockOf(p.project, 'refs/remotes/origin/main');
+    const ref = 'refs/remotes/origin/main', lock = lockOf(p.project, ref);
     hold(lock);
-    const held = counted(p.project, ['claim', 'DH-1'], {}, 'codex:w1');
+    const held = counted(p.project, ['list', '--json']);
     assert.equal(held.status, 1);
-    assert.match(held.stderr, /cannot fetch main from origin after 5 attempts/);
-    assert.equal(fetchesOf(held.log).filter((l) => l.args.includes(MAIN)).length, 5);
-    const claims = () => task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'claim');
-    assert.equal(claims().length, 0);
-    const res = await start(p.project, ['claim', 'DH-1'], { as: 'codex:w1', when: failed('fetch', (l) => l.args.includes(MAIN)), act: () => fs.rmSync(lock), lock });
+    assert.ok(held.stderr.includes(`git update-ref ${ref}: `) && held.stderr.includes('main.lock'), held.stderr);
+    assert.equal(updatesOf(held.log).filter((l) => l.args.includes(ref)).length, 5);
+    assert.equal(fetchesOf(held.log).length, 1);
+    fs.rmSync(lock);
+    assert.equal(counted(p.project, ['list', '--json']).status, 0);
+    assert.equal(git(p.project, 'rev-parse', ref), git(p.remote, 'rev-parse', 'refs/heads/main'));
+  });
+
+  test('an integration branch whose name an old one blocks here is named in a note and ends no read', () => {
+    const p = race();
+    git(p.project, 'update-ref', 'refs/remotes/origin/release', 'origin/main');
+    git(p.remote, 'update-ref', 'refs/heads/release/1', 'refs/heads/main');
+    refine(p.project, 'DH-2', AS, { integration: 'release/1' });
+    const res = counted(p.project, ['list', '--json']);
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(claims().length, 1);
-    // The claim pushes its task branch at its baseline.
-    assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/task/DH-1'), main);
+    assert.match(res.stderr, /note: refs\/remotes\/origin\/release\/1 stays as it was: .*'refs\/remotes\/origin\/release' exists/);
   });
 
 });

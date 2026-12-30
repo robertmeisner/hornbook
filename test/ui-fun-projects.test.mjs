@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { draw } from '../src/ui-assets/fun/draw.mjs';
+import { statePath } from '../src/names.mjs';
 import { runSources } from '../src/ui-run-sources.mjs';
 import { elsewhere, otherRuns } from '../src/ui-work-facts.mjs';
 import { clock, connect, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
@@ -75,6 +76,19 @@ test('two checkouts of one backlog keep a row each with their own runs, and what
   assert.equal([...partOf(html, 'first').matchAll(/data-key="waits:/g)].length / 2, 2, 'each thing that waits is told once');
   assert.equal(number(thingIn(html, 'station:Ready')), '4', 'and each task stands once at its station');
   assert.match(said((await page.get('/p/twin/live')).body), /DH-2 waits for a person/, 'alone the second checkout tells its own');
+});
+
+// DH-3116: the second one's task script is refused when the page starts, so its backlog is not read.
+test('a checkout whose task script is refused is still known as a second one of the same backlog, and what moved is told once', async (t) => {
+  const time = clock(), shop = shopOf(time), twin = project('twin', time, { tasks: TASKS });
+  twin.sameBacklog(shop);
+  for (const p of [shop, twin]) p.ran(40, 'DH-3', { from: 90, ago: 20 });
+  fs.appendFileSync(statePath(twin.dir, 'bin/task.mjs'), '// changed\n');
+  const page = await serve(t, time, [shop, twin]);
+  await whole(page);
+  const now = await page.now(), history = JSON.parse((await page.get('/hb-ui/fun/history.json')).body), html = draw(now, { history });
+  assert.equal(number(thingIn(html, 'way:Build:Waiting to land')), '1');
+  assert.ok(said(partOf(html, 'first')).includes('twin: its backlog cannot be read'));
 });
 
 test('a list, a backlog and a report that cannot be read are named, and never a zero', async (t) => {

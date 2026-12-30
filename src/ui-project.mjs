@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runRoute } from './archon.mjs';
 import { commonDir, lastFetch } from '../components/backlog/lib/cache.mjs';
-import { fetchLedger, git, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, git, refs, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { builderRoot } from './identity.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { projectBrand } from './ui-brand.mjs';
 import { answerInChild } from './ui-own-runs.mjs';
 import { dropLessons } from './ui-improvements.mjs';
-import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
+import { adoptAside, aside, dropAside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
 import { hasStore, storeOf, transport } from './ui-remote-git.mjs';
 import { readJson, sha256, userHome } from './util.mjs';
 
@@ -123,11 +123,23 @@ export function backlogAddress(dir) {
 export function backlogIdentity(dir) {
   try {
     const route = runRoute(dir);
+    staleRefs(dir);
     const at = tip(dir, route);
     const roots = at ? git(dir, ['rev-list', '--max-parents=0', at], { allowFail: true }) : null;
     const url = backlogAddress(dir);
     return roots?.ok && roots.out && url ? `${roots.out.split('\n').sort().join(' ')} ${url}` : '';
   } catch { return ''; }
+}
+
+// DH-3116: where every fetched branch but hb's own stands. A task's stage follows from the integration branches too, so
+// the page reads again when one moved and the ledger did not. A listing that fails counts as no move.
+// shortcut: a move of any other branch somebody fetched counts too, ask the ledger for its branches if that reads too often.
+function branchesOf(project) {
+  if (project.remote) return undefined;
+  try {
+    const route = runRoute(project.dir), all = route.ref(''), own = route.ref('hb/');
+    return [...refs(project.dir, route)].filter(([ref]) => ref.startsWith(all) && !ref.startsWith(own)).join('\n');
+  } catch { return project.branches; }
 }
 
 // The native read: refreshes the project's ledger and takes one pinned revision from `hb task report --json`; the views
@@ -149,19 +161,22 @@ export function loadProject(project, now) {
 // fetched last and returns when that was (epoch ms, 0 when unknown), so a remote that does not answer never keeps the
 // page closed; fetchAside then reads the remote. Without a fetched tip it fetches one first and returns null.
 // DH-3071: a project opened by its address has no revision here before its first reading; it is then left without one.
-export function pinProject(project) {
+// DH-3116: which backlog it is stands on the project also when its script is refused. Without `fetch`, for a retry while
+// the page answers, a project without a fetched tip is refused instead.
+export function pinProject(project, { fetch = true } = {}) {
   if (project.remote) {
     const ledger = ledgerTip(project);
     if (!ledger) return null;
     Object.assign(project, { ledger, backlog: project.key });
     return fetchedAt(project);
   }
+  project.backlog = backlogIdentity(project.dir);
   verifyScript(project);
-  const route = runRoute(project.dir);
   const kept = ledgerTip(project);
-  const ledger = kept ?? fetchLedger(project.dir, route);
+  const ledger = kept ?? (fetch ? fetchLedger(project.dir, runRoute(project.dir)) : null);
   if (!ledger) throw new Error('its ledger has no revision to read');
-  Object.assign(project, { ledger, backlog: backlogIdentity(project.dir), ...waitsOf({}), done: [] });
+  if (!kept) project.backlog = backlogIdentity(project.dir);
+  Object.assign(project, { ledger, branches: branchesOf(project), ...waitsOf({}), done: [] });
   return kept ? fetchedAt(project) : null;
 }
 // When hb last fetched the project's ledger, in any process (epoch ms, 0 when unknown).
@@ -179,9 +194,10 @@ export const fetchAside = (project, { signal, beside }) =>
 // list read never queues behind it). On the pinned revision the project takes its waiting items and done list; on another
 // revision it moves there as a refresh does (moveTo). Returns the project's revision; a failure throws.
 export async function startReport(project, { read, now, warm, idle }) {
+  const branches = branchesOf(project);
   const report = await read(project, ['report', '--no-fetch', ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
-  if (report.ledger !== project.ledger) return moveTo(project, report, { warm, idle });
+  if (report.ledger !== project.ledger) return moveTo(project, report, { branches, warm, idle });
   Object.assign(project, waitsOf(report), { done: report.done ?? [] });
   return project.ledger;
 }
@@ -210,31 +226,37 @@ export function ledgerTip(project) {
 // dropped. Returns the new revision, or null when there is none. A failure throws and leaves the old views answering.
 // DH-2984: a wait that ended moves its task among those that wait on somebody without a new revision, so the report alone
 // is read again then, once per end.
+// DH-3116: when an integration branch moved and the ledger did not, everything is read again at the same revision.
 export async function refreshProject(project, { tipOf, read, now, warm, idle }) {
   const at = tipOf(project);
+  const branches = branchesOf(project), moved = branches !== project.branches;
   const ended = (project.waiting ?? []).some((w) => Date.parse(w.until) <= (now ? Date.parse(now) : Date.now()));
-  if (!at || (at === project.ledger && !ended)) return null;
+  if (!at || (at === project.ledger && !moved && !ended)) return null;
+  // A second worker left from an earlier refresh still answers from the branches it saw then.
+  if (moved) dropAside(project);
   // DH-1567: the refresh reads through the project's second worker, so the page's own reads never wait behind it.
   const report = await read(aside(project), ['report', ...(project.remote ? ['--no-fetch'] : []), ...(now ? ['--now', now] : [])]);
   if (!report?.ledger) throw new Error('its report named no ledger revision');
-  if (report.ledger === project.ledger) {
+  if (report.ledger === project.ledger && !moved) {
     Object.assign(project, waitsOf(report));
     return null;
   }
-  return moveTo(project, report, { warm, idle });
+  return moveTo(project, report, { branches, warm, idle });
 }
 
 // Warms the views on a copy of the project that carries the report's revision and shares the kept reads, then, once no
-// request is in flight, moves the project to that revision in one step and drops the old revision's reads.
-async function moveTo(project, report, { warm, idle }) {
+// request is in flight, moves the project to that revision in one step and drops the old revision's reads. At the same
+// revision the reads carry the same names, so the copy starts with none and the project takes its own.
+async function moveTo(project, report, { branches, warm, idle }) {
   project.reads ??= new Map();
-  const next = aside(project, { ledger: report.ledger, ...waitsOf(report), done: report.done ?? [], decisionData: null });
+  const same = report.ledger === project.ledger;
+  const next = aside(project, { ...(same && { reads: new Map() }), ledger: report.ledger, ...waitsOf(report), done: report.done ?? [], decisionData: null });
   await warm(next);
   await idle();
   const old = project.ledger;
-  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, waiting: next.waiting, claims: next.claims, done: next.done, decisionData: null });
+  Object.assign(project, { ledger: next.ledger, branches, reads: next.reads, needsYou: next.needsYou, agentQueue: next.agentQueue, waiting: next.waiting, claims: next.claims, done: next.done, decisionData: null });
   adoptAside(project);
-  dropReads(project, old);
+  if (!same) dropReads(project, old);
   dropLessons(project, old);
   return project.ledger;
 }

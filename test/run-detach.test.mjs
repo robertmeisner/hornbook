@@ -73,7 +73,9 @@ Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.rep
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
-const jsonLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse) : []);
+// A log read while its writer appends can end mid-line: only a line with its line end is finished, and the next read sees the rest.
+const finishedLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').slice(0, -1) : []);
+const jsonLines = (file) => finishedLines(file).map((line) => JSON.parse(line));
 const calls = (sub) => {
   const all = jsonLines(path.join(STATE, 'argv.jsonl'));
   return sub ? all.filter((a) => a[0] === sub) : all;
@@ -162,6 +164,7 @@ async function finishDetached(result, detail) {
   return fs.readFileSync(result.started.log, 'utf8');
 }
 
+const stopLine = (r) => until(() => finishedLines(r.started.log).find((l) => l.includes('spend stop requested')), 'the stop line');
 const heartbeatCount = (log) => (fs.readFileSync(log, 'utf8').match(/heartbeat [0-9a-f]{24} /g) ?? []).length;
 const supervisorPidOf = (log) => Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null;
 const verdictLines = (run = UUID) => runsLines().filter((l) => l.run === run && l.verdict);
@@ -648,8 +651,7 @@ test('the supervisor records a managed task run and its task run receipt', async
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   // The stand-in does not record a task message, so the launch is left unconfirmed while the run goes on; the message
   // the supervisor passed to Archon is then published on the run, as a real Archon would carry it.
-  const journal = path.join(project, '.harness/runs.jsonl');
-  const launchLine = () => (fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).find((l) => l.launch && l.run) : null);
+  const launchLine = () => runsLines(project).find((l) => l.launch && l.run);
   const realNow = performance.now.bind(performance);
   let start;
   t.mock.method(performance, 'now', () => {
@@ -661,7 +663,7 @@ test('the supervisor records a managed task run and its task run receipt', async
   const line = launchLine();
   const runId = line.run;
   const message = calls('run')[0].at(-1);
-  const proof = fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).find((l) => l.run === runId && l.deliveryLaunch).deliveryLaunch;
+  const proof = runsLines(project).find((l) => l.run === runId && l.deliveryLaunch).deliveryLaunch;
   const wt = path.join(root, 'managed-wt');
   git(project, 'worktree', 'add', '-q', '-b', proof.branch, wt, proof.baseline);
   const transcript = path.join(root, 'managed-arch/logs', `${runId}.jsonl`);
@@ -674,7 +676,7 @@ test('the supervisor records a managed task run and its task run receipt', async
   Object.assign(state.runs.find((x) => x.id === runId), { status: 'completed', user_message: message, working_path: wt, checkout_baseline: { commit: proof.baseline }, transcript_path: transcript, nodes: [] });
   publishStandInState(fs, STATE, state);
   run.sock.end();
-  await until(() => fs.readFileSync(journal, 'utf8').split('\n').some((row) => { try { const line = JSON.parse(row); return line.run === runId && line.verdict; } catch { return false; } }), 'the supervisor to record the task run', 120000);
+  await until(() => runsLines(project).some((l) => l.run === runId && l.verdict), 'the supervisor to record the task run', 120000);
   // The verdict line is written after the receipts; wait for the supervisor's own process to finish.
   const owner = await recordOf(`supervisor-${supervisorPidOf(line.log)}.pid`);
   await until(() => startTimeOf(owner.pid) !== owner.startTime, 'the supervisor to write the task run receipt', 120000);
@@ -823,8 +825,7 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   assert.match(await compete(), /delivery lock.*DH-1/);
   assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the ID is printed');
   who.sock.write('name');
-  const journal = path.join(project, '.harness/runs.jsonl');
-  await until(() => fs.existsSync(journal) && fs.readFileSync(journal, 'utf8').includes(UUID), 'the printed ID to be journaled');
+  await until(() => runsLines(project).some((l) => l.run === UUID), 'the printed ID to be journaled');
   assert.match(await compete(), new RegExp(UUID));
   assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
   const message = calls('run')[0].at(-1);
@@ -1029,8 +1030,7 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     assert.ok(alive(grandchild.pid));
     assert.ok(!runsLines().some((l) => l.stopped));
     flag('spend.after-ready');
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
-    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    const line = await stopLine(r);
     assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);
     assert.ok(!alive(grandchild.pid));
   });
@@ -1042,8 +1042,7 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     t.after(() => { try { process.kill(stray.pid); } catch { /* ended */ } });
     flag('spend.over');
     const r = await launch();
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
-    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    const line = await stopLine(r);
     // On a loaded machine Archon may still report the run as running here, and hb's advice for such a run then follows.
     assert.ok(line.includes(`process cleanup incomplete: 1 process(es) still have ${dir} as their working folder (pid ${stray.pid}); hb ended none of them`), line);
     assert.ok(alive(stray.pid));
@@ -1091,10 +1090,6 @@ for (const cancel of [true, false]) {
 // DH-741 AC3, the fallback: when hb's own check cannot say, the line stays "unconfirmed" and names the one command that
 // looks for leftovers; the test runs exactly the command the line names, as the line prints it.
 describe('the cleanup line when hb cannot check', () => {
-  const stopLine = async (r) => {
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
-    return fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
-  };
   const namedCommand = (line, dir) => {
     const prefix = `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup unconfirmed; to look for leftovers run: `;
     assert.ok(line.startsWith(prefix), line);
@@ -1356,8 +1351,7 @@ describe('a stop that leaves a hornbook-task run\'s files uncommitted', () => {
   test('the spend-stop line names the files and the folder, and abandon is not called', async (t) => {
     const { dir, r } = await launchedIn(t);
     flag('spend.after-ready');
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('spend stop requested'), 'the stop line');
-    const line = fs.readFileSync(r.started.log, 'utf8').split('\n').find((l) => l.includes('spend stop requested'));
+    const line = await stopLine(r);
     assert.match(line, new RegExp(`^hb: spend stop requested for run ${UUID}; Archon reports it running; process cleanup `));
     assert.ok(line.endsWith(`. ${left(dir)}`), line);
     assert.equal(calls('abandon').length, 0);

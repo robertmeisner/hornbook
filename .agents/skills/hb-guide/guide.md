@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.876.
+Applies to builder 0.12.877.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, the [Live page of hb ui](../site/img/live-dark.webp) after the value points, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg), and the [task board](../site/img/board-dark.webp) and the [steps of a build](../site/img/steps-dark.webp) in hb ui. Each of these except the logo and the hero is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) and [before-and-after](assets/readme-before-after-narrow.svg) drawings. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all six diagrams, the four wide ones and the two narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -672,6 +672,14 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What it costs](guide/first-look.md#what-it-costs)
   - [What it cannot replace](guide/first-look.md#what-it-cannot-replace)
   - [Keeping the step](guide/first-look.md#keeping-the-step)
+- [`guide/results-outside-git.md`](guide/results-outside-git.md): Some results stay outside Git on purpose, such as a film, a render or a private text. This page shows how to review, accept and hand over exactly the file that was finished: hb keeps a copy of it, and a small text file in Git names that copy by its content.
+  - [Keeping the file](guide/results-outside-git.md#keeping-the-file)
+    - [When the source folder is read-only](guide/results-outside-git.md#when-the-source-folder-is-read-only)
+  - [Naming it in a tracked text file](guide/results-outside-git.md#naming-it-in-a-tracked-text-file)
+  - [Reviewing it](guide/results-outside-git.md#reviewing-it)
+  - [Accepting it](guide/results-outside-git.md#accepting-it)
+  - [Handing it over](guide/results-outside-git.md#handing-it-over)
+  - [Limits](guide/results-outside-git.md#limits)
 
 ## Subscription quota
 

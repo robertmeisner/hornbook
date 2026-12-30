@@ -10,7 +10,7 @@ Put one line of its own into the Scope of the task:
 
 ```
 First look: open: site/tickets.html | who: a visitor on a phone | goal: buy two tickets
-First look: run: node bin/report.mjs --week 12 | who: a shop owner who reads the weekly report
+First look: run: node bin/report.mjs --week 12 | who: a shop owner on a Monday morning
 First look: run: npm run film | open: out/film.mp4 | who: a parent who has never heard of the club
 ```
 
@@ -18,7 +18,7 @@ First look: run: npm run film | open: out/film.mp4 | who: a parent who has never
 |---|---|
 | `open:` | the finished file, relative to the project's folder |
 | `run:` | a command to run in the project's folder; the agent sees what it prints. With `open:` as well, the command makes that file |
-| `who:` | one sentence about the person who sees it; always needed |
+| `who:` | one sentence about the person who sees it, which does not say what the result is; always needed |
 | `goal:` | what that person wants to do; only for something people operate |
 
 An editor may wrap the line. It goes on up to the next blank line, list item or heading when what follows is indented, begins with one of the parts above or holds a `|` before one. For anything else the review says that the line cannot be read, so that no part is lost in silence.
@@ -30,7 +30,7 @@ A groom proposes the line when a task's main result is something people look at 
 The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-task) starts together with the review. A script takes the reviewed commit, in a folder of its own outside your project, and prepares the result:
 
 - **A page** is drawn by the Chrome or Chromium on your machine, at the width of a phone and of a desktop; the next section says how.
-- **A video** (also a `.gif` that moves) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`.
+- **A video** (also a `.gif` that moves) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`. A video file whose end is missing, as after a copy that stopped, is shown only as far as it goes, and the answer says that it is damaged.
 - **A picture**, also an `.svg`, is shown in its own shape. A very large, long or wide one is made smaller, and the answer then says that fine detail was not judged. One that is transparent in places is shown twice, on a white and on a dark ground, and the answer says so: words that are lost on one ground can be read on the other. Without a Chrome or Chromium hb cannot check this, and the answer says so. A moving `.webp` or `.png` is shown as one still picture, and the answer says that its movement was not judged.
 - **A text or what a command printed** is shown as it is; the middle of a very long one is left out.
 
@@ -42,7 +42,9 @@ hb looks at a page as a visitor does. It only scrolls: the size, the place and t
 2. **The rest of the page** in pieces that overlap a little, down to its lower end. Where the page itself does not scroll, as in many applications, hb goes down the large box that holds its content instead.
 3. **A box that scrolls by itself**, such as a list, a table, a chat or a frame, once a picture has shown it as it stands. Such a picture is cut to the box, and boxes beside each other go on in the same picture. A box that opens at its end, as a chat does, is shown like that first and then from its beginning. These pictures are only taken when the way down the page does not need them.
 
-Dialogs, banners and bars are taken away after the first window when they cover something that scrolls; a low header, a contents list beside the text or a map stays. A page that a consent window had locked can be scrolled once that window is gone. Of a very long page or box the agent sees the beginning and the lower end.
+Dialogs, banners and bars are taken away after the first window when they cover something that scrolls; a low header, a contents list beside the text or a map stays. A section as large as the window that stays in place keeps its place too when it lies only over a part that also stays and was already shown. A page that a consent window had locked can be scrolled once that window is gone.
+
+When something in front of the page scrolls by itself, such as a long form in a dialog or a sheet at the lower edge, hb first shows it to its end and then takes it away. The page comes first, though: the form gets only the pictures that the way down the page, or down the large box that holds its content, does not need. What does not fit is named under "Left out". Of a very long page or box the agent sees the beginning and the lower end.
 
 hb goes down the page once before, so that what loads or fades in late is there, and waits up to three seconds for each picture until nothing moves. A page wider than the phone is shown in its whole width. 3D is drawn too. A page that sends its visitors on to another one is followed, and the answer names where it led.
 
@@ -52,14 +54,18 @@ Some things hb does not do:
 
 - It does not move a box sideways, and it does not turn the mouse wheel where a page moves only by it. Both are named under "Left out".
 - It does not click. What only a click would show is not named, and neither is the next picture of a slider with arrows.
-- Only missing words are named, not a missing picture or photo. What a page puts in place of its first words later than about two seconds is not noticed.
+- Only missing words are named, not a missing picture or photo. When a page replaces words that a visitor met on the way down, and no picture shows them, the answer names them; what it exchanges at another time may go unnoticed.
 - On a page with many lists the pictures go to the first ones, and a very long list is shown in part.
 
 The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
 
 ### What the command and the agent can reach
 
-The copy holds only committed files, so a command that needs installed packages does not find them there. What the command writes into its folder or the temporary folder is deleted with the copy. It gets no variable of the run and no login of an agent from the environment. It runs under your account like any other command, though, so what it writes elsewhere stays: npm, for example, keeps logs and downloads in `.npm` in your home folder.
+The copy holds only committed files, so a command that needs installed packages does not find them there. What the command writes into its folder or the temporary folder is deleted with the copy, and hb leaves nothing of its own in the temporary folder either. A page can store no download on your machine: the browser refuses it.
+
+The command gets every variable of your environment except those of the run and the keys and logins of an agent: those of Claude, OpenAI and Codex, DeepSeek and Gemini, and each variable that `hornbook.json` names under `keys` of a provider or under `apiKeyEnv` of a provider profile. Names that come from a shared harness count too, as the installed release records them; only the key of a shared provider that no step uses is not recorded there, so give such a provider a step or name it in your own `hornbook.json`. A command that looks for a key somewhere else, for example in a file, is not stopped.
+
+The command runs under your account like any other command, though, so what it writes elsewhere stays: npm, for example, keeps logs and downloads in `.npm` in your home folder.
 
 The agent gets this, your sentence about who it is and the goal, and nothing else: no title, no criteria, no code, no name of a folder of your project (in what a command printed, such a name becomes `…`). It says what this is and for whom, what it would do next, where it hesitated, what stays in its mind, and how it would reach the goal. The answer names what was left out or not judged.
 
@@ -78,7 +84,8 @@ You find the answer in the run's artifacts as `first-look/<round>.md`. It is adv
 A look never fails a run and never holds the review longer than its limit: three minutes in all, five when `open:` names a video. The review then names the reason in its advice, for example:
 
 - no Chrome, Chromium or `ffmpeg` on this machine;
-- a format it cannot show, such as a PDF;
+- a format it cannot show, such as a PDF, or a text that is not in UTF-8;
+- a folder without an `index.html`;
 - a command that failed and so made no file; the reason names its exit code and says that nobody could type anything into it;
 - a line in the Scope that cannot be read;
 - an account of the review whose folder lies inside the project, for example through `CLAUDE_CONFIG_DIR`: hb names the variable and starts no agent, because the agent would learn the folder's name or quietly take another account;

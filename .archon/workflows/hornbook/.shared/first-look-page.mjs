@@ -1,6 +1,7 @@
 // Draws a page for a first look, at the width of a phone and of a desktop, as a visitor sees it who only scrolls: the first window,
-// then the rest of the page and of the boxes that scroll by themselves in pieces that overlap, without what stays in place and
-// hides them. first-look-in-page.mjs decides where each picture is taken. What is still in no picture is named.
+// what scrolls in something in front of the page, then the rest of the page and of the boxes that scroll by themselves in pieces
+// that overlap, without what stays in place and hides them. first-look-in-page.mjs decides where each picture is taken. What is
+// still in no picture is named.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -109,7 +110,8 @@ export async function still(take, moving, ms, alike) {
     const now = await take();
     same = before.slice(-2).includes(now) && !(await moving()) ? same + 1 : 1;
     if (same >= alike) return { data: now, stood: true };
-    if (performance.now() > end) return { data: now, stood: false };
+    // Pictures that take longer than `ms` say nothing about the page as long as they are the same.
+    if (performance.now() > end && same === 1) return { data: now, stood: false };
     before.push(now);
   }
 }
@@ -129,6 +131,8 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   const first = await stand(async () => { await ask('before'); return shot(); }, 3);
   await ask('stay');
   await ask('open');
+  const pieces = [];
+  for (let left = MAX_PICTURES - 1; left > 0 && await ask('front', left); left--) pieces.push([await stand(async () => { await ask('before'); return shot(); }), await ask('picture')]);
   const uncover = async () => { let times = 0; while (await ask('uncover')) if (++times === 5) break; return times > 0; };
   await uncover();
   await ask('walk');
@@ -143,12 +147,12 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   }
   if (wide) await ask('widen', across);
   await ask('start');
-  const pieces = [], factor = Math.min(1, LONGEST / (Math.max(across, window) * scale));
+  const factor = Math.min(1, LONGEST / (Math.max(across, window) * scale));
   small = factor * scale < 0.6;
   // A picture of more than the window changes the page while it is taken: what fades in with the window goes out again, and a
   // background that stays in place is not there. So only a page that is wider than the window is shown that way.
   const take = async () => shot({ captureBeyondViewport: wide, clip: { ...await ask('before'), scale: factor } });
-  for (let left = MAX_PICTURES - 1; left > 0 && await ask('next', left); left--) {
+  for (let left = MAX_PICTURES - 1 - pieces.length; left > 0 && await ask('next', left); left--) {
     let data;
     // What stays in place may come only while the page stands here.
     for (let again = 0; again < 3; again++) { await uncover(); data = await stand(take); if (!(await uncover())) break; }

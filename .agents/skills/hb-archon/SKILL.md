@@ -9,7 +9,7 @@ The pinned version is Archon **0.20.2** (tag `v0.20.2`): <https://github.com/col
 
 Every claim below carries one tag:
 
-- **enforced**: `hb build` (`src/build.mjs`), the in-run gate (`.shared/gate.mjs`) or `hb run` (`src/archon.mjs`) refuses the violation;
+- **enforced**: `hb build` (`src/build.mjs`), the in-run gate (`.shared/gate.mjs`) or `hb run` (`src/run-prepare.mjs`, `src/run-preflight.mjs`) refuses the violation;
 - **recorded**: a recorded run, a reproduction in `docs/upstream/DH-9/evidence.md`, or the local Archon 0.13.2 validator or `--help` output shows it;
 - **convention**: every current workflow does it, nothing checks it;
 - **unverified**: none of those sources settles it; the mark names what was checked.
@@ -64,7 +64,7 @@ Archon 0.14.0 can complete an exhausted native loop with its last output. The `i
 | Trigger rules | Accepted values: `all_success`, `one_success`, `none_failed_min_one_success`, `all_done`. Only a failed node fails a run; a skip does not, which is why gates use `all_done` | validator error for an invalid `trigger_rule`; `checkGateRules`, `expandRounds`, `docs/capabilities.md` row "Final gate cannot be skipped", test `gate rules reject skippable gates`; `docs/decision-record.md` "Blocking rules" | enforced, recorded |
 | Approval outcomes | `approval_received` records `{ via, occurrence, decision, comment }` and no approver identity; `archon workflow approve --comment` attaches text; `workflow respond <run-id> <decision>` resolves a paused gate | Candidate 2 in `docs/upstream/DH-9/evidence.md`; `archon --help` | recorded |
 | Loop and round limits | `loop.max_iterations` is required; at the limit the loop fails with `Loop node 'implement' exceeded max iterations (3) …`. The `hb_rounds` limit node fails with `<cycle> reached its limit of N rounds without settling` | validator error "'loop.max_iterations' Invalid input"; `hornbook-task.yaml`; `docs/workflows.md` "Two kinds of loop"; `expandRounds` | recorded, enforced |
-| Checkout baseline | A node's environment has no run-start commit (only its own `checkoutStart` in `ARCHON_NODE_EXECUTION`, which moves after a commit). So `provenance.json` records the run's own HEAD, and hb reads Archon's run detail field `checkout_baseline.commit` from `workflow get` (`verifyRun` passes it to `runRelease`) | Candidate 3 in `docs/upstream/DH-9/evidence.md`; `src/archon.mjs` | recorded |
+| Checkout baseline | A node's environment has no run-start commit (only its own `checkoutStart` in `ARCHON_NODE_EXECUTION`, which moves after a commit). So `provenance.json` records the run's own HEAD, and hb reads Archon's run detail field `checkout_baseline.commit` from `workflow get` (`verifyRun` passes it to `runRelease`) | Candidate 3 in `docs/upstream/DH-9/evidence.md`; `src/run-verify.mjs` | recorded |
 
 ## From a project workflows component to a run
 
@@ -81,14 +81,14 @@ Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store
 
 Why step 5 matters: every workflow starts with `verify` in `components/workflows/.shared/gate.mjs`. Its two activation stops are the push checks: "no .hornbook/ledger.json; activation is not committed and pushed" and "worktree holds <release>, workflow expects <release>; activation not pushed". Its drift stop ("harness surfaces drifted") and core-digest stop ("core digest differs …") are separate checks. `docs/guide/getting-started.md` says the same: "Workflows only see what has been pushed."
 
-`hb run` starts Archon with `--base` set to the current branch, or `hb/task/<id>` for a `--task` hornbook-task run (`preflightRun`, `runWorkflow`). The run's worktree is cut from that base, and the workflow definition comes from the checkout `hb run` started in (Candidate 9). Whether Archon 0.13.2 cuts the worktree from the local ref or from `origin/<ref>` is **unverified**: checked `src/archon.mjs`, Candidate 9 (its base branch existed both locally and on a local bare `origin`) and `archon --help` ("worktree cut-from + PR target"). The push requirement therefore comes from the guide and the `verify` gate, not from a checked Archon behaviour.
+`hb run` starts Archon with `--base` set to the current branch, or `hb/task/<id>` for a `--task` hornbook-task run (`preflightRun`, `runWorkflow`). The run's worktree is cut from that base, and the workflow definition comes from the checkout `hb run` started in (Candidate 9). Whether Archon 0.13.2 cuts the worktree from the local ref or from `origin/<ref>` is **unverified**: checked `src/run-preflight.mjs` and `src/run-start.mjs`, Candidate 9 (its base branch existed both locally and on a local bare `origin`) and `archon --help` ("worktree cut-from + PR target"). The push requirement therefore comes from the guide and the `verify` gate, not from a checked Archon behaviour.
 
 ## A project's own workflows component
 
 - All workflows components are copied into one `archon/hornbook/` folder. A second one may only **add** files: a path another component already provides, such as a shipped workflow name (`hornbook-task/hornbook-task.yaml`) or a `.shared/` file (`.shared/gate.mjs`), stops the build with a duplicate-path error; choose another path for the new component (enforced: `buildRelease`; test in `test/backlog-builder.test.mjs`).
 - `shared` maps of all workflows components are merged (`buildRelease`).
 - `.shared/gate.mjs` belongs to the default `workflows` component. Your workflows can call it; projects keep the shipped component and propose changes upstream.
-- Every workflow needs a `# hb:gate` (enforced at build). After a run, `verifyRun` blocks the run with "gate <id> is <state>" when a gate did not complete and with "workflow has no declared gates" when the release declares none (`src/archon.mjs`).
+- Every workflow needs a `# hb:gate` (enforced at build). After a run, `verifyRun` blocks the run with "gate <id> is <state>" when a gate did not complete and with "workflow has no declared gates" when the release declares none (`src/run-verify.mjs`).
 - Add domain-specific workflows in a component of your own. Propose changes to shipped workflows upstream; never give a project workflow a shipped name or put `.shared/` files in a second component.
 
 ## Deliverables a run keeps

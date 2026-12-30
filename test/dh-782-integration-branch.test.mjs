@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { preflightRun } from '../src/run-preflight.mjs';
 import { initProject } from '../src/edit.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';

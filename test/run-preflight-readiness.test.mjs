@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { parseArgs } from 'node:util';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { workflowSteps } from '../src/run-effort.mjs';
 import { readRunInput } from '../src/run-preflight.mjs';
 import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';

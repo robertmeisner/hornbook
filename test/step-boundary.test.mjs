@@ -11,7 +11,8 @@ import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from '.
 import { builderIdentity } from '../src/build.mjs';
 import { runsHolding } from '../src/activation.mjs';
 import { engineHome } from '../src/archon-home.mjs';
-import { preflightReport, withProtectedSpend } from '../src/archon.mjs';
+import { withProtectedSpend } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';

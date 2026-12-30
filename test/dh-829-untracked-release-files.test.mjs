@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { runSetupCommands } from './setup-shell.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { preflightRun } from '../src/run-preflight.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';

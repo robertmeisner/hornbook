@@ -6,7 +6,8 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { doctorPiCatalog } from '../src/doctor.mjs';
-import { preflightReport, prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 
 // Simulate direct node --test startup before installing the fixture override.
 process.env.PI_CODING_AGENT_DIR = 'synthetic-only';

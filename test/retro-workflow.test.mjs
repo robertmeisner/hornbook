@@ -6,7 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { makeProject } from './backlog-helpers.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';

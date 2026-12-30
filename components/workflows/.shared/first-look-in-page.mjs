@@ -34,6 +34,18 @@ export function inPage(key) {
   const inWindow = (r) => r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
   // A closed menu waits beside the page, where nobody can move it.
   const aside = (r) => r.right <= 0 || r.left >= across;
+  // Whether `e` lies in a closed part, one without height that cuts off what it holds. What is placed on its own is cut off only
+  // from the element it is placed in outwards.
+  function shut(e) {
+    let { position } = css(e);
+    for (let p = up(e); p && p !== document.body && p !== html(); p = up(p)) {
+      const s = css(p);
+      if (position === 'fixed' || (position === 'absolute' && s.position === 'static')) continue;
+      if (s.overflowY !== 'visible' && !p.getBoundingClientRect().height) return true;
+      ({ position } = s);
+    }
+    return false;
+  }
   const plain = (text) => text.replace(/\s+/g, ' ').trim();
   const begins = (text) => `begins with "${text.length > 60 ? `${text.slice(0, 60)}…` : text}"`;
   const quote = (e) => { const text = plain(e.innerText ?? e.textContent ?? ''); return text ? `, which ${begins(text)}` : ''; };
@@ -200,7 +212,7 @@ export function inPage(key) {
   function name(e) {
     for (const box of [e, ...all(e.shadowRoot ?? e)]) {
       if (!shown(box) || aside(box.getBoundingClientRect())) continue;
-      const say = (what) => cut.set(what, [...(cut.get(what) ?? []), box]);
+      const say = (what) => { if (!shut(box)) cut.set(what, [...(cut.get(what) ?? []), box]); };
       if (scrollsBox(box, 'overflowY') && rest(box) > LITTLE) say(`the rest of a box that scrolls by itself${quote(box)}`);
       if (scrollsBox(box, 'overflowX') && inner(box).scrollWidth > box.clientWidth + LITTLE && box.clientWidth) say(`the rest of a box that scrolls sideways${quote(box)}`);
       if (box.tagName === 'TEXTAREA' && rest(box) > LITTLE) say('the rest of a long text field');
@@ -245,7 +257,7 @@ export function inPage(key) {
       below = locked.y && Math.max(html().scrollHeight, document.body?.scrollHeight ?? 0) > innerHeight + 20;
 
       across = size().width;
-      const boxes = new Set(elements.filter((e) => scrollsBox(e, 'overflowY') && !aside(e.getBoundingClientRect()))), closedBoxes = new Set(), lifted = new Set(), things = content(), tops = new Map();
+      const boxes = new Set(elements.filter((e) => scrollsBox(e, 'overflowY') && !aside(e.getBoundingClientRect()) && !shut(e))), closedBoxes = new Set(), lifted = new Set(), things = content(), tops = new Map();
       for (const e of boxes) if (e.clientHeight) high.add(e);
       // Nobody has to see it now: what lies in a box that scrolls can be reached.
       for (const part of parts(-Infinity, Infinity)) {
@@ -270,10 +282,12 @@ export function inPage(key) {
         return true;
       };
       // A row of a grid may keep its height whatever it holds, and what grew would lie under the row below. Rows grow only into
-      // the height a grid has left, so it gets no height of its own.
+      // the height a grid has left, so it gets no height of its own. A row that had no height when the page was opened is closed.
+      const rows = new Map(elements.filter((e) => /grid/.test(css(e).display)).map((e) => [e, css(e).gridTemplateRows])), loosened = new Set();
       const loosen = (grid) => {
-        const { gridTemplateRows, height } = css(grid);
-        set(grid, { 'grid-template-rows': gridTemplateRows.replace(/[\d.]+px/g, 'minmax($&, auto)'), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
+        const { height } = css(grid);
+        loosened.add(grid);
+        set(grid, { 'grid-template-rows': rows.get(grid).replace(/[\d.]+px/g, (high) => (parseFloat(high) ? `minmax(${high}, auto)` : high)), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
         if (/^column/.test(css(up(grid) ?? grid).flexDirection)) set(grid, { flex: '0 0 auto' });
       };
       // From the innermost box outwards, again until nothing changes: a box that grew needs room in all that hold it.
@@ -289,7 +303,7 @@ export function inPage(key) {
             opened.add(e);
           }
           for (let p = up(e); p && p !== html(); p = up(p)) {
-            if (!grown.has(p) && /grid/.test(css(p).display)) loosen(p);
+            if (!grown.has(p) && rows.has(p)) loosen(p);
             grown.add(p);
           }
           const most = MOST_WINDOWS * innerHeight, height = parseFloat(css(e).height) + rest(e);
@@ -301,6 +315,8 @@ export function inPage(key) {
           changed = true;
         }
       }
+      // A chart that follows the height of its row would make the row higher, and so itself, again and again.
+      for (const grid of loosened) set(grid, { 'grid-template-rows': css(grid).gridTemplateRows });
       // What grew upwards, as a sheet at the lower edge does, comes back to where it began, the outermost first.
       for (const e of elements.reverse()) {
         const was = tops.get(e), top = e.getBoundingClientRect().top;

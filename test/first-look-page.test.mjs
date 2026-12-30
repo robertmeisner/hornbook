@@ -14,6 +14,7 @@ const both = ['phone', 'desktop'];
 const cases = [];
 const drawn = (name, run) => cases.push([name, run]);
 
+// A part without height that cuts off what it holds is closed, but not what is placed on its own in it: two cases have such a box.
 drawn('a page wider than the phone is shown in its whole width, and a box that scrolls sideways is named', async () => {
   // A phone shows such a page at three quarters of its size, so its window holds more of the page than the phone is high.
   const { whole, answer } = await lookAt({ 'a.html': page(`<table style="width:520px;height:2600px"><tr><td>Prices</table>
@@ -24,7 +25,7 @@ drawn('a page wider than the phone is shown in its whole width, and a box that s
   assert.match(answer, /^Left out: on a phone, the rest of a box that scrolls sideways, which begins with "npm run tickets"\.$/m);
   // With this tag the phone shows the page in its full size, and the lower part of its window, with the bar, is out of sight.
   const full = await lookAt({ 'a.html': page(`<table style="width:520px;height:1500px"><tr><td>Prices</table>${strip('green', '860px')}${strip('red', '1055px', 'height:60px')}
-    <div style="position:absolute;left:400px;top:100px;width:110px;height:150px;overflow-y:auto"><div style="height:500px">Halls</div>${strip('blue', '380px')}</div>
+    <div style="overflow:hidden"><div style="position:absolute;left:400px;top:100px;width:110px;height:150px;overflow-y:auto"><div style="height:500px">Halls</div>${strip('blue', '380px')}</div></div>
     <div style="position:fixed;bottom:0;width:100%;height:60px;background:black;color:white">Take our cookies</div>`).replace('device-width', 'device-width, initial-scale=1') }, 'a.html');
   for (const where of both) assert.deepEqual(full.whole(where, 55), ['blue', 'green', 'red'], where);
   assert.match(full.answer, /^Left out: on a phone, .*"Take our cookies"/m);
@@ -45,7 +46,7 @@ drawn('panes that scroll beside each other are shown to the end of each', async 
   const { whole, answer } = await lookAt({ 'a.html': page(`<div style="display:flex;height:calc(100vh + 8px)">
     <nav style="overflow-y:auto;width:40%;position:relative"><div style="height:200vh;white-space:pre;font-size:4px">${'Halls\n'.repeat(300)}</div>${strip('green', 'calc(200vh - 100px)')}</nav>
     <main style="overflow-y:auto;width:60%;position:relative"><div style="height:300vh">Tickets</div>${strip('red', '120vh')}${strip('blue', 'calc(300vh - 100px)')}</main></div>
-    <div style="position:fixed;top:20vh;left:20%;width:60%;height:100px;overflow:auto;background:black;color:white">House rules<div style="height:900px"></div></div>
+    <div style="overflow:hidden"><div style="position:fixed;top:20vh;left:20%;width:60%;height:100px;overflow:auto;background:black;color:white">House rules<div style="height:900px"></div></div></div>
     <script>
       const look = window[${JSON.stringify(KEY)}], { start, unseen } = look, { getClientRects } = Range.prototype;
       let asked = 0, most = 0;

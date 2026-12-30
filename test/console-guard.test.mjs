@@ -27,10 +27,11 @@ function consoleEnv(port, env) {
 }
 
 // Starts a stand-in for Archon's server in `env` as Bun does: the modules BUN_OPTIONS names load first, then the program
-// calls Bun.serve. `ask` sends one request and gives its status and whether Archon saw it.
+// calls Bun.serve, on every address when it finds no HOST. `ask` sends one request and gives its status and whether Archon
+// saw it.
 let loads = 0;
-async function startServer(env, times = 1) {
-  const names = ['BUN_OPTIONS', 'WEB_UI_ORIGIN'];
+async function startServer(env) {
+  const names = ['BUN_OPTIONS', 'WEB_UI_ORIGIN', 'HOST'];
   const saved = names.map((name) => process.env[name]);
   const bun = (globalThis.Bun ??= {});
   const realServe = bun.serve;
@@ -42,16 +43,19 @@ async function startServer(env, times = 1) {
     for (const name of names) put(name, env[name]);
     for (const [, url] of (env.BUN_OPTIONS ?? '').matchAll(/--preload=(data:\S+)/g)) await import(`${url}#${loads += 1}`);
     const loaded = process.env.BUN_OPTIONS;
-    let server;
     const plain = { port: 0 };
     bun.serve(plain);
     assert.equal(options, plain, 'a server without fetch, as node:http opens it, is handed on as it is');
-    for (let i = 0; i < times; i += 1) server = bun.serve({ hostname: env.HOST, port: 3099, idleTimeout: 255, fetch: (request) => { seen.push(request); return new Response('archon'); } });
+    // Archon opens a server of its own for a GitHub App first, so the guard's part is taken out twice.
+    bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('credentials') });
+    assert.equal(options.hostname, '127.0.0.1', 'a server Archon keeps on this computer stays there');
+    const server = bun.serve({ hostname: process.env.HOST || '0.0.0.0', port: 3099, idleTimeout: 255, fetch: (request) => { seen.push(request); return new Response('archon'); } });
+    const send = (method, headers) => options.fetch(new Request('http://127.0.0.1:3099/api/conversations', { method, headers }), server);
     return {
-      server, options, loaded, left: process.env.BUN_OPTIONS,
+      server, options, loaded, left: process.env.BUN_OPTIONS, send,
       ask: async (method, headers) => {
         const before = seen.length;
-        const { status } = await options.fetch(new Request('http://127.0.0.1:3099/api/conversations', { method, headers }), server);
+        const { status } = await send(method, headers);
         return { status, arrived: seen.length > before };
       },
     };
@@ -66,6 +70,7 @@ const site = (value, mode, dest) => ({ 'sec-fetch-site': value, 'sec-fetch-mode'
 const answered = { status: 200, arrived: true }, refused = { status: 403, arrived: false };
 const PROXIED = { WEB_UI_ORIGIN: 'https://console.example.org' };
 const OPEN = { HOST: '0.0.0.0' };
+const NO_WEB = { WEB_UI_ORIGIN: 'app://console.example.org' };
 
 for (const [name, expected, method, headers, env] of [
   ['a read by another website', refused, 'GET', { host: OWN, origin: 'https://example.com', ...site('cross-site', 'cors', 'empty') }],
@@ -92,6 +97,21 @@ for (const [name, expected, method, headers, env] of [
   ['another host name where the set address cannot be read', refused, 'GET', { host: 'evil.example' }, { WEB_UI_ORIGIN: 'console' }],
   ['the computer name where the console listens on the network', answered, 'POST', { host: 'desk.lan:3099', origin: 'http://desk.lan:3099' }, OPEN],
   ['another website where the console listens on the network', refused, 'POST', { host: 'desk.lan:3099', origin: 'https://example.com' }, OPEN],
+  ['a hidden origin where the console listens on the network, also at a host named null', refused, 'POST', { host: 'null', origin: 'null' }, OPEN],
+  // At these addresses the browser says nothing about where a request comes from.
+  ...['0.0.0.0', '[::]', '[::ffff:7f00:1]', '192.168.1.5'].map((number) => [`a read at ${number}`, refused, 'GET', { host: `${number}:3099` }]),
+  ['a read at a number address the person set', answered, 'GET', { host: '192.168.1.5:3099' }, { WEB_UI_ORIGIN: 'http://192.168.1.5:3099' }],
+  ...['localhost', '::1'].flatMap((HOST) => [
+    [`a foreign host name with HOST=${HOST}`, refused, 'GET', { host: 'evil.example:3099' }, { HOST }],
+    [`localhost with HOST=${HOST}`, answered, 'GET', { host: LOCAL }, { HOST }],
+    [`the IPv6 address with HOST=${HOST}`, answered, 'GET', { host: '[::1]:3099' }, { HOST }],
+  ]),
+  ['a hidden origin where the set address has no scheme', refused, 'POST', { host: OWN, origin: 'null' }, { WEB_UI_ORIGIN: LOCAL }],
+  ['its own page where the set address has no scheme', answered, 'POST', { host: LOCAL, origin: `http://${LOCAL}`, ...site('same-origin', 'cors', 'empty') }, { WEB_UI_ORIGIN: LOCAL }],
+  ['the page behind a proxy at an address set without its scheme', answered, 'POST', { host: 'console.example.org', origin: PROXIED.WEB_UI_ORIGIN, ...site('same-origin', 'cors', 'empty') }, { WEB_UI_ORIGIN: 'console.example.org' }],
+  ['the host of a set address that is no web address', refused, 'GET', { host: 'console.example.org' }, NO_WEB],
+  ['a hidden origin where the set address is no web address', refused, 'POST', { host: OWN, origin: 'null' }, NO_WEB],
+  ['its own page where the set address is no web address', answered, 'POST', { host: OWN, origin: `http://${OWN}`, ...site('same-origin', 'cors', 'empty') }, NO_WEB],
 ]) {
   test(`the console ${expected.arrived ? 'answers' : 'refuses'} ${name}`, async () => {
     const { ask } = await startServer(consoleEnv(3099, env));
@@ -103,11 +123,25 @@ const set = '--smol --preload=data:text/javascript;base64,Ly8gbWluZQ==';
 for (const [name, port, own] of [['a given port', 3099], ['the default port', null], ['a BUN_OPTIONS the person set', 3099, set]]) {
   test(`the console has the guard with ${name}, and only the guard goes once it listens`, async () => {
     const env = consoleEnv(port, own && { BUN_OPTIONS: own });
-    // Archon opens a second server of its own for a GitHub App, so the guard's part is taken out twice.
-    const { server, options, loaded, left, ask } = await startServer(env, 2);
+    const { server, options, loaded, left, ask } = await startServer(env);
     assert.deepEqual(await ask('POST', { host: OWN, origin: FOREIGN }), refused);
     assert.equal(loaded, env.BUN_OPTIONS, 'archon serve must still hand the guard to the server it starts');
     assert.equal(left, own);
     assert.deepEqual([server.port, options.hostname, options.idleTimeout], [3099, '127.0.0.1', 255]);
+  });
+}
+
+test('a refusal says how to open the console at another address', async () => {
+  const { send } = await startServer(consoleEnv(3099));
+  const text = await (await send('GET', { host: 'desk.lan:3099' })).text();
+  assert.equal(text, 'This console answers only its own page. To open it at another address, set WEB_UI_ORIGIN to that address, such as https://console.example.org, and start it again.');
+});
+
+// Archon drops from its environment every name it finds in the project's .env.
+for (const [name, HOST, expected] of [['127.0.0.1 hb gives', '127.0.0.1', '127.0.0.1'], ['127.0.0.1 when hb has no HOST', undefined, '127.0.0.1'], ['address the person gave hb', '0.0.0.0', '0.0.0.0']]) {
+  test(`with a HOST line in the project's .env the console still listens on the ${name}`, async () => {
+    const { options, ask } = await startServer({ ...consoleEnv(3099, { HOST }), HOST: undefined });
+    assert.equal(options.hostname, expected);
+    assert.deepEqual(await ask('GET', { host: 'desk.lan:3099' }), expected === '127.0.0.1' ? refused : answered);
   });
 }

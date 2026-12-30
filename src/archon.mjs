@@ -7086,7 +7086,9 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   const bin = version && version !== active ? engineBinFor(project, version) : archonBinFor(release);
   if (!bin) throw new Error(`Archon ${version} is not installed; install it with hb tools, then open its console`);
   const file = statePath(project, 'ui.json');
-  const childEnv = env ?? archonEnv(release);
+  const childEnv = { ...(env ?? archonEnv(release)) };
+  // Archon answers every website open in the browser when this is unset, empty or *, so the console names its own address (DH-3106).
+  if (['', '*'].includes(childEnv.WEB_UI_ORIGIN ?? '')) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
   const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
   // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this
   // host. Older records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.

@@ -1,4 +1,5 @@
 // DH-1672: Archon servers hb starts listen on 127.0.0.1 unless the environment sets HOST.
+// DH-3106: the console answers only its own page, unless the environment names another address.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -24,27 +25,27 @@ function project() {
   return dir;
 }
 
-// The console's HOST as consoleChild hands it to the spawn seam.
-function consoleHost(dir) {
+// The console's environment as consoleChild hands it to the spawn seam.
+function consoleEnv(dir, port = 3099, options = {}) {
   let seen;
   const child = new EventEmitter();
   child.pid = 4242;
-  consoleChild(dir, 3099, { spawnImpl: (_bin, _args, opts) => { seen = opts.env; return child; } });
-  return seen.HOST;
+  consoleChild(dir, port, { ...options, spawnImpl: (_bin, _args, opts) => { seen = opts.env; return child; } });
+  return seen;
 }
 
-function withHost(value, fn) {
-  const saved = process.env.HOST;
-  if (value === undefined) delete process.env.HOST; else process.env.HOST = value;
-  try { return fn(); } finally { if (saved === undefined) delete process.env.HOST; else process.env.HOST = saved; }
+function withVar(name, value, fn) {
+  const saved = process.env[name];
+  if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  try { return fn(); } finally { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; }
 }
 
 test('with no HOST set, archonEnv and the console bind 127.0.0.1', () => {
   const dir = project();
   try {
-    withHost(undefined, () => {
+    withVar('HOST', undefined, () => {
       assert.equal(archonEnv().HOST, '127.0.0.1');
-      assert.equal(consoleHost(dir), '127.0.0.1');
+      assert.equal(consoleEnv(dir).HOST, '127.0.0.1');
     });
   } finally { removeFolder(dir); }
 });
@@ -52,9 +53,30 @@ test('with no HOST set, archonEnv and the console bind 127.0.0.1', () => {
 test('a HOST the environment sets is kept by archonEnv and the console', () => {
   const dir = project();
   try {
-    withHost('0.0.0.0', () => {
+    withVar('HOST', '0.0.0.0', () => {
       assert.equal(archonEnv().HOST, '0.0.0.0');
-      assert.equal(consoleHost(dir), '0.0.0.0');
+      assert.equal(consoleEnv(dir).HOST, '0.0.0.0');
     });
   } finally { removeFolder(dir); }
 });
+
+for (const [name, set, port, expected] of [
+  ['its own address with the port it was given', undefined, 3099, 'http://127.0.0.1:3099'],
+  ['its own address with the default port', undefined, null, 'http://127.0.0.1:3090'],
+  ['an address the person set', 'https://console.example.org', 3099, 'https://console.example.org'],
+  ['its own address in place of *', '*', 3099, 'http://127.0.0.1:3099'],
+  ['its own address in place of an empty value, which Archon reads as *', '', 3099, 'http://127.0.0.1:3099'],
+]) {
+  test(`the console answers only ${name}`, () => {
+    const dir = project();
+    try {
+      withVar('WEB_UI_ORIGIN', set, () => {
+        assert.equal(consoleEnv(dir, port).WEB_UI_ORIGIN, expected);
+        // hb ui hands consoleChild an environment of its own, with the Archon home the console opens.
+        const env = { ...archonEnv(), ARCHON_HOME: path.join(TEST_TMP, 'own-home') };
+        const seen = consoleEnv(dir, port, { env });
+        assert.deepEqual([seen.WEB_UI_ORIGIN, seen.ARCHON_HOME], [expected, env.ARCHON_HOME]);
+      });
+    } finally { removeFolder(dir); }
+  });
+}

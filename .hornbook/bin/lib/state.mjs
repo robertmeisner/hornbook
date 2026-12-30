@@ -1229,12 +1229,21 @@ const REPAIR_ROUTE = (id) => `; repair them with hb run hornbook-task --task ${i
 export const OWED_REPAIR = 'accepted findings need independent repair evidence';
 
 // A REVIEW task whose only VERIFY gap is owed repair evidence, with no finding left to weigh: its next step is the repair
-// build, a hornbook-task run on its branch (DH-1705). `status` is the derived task status (hb task status --json).
+// build, a hornbook-task run on its branch (DH-1705). One more gap may stand beside it for a finding not kept: a head no
+// review covers, while it is the commit at which the claim began. Claiming landed work moves the branch there, and the
+// repair changes it anyway (DH-3115). `status` is the derived task status (hb task status --json).
 export const repairDue = (status) => {
   const reasons = status?.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [];
+  const owed = (r) => r.startsWith(`${OWED_REPAIR}: `);
+  const start = status?.claim?.baseline;
+  const untouched = !!start && start === status.inputs?.taskBranch && !!status.open?.owed?.some((e) => !e.kept);
   return status?.stage === 'REVIEW' && !status.open?.task?.length && !status.open?.code?.length
-    && reasons.length > 0 && reasons.every((r) => r.startsWith(`${OWED_REPAIR}: `));
+    && reasons.some(owed) && reasons.every((r) => owed(r) || (untouched && r === headUncovered(start)));
 };
+const headUncovered = (head) => `task branch head ${head.slice(0, 12)} is not covered by a review or recheck`;
+// Whether a due repair has a finding of this change of hands in it, so the build comes next and not the check of a kept
+// defect: the claimant starts it, and without a claim an agent who may build takes the task over first (DH-3115).
+export const repairNext = (d) => d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.some((e) => !e.kept);
 // A released task whose finished work lacks only the confirmation of a defect kept from an earlier change of hands: an
 // agent may take it over like a READY one, and its next step is the independent check (DH-3087).
 export const confirmationDue = (d) => !d.claim && d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.every((e) => e.kept);
@@ -2017,7 +2026,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       }
       const outstanding = branchRepairs.filter((r) => !r.repair);
       if (outstanding.length) reasons.push(`${OWED_REPAIR}: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
-      if (!ledgerOnly && taskHead && !headReviewed) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
+      if (!ledgerOnly && taskHead && !headReviewed) reasons.push(headUncovered(taskHead));
     }
     ok = gate('VERIFY', reasons);
   }

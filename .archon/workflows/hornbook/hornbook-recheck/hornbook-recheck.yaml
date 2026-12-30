@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.873 6a91b3756a9affcb8940e119dddcac294f07d2346d0bf75f4bda5e944601fbdf
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.874 583beef96bb08848d9d9ca96a7ed4cf4029c203b49e759f378fb9b9063e7992f
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -102,7 +102,7 @@ nodes:
       - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads. When it needs a copy of a local one, borrow the objects (`git clone --shared`) instead of copying them; such a copy lasts only as long as the repository it borrows from.
       - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
       - Starting a program costs far more than the rule it checks. Call the code that holds the rule, in process, for every variant, and prepare the starting state the same way, not through a chain of commands. Start the real command once per behaviour that only a start shows, such as an exit code. Reserve real repositories, remotes and servers for end-to-end needs. Disable background work in test repositories, including Git maintenance and garbage collection in isolated config (`maintenance.auto = false`, `gc.auto = 0`).
-      - Wait on an event instead of polling with new processes. Wait for reused locks and name the holder. Count uncleared items as pending. Fail at the deadline naming the missing event. On child output parse errors show status, stdout and stderr.
+      - Wait on an event instead of polling with new processes. Wait for a file by looking at it on a timer a few times a second, not with a file watcher: a user has only a few watchers, and other programs can hold them all. Wait for reused locks and name the holder. Count uncleared items as pending. Fail at the deadline naming the missing event. On child output parse errors show status, stdout and stderr.
       - Use short or pathless local socket addresses. Fail immediately with the reason if listen fails.
       - Put `hb slot --short --` in front of a run of a few named test files that you start yourself, and `hb slot --` in front of a longer one, so that it takes its turn beside other work on the machine. It may wait first, so start it in the background where you can. Where the project's own way to run tests waits for its turn by itself, use neither, except around the time limit of a trial (above).
       - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
@@ -157,7 +157,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.873 6a91b3756a9affcb8940e119dddcac294f07d2346d0bf75f4bda5e944601fbdf
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.874 583beef96bb08848d9d9ca96a7ed4cf4029c203b49e759f378fb9b9063e7992f
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

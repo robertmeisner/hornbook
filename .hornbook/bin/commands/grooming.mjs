@@ -939,7 +939,7 @@ export default {
         return null;
       }
       const d = model.derived(id);
-      const misfit = tryoutMisfit(d, { id, head: list.head, file, actor: actor.id, resume: () => resumeText(model, id) });
+      const misfit = tryoutMisfit(d, { id, head: list.head, faults: list.faults.length, file, actor: actor.id, resume: () => resumeText(model, id) });
       if (misfit) throw new Error(misfit);
       const at = Date.now();
       const review = newReceipt('review', id, { base: d.batchBaseline, head: list.head, verdict, findings, run, proposalDigest: digest, confirmedBy: actor.id }, reviewer, 'reviewer', new Date(at).toISOString());

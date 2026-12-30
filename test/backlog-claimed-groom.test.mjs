@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
-import { preflightRun, runInputLine } from '../src/archon.mjs';
+import { preflightRun, runInputLine } from '../src/run-preflight.mjs';
 import { fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const RUN = '2f974b2d-1111-4222-8333-444455556666';

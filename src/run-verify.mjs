@@ -22,7 +22,8 @@ import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT } from './names.mjs';
 import { committedState } from './committed-state.mjs';
 import { recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
-import { CONFLICT, STATUS_READ_MS, archonJson, checksNotApplicable, liveLimits, messagePointer, readDir, releaseFileRoute, runRelease, sha256 } from './archon.mjs';
+import { CONFLICT, STATUS_READ_MS, archonJson, checksNotApplicable, liveLimits, readDir, runRelease, sha256 } from './archon.mjs';
+import { messagePointer, releaseFileRoute } from './run-preflight.mjs';
 import { cancellationCaller, isOperatorStop, operatorStopResult, operatorStops, quotaStopsFor, recordOperatorStop } from './run-stops.mjs';
 import { appendRunsLine, billingFor, claudeConfigOf, conflictAnchor, deliveryLaunchOf, journalLines, latestAttemptOf, profileOf, recordedStop, runModes } from './verdict-recording.mjs';
 

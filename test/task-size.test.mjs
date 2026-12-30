@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/archon.mjs';
+import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/run-preflight.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';

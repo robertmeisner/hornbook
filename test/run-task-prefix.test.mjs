@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 
 const NO_PROJECT = path.join(TEST_TMP, 'no-project');
 const refusal = /without --task cannot begin "Backlog task"/;

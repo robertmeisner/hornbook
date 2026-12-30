@@ -3,7 +3,7 @@
 // gets no such note.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRunInput } from '../src/archon.mjs';
+import { readRunInput } from '../src/run-preflight.mjs';
 import { fixtures, task } from './backlog-helpers.mjs';
 import { startBuild } from './stub-launch.mjs';
 

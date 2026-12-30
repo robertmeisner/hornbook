@@ -10,7 +10,7 @@ import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import { quotaProject } from './quota-failover-fixture.mjs';
 import { handoffIo } from '../src/quota-handoff.mjs';
-import { runInputLine } from '../src/archon.mjs';
+import { runInputLine } from '../src/run-preflight.mjs';
 
 // A roster of four profiles in allowed order. `b` shares a's Claude pool under another reference, `c` is another class,
 // `d` is the first that is genuinely free. Accounts are the non-secret routes resolveAccounts returns.

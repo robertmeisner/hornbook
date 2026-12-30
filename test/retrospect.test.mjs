@@ -9,7 +9,7 @@ import { tmp } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease } from '../src/build.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import {
   DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, STEP_NAMES, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchIntegrate, leadsText } from '../src/integrate.mjs';
 import { fixtures, git, importCommits, receiptFile, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';

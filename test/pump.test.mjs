@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
 import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
 import { statePath } from '../src/names.mjs';

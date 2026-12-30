@@ -239,6 +239,8 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   stubTask(p, { title, description: `${marker}\n${'x'.repeat(100000)}` });
   const result = await runWorkflow(p, 'hornbook-task', 'original words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 120000, pollMs: 50 });
   assert.equal(result.exitCode, 0);
+  // DH-3102: a run hb follows in the foreground is watched for sleep as a detached one is.
+  assert.deepEqual(result.sleeps, process.platform === 'linux' ? [] : undefined);
   const calls = stateRuns();
   assert.equal(calls.length, 1);
   const call = calls[0];

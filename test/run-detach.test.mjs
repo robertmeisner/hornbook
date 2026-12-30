@@ -482,6 +482,8 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.ok(!log.includes('failure evidence') && !log.includes(`run ${UUID} failed`), log);
     await until(() => fs.existsSync(runRecordOf(detail.transcript_path)), 'the supervisor to record the completed run');
     assert.deepEqual(verdictLines().map((l) => l.verdict), ['blocked']);
+    // DH-3102: watched from start to end without a sleep; only on Linux does the second clock stand still while the computer sleeps.
+    assert.deepEqual(JSON.parse(fs.readFileSync(runRecordOf(detail.transcript_path), 'utf8')).sleeps, process.platform === 'linux' ? [] : undefined);
   });
 
   test('a checked decision-pause still records its final verdict when the run ends', async () => {

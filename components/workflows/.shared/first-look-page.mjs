@@ -1,6 +1,7 @@
 // Draws a page for a first look, at the width of a phone and of a desktop, as a visitor sees it who only scrolls: the first window,
 // what scrolls in something in front of the page, then the rest of the page and of the boxes that scroll by themselves in pieces
-// that overlap, without what stays in place and hides them. first-look-in-page.mjs decides where each picture is taken. What is still in no picture is named.
+// that overlap, without what stays in place and hides them. first-look-in-page.mjs decides where each picture is taken. What is
+// still in no picture is named.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';

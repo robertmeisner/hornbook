@@ -161,7 +161,7 @@ async function show({ look, printed, copy, root, seen, env, browserEnv, start, o
   }
   if (PAGE.test(file)) {
     onStage('the page was drawn');
-    return { what: 'a page on a phone and on a desktop, each time first the window as a visitor meets it, then the rest in pieces that overlap, with boxes that scroll opened and without the bars that stay in place', texts: [],
+    return { what: 'a page on a phone and on a desktop, each time first the window as a visitor meets it, then the rest of the page and of each box that scrolls by itself in pieces that overlap, as somebody sees them who scrolls, without what stays in place and hides them', texts: [],
       ...await drawPage({ page: file, copy, root, seen, env: browserEnv, open, browserFor }) };
   }
   if (PICTURE.test(file)) {

@@ -1,6 +1,6 @@
-// Draws a page for a first look, at the width of a phone and of a desktop: the first window as a visitor meets it, then the rest
-// cut into pieces that overlap, without the bars that stay in place and with every box that scrolls as high as what it holds.
-// So the page scrolls in one way only, and nothing is only ever behind something. What is still in no picture is named.
+// Draws a page for a first look, at the width of a phone and of a desktop, as a visitor sees it who only scrolls: the first window,
+// then the rest of the page and of the boxes that scroll by themselves in pieces that overlap, without what stays in place and
+// hides them. first-look-in-page.mjs decides where each picture is taken. What is still in no picture is named.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -10,8 +10,6 @@ import { KEY, inPage } from './first-look-in-page.mjs';
 
 const WIDTHS = [[390, 'on a phone'], [1440, 'on a desktop']];
 const MAX_PICTURES = 6;
-// Two pieces share this much, so no line of text is cut in both.
-const OVERLAP = 64;
 // A model gets a picture whose longer side has at most about this many pixels; it would make a larger one smaller itself.
 export const LONGEST = 1560;
 // How long one place may take to stand still, and one on a page that already did not.
@@ -131,57 +129,34 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   const first = await stand(async () => { await ask('before'); return shot(); }, 3);
   await ask('stay');
   await ask('open');
-  await ask('walk');
   const uncover = async () => { let times = 0; while (await ask('uncover')) if (++times === 5) break; return times > 0; };
   await uncover();
-  let y = await ask('start');
-  let { width: across, height, window, across: inWindow } = await ask('size');
+  await ask('walk');
+  await uncover();
+  let { width: across } = await ask('size');
+  const { window, across: inWindow } = await ask('size');
   // The first window showed only the left part of a wider page.
-  const wide = across > inWindow + 1;
-  if (wide) y = 0;
-  const most = Math.max(width * 3, inWindow);
+  const wide = across > inWindow + 1, most = Math.max(width * 3, inWindow);
   if (across > most) {
     leftOut.push(`what lies to the right of the first ${Math.round(most)} pixels`);
     across = most;
   }
-  const pieces = [], gaps = [];
-  if (height > y) y = Math.max(0, y - OVERLAP);
-  const factor = Math.min(1, LONGEST / (Math.max(across, window) * scale));
+  if (wide) await ask('widen', across);
+  await ask('start');
+  const pieces = [], factor = Math.min(1, LONGEST / (Math.max(across, window) * scale));
   small = factor * scale < 0.6;
-  for (let n = 2; y < height; n++) {
-    if (n === MAX_PICTURES && height - y > window) {
-      // The last picture still shows the first pixels of that way.
-      if (height - window - y > OVERLAP) {
-        leftOut.push(`the page from ${Math.round(y + OVERLAP)} to ${Math.round(height - window)} of ${height} pixels below its top`);
-        gaps.push([y, height - window]);
-      }
-      y = height - window;
-    }
-    const at = await ask('go', y);
-    // What moves with the page can make it shorter here than it was at its top.
-    ({ height } = await ask('size'));
-    if (height <= y) break;
-    const end = Math.min(height, y + window);
-    // A picture of more than the window changes the page while it is taken: what fades in with the window goes out again, and a
-    // background that stays in place is not there. So only a page that is wider than the window is shown that way.
-    const take = async () => {
-      await ask('before', y, end, across);
-      return shot({ captureBeyondViewport: wide || end > at + window + 1, clip: { x: 0, y, width: across, height: end - y, scale: factor } });
-    };
+  // A picture of more than the window changes the page while it is taken: what fades in with the window goes out again, and a
+  // background that stays in place is not there. So only a page that is wider than the window is shown that way.
+  const take = async () => shot({ captureBeyondViewport: wide, clip: { ...await ask('before'), scale: factor } });
+  for (let left = MAX_PICTURES - 1; left > 0 && await ask('next', left); left--) {
     let data;
     // What stays in place may come only while the page stands here.
     for (let again = 0; again < 3; again++) { await uncover(); data = await stand(take); if (!(await uncover())) break; }
-    await ask('picture', y, end, across);
-    const now = await ask('size'), done = end >= height;
-    pieces.push([data, `pixels ${Math.round(y)} to ${Math.round(end)} of ${now.height} from the top${done && now.height <= height + 1 ? ' (the lower end)' : ''}`]);
-    ({ height, window } = now);
-    if (height <= end + 1) break;
-    if (n === MAX_PICTURES) { leftOut.push(`what comes below ${Math.round(end)} pixels, because the page goes on while somebody scrolls it`); gaps.push([end, Infinity]); break; }
-    y = end - OVERLAP;
+    pieces.push([data, await ask('picture')]);
   }
-  const names = await ask('unseen', gaps);
+  const whole = !pieces.length && await ask('whole'), names = await ask('unseen');
   leftOut.push(...names.slice(0, 5), ...(names.length > 5 ? [`${names.length - 5} more parts of the page`] : []));
-  save(first, pieces.length || leftOut.length ? 'the first window' : 'the whole page');
+  save(first, whole && !leftOut.length ? 'the whole page' : 'the first window');
   for (const piece of pieces) save(...piece);
   return { leftOut, restless, small };
 }

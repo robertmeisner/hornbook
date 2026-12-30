@@ -258,8 +258,8 @@ drawn('an ordinary page keeps its height, the ground of its words and its panels
     <section class="cards">${'<a>Hall</a>'.repeat(4)}<div style="overflow-y:auto;height:100px"><p style="height:120px;margin:0">Seats</p></div></section>
     <section style="display:grid;height:300px;grid-template-columns:1fr 1fr"><img src="${photo}" style="grid-area:1/1;width:100%;height:100%;min-height:0;object-fit:cover">
       <div style="grid-area:1/1;align-self:end;height:100px;background:rgb(0,0,255);mix-blend-mode:screen"></div><div style="overflow-y:auto"><p style="height:500px;margin:0">Dates</p></div></section>
-    <section style="display:grid;height:300px;grid-template-columns:1fr 1fr"><div class="panel"><div style="height:500px">Prices</div>${strip('red', '400px')}</div><div style="aspect-ratio:3/2">Plan</div></section>
-    <p hidden="until-found" style="height:100px;background:rgb(255,255,0)">The closed answer</p></main>${strip('magenta', '1700px')}`,
+    <section style="display:grid;height:300px;grid-template-columns:1fr 1fr"><div class="panel"><div style="height:500px">Prices</div>${strip('red', '400px')}</div><div style="aspect-ratio:3/2;min-width:0">Plan</div></section>
+    <div hidden="until-found"><p style="height:100px;background:rgb(255,255,0)">The closed answer</p></div></main>${strip('magenta', '1700px')}`,
   `.cards { display: grid; grid-template-columns: 1fr 1fr } .cards a::after { content: ''; display: block; height: 2px; transition: all 0.3s } .panel { position: relative; height: 100%; overflow-y: auto; transition: all 0.4s }`) }, 'a.html');
   for (const where of both) {
     assert.deepEqual(whole(where), ['cyan', 'green', 'magenta', 'red'], where);
@@ -278,7 +278,7 @@ drawn('a chat, a side bar and a frame that open away from their beginning are sh
     'frame.html': page(`<div style="height:1500px">Map</div>${strip('yellow', '0px')}${strip('cyan', '1400px')}<script>onload = () => scrollTo(0, 1e6);</script>`),
   }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['blue', 'cyan', 'green', 'magenta', 'red', 'yellow'], where);
-  assert.deepEqual(Object.keys(seen[0].high).sort(), ['cyan', 'green', 'magenta'], 'the first picture shows each as it opens');
+  assert.deepEqual(Object.keys(seen[0].high).filter((name) => seen[0].high[name] > 140).sort(), ['cyan', 'green', 'magenta'], 'the first picture shows each as it opens');
   assert.doesNotMatch(answer, /^Left out/m);
 });
 
@@ -323,7 +323,7 @@ drawn('what is left of a box and what only the wheel moves is named, and neither
 drawn('a page is scrolled in steps, and a consent window takes its scroll lock with it', async () => {
   // The chart counts the marks that pass the middle of the window, one after the other, as a visitor's scrolling does.
   const { whole, answer } = await lookAt({ 'a.html': page(`<div style="height:400vh">The shop</div>${[1, 2, 3, 4].map((n) => `<i style="position:absolute;top:${60 + n * 20}vh;height:19vh;width:1px"></i>`).join('')}
-    <div id="chart" style="position:absolute;top:185vh;height:100px;width:100%;background:black"></div>${strip('blue', 'calc(400vh - 100px)')}
+    <div id="chart" style="position:absolute;top:190vh;height:100px;width:100%;background:black"></div>${strip('blue', 'calc(400vh - 100px)')}
     <div style="position:fixed;inset:0;background:rgba(0,0,0,0.8);color:white;z-index:9">Do you agree?</div>
     <script>
       let next = 0; const marks = [...document.querySelectorAll('i')];

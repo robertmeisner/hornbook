@@ -10,7 +10,7 @@ import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
-import { observeQuotaStop, quotaStopsFor, quotaWatcher } from '../src/archon.mjs';
+import { observeQuotaStop, quotaStopsFor, quotaWatcher } from '../src/run-stops.mjs';
 import { checkRun, withRecordLock } from '../src/verdict-recording.mjs';
 import { projectIo } from '../src/pump.mjs';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';

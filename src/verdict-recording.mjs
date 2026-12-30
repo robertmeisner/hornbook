@@ -27,7 +27,8 @@ import { TRYOUT } from './tryout.mjs';
 import { confirmTryout } from './tryout-confirm.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { GRILLS, ROUND, hash32, jsonOrNull, readReview, roundGrills, roundProblems, runArtifacts, verifyRun } from './run-verify.mjs';
-import { ADJUDICATE, CONFLICT, OPERATOR_STOP_WORKFLOWS, RECHECK, STATUS_READ_MS, actorOf, ancestor, archonJson, checkOperatorStop, confirmAdjudication, confirmRecheck, deliver, filer, gone, goneAnswer, inspectProposal, inspectedReceipt, leadingTaskId, ledgerTip, managedBuildBranch, nodeActor, observeQuotaStopLocked, operatorStopResult, operatorStops, ownerGone, protectedSelection, quotaCustodyRefusal, readDir, recordInterrupted, recordedHome, recoverSourceIntent, routeChange, runRoute, taskScript } from './archon.mjs';
+import { ADJUDICATE, CONFLICT, RECHECK, STATUS_READ_MS, actorOf, ancestor, archonJson, confirmAdjudication, confirmRecheck, deliver, filer, gone, goneAnswer, inspectProposal, inspectedReceipt, leadingTaskId, ledgerTip, managedBuildBranch, nodeActor, ownerGone, protectedSelection, readDir, recordedHome, recoverSourceIntent, routeChange, runRoute, taskScript } from './archon.mjs';
+import { OPERATOR_STOP_WORKFLOWS, checkOperatorStop, observeQuotaStopLocked, operatorStopResult, operatorStops, quotaCustodyRefusal, recordInterrupted } from './run-stops.mjs';
 
 export const RUNS = (project) => statePath(project, 'runs.jsonl');
 // The runs whose verdict this process wrote down: a landing that is then refused has one too (DH-2910).

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { ACTIVE, activeRelease, answerRun, archonEnv, archonJson, confirmedTryout, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, TERMINAL_RUN, runHomeFor, staleReport, staleRuns, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { reviewContract, runArtifacts, runArtifactsOf } from '../src/run-verify.mjs';
 import { allRunsJson } from '../src/run-listings.mjs';
-import { operatorStopResult, operatorStops } from '../src/archon.mjs';
+import { operatorStopResult, operatorStops } from '../src/run-stops.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { readHostLoad } from '../src/host-load.mjs';
 import { readPump } from '../src/ui-pump.mjs';

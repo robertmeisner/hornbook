@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { isOperatorStop, operatorStops } from './archon.mjs';
+import { isOperatorStop, operatorStops } from './run-stops.mjs';
 import { journalLines, settledRunLine } from './verdict-recording.mjs';
 import { listedArtifactsOf } from './run-verify.mjs';
 import { archonRuns, cleanRemove, fetchedBacklog, journal, key, worktrees } from './clean.mjs';

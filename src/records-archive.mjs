@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { engineHomes } from './archon-home.mjs';
-import { isOperatorStop, operatorStops } from './archon.mjs';
+import { isOperatorStop, operatorStops } from './run-stops.mjs';
 import { journalLines } from './verdict-recording.mjs';
 import { archonRuns, fetchedStages } from './clean.mjs';
 import { currentVerdicts } from './evidence.mjs';

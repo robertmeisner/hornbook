@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { UUID, RUNS_FILE, bin, interruptedLines, p, publish, reset, root, sh, status, subs, taskRun, worktree, write } from './cut-off-project.mjs';
-import { abandonAdvice, cancelRun, clearOldPausedRun, operatorStopResult, retireSettledRun } from '../src/archon.mjs';
+import { abandonAdvice, cancelRun, clearOldPausedRun, retireSettledRun } from '../src/archon.mjs';
+import { operatorStopResult } from '../src/run-stops.mjs';
 import { validate } from '../src/manifest.mjs';
 
 const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';

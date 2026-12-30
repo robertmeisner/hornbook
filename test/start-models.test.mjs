@@ -7,10 +7,10 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { monitorDir, pumpLockAddress } from '../src/pump-status.mjs';
+import { routeOf } from '../src/release-target.mjs';
 import * as startLines from '../src/start-models.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { fixtures, git, importCommits } from './backlog-helpers.mjs';
-import { privateRoute } from './private-route-fixture.mjs';
 import { variant } from './profile-run-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -180,5 +180,10 @@ test('hb start tells who coordinates open tasks to start a stopped pump, and nob
   const pump = net.createServer((s) => { s.on('error', () => {}); s.end('4242\n'); });
   await new Promise((resolve, reject) => { pump.once('error', reject); pump.listen(pumpLockAddress(project, { bind: true }), resolve); });
   try { assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null); } finally { await new Promise((resolve) => pump.close(resolve)); }
-  assert.equal(await startLines.stoppedPumpLine(privateRoute(fixtures.tasks(0)).project, 'claude:coord'), null);
+  const own = path.join(project, '../own.git');
+  git(project, 'init', '-q', '--bare', own);
+  git(project, 'remote', 'add', 'hb-private', own);
+  writeJson(path.join(project, 'harness.json'), { workflowRemote: 'hb-private' });
+  assert.equal(routeOf(project).route?.alias, 'hb-private');
+  assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null);
 });

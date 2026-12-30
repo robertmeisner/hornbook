@@ -40,7 +40,7 @@ import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
-import { movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
+import { landPump, movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { waitLine, yesCommand } from './pump-gather.mjs';
 import { overheadLine } from './landing-overhead.mjs';
@@ -689,10 +689,12 @@ function monitorLine(m) {
   return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}${behind}`;
 }
 
-// DH-1758: the pump's state from the same read as the monitor line, and how a live pump was started.
-function pumpLine(m) {
+// DH-1758: the pump's state from the same read as the monitor line, and how a live pump was started. `start` is the
+// command that starts a stopped one (DH-3132), left out on a private route.
+export function pumpLine(m, start) {
   if (m.unavailable) return `pump: unavailable (${m.unavailable})`;
   const line = `pump: ${m.pump.state} (${m.pump.reason})`;
+  if (m.pump.state === 'stopped' && start) return `${line}; start it with ${start}`;
   if (['stopped', 'unavailable'].includes(m.pump.state)) return line;
   // DH-2355: a pump running lowered says so, and how to start it at normal priority.
   const wait = m.landingWait ? `; ${waitLine(m.landingWait)}` : '';
@@ -819,10 +821,11 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   // decision or a run whose process is gone already.
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
+  const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
-    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
+    laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, quotaStop: buildQuotaStop(project, quota.rows ?? [], env, nowMs, monitor), privateRoute,
     launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
@@ -840,6 +843,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(landYes.length && { landYes }),
     ...(requests.length && { pumpRequests: requests }),
     ...(landingOverhead && { landingOverhead }),
+    ...(monitor?.pump?.state === 'stopped' && !privateRoute && { pumpStart: landPump(as) }),
     ...(route.key && { privatePump: privatePump(route.alias, as ?? undefined) }),
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
@@ -1050,7 +1054,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
-  if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor));
+  if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor, result.pumpStart));
   if (result.landingOverhead) lines.push(result.landingOverhead);
   if (result.privatePump) lines.push(privatePumpLine(result.privatePump));
   if (result.retro) lines.push(retroLine(result.retro));

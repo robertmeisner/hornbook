@@ -1,11 +1,15 @@
 // The model plan hb start shows: the active release's default provider profile (or, without one a run can select, the
 // release's own model map, else its workflow files) with the model and effort of the build, review and groom steps. It
 // reads only the verified local release: no provider call, no sign-in check, and never an account reference, a key name or a folder.
+// Beside it, the line that tells a coordinator how to start a stopped pump.
 import fs from 'node:fs';
+import { briefMonitor, pumpLine } from './brief.mjs';
+import { landPump } from './brief-moves.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
+import { routeOf } from './release-target.mjs';
 
 // [the word shown, workflow, its steps (null for all), whether a release without them says so]
 const ROLES = [
@@ -78,4 +82,13 @@ export function modelPlanLines(project) {
     ...choiceLines(models),
     '  in your first message, tell the person this plan and the model you run on yourself; say when either changes',
   ];
+}
+
+// hb brief's pump line for `actor` while no pump runs, else null: also when that cannot be read, and on a private route,
+// where a pump lands nothing (DH-3132). A stopped pump is known without Archon's runs, so they are not asked for.
+export async function stoppedPumpLine(project, actor) {
+  const { route } = routeOf(project);
+  if (!route || route.key) return null;
+  const monitor = await briefMonitor(project, { archon: { runs: () => ({ runs: [] }) } });
+  return monitor.pump?.state === 'stopped' ? pumpLine(monitor, landPump(actor)) : null;
 }

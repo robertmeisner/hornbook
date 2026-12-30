@@ -23,6 +23,9 @@ export const privatePump = (alias, actor = '<host:name>') => ({
 });
 export const privatePumpLine = (p) => `pump on the private route ${p.route}: ${p.command} keeps builds and grooms going up to its cycle limit; ${p.once} tries one cycle; landing is by hand: ${p.landing.join(', then ')}`;
 
+// The command that starts a pump which also lands and stays up, for a project whose route lets the pump land (DH-3132).
+export const landPump = (actor) => `hb pump --as ${actor ?? '<you>'} --land --continuous --detach`;
+
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
 // tasks, parents and tasks whose clone lacks the history that confirms their landing (historyFetch, DH-2740) skipped, up
 // to the lane size.
@@ -108,7 +111,22 @@ function waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age }) 
 const approvalCommand = (id, you, summary) => (you?.next?.task === id && you.next.lines?.find((l) => l.startsWith('hb ')))
   || `hb task ready ${id} --channel "${summary ? CHANNEL_SUMMARY : "<the PO's words and where they said them>"}" --as <po>`;
 
-// Every applicable move in the Scope order: landing when it is due (landingReason), READY builds that have waited too long
+// The landing move while no pump runs and the route lets a pump land (DH-3132): start one. It builds too, so it covers the
+// `parallel` tasks that can be built now, or names what holds them; the landing by hand stays named for an urgent task.
+function startPumpMove({ waiting, ids, reason, parallel, hold, who }) {
+  const builds = plural(parallel.length, 'build');
+  return {
+    action: `start the pump to land ${plural(waiting.length, 'task')}${parallel.length && !hold ? ` and start ${builds}` : ''}`,
+    reason: [reason, ...(/no pump runs$/.test(reason) ? [] : ['no pump runs']),
+      ...(!parallel.length ? [] : hold ? [`${builds} wait${parallel.length === 1 ? 's' : ''} until the hold ends: ${hold.text} (hb guide ${hold.guide})`]
+        : [`${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')})`]),
+      `for a task that has to land now: hb lane prep ${ids.join(' ')}`].join('; '),
+    command: landPump(who),
+  };
+}
+
+// Every applicable move in the Scope order: landing when it is due (landingReason; with no pump running, startPumpMove,
+// which takes the place of both build moves), READY builds that have waited too long
 // while no pump starts them (waitingBuildMove), runs to record (oldest first),
 // groomed tasks waiting for hb task split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then
 // READY builds; while a pump starts builds (`pump`, briefMonitor's read), the build move says the pump starts them and
@@ -118,6 +136,8 @@ const approvalCommand = (id, you, summary) => (you?.next?.task === id && you.nex
 export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, quotaStop = null, privateRoute = false, checksNone = false } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
+  const parallel = Array.isArray(backlog?.plan?.parallel) ? backlog.plan.parallel : [];
+  let startsPump = false;
   // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
   if (launchBlock?.launchBlocked === 'sign-in') {
     moves.push({ action: 'sign in to the AI program the pump needs',
@@ -144,10 +164,11 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
     if (checksNone && waiting.length) moves.push({ action: 'add a check', reason: `${plural(waiting.length, 'task')} ${waiting.length === 1 ? 'waits' : 'wait'} at VERIFY; ${NO_CHECK_FINISHED}`, command: 'hb build --bump patch' });
     const reason = !checksNone && landingReason({ waiting, flow, tasks, size, pump, privateRoute, age });
     const ids = waiting.slice(0, size);
-    if (reason) moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`, reason, command: `hb lane prep ${ids.join(' ')}` });
+    startsPump = Boolean(reason) && pump?.pump?.state === 'stopped' && !privateRoute;
+    if (startsPump) moves.push(startPumpMove({ waiting, ids, reason, parallel, hold: buildHold(pump, quotaStop, Date.parse(flow?.now)), who }));
+    else if (reason) moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`, reason, command: `hb lane prep ${ids.join(' ')}` });
   }
-  const parallel = Array.isArray(backlog?.plan?.parallel) ? backlog.plan.parallel : [];
-  const waitingBuild = waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age });
+  const waitingBuild = !startsPump && waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age });
   if (waitingBuild) moves.push(waitingBuild);
   const time = (e) => { const t = Date.parse(e.since); return Number.isFinite(t) ? t : Infinity; };
   const finished = entries(toRecord).filter((e) => e.kind === 'run').sort((a, b) => time(a) - time(b));
@@ -177,7 +198,7 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
       reason: `${d.task} is groomed and waits only for PO approval, ${i + 1} of ${approvals.length} such tasks`,
       command: approvalCommand(d.task, you, backlog?.settings?.keepQuotes?.value === false) });
   }
-  if (waitingBuild) return moves;
+  if (waitingBuild || startsPump) return moves;
   if (parallel.length && pumpStartsBuilds(pump)) {
     moves.push({ action: `let the pump start ${plural(parallel.length, 'build')}`,
       reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); the pump is ${pump.pump.state} with ${plural(pump.settings.builds, 'build place')} and claims and starts them itself`,

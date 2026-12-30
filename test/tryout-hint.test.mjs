@@ -29,6 +29,7 @@ const CASES = [
   ['a large task', { size: 'L' }, true],
   ['a very large task', { size: 'XL' }, true],
   ['a small change to a path the project names', { size: 'S', paths: ['docs/', 'src/dh-1'] }, true],
+  ['a small change that moves a file out of a path the project names', { size: 'S', paths: ['pay/'] }, true],
   ['a small change beside a path the project names', { size: 'S', paths: ['src/dh'] }, false],
   ['a large task whose head was tried out', { size: 'L', tried: 'head' }, false],
   ['a large task that was tried out at an older head', { size: 'L', tried: 'base' }, true],
@@ -39,12 +40,15 @@ test('hb deliver names the tryout before the landing for a large or sensitive ch
   git(project, 'init', '-q', '-b', 'main');
   git(project, 'config', 'user.name', 'tester');
   git(project, 'config', 'user.email', 'tester@example.com');
-  git(project, 'commit', '-q', '--allow-empty', '-m', 'start');
+  fs.mkdirSync(path.join(project, 'pay'));
+  fs.writeFileSync(path.join(project, 'pay/a.txt'), 'a\n');
+  git(project, 'add', 'pay');
+  git(project, 'commit', '-qm', 'start');
   const base = git(project, 'rev-parse', 'HEAD');
   git(project, 'update-ref', 'refs/remotes/origin/main', base);
+  // The change only moves the file, so Git reports a rename.
   fs.mkdirSync(path.join(project, 'src/dh-1'), { recursive: true });
-  fs.writeFileSync(path.join(project, 'src/dh-1/a.txt'), 'a\n');
-  git(project, 'add', 'src');
+  git(project, 'mv', 'pay/a.txt', 'src/dh-1/a.txt');
   git(project, 'commit', '-qm', 'the change');
   const head = git(project, 'rev-parse', 'HEAD');
 

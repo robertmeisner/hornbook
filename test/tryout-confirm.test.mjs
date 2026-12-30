@@ -100,6 +100,8 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
     const done = await t.confirm();
     assert.equal(done.status, 0, done.stderr);
     assert.equal(stageOf(t.p, 'DH-1'), 'REVIEW');
+    // codex:w1 holds the claim and claude:coord coordinates, so hb deliver refuses both; nextBuild shows that this one starts.
+    assert.match(done.stdout, /whoever holds its claim repairs it with hb run hornbook-task --task DH-1 --as <you>/);
     assert.deepEqual(t.receipts(), ['adjudication', 'review']);
     // Fault and repair reach the build through its own message, which nobody wrote by hand.
     const message = t.nextBuild();
@@ -121,8 +123,8 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
 test('a fault set aside with a reason does not reach the build', () => {
   const t = tried('VERIFY', [BLOCKER, SMALLER]);
   const before = t.tip();
-  for (const [given, why] of [['2-1', /reason/], ['9-9: not ours', /9-9/]]) {
-    const refused = t.typed('--digest', t.digest, '--set-aside', given);
+  for (const [given, why] of [[['2-1'], /reason/], [['9-9: not ours'], /9-9/], [['2-1: the page wants it so', '2-1: only in an old browser'], /fault 2-1 twice/]]) {
+    const refused = t.typed('--digest', t.digest, ...given.flatMap((text) => ['--set-aside', text]));
     assert.equal(refused.status, 1);
     assert.match(refused.stderr, why);
   }
@@ -174,21 +176,38 @@ test('a wrong digest, another actor and a changed repair record nothing, and a c
 });
 
 test('a list that no longer fits its task is not recorded, and hb names the way on', async () => {
+  const refusal = async (t, ...says) => {
+    const before = t.tip();
+    const refused = await t.confirm();
+    assert.equal(refused.status, 1);
+    for (const said of says) assert.match(refused.stderr, said);
+    assert.ok(refused.stderr.includes(t.file), 'hb says where the list is');
+    nothingRecorded(t, before);
+    return refused.stderr;
+  };
   const finished = tried('ACCEPTANCE', [BLOCKER]);
   advance(finished.p, 'DH-1', 'DONE');
+  await refusal(finished, /DH-1 is finished/, /hb task new/);
+
   const moved = tried('VERIFY', [BLOCKER]);
+  task(moved.p, ['pause', 'DH-1', '--reason', 'hold'], { as: COORDINATOR });
+  const paused = await refusal(moved, /DH-1 is paused/, /only a person resumes it: its PO \(human:robert\)/);
+  // The command it names works as printed, once the words are filled in.
+  const [, resume] = /`hb task (resume [^`]+)`/.exec(paused);
+  const args = [...resume.replace(/"<[^"]*>"/g, '"go on"').matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word);
+  assert.equal(args.at(-1), COORDINATOR);
+  task(moved.p, args.slice(0, -2), { as: args.at(-1) });
+  assert.equal(task(moved.p, ['status', 'DH-1', '--json']).condition, null);
+
   git(moved.p, 'checkout', '-q', '-B', 'work', 'origin/hb/task/DH-1');
   git(moved.p, 'commit', '-q', '--allow-empty', '-m', 'another repair');
   git(moved.p, 'push', '-q', 'origin', 'work:hb/task/DH-1');
   git(moved.p, 'checkout', '-q', 'main');
   const review = { base: task(moved.p, ['status', 'DH-1', '--json']).batchBaseline, head: git(moved.p, 'rev-parse', 'work'), findings: [] };
   task(moved.p, ['record', 'DH-1', 'review', '--file', writeJsonFile(moved.root, 'r.json', review)], { as: 'claude:reviewer' });
-  for (const [t, why, next] of [[finished, /DH-1 is finished/, /hb task new/], [moved, /another head|reviewed again/, /hb run hornbook-tryout --task DH-1/]]) {
-    const before = t.tip();
-    const refused = await t.confirm();
-    assert.equal(refused.status, 1);
-    for (const said of [why, next]) assert.match(refused.stderr, said);
-    assert.ok(refused.stderr.includes(t.file), 'hb says where the list is');
-    nothingRecorded(t, before);
-  }
+  await refusal(moved, /reviewed again/, /hb run hornbook-tryout --task DH-1/);
+
+  // Back without a review: nothing may send the reader to look for one.
+  task(moved.p, ['scope-change', 'DH-1', '--reason', 'narrower', '--channel', 'chat: yes'], { as: 'human:robert' });
+  assert.doesNotMatch(await refusal(moved, /no reviewed change now/, new RegExp(`at ${stageOf(moved.p, 'DH-1')}`), /hb run hornbook-tryout --task DH-1/), /reviewed again/);
 });

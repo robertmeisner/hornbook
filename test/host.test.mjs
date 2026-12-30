@@ -328,14 +328,14 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), lockFingerprint: forgedLock }));
   const forged = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(forged.status, 1);
-  assert.match(forged.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
+  assert.match(forged.stderr, /recovery requires a verified Archon record contract .*0\.20\.2 or 0\.21\.2\)/);
   assert.equal(fs.existsSync(marker), false);
   writeLock(path.dirname(newerFile), newer.tools);
   fs.writeFileSync(newerFile, JSON.stringify(newer));
   fs.writeFileSync(activeFile, activation);
   const unsupported = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(unsupported.status, 1);
-  assert.match(unsupported.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
+  assert.match(unsupported.stderr, /recovery requires a verified Archon record contract .*0\.20\.2 or 0\.21\.2\)/);
   // An older correctly completed run is not the recovery case: its recorded host is delegated, and it records nothing here.
   const completed = hb('run', '--check', doneId, '--as', 'test:me');
   assert.equal(completed.status, 0, completed.stderr);
@@ -344,7 +344,7 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   // A finished historical groom needs a verified recording engine before its gates can be checked.
   const otherWorkflow = hb('run', '--check', groomId, '--as', 'test:me');
   assert.equal(otherWorkflow.status, 1);
-  assert.match(otherWorkflow.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
+  assert.match(otherWorkflow.stderr, /recovery requires a verified Archon record contract .*0\.20\.2 or 0\.21\.2\)/);
   assert.equal(fs.existsSync(path.join(groomArtifacts, 'run-record.json')), false);
   const waited = hb('run', '--wait', id, '--as', 'test:me');
   assert.equal(waited.status, 0, waited.stderr);
@@ -429,7 +429,7 @@ test('recovery binding detects a changed activation or engine identity', () => {
       fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
       return { dir, release };
     };
-    const query = make('old'), active = make('new');
+    const query = make('old'), active = make('new', { ...tool, version: '0.21.2' });
     const activation = { release: 'new', content: active.release.content, lockFingerprint: active.release.lockFingerprint };
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
     const historical = make('candidate', { ...tool, version: '0.20.2' });

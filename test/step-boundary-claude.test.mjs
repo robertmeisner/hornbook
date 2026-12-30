@@ -105,7 +105,7 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
     ['an explicit profile', { profile: 'claude-api' }, /takes no --profile/],
     ['another platform', { platform: 'darwin-arm64' }, /Linux x64/],
     ['a boundary that cannot be enforced', { enforce: () => false }, /namespace and read-only mount checks failed/],
-    ['a tampered pin', { pinned: () => { throw new Error('the matching installed Archon 0.20.2 Claude provider is required'); } }, /Claude provider is required/],
+    ['a tampered pin', { pinned: () => { throw new Error('the matching installed Archon 0.21.2 Claude provider is required'); } }, /Claude provider is required/],
   ];
   for (const [name, over, reason] of refusals) {
     const decision = admit(over);
@@ -502,7 +502,7 @@ test('the pinned Archon and Claude provider plugin are verified, and a tampered 
   const ready = admit();
   assert.equal(ready.available, true, ready.reason);
   assert.deepEqual([ready.approved.bin, ready.approved.pluginBin, ready.approved.receipt], [binary, plugin, receipt]);
-  for (const [name, target, reason] of [['plugin', plugin, /Claude provider is required/], ['Archon', binary, /pinned Archon 0.20.2 executable is required/]]) {
+  for (const [name, target, reason] of [['plugin', plugin, /Claude provider is required/], ['Archon', binary, /pinned Archon 0.21.2 executable is required/]]) {
     tamper(target);
     const refused = admit();
     assert.equal(refused.available, false, name);

@@ -60,7 +60,7 @@ function report(projects, { relocation = () => PARTS, project = CHECKOUT } = {})
 }
 
 // A selected engine with no provider receipt. Only the listing is supplied, so doctor must find the installed tool.
-const version = '0.20.2';
+const version = '0.21.2';
 const main = path.join(TEST_TMP, "team's new checkout");
 const worktree = path.join(TEST_TMP, 'team worktree');
 git(TEST_TMP, 'clone', '-q', '--shared', CHECKOUT, main);

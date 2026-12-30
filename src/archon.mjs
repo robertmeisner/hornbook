@@ -80,6 +80,7 @@ import { refuseWhileConsoleLive } from './answer-console.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { lessThinking } from './economy-savings.mjs';
 import { checkTryoutStart, TRYOUT } from './tryout.mjs';
+import { confirmTryout } from './tryout-confirm.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -5001,7 +5002,7 @@ async function verifyAndRecord(project, runId, workflow, opts = {}) {
 // retrospective is not part of it, so a caller that takes the lock around a status read can release it before the
 // retrospective's filing call, which may take minutes. A caller's timing object gets the milliseconds of the verification,
 // the receipts and the filing (DH-1791).
-async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec, recovery, reverify = false, detail, timing, keepAnswer = false } = {}) {
+async function recordPieces(project, runId, workflow, { actor, trustedId, message, records = true, digest, setAside, lock, filingExec, recovery, reverify = false, detail, timing, keepAnswer = false } = {}) {
   const kind = currentWorkflow(workflow);
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, async () => {
@@ -5027,7 +5028,8 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
       return row;
     };
     if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
-    if (kind === ADJUDICATE || kind === RECHECK) {
+    // Without a digest a tryout is recorded as any other run is; the digest is the coordinator's confirmation of its list.
+    if (kind === ADJUDICATE || kind === RECHECK || (kind === TRYOUT && digest !== undefined)) {
       writeVerdict();
       if (digest === undefined) {
         const proposal = inspectProposal(record);
@@ -5036,6 +5038,10 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
       }
       const recorded = lap(timing, 'receipt', () => {
         const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+        if (kind === TRYOUT) {
+          ledgerTip(project, runRoute(project));
+          return confirmTryout(project, record, { id: leadingTaskId(detail.user_message), actor, digest, setAside, task: (args) => taskScript(project, args), reviewer: nodeActor(record, 'refute') });
+        }
         return kind === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
       });
       return { result: { ...record, recorded }, record, retro: true, stepsError: lap(timing, 'filing', () => stepRows(project, record)),
@@ -5210,7 +5216,7 @@ export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, c
     ? { ...stored, recorded: null, readOnly: true } : null;
 }
 
-async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing, onVerdict, waited } = {}) {
+async function checkRunBody(project, runId, actor, { digest, setAside, reconcile, close, reverify, lock, filingExec, recovery, timing, onVerdict, waited } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
     if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
@@ -5237,9 +5243,10 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     if (reconcile && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
-    if (digest !== undefined && currentWorkflow(detail.workflow_name) !== ADJUDICATE && currentWorkflow(detail.workflow_name) !== RECHECK) {
-      if (currentWorkflow(detail.workflow_name) === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${INTEGRATE}; nothing finished`);
-      throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
+    if (setAside && currentWorkflow(detail.workflow_name) !== TRYOUT) throw new Error(`--set-aside applies only to ${TRYOUT} runs; ${runId} is ${detail.workflow_name}`);
+    if (digest !== undefined && ![ADJUDICATE, RECHECK, TRYOUT].includes(currentWorkflow(detail.workflow_name))) {
+      if (currentWorkflow(detail.workflow_name) === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE}, ${RECHECK} or ${TRYOUT} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+      throw new Error(`--digest confirms only ${ADJUDICATE}, ${RECHECK} or ${TRYOUT} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     const operator = await checkOperatorStop(project, runId, actor, { read: query, detail, lock, recovery });
@@ -5277,7 +5284,7 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
     const trustedId = currentWorkflow(detail.workflow_name) === CONFLICT ? leadingTaskId(detail.user_message)
       : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing,
+    return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, setAside, lock, filingExec, recovery, reverify, detail, timing,
       // Only a run's supervisor asks for the verdict line it wrote, and only it cleans up after the recording.
       keepAnswer: !!onVerdict }) };
   }, lock);

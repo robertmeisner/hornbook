@@ -9,7 +9,7 @@ import { advance, git, ledgerTip, makeReady, setup, stageOf, task, writeJsonFile
 import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun, readRunInput } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { protectReference } from '../src/deliverables.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
@@ -29,12 +29,6 @@ const SMALLER = fault('2-1', 'should', 'The total is one line too low', 'diff --
 // A project whose DH-1 stands at `stage`, and the finished tryout of its reviewed head, read through a stand-in Archon.
 function tried(stage, faults) {
   const { project: p, root, remote } = setup(1);
-  makeReady(p, 'DH-1');
-  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
-  advance(p, 'DH-1', stage);
-  git(p, 'checkout', '-q', 'main');
-  const head = task(p, ['status', 'DH-1', '--json']).reviewedHead;
-
   const home = path.join(root, 'home');
   const plat = `${process.platform}-${process.arch}`;
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
@@ -61,6 +55,12 @@ function tried(stage, faults) {
   const baseline = git(p, 'rev-parse', 'HEAD');
   importHost(ROOT, builder, { HB_HOME: home });
 
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', stage);
+  git(p, 'checkout', '-q', 'main');
+  const head = task(p, ['status', 'DH-1', '--json']).reviewedHead;
+
   const art = path.join(root, 'artifacts/runs', RUN);
   write(path.join(art, 'provenance.json'), { run: RUN, release: 'test', lockFingerprint, builder, baseline });
   for (const f of faults) if (f.patch) write(path.join(art, f.repair.patch), f.patch);
@@ -78,14 +78,15 @@ function tried(stage, faults) {
     require('fs').writeSync(1, project ? '{"projects":[]}' : require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);
   }`);
   const env = { HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
-  const receipts = () => task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.run === RUN).map((r) => r.type).sort();
+  const receipts = () => task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.run === RUN || r.actor?.id === `archon:${RUN}:refute`).map((r) => r.type).sort();
   const references = path.join(p, 'hb-deliverables/DH-1/references');
   const kept = () => (fs.existsSync(references) ? fs.readdirSync(references).filter((f) => f.endsWith('.patch')).map((f) => sha(fs.readFileSync(path.join(references, f)))).sort() : []);
   return { p, root, remote, file, art, head, digest: sha(fs.readFileSync(file)), receipts, kept, tip: () => ledgerTip(remote),
     // `hb run --check` in this process, with what the coordinator typed; `typed` is one real start of the command line.
     confirm: (opts = {}) => hbHere(hostPath(builder, { HB_HOME: home }), { project: p, cwd: process.cwd(), env, opts: { check: RUN, as: COORDINATOR, digest: sha(fs.readFileSync(file)), ...opts } }),
     typed: (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', RUN, '--as', COORDINATOR, '--project', p, ...args], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true }),
-    nextBuild: () => preflightRun(p, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1' }).message };
+    // The message of the next build, with the notes it encodes for the steps as they read them.
+    nextBuild: () => { const { message } = preflightRun(p, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1' }); return [message, ...readRunInput(message)].join('\n'); } };
 }
 
 const nothingRecorded = (t, before) => assert.deepEqual([t.tip(), t.kept()], [before, []]);
@@ -134,7 +135,9 @@ test('a fault set aside with a reason does not reach the build', () => {
   assert.ok(message.includes(BLOCKER.title));
   assert.ok(!message.includes(SMALLER.title) && !message.includes(SMALLER.repair.sha256), message);
   assert.deepEqual(t.kept(), [BLOCKER.repair.sha256]);
-  assert.ok(JSON.stringify(task(t.p, ['findings', 'DH-1', '--subject', 'code', '--json'])).includes('the page wants it so'), 'the reason can be read later');
+  // The reason can be read later in the receipt the confirmation names.
+  const decision = JSON.parse(git(t.p, 'show', `${t.tip()}:${done.stdout.match(/receipts\/DH-1\/\S+-adjudication-\w+\.json/)[0]}`));
+  assert.equal(decision.dispositions.find((d) => d.finding === '2-1').reason, 'the page wants it so');
 });
 
 test('a task stays where it is when every fault is set aside or the tryout found none', async () => {

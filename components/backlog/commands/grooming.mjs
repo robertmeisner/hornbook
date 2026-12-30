@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { HANDOVER_TYPES } from '../lib/handover.mjs';
 import { maskValue } from '../lib/private-email.mjs';
-import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, proposalRoleProblem, runBudget, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, normativeValues, openQuestions, parseTask, proposalRoleProblem, runBudget, sha256, sizeWord, taskCheckFinding, taskVersion, withExactWords } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, journalRuns, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
@@ -15,6 +15,7 @@ import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText,
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from '../lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
+import { tryoutDecision, tryoutMisfit } from '../lib/tryout.mjs';
 import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
@@ -905,6 +906,48 @@ export default {
     });
     const receipt = existing ?? res.result;
     print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
+  },
+
+  // Records the coordinator's confirmation of a hornbook-tryout list (DH-3070): the review and the decision on its faults
+  // in one write, which is what lets a blocker send a reviewed task back to repair.
+  'confirm-tryout'(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts, call.env);
+    const { run, digest, proposal: file } = opts;
+    if (!id || !run || !file) throw new Error('usage: confirm-tryout <id> --run R --proposal FILE --digest SHA256 [--set-aside JSON] --as A [--node-host H --node-model M]');
+    const bytes = fs.readFileSync(file);
+    if (sha256(bytes) !== digest) throw new Error(`the list's sha256 is ${sha256(bytes)}, not the inspected ${digest}; inspect it again; nothing recorded`);
+    const list = JSON.parse(bytes);
+    if (list.run !== run || list.task !== id) throw new Error(`the list is of run ${list.run} for ${list.task}, not of run ${run} for ${id}; nothing recorded`);
+    const given = JSON.parse(opts.setAside ?? '{}');
+    const { verdict, findings, dispositions } = tryoutDecision(list, given);
+    const node = `${run}:refute`;
+    const reviewer = { kind: 'workflow-node', id: `archon:${node}`, host: opts.nodeHost ?? 'unknown', model: opts.nodeModel ?? 'unknown', session: node };
+    let existing = null;
+    let setAside = Object.keys(given).sort();
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      if (!coordinatorFor(model, t, actor.id)) throw new Error(`${actor.id} is not the coordinator (${holderOf(model, t, 'coordinator')}) or a delegate; nothing recorded`);
+      const prior = countedReceipts(model, id).valid.find((r) => r.type === 'adjudication' && r.run === run);
+      if (prior) {
+        // Left out again, the reasons of the first confirmation stand; other ones would be a second decision.
+        const asides = prior.dispositions.filter((d) => d.disposition === 'rejected').map((d) => d.finding).sort();
+        if (prior.proposalDigest !== digest || (opts.setAside && String(asides) !== String(setAside))) throw new Error(`run ${run} was already confirmed in ${prior.file} with ${asides.length ? `${asides.join(', ')} set aside` : 'no fault set aside'}; nothing recorded`);
+        existing = prior.file;
+        setAside = asides;
+        return null;
+      }
+      const d = model.derived(id);
+      const misfit = tryoutMisfit(d, { id, head: list.head, file, actor: actor.id });
+      if (misfit) throw new Error(misfit);
+      const at = Date.now();
+      const review = newReceipt('review', id, { base: d.batchBaseline, head: list.head, verdict, findings, run, proposalDigest: digest, confirmedBy: actor.id }, reviewer, 'reviewer', new Date(at).toISOString());
+      // The decision follows the review it decides on, also by the clock.
+      const decision = newReceipt('adjudication', id, { subject: 'code', run, proposalDigest: digest, dispositions: dispositions.map((x) => ({ receipt: review[0], ...x })) }, actor, 'coordinator', new Date(at + 1).toISOString());
+      return { message: `Confirm the tryout of ${id} from run ${run.slice(0, 8)}`, changes: [review, decision], result: decision[0] };
+    });
+    const receipt = existing ?? res.result;
+    print(opts, { id, run, receipt, setAside: setAside.length, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
   },
 
   ready(opts) {

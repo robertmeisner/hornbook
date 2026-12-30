@@ -271,9 +271,12 @@ const USAGE = `hb <command> [--project dir] [--help]
   run hornbook-recheck --task ID --subject code --require-step-boundary
     require the Linux x64 Codex boundary for a fresh code recheck
   run hornbook-tryout --task ID --as host:name
-    let agents use a reviewed change and list the faults that hold up; records nothing
+    let agents use a reviewed change and list the faults that hold up; records
+    nothing until the coordinator confirms the list
   run --check <run-id> --as host:name [--digest sha256]
-    adjudication or recheck: print the proposal; with --digest, confirm it
+    adjudication, recheck or tryout: print the proposal or the list; with --digest, confirm it
+  run --check <run-id> --as host:name --digest sha256 [--set-aside "<fault>: <reason>"]...
+    tryout: hand its faults and tried repairs to the next build of the task, except those set aside
   run --recover-launch <launch-id> --as host:name
     bind an interrupted integration launch to its unique matching run
   run --handoff <run-id> --as host:name [--release-custody] [--json]
@@ -470,7 +473,7 @@ try {
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, size: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, accept: { type: 'string' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' }, ref: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, 'set-aside': { type: 'string', multiple: true }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'override-quota': { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
@@ -573,6 +576,7 @@ function validateOptions() {
   if (opts.answer !== undefined && cmd !== 'run') throw new Error('--answer applies only to hb run');
   if (opts.lane !== undefined && cmd !== 'pump') throw new Error('--lane applies only to hb pump --land');
   if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
+  if (opts['set-aside'] && cmd !== 'run') throw new Error('--set-aside applies only to hb run --check');
   if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
   // A dry-run flag never reaches deliver, lane or pump, which would launch, merge and record (DH-1608).
   if (opts['override-quota'] && !['run', 'deliver'].includes(cmd)) throw new Error('--override-quota applies only to fresh runs and deliveries');

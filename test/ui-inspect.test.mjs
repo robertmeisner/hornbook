@@ -103,7 +103,8 @@ async function inspect(address, { env = {}, args = [] } = {}) {
   const tmp = { TMPDIR: cwd, TMP: cwd, TEMP: cwd };
   return { ...await run(process.execPath, [HB, 'ui', 'inspect', address, '--out', out, ...args], { cwd, env: { ...process.env, ...tmp, ...env }, timeout: 120000 }), out, cwd };
 }
-const browserEnv = () => { if (lookup.error) throw lookup.error; return { HB_UI_BROWSER: lookup.binary }; };
+// An installed Chrome on Windows does not start in the home folder of a test, so it gets the person's own.
+const browserEnv = () => { if (lookup.error) throw lookup.error; return { HB_UI_BROWSER: lookup.binary, ...(process.platform === 'win32' && process.env.HB_TEST_REAL_HOME ? { USERPROFILE: process.env.HB_TEST_REAL_HOME } : {}) }; };
 const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`no JSON from hb ui inspect (exit ${r.code}):\n${r.stdout}\n${r.stderr}`); } };
 // The clean page's run serves the six-shots case and the clean case.
 let cleanRun;

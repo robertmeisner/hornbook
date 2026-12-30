@@ -98,7 +98,7 @@ export async function inPictures(pictures) {
         const now = name(x, y); run = now === last ? run + 1 : 1; last = now;
         if (now) high[now] = Math.max(high[now] ?? 0, run);
       }
-      return { width, height, high, first: name(0, 0), last: name(width - 1, height - 1) };
+      return { width, height, high, first: name(0, 0), last: name(width - 1, height - 1), corner: [...all.slice(0, 3)] };
     }))`));
   } finally { await browser.close(); }
 }
@@ -109,7 +109,8 @@ export async function inPictures(pictures) {
 export async function lookAt(files, open, { prepareProject } = {}) {
   if (lookup.error) throw lookup.error;
   const { dir, art } = project(`First look: open: ${open} | who: a visitor`, files);
-  if (prepareProject) { prepareProject(dir); commit(dir, art); }
+  prepareProject?.(dir);
+  if (git(dir, 'status', '--porcelain')) commit(dir, art);
   const agent = standIn({ answer: 'Strips.' });
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent, REAL_HOME), browserFor: () => lookup, ...quiet });
   const answer = await read(art, 1), [call] = agent.calls();

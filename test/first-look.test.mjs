@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { LIMIT_MS, VIDEO_LIMIT_MS, askedLook, look, read } from '../components/workflows/.shared/first-look.mjs';
 import { processesNaming, windowsDescendants } from '../components/workflows/.shared/first-look-processes.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
@@ -112,6 +113,20 @@ test('a command gets no variable of the run, and its output loses only the names
   assert.equal(shown, `[undefined undefined undefined kept] https://docs.example${name}/a my${name} ${name}er in …/b`);
 });
 
+test('what a command prints arrives as a terminal shows it: both outputs in their order, and a line that writes over itself once', async () => {
+  const { dir, art } = project('First look: run: node print.mjs | who: a visitor');
+  // The states of the progress line alone are more than what is shown of a long output.
+  fs.writeFileSync(path.join(dir, 'print.mjs'), `import fs from 'node:fs';
+    for (let n = 1; n <= 6; n++) fs.writeSync(1 + n % 2, \`line \${n}\\n\`);
+    for (let n = 0; n <= 5000; n++) fs.writeSync(2, \`\\rloading \${n} of 5000\`);
+    fs.writeSync(1, '\\r\\ndone\\r\\n'); process.exit(3);\n`);
+  commit(dir, art);
+  const agent = standIn({ answer: 'x' });
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), ...quiet });
+  assert.equal(/={10}\n([^]*?)\n={10}/.exec(claudeText(agent.calls()[0]))[1].replaceAll('\r', ''), 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nloading 5000 of 5000\ndone');
+  assert.match(await read(art, 1), /^The command ended with exit code 3\.$/m);
+});
+
 test('the agent runs on the account of the review and keeps its switches, or it does not run', async () => {
   const { dir, art } = project('First look: open: tickets.txt | who: a visitor');
   const agent = standIn({ answer: 'x' });
@@ -121,14 +136,28 @@ test('the agent runs on the account of the review and keeps its switches, or it 
     return { call: agent.calls()[before], answer: await read(art, 1) };
   };
   const gateway = `https://gateway.example${dir.replaceAll('\\', '/').replace(/^(?=\w)/, '/')}`;
-  const { call } = await asked(dir, 'claude', { ANTHROPIC_BASE_URL: gateway, ANTHROPIC_AUTH_TOKEN: 'token', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DO_NOT_TRACK: '1' });
-  assert.deepEqual(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'DISABLE_AUTOUPDATER', 'DISABLE_TELEMETRY', 'DO_NOT_TRACK'].map((name) => call.env[name]), [gateway, 'token', '1', '1', '1']);
+  const { call } = await asked(dir, 'claude', { ANTHROPIC_BASE_URL: gateway, ANTHROPIC_AUTH_TOKEN: 'token', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DO_NOT_TRACK: '1', CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1' });
+  assert.deepEqual(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'DISABLE_AUTOUPDATER', 'DISABLE_TELEMETRY', 'DO_NOT_TRACK', 'CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK'].map((name) => call.env[name]), [gateway, 'token', '1', '1', '1', '1']);
   assert.ok((await asked(dir, 'codex', {})).call.args.includes('analytics.enabled=false'));
   for (const [provider, name, value] of [['claude', 'CLAUDE_CONFIG_DIR', path.join(dir, 'account')], ['codex', 'CODEX_HOME', path.join(dir, 'account')], ['claude', 'CLAUDE_CONFIG_DIR', 'account']]) {
     const { call: started, answer } = await asked(dir, provider, { [name]: value });
     assert.equal(started, undefined, `no agent on another account than ${name} names`);
     assert.match(answer, new RegExp(`^The first look is missing: .*${name}`));
   }
+  // The settings of a cloud are the review's account only when the review runs there.
+  const key = path.join(dir, 'key.json'), clouds = [['GOOGLE_APPLICATION_CREDENTIALS', 'CLAUDE_CODE_USE_VERTEX'], ['AWS_CONFIG_FILE', 'CLAUDE_CODE_USE_BEDROCK'], ['AWS_SHARED_CREDENTIALS_FILE', 'CLAUDE_CODE_USE_BEDROCK']];
+  for (const [i, [name, cloud]] of clouds.entries()) {
+    for (const off of [{}, { [cloud]: '0' }, { [clouds[(i + 1) % 2][1]]: '1' }]) {
+      const { call: started, answer } = await asked(dir, 'claude', { [name]: key, ...off });
+      assert.ok(started, `${name} beside ${JSON.stringify(off)}: ${answer}`);
+      assert.equal(started.env[name], undefined);
+    }
+    const { call: started, answer } = await asked(dir, 'claude', { [name]: key, [cloud]: '1' });
+    assert.equal(started, undefined);
+    assert.match(answer, new RegExp(`^The first look is missing: .*${name}`));
+  }
+  const { call: abroad } = await asked(dir, 'claude', { CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'club' });
+  assert.equal(abroad.env.AWS_PROFILE, 'club');
   // The project is a worktree of a bare repository, and the account lies beside that.
   const folder = scratch('bare');
   git(dir, 'clone', '-q', '--bare', dir, path.join(folder, 'club.git'));
@@ -425,10 +454,35 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   assert.match(await read(art, 1), /^The video has no subtitles that could be read\.$/m);
 });
 
-test('a moving picture file with one picture is shown as a picture', { skip: noBrowser }, async () => {
-  const { text, seen } = await lookAt({ 'logo.gif': Buffer.from('R0lGODdhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64') }, 'logo.gif');
-  assert.match(text, /You see a picture for the first time/);
-  assert.equal(seen.length, 1);
+// A PNG file whose picture is `inner` with a frame of `outer` as wide as a quarter of it, both [red, green, blue, opacity].
+function png(width, height, inner, outer = inner) {
+  const chunk = (type, data) => { const all = Buffer.alloc(data.length + 12); all.writeUInt32BE(data.length); all.write(type, 4); data.copy(all, 8); all.writeUInt32BE(zlib.crc32(all.subarray(4, -4)), data.length + 8); return all; };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0]);
+  head.writeUInt32BE(width); head.writeUInt32BE(height, 4);
+  const middle = (at, length) => at >= length / 4 && at < length * 3 / 4;
+  const rows = Array.from({ length: height }, (_, y) => [0, ...Array.from({ length: width }, (_, x) => (middle(x, width) && middle(y, height) ? inner : outer)).flat()]);
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.from(rows.flat()))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('a picture is shown once, in its own shape and on a ground it can be seen on, and what is too small to read is named', { skip: noBrowser }, async () => {
+  const wide = await lookAt({ 'map.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="600"><rect width="3000" height="600" fill="white"/><rect width="300" height="300" fill="rgb(255,0,0)"/><rect x="2700" width="300" height="600" fill="rgb(0,0,255)"/></svg>' }, 'map.svg');
+  assert.match(wide.text, /You see a picture for the first time/);
+  assert.deepEqual(wide.seen.map(({ width, height, first, last }) => [Math.round(width / height), first, last]), [[5, 'red', 'blue']]);
+  assert.match(wide.answer, /^Not judged: fine detail/m);
+  const tall = await lookAt({ 'poster.png': png(170, 1700, [255, 0, 0, 255]) }, 'poster.png');
+  assert.deepEqual(tall.seen.map(({ width, height, first, last }) => [Math.round(height / width), first, last]), [[10, 'red', 'red']]);
+  assert.match(tall.answer, /^Not judged: fine detail/m);
+  const small = await lookAt({ 'photo.png': png(80, 60, [255, 0, 0, 255]) }, 'photo.png');
+  assert.deepEqual(small.seen.map(({ width, height }) => [width, height]), [[80, 60]]);
+  assert.doesNotMatch(small.answer, /^Not judged/m);
+  for (const [color, ground] of [[[255, 255, 255, 255], (c) => c < 120], [[0, 0, 0, 255], (c) => c > 200]]) {
+    const { seen, answer } = await lookAt({ 'logo.png': png(80, 60, color, [0, 0, 0, 0]) }, 'logo.png');
+    assert.ok(seen[0].corner.every(ground), `${color} on ${seen[0].corner}`);
+    assert.equal(/^The picture is transparent in places\b/m.test(answer), true, answer);
+  }
+  const one = await lookAt({ 'logo.gif': Buffer.from('R0lGODdhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64') }, 'logo.gif');
+  assert.match(one.text, /You see a picture for the first time/);
+  assert.equal(one.seen.length, 1, 'a moving picture file with one picture');
 });
 
 test('without a video tool the answer says that', async () => {

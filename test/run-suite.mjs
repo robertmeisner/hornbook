@@ -168,6 +168,8 @@ const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick t
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
 // DH-2745: a test file with slow setup is named only where one of its cases checks what the text says; cases that only read
 // text sit in test/scan/. No rule names hornbook-workflow-names: a changed bin/ or src/archon.mjs reaches it at the landing.
+// Nor does one name check-limit, for the workflow gate it starts: 92 s in one build, twice the time of any file in
+// ALWAYS_RUN except ui-page, against one stopped landing in a week (DH-3103).
 const TEXT_READERS = [
   // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
   // DH-1854: guide-index checks each topic page's opening summary.
@@ -272,6 +274,7 @@ const TEXT_READERS = [
   [/^(?:bin\/hb(?:-main|-project)?|src\/brief)\.mjs$/, 'no-harness-guidance'],
   ['src/edit.mjs', 'dh-509-workflow-skill-component'],
   ['src/diff.mjs', 'harness'], // it starts hb diff as a program (DH-2859)
+  ['src/wrong-turns.mjs', 'doctor-repair-ends'], // it types the commands hb doctor prints, and the answer to a wrong one hid a damaged release (DH-3103)
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report role-card'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'coordinator-balance dh-996-backlog-thinning start-changes'],

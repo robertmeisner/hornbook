@@ -284,9 +284,13 @@ test('SIGTERM stops the suite and the held live retry before its deadline', live
   `);
   const options = { project: cwd, run: 'cancel', module: new URL('../src/lane-failure-watch.mjs', import.meta.url).href,
     singleTest: [process.execPath, 'check.cjs', '{test}'], execution: { limitSeconds: 30 } };
+  // Other programs can hold every file watcher of the user, so the supervisor gets none (DH-3114).
+  const preload = path.join(cwd, 'no-watcher.cjs');
+  fs.writeFileSync(preload, `require('node:fs').watch = () => { throw Object.assign(Error('EMFILE: too many open files, watch'), { code: 'EMFILE' }); };`);
+  const NODE_OPTIONS = [process.env.NODE_OPTIONS, '--require=' + JSON.stringify(preload)].filter(Boolean).join(' ');
   const child = spawn(process.execPath, [path.resolve('components/backlog/lib/heavy-check-run.mjs'), '', '', handoff,
     `"${process.execPath}" check.cjs`, JSON.stringify(options)], {
-    cwd, detached: true, env: { ...process.env, HB_TEST_RESULTS: path.join(cwd, 'results.json') }, windowsHide: true,
+    cwd, detached: true, env: { ...process.env, NODE_OPTIONS, HB_TEST_RESULTS: path.join(cwd, 'results.json') }, windowsHide: true,
   });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });

@@ -74,12 +74,15 @@ export const noRuns = async () => ({ runs: [] });
 // DH-2982: the page's fetch of the newest backlog, in this process; the remote is a folder, so no child is needed for it.
 export const fetchHere = async (project) => fetchLedger(project.dir, runRoute(project.dir));
 
+// DH-3117: a console that already runs in these tests has the current guard, unless a test says otherwise.
+export const guardedConsole = { guard: async () => 'current' };
+
 export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole(), extra = {}, consolePort = async () => 6600 } = {}) {
   const health = extra.health ?? (async (port) => (port === (await consolePort()) ? { version: '0.14.0' } : null));
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, fetchNewest: fetchHere, out, ...extra,
+    consoleCheck: guardedConsole, say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, fetchNewest: fetchHere, out, ...extra,
   };
 }
 

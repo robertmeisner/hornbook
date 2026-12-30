@@ -82,7 +82,7 @@ function tried(stage, faults) {
   const receipts = () => task(p, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.run === RUN || r.actor?.id === `archon:${RUN}:refute`).map((r) => r.type).sort();
   const references = path.join(p, 'hb-deliverables/DH-1/references');
   const kept = () => (fs.existsSync(references) ? fs.readdirSync(references).filter((f) => f.endsWith('.patch')).map((f) => sha(fs.readFileSync(path.join(references, f)))).sort() : []);
-  return { p, root, remote, file, art, head, digest: sha(fs.readFileSync(file)), receipts, kept, tip: () => ledgerTip(remote),
+  return { p, root, remote, file, art, wt, head, digest: sha(fs.readFileSync(file)), receipts, kept, tip: () => ledgerTip(remote),
     // `hb run --check` in this process, with what the coordinator typed; `typed` is one real start of the command line.
     confirm: (opts = {}) => hbHere(hostPath(builder, { HB_HOME: home }), { project: p, cwd: process.cwd(), env, opts: { check: RUN, as: COORDINATOR, digest: sha(fs.readFileSync(file)), ...opts } }),
     typed: (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', RUN, '--as', COORDINATOR, '--project', p, ...args], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true }),
@@ -105,6 +105,8 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
     const t = tried(stage, [BLOCKER, SMALLER]);
     const shown = await t.confirm({ digest: undefined });
     assert.match(shown.stdout, new RegExp(`hb run --check ${RUN} --digest ${t.digest} --as`), 'the list names the command that confirms it');
+    const shownJson = JSON.parse((await t.confirm({ digest: undefined, json: true })).stdout);
+    assert.equal(Object.hasOwn(shownJson, 'adjudicated'), false);
     assert.deepEqual([stageOf(t.p, 'DH-1'), t.receipts()], [stage, []]);
     const done = await t.confirm();
     assert.equal(done.status, 0, done.stderr);
@@ -133,8 +135,32 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
     assert.equal(again.status, 0, again.stderr);
     assert.match(again.stdout + again.stderr, /already/);
     assert.deepEqual([t.tip(), t.receipts().length, t.kept().length], [before, 2, 2]);
+
+    // A plain check afterwards names the receipt instead of the command that confirms, also once the worktree is given back.
+    for (const gone of [false, true]) {
+      if (gone) git(t.p, 'worktree', 'remove', '--force', t.wt);
+      const [text, json] = [await t.confirm({ digest: undefined }), await t.confirm({ digest: undefined, json: true })];
+      assert.equal(text.status, 0, text.stderr);
+      const named = text.stdout.match(/receipts\/DH-1\/\S+-adjudication-\w+\.json/)?.[0];
+      assert.ok(named, `the check names the receipt, worktree given back: ${gone}\n${text.stdout}`);
+      assert.ok(text.stdout.includes(BLOCKER.title), 'the list itself stays');
+      assert.doesNotMatch(text.stdout + text.stderr, /--digest|--set-aside|only your confirmation/);
+      const answer = JSON.parse(json.stdout);
+      assert.deepEqual([answer.adjudicated, answer.recorded, answer.actionable.next_action], [{ task: 'DH-1', receipt: named, counted: true }, shownJson.recorded, null]);
+      assert.doesNotMatch(answer.tryout.join('\n'), /--digest/);
+    }
+    assert.equal(t.tip(), before);
   });
 }
+
+test('the check gives the confirming command again once the receipt no longer counts', async () => {
+  const t = tried('VERIFY', [BLOCKER]);
+  assert.equal((await t.confirm()).status, 0);
+  task(t.p, ['reject', 'DH-1', '--to', 'READY', '--reason', 'another way', '--channel', 'chat: yes'], { as: 'human:robert' });
+  const { stdout } = await t.confirm({ digest: undefined });
+  assert.match(stdout, new RegExp(`hb run --check ${RUN} --digest ${t.digest} --as`));
+  assert.doesNotMatch(stdout, /-adjudication-/);
+});
 
 test('a confirmed task nobody holds is offered to an agent who may build, and the printed claim leads to its repair', async () => {
   const t = tried('VERIFY', [BLOCKER]);

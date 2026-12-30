@@ -97,6 +97,7 @@ for (const [name, given, why, tried = [], named = PID] of [
   ['it does not end', { record: { identity: LIVE.identity }, ends: false, waitMs: 1 }, /still runs/, [PID]],
   // Archon wrote its time nine seconds before the start the system gives now: within what a corrected clock moves.
   ['another program has the recorded number, and Archon names the console', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, startedAt: new Date(START - 9000).toISOString() }, others: { 72: LIVE } }, /cannot prove/, [], 72],
+  ['this project has no record of it, on Windows', { record: null, read: WINDOWS }, /no record/],
   ['another program has the number in both records', { record: { identity: LIVE.identity }, read: REUSED }, /cannot prove/, [], null],
   ['another program has the recorded number, and Archon names a console on another port', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, port: PORT + 9 }, others: { 72: LIVE } }, /cannot prove/, [], null],
   ['another program has the recorded number, and Archon gives no time', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, startedAt: undefined }, others: { 72: LIVE } }, /cannot prove/, [], null],

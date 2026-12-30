@@ -25,9 +25,9 @@ function figures(p) {
   const facts = factsOf(p), away = Boolean(p.elsewhere?.length), runs = p.runs || away ? working(p).length : null, figure = (id, rest, about, value, words) => thing('fun-figure', `project:${p.key}:${id}`, page(p.key, rest), about, value === null ? `${words} <b>not known</b>` : `<b>${value}</b> ${words}`);
   return [
     p.sameAs ? '' : figure('waiting', 'tasks', `The tasks of ${p.name} that wait for a person.`, p.waiting === null ? null : new Set(p.waits.map((w) => w.task)).size, 'waiting'),
-    p.remote ? thing('fun-figure', `project:${p.key}:remote`, page(p.key, 'workflows'), remoteWords([p.remote]), 'remote mode') : '',
     // Workflows lists the runs of this computer, so with a build on another one the figure leads to the cards.
     p.remote && !away ? '' : figure('running', away ? 'live#part-agents' : 'workflows', `The agents at work in ${p.name}${away ? ', on this computer and on others' : ''}${landingNow(p) ? ' and its open landing' : ''}.`, runs, `${runs === 1 ? 'run' : 'runs'}${p.landing ? ' · 1 landing' : ''}`),
+    p.remote ? thing('fun-figure', `project:${p.key}:remote`, page(p.key, 'workflows'), remoteWords([p.remote]), 'remote mode') : '',
     p.remote ? '' : figure('paused', 'workflows', `The runs of ${p.name} that stand still until somebody answers or a limit resets.`, p.runs && stopped(p).length, 'paused'),
     p.sameAs ? '' : figure('done', 'live#part-done', `What was finished in ${p.name} in the last 24 hours, day by day.`, facts.done, 'done in 24 h'),
   ].join('');

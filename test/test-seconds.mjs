@@ -10,9 +10,10 @@ const MIN_MS = 2000;
 // The part of the summed times that the tests which are not closest to the change may take. A share, not a number of
 // seconds: every time grows on a busy computer, and the choice stays the same.
 const SHARE = 0.035;
-// DH-2940: never left out when a change selects them, because each stopped a landing after a build had left it out. Their time
-// does not count against the share.
-const ALWAYS_RUN = ['test/dh-2294-brief-ended-tasks.test.mjs', 'test/ui-page.test.mjs'];
+// DH-2940, DH-3103: never left out when a change selects them, because each stopped a landing without a build having run it,
+// and the stops it spares are worth its time in builds (docs/investigations/dh-3103-tests-that-stopped-landings.md weighs
+// them). Their time does not count against the share.
+const ALWAYS_RUN = ['dh-2294-brief-ended-tasks', 'dh-51-brief', 'doctor-repair-ends', 'trial-driver', 'ui-page'].map((name) => `test/${name}.test.mjs`);
 
 // The seconds of each test file in the project at cwd, or null when the table is missing or not readable as one.
 export function readSeconds(cwd) {

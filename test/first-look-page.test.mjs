@@ -195,7 +195,7 @@ drawn('the page behind an open dialog is drawn from its top', async () => {
     <dialog style="position:fixed;inset:0;margin:0;border:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;background:black;color:white">We use cookies<div></div></dialog>
     <script>document.querySelector('dialog').showModal();</script>`, '@media (min-width: 800px) { dialog div { height: 2000px } }') }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['green'], where);
-  assert.deepEqual(answer.match(/^Left out: .*/gm), ['Left out: on a desktop, the rest of a box that scrolls by itself, which begins with "We use cookies".']);
+  assert.doesNotMatch(answer, /^Left out/m);
 });
 
 drawn('a box that grows upwards when it is opened loses nothing', async () => {
@@ -228,14 +228,14 @@ drawn('a part that sticks and covers nothing stays beside what goes with it', as
 });
 
 drawn('what no picture shows is named to the review and to the agent, and what only a click would show is not', async () => {
-  // The words of a step stand in the window only for a short way, and no piece begins there; else they are faint. The end of the
-  // box is far longer than the pictures reach.
-  const steps = (way) => page(`<div style="height:300vh">The way to the hall</div><p id="step" style="position:fixed;top:40vh;opacity:0.1;pointer-events:none">Second step: show the code at the door</p>
+  // The words of a step stand in the window only for a short way, and no piece begins there; else they are faint, or the page has
+  // put others in their place. The end of the box is far longer than the pictures reach.
+  const steps = (way) => page(`<div style="height:300vh">The way to the hall</div><p id="step" style="position:fixed;top:40vh;opacity:0.1;pointer-events:none">Second step: show the code at the door</p><p id="now" style="position:fixed;top:60vh">Start</p>
     <div style="position:absolute;top:20px;width:200px;height:60px;overflow-y:auto"><div style="height:3000px">Doors</div><p>Seats are not numbered</p></div>
     <iframe sandbox srcdoc="Map" style="position:absolute;top:100px;height:60px"></iframe><select size="3" style="position:absolute;top:200px">${Array.from({ length: 9 }, (_, i) => `<option>Row ${i + 1}`).join('')}</select>
-    <script>addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0.1; });</script>`);
+    <script>addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0.1; const words = ${way} ? 'Bring the printed ticket' : at < 0.7 ? 'Start' : 'End'; if (now.textContent !== words) now.textContent = words; });</script>`);
   const { labels, answer, text } = await lookAt({ 'a.html': steps('at > 0.7 && at < 0.86') }, 'a.html');
-  for (const where of both) for (const words of ['text that begins with "Second step: show the code at the door"', 'the rest of a box that scrolls by itself, which begins with "Doors', 'what a frame .* may hold beyond its edge', 'the rest of a list of choices, which begins with "Row 1'])
+  for (const where of both) for (const words of ['text that begins with "Second step: show the code at the door"', '.*Bring the printed ticket', 'the rest of a box that scrolls by itself, which begins with "Doors', 'what a frame .* may hold beyond its edge', 'the rest of a list of choices, which begins with "Row 1'])
     assert.match(answer, new RegExp(`^Left out: on a ${where}, ${words}`, 'm'));
   assert.match(text, /^Not in the pictures.*on a phone, .*"Second step: show the code at the door".*on a desktop/m);
   assert.doesNotMatch(labels.join('\n'), /whole page/);

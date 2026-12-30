@@ -35,7 +35,7 @@ export function inPage(key) {
   // The highest opacity each element had where a visitor met it, and what the first picture showed.
   const clearest = new WeakMap(), first = [];
   // How far the page can be moved sideways, how far a picture reaches to the right, and what the next one is taken of.
-  let across = Infinity, limit = 0, target = null;
+  let across = Infinity, limit = 0, target = null, inFront = false;
   let before = new Map(), count = 0;
 
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -242,8 +242,10 @@ export function inPage(key) {
   // Whether nobody can go on while `bar` is there: it lies over half the window or more.
   const fills = (bar) => area(bar).some((a) => (Math.min(a.right, innerWidth) - Math.max(a.left, 0)) * (Math.min(a.bottom, innerHeight) - Math.max(a.top, 0)) >= innerWidth * innerHeight / 2);
   const isText = (e) => !REPLACED.has(e.tagName) && !isArea(e);
-  // Whether `bar` covers one of `things` that moves under it, or words nobody else shows. What a box cuts off is not there, and a
-  // low head at the top edge covers only what the picture before showed.
+  // Whether `e` holds words that were in no picture.
+  const fresh = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim() && !pictured.has(id(n)));
+  // Whether `bar` covers one of `things` that moves under it, or words nobody else shows. What a box cuts off is not there, a low
+  // head at the top edge covers only what the picture before showed, and words that stay in place too may have been shown already.
   function covers(bar, things) {
     const all = fills(bar);
     for (const a of area(bar)) for (const { e, r } of things) {
@@ -253,7 +255,7 @@ export function inPage(key) {
       if (upper < 0 || lower < upper) continue;
       if (letsThrough.has(there[upper]) && !hides(there[upper]) && !words(there[upper]).length) continue;
       const box = mover(e);
-      if (all ? box || isText(e) : box && (ask(box).rest > LITTLE ? a.bottom > seen(box).top + OVERLAP : isText(e))) return true;
+      if (all ? box || (isText(e) && fresh(e)) : box && (ask(box).rest > LITTLE ? a.bottom > seen(box).top + OVERLAP : isText(e))) return true;
     }
     return false;
   }
@@ -359,7 +361,8 @@ export function inPage(key) {
   };
   // Where the next picture is taken, in the window.
   function clipOf() {
-    if (!target) return { left: 0, top: 0, right: visualViewport.width, bottom: visualViewport.height };
+    // The pictures of what lies in front of the page show the whole window, as the first one does.
+    if (!target || inFront) return { left: 0, top: 0, right: visualViewport.width, bottom: visualViewport.height };
     if (target[0].e === html()) return { left: 0, top: target[0].from - scrollY, right: limit, bottom: Math.min(ask(html()).height, target[0].from + target[0].high) - scrollY };
     const all = target.map(({ e }) => seen(e));
     return { left: Math.min(...all.map((v) => v.left)), top: Math.min(...all.map((v) => v.top)), right: Math.max(...all.map((v) => v.right)), bottom: Math.max(...all.map((v) => v.bottom)) };
@@ -475,6 +478,24 @@ export function inPage(key) {
       }
     },
 
+    // Goes on in what scrolls in front of the page, such as a form in a dialog, while `left` holds more pictures than the page
+    // itself needs, and returns whether there is one to take.
+    async front(left) {
+      const things = content(), page = ask(html()), all = boxes();
+      const over = (e) => { for (let p = e; p; p = up(p)) if (p.matches('dialog:modal') || (css(p).position === 'fixed' && covers(p, things))) return true; return false; };
+      const size = (e) => { const v = seen(e); return Math.max(0, v.right - v.left) * Math.max(0, v.bottom - v.top); };
+      const under = all.filter((e) => !over(e) && size(e) > innerWidth * innerHeight * 0.3).sort((a, b) => size(b) - size(a))[0];
+      // The page needs its first window again, without what lay on it, and then the way down it and down the large box in it. What
+      // locked the page goes too, unless such a box moves instead.
+      const steps = ({ rest, view }, shared) => Math.ceil(rest / (view - shared));
+      const way = 1 + (page.moves || !under ? steps(page, OVERLAP) : 0) + (under ? steps(ask(under), BOX_OVERLAP) : 0);
+      const here = left > way ? all.filter((e) => gaps(e).length && !stuck.has(e) && !behind(e) && over(e)) : [];
+      inFront = true;
+      target = [];
+      for (const e of here.filter((e) => !here.some((inner) => inner !== e && within(inner, e)))) target.push(await advance(e, left - way === 1));
+      return target.length > 0;
+    },
+
     async walk() {
       await walkDown(html());
       const box = main();
@@ -500,6 +521,7 @@ export function inPage(key) {
     // Goes on to the next picture when `left` can still be taken, and returns whether there is one. What scrolls beside each other
     // goes on at the same time, and a box inside another one before it. The page, or the box that holds it, comes first.
     async next(left) {
+      inFront = false;
       const page = html(), big = main(), way = need(page), free = left - way - need(big);
       // The next picture of the page itself shows how such a box stands.
       const due = (e) => { const top = rect(e).top + scrollY; return !ranges.get(e)?.length && gaps(page).some(([a, b]) => top >= a && top < b); };
@@ -563,7 +585,6 @@ export function inPage(key) {
           break;
         }
         // One of several cards that stick on top of each other is covered itself, before a picture showed its words.
-        const fresh = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim() && !pictured.has(id(n)));
         if (!again) for (const bar of stays) {
           if (css(bar).position !== 'sticky' || !things.some(({ e, r }) => within(e, bar) && fresh(e) && on(e, ...middle(r)) && !within(on(e, ...middle(r)), bar))) continue;
           unstick(bar);
@@ -590,7 +611,8 @@ export function inPage(key) {
         const lines = missing(entry);
         if (!lines.length) { joined = false; continue; }
         const rects = linesOf(key), places = lines.map((i) => rects[i]).filter(Boolean);
-        if (told.some((box) => within(e, box)) || places.every((r) => left.some(([from, to]) => r.bottom + scrollY > from && r.top + scrollY < to))) continue;
+        // Words the page has replaced since have no place any more, and no gap in the page stands for them.
+        if (told.some((box) => within(e, box)) || (places.length && places.every((r) => left.some(([from, to]) => r.bottom + scrollY > from && r.top + scrollY < to)))) continue;
         if (joined) texts.push(`${texts.pop()} ${text}`); else texts.push(text);
         joined = true;
       }

@@ -34,18 +34,22 @@ export const own = (copy, file) => {
 };
 
 // The folder a page was made to be the root of, and the address it was given there, such as "/club" for a site built for
-// https://a.example/club/. Both follow from the files the page names from the root; without one the page's own folder counts,
-// or the copy when the page names something above that folder.
+// https://a.example/club/. Both follow from the files the page names from the root, also by its <base>; without one the page's
+// own folder counts, or the copy when the page names something above that folder.
 function home(copy, page) {
   const folders = [];
   for (let folder = path.dirname(page); folders.push(folder), folder !== copy;) folder = path.dirname(folder);
   const text = /\.html?$/i.test(page) ? fs.readFileSync(page, 'utf8') : '';
-  const named = [...text.matchAll(/\b(?:src|href)\s*=\s*["']?(\/[^/"'\s>?#][^"'\s>?#]*)/gi)].map(([, at]) => { try { return decodeURIComponent(at); } catch { return at; } });
+  const [, base = ''] = /<base\s[^>]*?\bhref\s*=\s*["']?(\/(?:[^/"'\s>?#][^"'\s>?#]*)?)/i.exec(text) ?? [];
+  const named = [...text.matchAll(/\b(?:src|href)\s*=\s*["']?([^"'\s>?#]+)/gi)].flatMap(([, at]) => {
+    if (!base && !at.startsWith('/')) return [];
+    try { const { host, pathname } = new URL(at, `http://site${base}`); return host === 'site' ? [decodeURIComponent(pathname)] : []; } catch { return []; }
+  });
   const root = folders.find((folder) => named.some((at) => own(copy, path.join(folder, at))));
   if (root) return { folders, root, given: '' };
   for (const at of named.filter((name) => /\.\w+$/.test(name) && !/\.html?$/i.test(name))) {
     const parts = at.split('/').slice(1);
-    for (let n = 1; n < parts.length; n++) if (own(copy, path.join(folders[0], ...parts.slice(n)))) return { folders, root: folders[0], given: `/${parts.slice(0, n).join('/')}` };
+    for (let n = 1; n < parts.length; n++) for (const root of folders) if (own(copy, path.join(root, ...parts.slice(n)))) return { folders, root, given: `/${parts.slice(0, n).join('/')}` };
   }
   return { folders, root: /["'(]\.\.\//.test(text) ? copy : folders[0], given: '' };
 }
@@ -126,40 +130,52 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   const first = await stand(() => shot(), 3);
   if (firstOnly) { save(first, ''); return { leftOut, restless, small }; }
   await ask('stay');
-  let y = await ask('open');
+  await ask('open');
   await ask('walk');
-  y = Math.min(y, await ask('uncover') ?? y);
+  const uncover = async () => { let times = 0; while (await ask('uncover')) if (++times === 5) break; return times > 0; };
+  await uncover();
+  let y = await ask('start');
   let { width: across, height, window, across: inWindow } = await ask('size');
   // The first window showed only the left part of a wider page.
-  if (across > inWindow + 1) y = 0;
+  const wide = across > inWindow + 1;
+  if (wide) y = 0;
   if (across > width * 3 && !(await evaluate('document.documentElement.localName === "svg"'))) {
     leftOut.push(`what lies to the right of the first ${width * 3} pixels`);
     across = width * 3;
   }
-  save(first, height <= y ? 'the whole page' : 'the first window');
+  const pieces = [], gaps = [];
   if (height > y) y = Math.max(0, y - OVERLAP);
   const factor = Math.min(1, LONGEST / (Math.max(across, window) * scale));
   small = factor * scale < 0.6;
   for (let n = 2; y < height; n++) {
     if (n === MAX_PICTURES && height - y > window) {
       leftOut.push(`the page from ${Math.round(y + OVERLAP)} to ${Math.round(height - window)} of ${height} pixels below its top`);
+      gaps.push([y, height - window]);
       y = height - window;
     }
+    const at = await ask('go', y);
+    // What moves with the page can make it shorter here than it was at its top.
+    ({ height } = await ask('size'));
+    if (height <= y) break;
     const end = Math.min(height, y + window);
-    const take = () => shot({ captureBeyondViewport: true, clip: { x: 0, y, width: across, height: end - y, scale: factor } });
-    await ask('go', y);
+    // A picture of more than the window changes the page while it is taken: what fades in with the window goes out again, and a
+    // background that stays in place is not there. So only a page that is wider than the window is shown that way.
+    const take = () => shot({ captureBeyondViewport: wide || end > at + window + 1, clip: { x: 0, y, width: across, height: end - y, scale: factor } });
     let data;
     // What stays in place may come only while the page stands here.
-    for (let again = 0; again < 3; again++) { await ask('uncover'); data = await stand(take); if (await ask('uncover') === null) break; }
+    for (let again = 0; again < 3; again++) { await uncover(); data = await stand(take); if (!(await uncover())) break; }
+    await ask('picture', y, end, across);
     const now = await ask('size'), done = end >= height;
-    save(data, `pixels ${Math.round(y)} to ${Math.round(end)} of ${now.height} from the top${done && now.height <= height + 1 ? ' (the lower end)' : ''}`);
+    pieces.push([data, `pixels ${Math.round(y)} to ${Math.round(end)} of ${now.height} from the top${done && now.height <= height + 1 ? ' (the lower end)' : ''}`]);
     ({ height, window } = now);
     if (height <= end + 1) break;
-    if (n === MAX_PICTURES) { leftOut.push(`what comes below ${Math.round(end)} pixels, because the page goes on while somebody scrolls it`); break; }
+    if (n === MAX_PICTURES) { leftOut.push(`what comes below ${Math.round(end)} pixels, because the page goes on while somebody scrolls it`); gaps.push([end, Infinity]); break; }
     y = end - OVERLAP;
   }
-  const names = await ask('unseen');
-  leftOut.push(...names.slice(0, 5), ...(names.length > 5 ? [`${names.length - 5} more boxes that scroll or parts that come later`] : []));
+  const names = await ask('unseen', gaps);
+  leftOut.push(...names.slice(0, 5), ...(names.length > 5 ? [`${names.length - 5} more parts of the page`] : []));
+  save(first, pieces.length || leftOut.length ? 'the first window' : 'the whole page');
+  for (const piece of pieces) save(...piece);
   return { leftOut, restless, small };
 }
 

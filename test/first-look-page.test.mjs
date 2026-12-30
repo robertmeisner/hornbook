@@ -101,7 +101,7 @@ drawn('a page that sends its visitors on is followed, 3D is drawn, and files els
 drawn('a built site gets the address it was built for, also on a page below its start page', async () => {
   const app = (home) => `document.body.innerHTML = location.pathname === '${home}' ? \`${strip('green', '50px')}\` : \`${strip('red', '50px')}\`;`;
   for (const [home, file, head] of [['/', 'index.html', '<script defer src="/assets/app.js"></script>'], ['/club/', 'index.html', '<script defer src="/club/assets/app.js"></script>'],
-    ['/club/prices/', 'prices/index.html', '<script defer src="/club/assets/app.js"></script>'], ['/shop/', 'index.html', '<base href="/shop/"><script defer src="assets/app.js"></script>']]) {
+    ['/shop/prices/', 'prices/index.html', '<base href="/shop/"><script defer src="assets/app.js"></script>']]) {
     const { whole } = await lookAt({ [`web/dist/${file}`]: page(head), 'web/dist/assets/app.js': app(home) }, `web/dist/${file}`);
     for (const where of both) assert.deepEqual(whole(where), ['green'], `${where}, built for ${home}: ${head}`);
   }
@@ -126,17 +126,16 @@ drawn('the frame of an application is opened: a part that takes the space the ot
 });
 
 drawn('a box that grows upwards when it is opened loses nothing', async () => {
-  const list = `<div style="height:220vh">Prices</div>${strip('red', '20px')}${strip('magenta', '100vh')}${strip('green', 'calc(220vh - 100px)')}`;
-  // A sheet at the lower edge, and a card in the middle whose button lies under its list.
-  const { whole } = await lookAt({ 'a.html': page(`<div style="position:absolute;bottom:0;width:100%;height:60vh;overflow-y:auto">${list}</div>`, 'body { height: 100vh; overflow: hidden }') }, 'a.html');
-  for (const where of both) assert.deepEqual(whole(where), ['green', 'magenta', 'red'], `${where}, a sheet`);
-  const card = await lookAt({ 'a.html': page(`<div style="width:80%"><div style="max-height:50vh;overflow-y:auto;position:relative">${list}</div><div style="height:100px;background:rgb(0,0,255)"></div></div>`,
-    'body { height: 100vh; display: grid; place-items: center }') }, 'a.html');
-  for (const where of both) assert.deepEqual(card.whole(where), ['blue', 'green', 'magenta', 'red'], `${where}, a card`);
+  const list = (first, middle, last) => `<div style="height:220vh">Prices</div>${strip(first, '20px')}${strip(middle, '100vh')}${strip(last, 'calc(220vh - 100px)')}`;
+  // A sheet at the lower edge, and beside it a card in the middle whose button lies under its list.
+  const { whole } = await lookAt({ 'a.html': page(`<div style="position:absolute;bottom:0;left:0;width:40%;height:60vh;overflow-y:auto">${list('red', 'magenta', 'green')}</div>
+    <div style="margin-left:50%;width:40%"><div style="max-height:50vh;overflow-y:auto;position:relative">${list('yellow', 'cyan', 'blue')}</div><button style="display:block;height:100px;width:100%;border:0;background:black"></button></div>`,
+  'body { height: 100vh; overflow: hidden; display: grid; align-items: center }') }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['blue', 'cyan', 'green', 'magenta', 'red', 'yellow'], where);
 });
 
 drawn('what comes into the first window after its picture was taken is in the next', async () => {
-  const { whole, labels } = await lookAt({ 'a.html': page(`<p>Loading…</p><script>setTimeout(() => { document.body.innerHTML = \`${strip('green', '80px')}<p>Tonight in the great hall</p>\`; }, 1800);</script>`) }, 'a.html');
+  const { whole, labels } = await lookAt({ 'a.html': page(`<p>Loading…</p><script>setTimeout(() => { document.body.innerHTML = \`${strip('green', '80px')}<p>Tonight in the great hall</p>\`; }, 1500);</script>`) }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['green'], where);
   assert.doesNotMatch(labels.join('\n'), /whole page/);
 });

@@ -239,6 +239,27 @@ test('linked checkout reads the private ledger and task tip, and refuses an olde
   await assert.rejects(checkLedger(p, readActive(p), current), /DH-1: active stage REVIEW, candidate stage VERIFY/);
 });
 
+test('a preview works out the tasks once when both readers have the same files, and twice when they differ', async () => {
+  const { project: p } = fixtures.at('ACCEPTANCE');
+  const [old, same, other] = ['', '', '// another reader\n'].map((more) => {
+    const dir = tmp(), file = path.join(dir, 'bin/lib/state.mjs');
+    fs.cpSync(shipped, path.join(dir, 'bin'), { recursive: true });
+    const counted = fs.readFileSync(file, 'utf8').replace(/^export function buildModel\(.*\{$/m, '$& globalThis.hbPasses = (globalThis.hbPasses ?? 0) + 1;');
+    fs.writeFileSync(file, counted + more);
+    return dir;
+  });
+  const preview = async (candidate) => {
+    globalThis.hbPasses = 0;
+    const result = await checkLedger(p, { release: 'fixture-1.0.0' }, candidate, { preview: true, activeDir: old });
+    return { result, passes: globalThis.hbPasses };
+  };
+  try {
+    const twice = await preview(other);
+    assert.deepEqual(twice, { result: { changes: [], gaps: [] }, passes: 2 });
+    assert.deepEqual(await preview(same), { ...twice, passes: 1 });
+  } finally { delete globalThis.hbPasses; }
+});
+
 test('evidence distinguishes agreement, no local backlog and equal VERIFY stages with unavailable history', async () => {
   const { project: p } = fixtures.at('ACCEPTANCE');
   manifest(p, '1.0.0');

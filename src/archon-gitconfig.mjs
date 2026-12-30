@@ -209,11 +209,18 @@ function acquire(lock, clock, waitMs = LOCK_MS) {
   }
 }
 
+// Git removes a section that an unset leaves empty, unless a comment stands in it or right before it. The one inside keeps
+// this section whatever comes before it.
+const USER_SECTION = '[user]\n\t# Keep this line: a name or address set here gives way to the one in the files included below.\n';
+
 // Brings the harness up to date and returns its path. Writes nothing when the content is unchanged. Runs under the lock:
 // duplicates of the person's entries are removed from the harness copy, stale Archon worktree entries of folders that are
-// gone go from a harness left quiet for a minute, the include sections are rewritten, every other setting a run left there
-// goes (all runs read this file, so a name set for one run's trial would sign the commits of the others), and the copy is
-// renamed over the harness. A run already going reads such a setting until the next start (a known limit).
+// gone go from a harness left quiet for a minute, the [user] and include sections are rewritten, every other setting a run
+// left there goes, and the copy is renamed over the harness.
+// All runs read this file, and Git adds a key to the last section of its name and takes the last value it reads. So a name
+// or address a step sets lands in the [user] section before the includes, and the person's own wins at once.
+// Known limit: any other setting, such as a hooks folder, or a name or address the person's files do not set, still
+// reaches the runs already going until the next start.
 export function harnessGitConfig(env = process.env, clock = realClock) {
   const sources = personalSources(env);
   const files = sources.filter((f) => fs.existsSync(f));
@@ -254,7 +261,7 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
       text = edited;
     }
     const sections = files.map((f) => `[include]\n\tpath = ${JSON.stringify(f)}\n`).join('');
-    const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${sections}${onlySafeDirectories(text).replace(/^\n+/, '')}`;
+    const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${USER_SECTION}${sections}${onlySafeDirectories(text).replace(/^\n+/, '')}`;
     if (next === old) return file;
     fs.writeFileSync(lock, next);
     const until = clock.now() + LOCK_MS;

@@ -63,7 +63,7 @@ import { setupStep } from '../src/setup-saved.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
-import { modelPlanLines } from '../src/start-models.mjs';
+import { modelPlanLines, stoppedPumpLine } from '../src/start-models.mjs';
 import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { noteWarnings } from '../src/doctor-warnings.mjs';
@@ -197,14 +197,17 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // write: stdout, or stderr under --json, where stdout holds the start screen's JSON; mark: what markStart recorded.
   // printed: how many characters stand above the card, for the limit on the whole output (OUTPUT_LIMIT, DH-2871).
   // guest: the screen above was the guest's (src/guest-start.mjs), who holds no role, so no role is asked for or shown.
-  function roleCard(script, write, plan, mark, printed, guest) {
+  // Who coordinates open tasks, by field or delegation, first reads how to start a stopped pump (DH-3132).
+  async function roleCard(script, write, plan, mark, printed, guest) {
     const active = readActive(project);
-    let required = ['hb-guide'];
+    let required = ['hb-guide'], held;
     const lines = [];
     if (!guest) {
       const env = { ...process.env, HB_PROJECT: project };
       const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
-      try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
+      try { ({ required = required, roles: held } = JSON.parse(start.stdout)); } catch { /* the screen above names them */ }
+      const pump = held?.coordinator > 0 || held?.delegations?.includes('coordinator') ? await stoppedPumpLine(project, opts.as) : null;
+      if (pump) lines.push(pump);
     }
     // The copy of a skill the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
     const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
@@ -1678,7 +1681,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.exitCode = r.code;
     },
     // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
-    start() {
+    async start() {
       // What leads on from a failed start, by the cause the task script printed (noLedger in task.mjs, configured in remotes.mjs; DH-2703).
       const startWayOut = (cause) => {
         const again = `run hb start --as ${opts.as} again`;
@@ -1737,7 +1740,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const guidance = guestScreen(guest, opts.as);
         if (opts.json) show({ release: readActive(project).release, backlog: { reachable: false, remote: guest }, guidance });
         else say(guidance.join('\n'));
-        if (opts.as) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed, true);
+        if (opts.as) await roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed, true);
         return;
       }
       process.stdout.write(res.stdout ?? '');
@@ -1761,7 +1764,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.stderr.write(res.stderr ?? '');
       if (res.status !== 0) process.exitCode = res.status ?? 1;
       if (!opts.as) return;
-      if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed);
+      if (res.status === 0) await roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed);
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${startWayOut(res.stderr ?? '')}`);
     },
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),

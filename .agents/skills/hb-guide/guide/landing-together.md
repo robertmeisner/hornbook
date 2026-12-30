@@ -32,6 +32,8 @@ pump: working (1 run in flight: 1a2b); builds 4, grooms 2, landing; landing wait
 
 To land without waiting, run `hb lane` yourself: landings by hand never wait.
 
+**When no pump runs**, finished tasks wait until somebody lands them. `hb brief` then says first to start one, with `hb pump --as <you> --land --continuous --detach`, and still names the `hb lane prep` command for a task that has to land now; see [best next moves](flow.md#best-next-moves).
+
 ## The coordinator's yes
 
 Some coordinators want to read every change before it lands. They can still leave the landing to the pump. Switch this on in the project's `hornbook.json`; it is off by default:

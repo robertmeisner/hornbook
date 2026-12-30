@@ -443,10 +443,27 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
 
   refine(p.project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
   p.review('DH-2', 2);
+  const before = ledgerCommits(p);
   const d = direct(p, ['DH-2', ...range(p, 2)]);
   assert.equal(d.status, 1, d.stdout);
-  assert.match(d.stderr, /DH-2: it would be REFINING, not ACCEPTANCE: direct record receipts\/DH-2\/\S+: dependency DH-1 is REFINING/);
+  assert.match(d.stderr, /nothing recorded:\n {2}DH-2: dependency DH-1 is REFINING/);
+  assert.equal(ledgerCommits(p), before);
   assert.equal(stageOf(p.project, 'DH-2'), 'REFINING');
+});
+
+test('a task delivered directly keeps its stage when the owner sends its dependency back', () => {
+  const p = project(2);
+  refine(p.project, 'DH-2', 'claude:coord', { dependencies: '[DH-1]' });
+  for (const i of [1, 2]) {
+    p.review(`DH-${i}`, i);
+    const r = direct(p, [`DH-${i}`, ...range(p, i)]);
+    assert.equal(r.status, 0, r.stderr);
+  }
+  task(p.project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'broken', '--channel', 'chat: no'], { as: OWNER });
+  assert.equal(stageOf(p.project, 'DH-1'), 'REFINING');
+  const s = read(p, ['status', 'DH-2', '--json']);
+  assert.equal(s.stage, 'ACCEPTANCE');
+  assert.deepEqual(s.gates.find((g) => g.into === 'DONE').reasons, ['no owner acceptance', 'dependency DH-1 is REFINING']);
 });
 
 function twoHeadFinding(p, severity, modern = {}) {

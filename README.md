@@ -9,6 +9,8 @@
 
 Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land. The example below shows a human owner accepting the result.
 
+▶ **[Watch how Hornbook works](https://youtu.be/FYKSKWNPIpE)** (5 minutes)
+
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/readme-how-it-works-narrow.svg">
   <img src="docs/assets/readme-how-it-works.svg" alt="Example with a human owner: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result">

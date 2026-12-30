@@ -12,7 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
-import { writeJson } from '../src/util.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-open-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
@@ -55,7 +55,8 @@ const topBar = (body) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(body
 
 test('the first GET starts the console and says it is starting; once it answers the route redirects without a second start', async (t) => {
   let up = false;
-  const s = await start(t, { health: async (p) => (up && p === PORT ? { version: '0.17.1' } : null) });
+  let home;
+  const s = await start(t, { before: (dir, b) => { home = path.join(b.root, 'archon-home', 'hornbook-engines', '0.17.1'); }, health: async (p) => (up && p === PORT ? { version: '0.17.1' } : null) });
   assert.equal(s.cons.calls.length, 0, 'the page starts no console by itself');
   const first = await get(route(s.url));
   assert.equal(first.status, 200);
@@ -63,8 +64,17 @@ test('the first GET starts the console and says it is starting; once it answers 
   assert.match(first.body, /<meta http-equiv="refresh" content="\d+">/, 'the starting page reloads itself');
   assert.equal(s.cons.calls.length, 1, 'the first GET starts one console');
   assert.deepEqual(s.cons.calls[0].args, ['serve', '--port', String(PORT)]);
+  // DH-3109: Archon downloads its server and its web files on the first start of a version.
+  const DOWNLOAD = /being downloaded now, once for this version: about 120 MB\. This can take several minutes/;
+  assert.match(first.body, DOWNLOAD);
+  const windows = process.platform === 'win32';
+  writeFile(path.join(home, 'server', '0.17.1', `archon-server-${windows ? 'windows' : process.platform}-${process.arch}${windows ? '.exe' : ''}`), 'server');
+  assert.match((await get(route(s.url))).body, DOWNLOAD, 'the web files are still missing');
+  writeFile(path.join(home, 'web-dist', '0.17.1', 'index.html'), 'web');
   const waiting = await get(route(s.url));
   assert.equal(waiting.status, 200, 'a console that does not answer yet keeps the starting page');
+  assert.match(waiting.body, /Starting the Archon console/);
+  assert.doesNotMatch(waiting.body, /download/i, 'a version that is there is only started');
   up = true;
   const ready = await get(route(s.url));
   assert.equal(ready.status, 302);

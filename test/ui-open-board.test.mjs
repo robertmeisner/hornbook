@@ -1,17 +1,21 @@
 // DH-1336: the sidebar's Backlog board link opens /p/<key>/open/board. Its first GET copies the pinned ledger's tasks and
 // config.yml into a scratch folder and starts the pinned Backlog.md board there; once it answers the route redirects to
-// it, and the page ends it and removes the copy when it stops. Spawn and probe are fakes: no network and no real npx.
+// it, and the page ends it and removes the copy when it stops. While the pinned version is being downloaded the starting page
+// says so and hb sets no limit (DH-3109). Spawn, probe and the look for the version are fakes: no network and no real npx.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
+import * as boards from '../src/ui-open-board.mjs';
+import { answerOpen } from '../src/ui-open.mjs';
 import { git, refine, setup, snapshot, taskPath } from './backlog-helpers.mjs';
 import { strictHead } from './strict-head.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { startUi } from './ui-page-helpers.mjs';
+import { startUi, until } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -31,8 +35,9 @@ const oldShop = () => snapshot('ui-open-board-old-shop', () => {
   return p;
 });
 
-// A page over one project whose board children are fakes. `up()` is the probe's answer; `tmp` is where scratch folders go.
-async function start(t, { up = () => false, extra = {}, from = shop } = {}) {
+// A page over one project whose board children are fakes. `up()` is the probe's answer; `tmp` is where scratch folders go. `there()` says
+// whether the pinned version is on the computer (true, false, or null when hb cannot tell), so no test reads a person's npm cache.
+async function start(t, { up = () => false, there = () => true, extra = {}, from = shop } = {}) {
   const b = box('board');
   const dir = install(from());
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'board-tmp-'));
@@ -41,7 +46,7 @@ async function start(t, { up = () => false, extra = {}, from = shop } = {}) {
   const board = fakeConsole();
   const ended = [];
   const endImpl = async (child) => { ended.push(child); child.emit('exit', null, 'SIGTERM'); child.emit('close', 0); };
-  const options = optionsFor(b, out, { signals, port: 6660, extra: { endImpl, boardSpawn: board.spawn, boardProbe: async () => up(), boardTmp: tmp, ...extra } });
+  const options = optionsFor(b, out, { signals, port: 6660, extra: { endImpl, boardSpawn: board.spawn, boardProbe: async () => up(), boardVersion: async () => there, boardTmp: tmp, ...extra } });
   const promise = startUi(t, [dir], options);
   const url = await pageUrl(out);
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await promise, 0); };
@@ -64,12 +69,13 @@ const scratches = (tmp) => fs.readdirSync(tmp).filter((n) => n.startsWith('hb-ba
 const files = (dir) => fs.readdirSync(dir, { recursive: true }).map((p) => p.split(path.sep).join('/')).sort();
 
 test('the first GET copies the ledger into a scratch folder and starts the pinned board there; once it answers the route redirects without a second start', async (t) => {
-  let up = false;
-  const s = await start(t, { up: () => up });
+  let up = false, there = false;
+  const s = await start(t, { up: () => up, there: () => there });
   assert.equal(s.board.calls.length, 0, 'the page starts no board by itself');
   const first = await get(route(s.url));
   assert.equal(first.status, 200);
   assert.match(first.body, /Starting the Backlog board/);
+  assert.match(first.body, /being downloaded now, once for this version: about 50 MB\. This can take several minutes/, 'a version that is not there is named as a download');
   assert.equal(s.board.calls.length, 1, 'the first GET starts one board');
   const { args, opts } = s.board.calls[0];
   for (const word of ['backlog.md@2.1.1', 'browser', '--no-open']) assert.ok(args.includes(word), `${word} in ${args.join(' ')}`);
@@ -80,7 +86,11 @@ test('the first GET copies the ledger into a scratch folder and starts the pinne
   assert.deepEqual(fs.readdirSync(opts.cwd), ['backlog']);
   assert.deepEqual(fs.readdirSync(path.join(opts.cwd, 'backlog')).sort(), ['config.yml', 'tasks']);
   assert.ok(files(path.join(opts.cwd, 'backlog', 'tasks')).some((n) => n.startsWith('dh-1 ')), 'the pinned task files are copied');
-  assert.equal((await get(route(s.url))).status, 200, 'a board that does not answer yet keeps the starting page');
+  there = true;
+  const waiting = await get(route(s.url));
+  assert.equal(waiting.status, 200, 'a board that does not answer yet keeps the starting page');
+  assert.match(waiting.body, /Starting the Backlog board/);
+  assert.doesNotMatch(waiting.body, /download/i, 'a version that is there is only started');
   up = true;
   const ready = await get(route(s.url));
   assert.equal(ready.status, 302);
@@ -124,15 +134,17 @@ test('the skills and the guide name the version of Backlog.md that hb starts, an
   for (const file of ['components/delivery/skills/hb-delivery/board.md', 'docs/guide/tasks.md', 'docs/guide/runs.md']) assert.ok(named.has(file), `${file} names the version`);
 });
 
-test('Ctrl+C ends the board child once and removes the scratch folder, and the backlog checkout is unchanged', async (t) => {
-  const s = await start(t, { up: () => true });
-  await get(route(s.url));
-  assert.equal((await get(route(s.url))).status, 302);
-  assert.equal(scratches(s.tmp).length, 1);
-  await s.stop();
-  assert.deepEqual(s.ended, [s.board.calls[0].child], 'the board is passed to endImpl once');
-  assert.deepEqual(scratches(s.tmp), [], 'the scratch folder is removed');
-  assert.equal(execFileSync('git', ['status', '--porcelain', '--', 'backlog'], { cwd: s.dir, encoding: 'utf8', windowsHide: true }), '');
+test('Ctrl+C ends the board child once and removes the scratch folder, also during a download, and the backlog checkout is unchanged', async (t) => {
+  for (const [there, status] of [[true, 302], [false, 200]]) {
+    const s = await start(t, { up: () => there, there: () => there });
+    await get(route(s.url));
+    assert.equal((await get(route(s.url))).status, status);
+    assert.equal(scratches(s.tmp).length, 1);
+    await s.stop();
+    assert.deepEqual(s.ended, [s.board.calls[0].child], 'the board is passed to endImpl once');
+    assert.deepEqual(scratches(s.tmp), [], 'the scratch folder is removed');
+    assert.equal(execFileSync('git', ['status', '--porcelain', '--', 'backlog'], { cwd: s.dir, encoding: 'utf8', windowsHide: true }), '');
+  }
 });
 
 test('a failed copy and a board that exits before answering each answer a page naming the reason and leave no scratch folder', async (t) => {
@@ -164,4 +176,92 @@ test('a board that never answers within the wait is ended, its scratch folder re
   assert.deepEqual(s.ended, [s.board.calls[0].child], 'the silent board is ended');
   assert.deepEqual(scratches(s.tmp), []);
   await s.stop();
+});
+
+// One board on an injected clock, with no page around it. `at` is the time in seconds, and `open()` is one load of its page.
+function clocked({ there = () => true, version = async () => there } = {}) {
+  const c = { at: 0, up: false, ended: [], tmp: fs.mkdtempSync(path.join(TEST_TMP, 'board-clock-')), board: fakeConsole() };
+  const target = boards.boardTarget({
+    byKey: new Map([['shop', {}]]), started: [], note: () => {}, archive: async () => {}, tmp: c.tmp, version,
+    spawnImpl: c.board.spawn, probe: async () => c.up, now: () => c.at * 1000,
+    endImpl: async (child) => { c.ended.push(child); child.emit('exit', null, 'SIGTERM'); },
+  });
+  c.open = () => answerOpen({ board: target }, { parts: ['p', 'shop', 'open', 'board'], method: 'GET', headers: {} });
+  c.starts = async (at, words) => {
+    c.at = at;
+    const { status, body } = await c.open();
+    assert.equal(status, 200, `at ${at} s: ${body}`);
+    assert.match(body, words, `at ${at} s`);
+  };
+  c.fails = async (at, words) => {
+    c.at = at;
+    const { status, body } = await c.open();
+    assert.equal(status, 500, `at ${at} s: ${body}`);
+    assert.match(body, words);
+    assert.deepEqual(c.ended, [c.board.calls[0].child], 'the silent board is ended once');
+    assert.deepEqual(scratches(c.tmp), [], 'its copy is removed');
+  };
+  return c;
+}
+
+test('a download has no limit of hb, a silent board has two minutes from the moment its version is there, and five from its start where hb cannot tell', async () => {
+  const DOWNLOAD = /being downloaded now/, MAYBE = /first start may be downloading it, once for this version: about 50 MB/, STARTING = /until it answers\.<\/p><\/body>/;
+  for (const ends of ['in the board', 'silent']) {
+    let there = false;
+    const c = clocked({ there: () => there });
+    await c.starts(0, /Starting the Backlog board/);
+    await c.starts(1200, DOWNLOAD);
+    there = true;
+    await c.starts(1200, STARTING);
+    await c.starts(1319, STARTING);
+    c.up = ends === 'in the board';
+    if (c.up) {
+      c.at = 1321;
+      assert.match((await c.open()).location, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    } else await c.fails(1321, /it did not answer within 120 s/);
+    assert.equal(c.board.calls.length, 1, 'one start in all');
+  }
+  for (const version of [async () => { throw new Error('npm is broken'); }, async () => () => null]) {
+    const c = clocked({ version });
+    await c.starts(0, MAYBE);
+    await c.starts(299, MAYBE);
+    await c.fails(301, /it did not answer within 300 s/);
+  }
+});
+
+test('an npx that ends or cannot start while hb still looks for the version is reported at once', async () => {
+  for (const [event, args, words] of [['exit', [1, null], /it exited \(code 1\)/], ['error', [new Error('spawn npx ENOENT')], /spawn npx ENOENT/]]) {
+    const c = clocked({ version: () => new Promise(() => {}) });
+    const page = c.open();
+    await until(() => c.board.calls.length, 'the start of npx');
+    setImmediate(() => c.board.calls[0].child.emit(event, ...args));
+    const { status, body } = await page;
+    assert.equal(status, 500);
+    assert.match(body, words);
+    assert.deepEqual(scratches(c.tmp), []);
+  }
+});
+
+test('the look for the version finds it in a cache folder that only .npmrc names, and never calls it missing there', async () => {
+  assert.equal(typeof boards.boardVersion, 'function', 'hb looks whether the version is there');
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'board-npm-'));
+  const cache = path.join(home, 'other-cache');
+  const pin = fs.readFileSync(path.join(import.meta.dirname, '../src/ui-open-board.mjs'), 'utf8').match(/'(backlog\.md@[\d.]+)'/)[1];
+  // The folder npx gives a package: the first 16 hex digits of the SHA-512 of its name with the version.
+  const modules = path.join(cache, '_npx', createHash('sha512').update(pin).digest('hex').slice(0, 16), 'node_modules');
+  fs.mkdirSync(modules, { recursive: true });
+  const lock = path.join(modules, '.package-lock.json');
+  fs.writeFileSync(lock, '{}');
+  fs.writeFileSync(path.join(home, '.npmrc'), `cache=${cache.replaceAll('\\', '/')}\n`);
+  // `npm test` passes the person's npm settings on, and each of them wins over the .npmrc.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k))), HOME: home, USERPROFILE: home };
+  const started = [];
+  const looking = boards.boardVersion({ cwd: home, env, started, endImpl: async () => {} });
+  assert.equal(started.length, 1, 'the page can end the look while it runs');
+  const there = await looking;
+  assert.deepEqual(started, [], 'a look that is done is no longer ended');
+  // npm hides a cache path that holds a UUID, as a run's folder may: then hb cannot tell.
+  assert.ok([true, null].includes(there()), `the version is there: ${there()}`);
+  fs.rmSync(lock);
+  assert.notEqual(there(), true, 'packages without the lock npm writes last are not complete');
 });

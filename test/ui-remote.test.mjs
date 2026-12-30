@@ -191,8 +191,10 @@ test('a repository without code shows the same stages, and Documents says where 
   git(project, 'push', '-q', bare, 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
   const page = await openPages(t, { remotes: [addressOf(remote), addressOf(bare)] }), [full, without] = page.keys;
   await page.started();
-  const list = async (key) => (await now(page)).find((p) => p.key === key).stages;
-  assert.deepEqual(await list(without), await list(full));
+  // The start reads do not wait for these two task lists; until a list is there its stages are null.
+  const { projects } = JSON.parse(await page.sees('/hb-ui/fun/now.json', (json) => JSON.parse(json).projects.every((p) => p.stages), 'the task lists of both projects'));
+  const stages = (key) => projects.find((p) => p.key === key).stages;
+  assert.deepEqual(stages(without), stages(full));
   assert.equal(await page.body(`/p/${without}/tasks?layout=list`), await page.body(`/p/${full}/tasks?layout=list`));
   assert.match(await page.body(`/p/${full}/docs`), /documents of the default branch/);
   const docs = await page.body(`/p/${without}/docs`);

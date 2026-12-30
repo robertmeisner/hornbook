@@ -144,9 +144,8 @@ drawn('the frame of an application is opened: a part that takes the space the ot
   assert.doesNotMatch(answer, /^Left out/m);
 });
 
-drawn('of panes above each other and in grids nothing is squeezed, covered or drawn open, and a chart that follows its box stays as it is', async () => {
-  // The first pane has no height left once the second is opened, and still nothing may lie over the row below it.
-  // Two parts are closed: the last row of the grid, and a group whose list scrolls by itself.
+drawn('panes above each other and in grids are each shown to their end, nothing is drawn open, and a chart that follows its box stays as it is', async () => {
+  // Three panes that scroll are to be seen at once. Two parts are closed: the last row of the grid, and a group whose list scrolls by itself.
   const pane = (color) => `<div style="flex:1;min-height:0;overflow-y:auto;position:relative;background:white"><div style="height:150vh">Prices</div>${strip(color, 'calc(150vh - 100px)')}</div>`;
   const { whole, labels, answer } = await lookAt({ 'a.html': page(`<div style="width:50%;display:flex;flex-direction:column">
     <div style="flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) 150px">${pane('red')}<button>Order</button></div>${pane('green')}</div>
@@ -157,16 +156,18 @@ drawn('of panes above each other and in grids nothing is squeezed, covered or dr
     <script>new ResizeObserver(() => chart.setAttribute('height', card.clientHeight)).observe(card);</script>`, 'body { height: 100vh; overflow: hidden; display: flex }') }, 'a.html');
   for (const [where, window] of [['phone', 844], ['desktop', 900]]) {
     assert.deepEqual(whole(where), ['blue', 'green', 'magenta', 'red'], where);
-    // Two panes of one and a half windows and the row of 150 pixels between them; the other column is 50 pixels shorter.
-    assert.match(labels.findLast((label) => label.includes(where)), new RegExp(` of ${3 * window + 150} from the top \\(the lower end\\)$`));
+    // The page keeps the height of its window, and each pane has the height its content had.
+    const named = labels.filter((label) => label.includes(where)).join('\n');
+    for (const high of [1.5 * window, 3 * window]) assert.match(named, new RegExp(` of ${high} from its top \\(the lower end\\)`));
+    assert.doesNotMatch(named, / from the top/);
   }
   assert.doesNotMatch(answer, /^Left out/m);
 });
 
-drawn('in a grid only what is opened grows, and what comes late pushes the rows below it down', async () => {
+drawn('a grid keeps its rows while its boxes are shown to their end, and what comes late pushes the rows below it down', async () => {
   // Two grids, each with a box that scrolls, stand above each other: one as high as its content, one of a fixed height. The
-  // second also holds a photo of 3000 pixels beside a text its row would grow with, two menus closed by their columns and a
-  // wrapper that has no box of its own. The late parts come right after the boxes were opened.
+  // second also holds a photo of 3000 pixels that is cut to its cell, two menus closed by their columns and a wrapper that has no
+  // box of its own. The late parts come right after the first picture.
   const block = (color) => `<div style="height:100px;background:rgb(${RGB[color]})"></div>`;
   const photo = (color, high) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="${high}"><rect width="150" height="${high}" fill="rgb(${RGB[color]})"/></svg>`)}`;
   const { whole, labels, answer } = await lookAt({ 'a.html': page(`<div style="display:grid;grid-template-columns:1fr 1fr"><div style="height:200px;overflow-y:auto"><div style="height:400px">Halls</div></div>
@@ -182,8 +183,8 @@ drawn('in a grid only what is opened grows, and what comes late pushes the rows 
     </script>`) }, 'a.html');
   for (const where of both) {
     assert.deepEqual(whole(where), ['blue', 'cyan', 'green', 'magenta', 'red', 'yellow'], where);
-    // The late comments and the row below them; the opened box, the late line and the last row.
-    assert.match(labels.findLast((label) => label.includes(where)), / of 2200 from the top \(the lower end\)$/);
+    // The late comments and the row below them, and the second grid, which has a height of its own.
+    assert.match(labels.findLast((label) => label.includes(where) && / from the top/.test(label)), / of 1700 from the top \(the lower end\)$/);
   }
   assert.doesNotMatch(answer, /^Left out/m);
 });
@@ -227,14 +228,14 @@ drawn('a part that sticks and covers nothing stays beside what goes with it', as
 });
 
 drawn('what no picture shows is named to the review and to the agent, and what only a click would show is not', async () => {
-  // The words of a step stand in the window only for a short way, and no piece begins there; else they are faint. A line of the
-  // box is gone once the box is high.
+  // The words of a step stand in the window only for a short way, and no piece begins there; else they are faint. The end of the
+  // box is far longer than the pictures reach.
   const steps = (way) => page(`<div style="height:300vh">The way to the hall</div><p id="step" style="position:fixed;top:40vh;opacity:0.1;pointer-events:none">Second step: show the code at the door</p>
-    <div id="box" style="position:absolute;top:20px;width:200px;height:60px;overflow-y:auto"><div style="height:120px">Doors</div><p id="line">Seats are not numbered</p></div>
+    <div style="position:absolute;top:20px;width:200px;height:60px;overflow-y:auto"><div style="height:3000px">Doors</div><p>Seats are not numbered</p></div>
     <iframe sandbox srcdoc="Map" style="position:absolute;top:100px;height:60px"></iframe><select size="3" style="position:absolute;top:200px">${Array.from({ length: 9 }, (_, i) => `<option>Row ${i + 1}`).join('')}</select>
-    <script>new ResizeObserver(() => { if (box.clientHeight > 100) line.remove(); }).observe(box); addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0.1; });</script>`);
+    <script>addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0.1; });</script>`);
   const { labels, answer, text } = await lookAt({ 'a.html': steps('at > 0.7 && at < 0.86') }, 'a.html');
-  for (const where of both) for (const words of ['text that begins with "Second step: show the code at the door"', 'text that begins with "Seats are not numbered"', 'what a frame .* may hold beyond its edge', 'the rest of a list of choices, which begins with "Row 1'])
+  for (const where of both) for (const words of ['text that begins with "Second step: show the code at the door"', 'the rest of a box that scrolls by itself, which begins with "Doors', 'what a frame .* may hold beyond its edge', 'the rest of a list of choices, which begins with "Row 1'])
     assert.match(answer, new RegExp(`^Left out: on a ${where}, ${words}`, 'm'));
   assert.match(text, /^Not in the pictures.*on a phone, .*"Second step: show the code at the door".*on a desktop/m);
   assert.doesNotMatch(labels.join('\n'), /whole page/);
@@ -247,6 +248,90 @@ drawn('what no picture shows is named to the review and to the agent, and what o
   assert.deepEqual(quiet.labels.map((label) => label.replace(/.*wide: /, '')), ['the whole page', 'the whole page']);
   assert.doesNotMatch(quiet.answer, /^Left out/m);
   for (const where of both) assert.deepEqual(quiet.whole(where), [], where);
+});
+
+drawn('an ordinary page keeps its height, the ground of its words and its panels, because the page and its boxes are only scrolled', async () => {
+  // Three things a way to draw pages may lose: the height where ::after changes slowly, a photo under words in the same cell (the
+  // strip is cyan only on the green photo), and the content of a panel as high as its cell that changes everything slowly.
+  const photo = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><rect width="900" height="900" fill="rgb(0,255,0)"/></svg>')}`;
+  const { whole, labels, answer } = await lookAt({ 'a.html': page(`<main style="height:1800px">
+    <section class="cards">${'<a>Hall</a>'.repeat(4)}<div style="overflow-y:auto;height:100px"><p style="height:120px;margin:0">Seats</p></div></section>
+    <section style="display:grid;height:300px;grid-template-columns:1fr 1fr"><img src="${photo}" style="grid-area:1/1;width:100%;height:100%;min-height:0;object-fit:cover">
+      <div style="grid-area:1/1;align-self:end;height:100px;background:rgb(0,0,255);mix-blend-mode:screen"></div><div style="overflow-y:auto"><p style="height:500px;margin:0">Dates</p></div></section>
+    <section style="display:grid;height:300px;grid-template-columns:1fr 1fr"><div class="panel"><div style="height:500px">Prices</div>${strip('red', '400px')}</div><div style="aspect-ratio:3/2">Plan</div></section>
+    <p hidden="until-found" style="height:100px;background:rgb(255,255,0)">The closed answer</p></main>${strip('magenta', '1700px')}`,
+  `.cards { display: grid; grid-template-columns: 1fr 1fr } .cards a::after { content: ''; display: block; height: 2px; transition: all 0.3s } .panel { position: relative; height: 100%; overflow-y: auto; transition: all 0.4s }`) }, 'a.html');
+  for (const where of both) {
+    assert.deepEqual(whole(where), ['cyan', 'green', 'magenta', 'red'], where);
+    assert.match(labels.findLast((label) => label.includes(where) && / from the top/.test(label)), / of 1800 from the top \(the lower end\)$/);
+  }
+  assert.doesNotMatch(answer, /^Left out/m);
+});
+
+drawn('a chat, a side bar and a frame that open away from their beginning are shown as they open and from their beginning', async () => {
+  // The chat counts its places from its end. Each strip lies at an end of its box, and the frame is asked inside its document.
+  const ends = (first, last, high) => `<div style="height:${high};flex:none;position:relative">Talk${strip(first, '0px')}${strip(last, `calc(${high} - 100px)`)}</div>`;
+  const { whole, seen, answer } = await lookAt({
+    'a.html': page(`<div style="width:35%;overflow-y:auto;display:flex;flex-direction:column-reverse">${ends('red', 'green', '190vh')}</div>
+      <nav style="width:35%;overflow-y:auto">${ends('blue', 'magenta', '190vh')}</nav><iframe src="frame.html" style="width:30%;border:0"></iframe>
+      <script>document.querySelector('nav').scrollTop = 1e6;</script>`, 'body { height: 100vh; overflow: hidden; display: flex }'),
+    'frame.html': page(`<div style="height:1500px">Map</div>${strip('yellow', '0px')}${strip('cyan', '1400px')}<script>onload = () => scrollTo(0, 1e6);</script>`),
+  }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['blue', 'cyan', 'green', 'magenta', 'red', 'yellow'], where);
+  assert.deepEqual(Object.keys(seen[0].high).sort(), ['cyan', 'green', 'magenta'], 'the first picture shows each as it opens');
+  assert.doesNotMatch(answer, /^Left out/m);
+});
+
+drawn('below the main box the window goes on to its own end, unless the page has locked it', async () => {
+  const list = `<div style="height:100vh;overflow-y:auto;position:relative"><div style="height:220vh">Orders</div>${strip('red', 'calc(220vh - 100px)')}</div>`;
+  const foot = `<footer style="height:200px;position:relative">Imprint${strip('green', '100px')}</footer>`;
+  const { whole, answer } = await lookAt({ 'a.html': page(list + foot) }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['green', 'red'], where);
+  assert.doesNotMatch(answer, /^Left out/m);
+  const locked = await lookAt({ 'a.html': page(list + foot, 'body { height: 100vh; overflow: hidden }') }, 'a.html');
+  for (const where of both) {
+    assert.deepEqual(locked.whole(where), ['red'], where);
+    assert.match(locked.answer, new RegExp(`^Left out: on a ${where}, what lies below the first window`, 'm'));
+  }
+});
+
+drawn('a part that stays in place is taken away only when it hides something that scrolls', async () => {
+  // A low header stays over the page. The contents beside it hide only what a box cuts off. The ground stays behind its cards.
+  const { whole, labels, seen } = await lookAt({ 'a.html': page(`<header style="position:sticky;top:0;z-index:3;height:50px;background:rgb(255,0,0)"></header>
+    <nav style="position:fixed;top:200px;left:0;width:20%;height:80px;background:rgb(0,0,255);z-index:3"></nav>
+    <div style="margin-left:25%;width:70%;overflow:hidden"><p style="margin:0 0 0 -60%;height:2000px;width:150%">Cut off at its left ${'words of a long text '.repeat(200)}</p></div>
+    <div style="position:relative;height:1400px"><div style="position:sticky;top:0;height:100vh;background:rgb(0,255,0)"><b>Then</b></div>
+      <div style="position:absolute;top:500px;left:30%;width:40%;height:300px;background:white;z-index:1">A card</div></div>${strip('yellow', '3350px')}`) }, 'a.html');
+  for (const where of both) {
+    assert.ok(whole(where).includes('yellow'), where);
+    const pieces = seen.filter((_, i) => labels[i].includes(where));
+    assert.ok(pieces.filter(({ high }) => high.red > 40).length >= pieces.length - 1, `the header stays ${where}`);
+    assert.ok(pieces.filter(({ high }) => high.blue > 75).length >= pieces.length - 1, `the contents stay ${where}`);
+    assert.ok(pieces.filter(({ high }) => high.green > 400).length >= 2, `the ground stays behind the card ${where}`);
+  }
+});
+
+drawn('what is left of a box and what only the wheel moves is named, and neither is called the whole page', async () => {
+  // Three lists of one kind are far longer than the pictures reach, and share a line. The other page has no box that scrolls.
+  const lists = await lookAt({ 'a.html': page(`${'<ul class="sizes" style="height:150px;overflow-y:auto;margin:0"><li style="height:4000px">Sizes</li></ul>'.repeat(3)}`) }, 'a.html');
+  for (const where of both) assert.match(lists.answer, new RegExp(`^Left out: on a ${where}, the rest of 3 boxes that scroll by themselves, the first of which begins with "Sizes"\\.$`, 'm'));
+  const wheel = await lookAt({ 'a.html': page(`<h1>One hall</h1><script>addEventListener('wheel', () => { document.body.textContent = 'The next hall'; });</script>`) }, 'a.html');
+  for (const where of both) assert.match(wheel.answer, new RegExp(`^Left out: on a ${where}, .*mouse wheel`, 'm'));
+  assert.doesNotMatch([...lists.labels, ...wheel.labels].join('\n'), /whole page/);
+});
+
+drawn('a page is scrolled in steps, and a consent window takes its scroll lock with it', async () => {
+  // The chart counts the marks that pass the middle of the window, one after the other, as a visitor's scrolling does.
+  const { whole, answer } = await lookAt({ 'a.html': page(`<div style="height:400vh">The shop</div>${[1, 2, 3, 4].map((n) => `<i style="position:absolute;top:${60 + n * 20}vh;height:19vh;width:1px"></i>`).join('')}
+    <div id="chart" style="position:absolute;top:185vh;height:100px;width:100%;background:black"></div>${strip('blue', 'calc(400vh - 100px)')}
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,0.8);color:white;z-index:9">Do you agree?</div>
+    <script>
+      let next = 0; const marks = [...document.querySelectorAll('i')];
+      const passed = new IntersectionObserver((all) => { for (const { target, isIntersecting } of all) if (isIntersecting && marks.indexOf(target) === next) next++; if (next === 4) chart.style.background = 'rgb(0,255,0)'; }, { rootMargin: '-49% 0px -49% 0px' });
+      marks.forEach((mark) => passed.observe(mark));
+    </script>`, 'body { overflow: hidden }') }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['blue', 'green'], where);
+  assert.doesNotMatch(answer, /^Left out/m);
 });
 
 describe('a page in pictures', { concurrency: 2, skip: noBrowser }, () => { for (const [name, run] of cases) test(name, run); });

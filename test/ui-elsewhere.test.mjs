@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { clone, git, makeReady, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 import { recordRun } from './ui-remote-fixture.mjs';
+import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { statePath } from '../src/names.mjs';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
@@ -26,7 +27,8 @@ function computers() {
   assert.equal(typeof elsewhereReader, 'function', 'hb ui tells which tasks are built on another computer');
   const { root, remote, project: here } = both(), there = clone(root, remote, 'other');
   const project = { key: 'shop', name: 'shop', dir: here, backlog: 'one' }, more = [];
-  const report = () => task(here, ['report', '--json'], fresh);
+  // As the page does: a fetch of the backlog, then the report at what came.
+  const report = () => { fetchLedger(here); return task(here, ['report', '--no-fetch', '--json']); };
   const at = () => Date.parse(task(there, ['report', '--json'], fresh).claims[0].at);
   const ran = (dir, ms) => {
     const file = statePath(dir, 'runs.jsonl');

@@ -3,7 +3,7 @@ import { NORMATIVE_SECTIONS, REQUIRED_ROLES, SECTIONS, STATUSES, canonical, norm
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, HANDOVER_TYPES, OPEN_HANDOVERS } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
-import { commitList, groupable, patchGroup, patchId as computePatchId } from './patch-id.mjs';
+import { commitList, groupable, patchGroup, patchId as computePatchId, sameChanges } from './patch-id.mjs';
 import { fastLaneDiff, selectedLane } from './fast-lane.mjs';
 import { originRoute, workflowRef } from './remotes.mjs';
 import { fileListProblems } from './evidence.mjs';
@@ -1349,19 +1349,23 @@ export function asker(repo, store = memoryStore()) {
     deliveries ??= expected().map(({ reviewedHead, range }) => [
       [store.answer(`m:${range.base}:${reviewedHead}`) ?? list.mergeBase(range.base, reviewedHead), reviewedHead], [range.base, range.head]]);
     const known = (of, [x, y]) => store.answer(`${of}:${x}:${y}`);
-    const batch = new Map([[`${a}:${b}`, [a, b]]]);
-    for (const pair of deliveries) {
-      if (batch.size >= size) break;
+    const due = [[a, b], ...deliveries.flatMap((pair) => {
       // The context ids are asked only where the first ids differ (samePatch).
       const [x, y] = pair.map((r) => known('p', r));
-      if (kind === 'q' && (!x || !y || x === y)) continue;
-      for (const r of pair) if (known(kind, r) === undefined && fits(r)) batch.set(r.join(':'), r);
+      return kind === 'q' && (!x || !y || x === y) ? [] : pair.filter((r) => known(kind, r) === undefined && fits(r));
+    })];
+    alike ??= sameChanges(repo, due, gitEnv());
+    const batch = new Map();
+    for (const r of due) {
+      if (batch.size >= size) break;
+      const first = sameAs(r)[0];
+      batch.set(first.join(':'), first);
     }
-    if (batch.size < 2) return undefined;
+    if (batch.size < 2 && sameAs([a, b]).length < 2) return undefined;
     const ranges = [...batch.values()];
     const ids = patchGroup(repo, ranges, gitEnv(), kind === 'q');
     size = ids ? Math.min(size * 2, 256) : 32;
-    ranges.forEach((r, i) => { if (ids?.[i]) store.remember(`${kind}:${r.join(':')}`, ids[i]); else tried.add(r.join(':')); });
+    ranges.forEach((range, i) => { for (const r of sameAs(range)) if (ids?.[i]) store.remember(`${kind}:${r.join(':')}`, ids[i]); else tried.add(r.join(':')); });
     return ids?.[0];
   };
   // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that

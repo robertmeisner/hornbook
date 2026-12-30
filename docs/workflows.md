@@ -934,6 +934,7 @@ A review reads a change; its users use it. This workflow takes one task whose ch
 ```bash
 hb run hornbook-tryout --task DH-12 --as claude:me
 hb run --check <run-id> --as claude:me
+hb run --check <run-id> --digest <sha256> --as claude:me [--set-aside "<fault>: <reason>"]
 ```
 
 ### Checks before it starts
@@ -987,17 +988,24 @@ The task as the ledger holds it, the integration branch as the remote holds it, 
 
 ### What it records
 
-Nothing on the ledger and nothing on a remote. The result is the files in the run's artifacts.
+Nothing by itself: the result is the files in the run's artifacts. `hb run --check <run-id>` prints the list and the command that confirms it. With `--digest <sha256>` from the task's coordinator, hb
+
+- checks that the list and each tried repair still have their bytes, that the task is open and that its reviewed commit is the one that was tried;
+- keeps each tried repair of an accepted fault as a protected reference of the task;
+- records in one ledger write a `review` by the `refute` node, with all faults, and the coordinator's `adjudication`, which accepts each fault or, with `--set-aside`, rejects it with the reason. The accepted faults send the task back to REVIEW, also from VERIFY and ACCEPTANCE; without any, the task keeps its stage.
+
+The next `hornbook-task` run receives the faults and the references in its message. A second confirmation adds nothing.
 
 ### How it can end
 
 | Outcome | What you see | Next action |
 |---|---|---|
-| Passed | `hb run --check` prints the list, which may be empty. | Decide which faults to repair; try a patch before you use it. |
+| Passed | `hb run --check` prints the list, which may be empty. | Confirm the list with the command under it, and set aside what you do not want repaired. |
 | A searcher or the refuter failed | The run is not passed, but `final-gate` completed and the list is printed. It names the searcher that did not finish; without the refuter every finding is left out as unanswered. | Use what is there, or run it again. |
 | Stopped: nothing to try out | `load` failed with `tryout: <task> is at <stage>`, `has no recorded review that names its change` or `the reviewed change of <task> touches no file`. | Nothing to do for that task. If it has just landed, start again once hb has recorded the landing. |
 | No searcher finished | `collect` failed with `no searcher finished, so this tryout says nothing about the change`. | Read the failed node's log in hb ui, fix the cause, and run again. |
 | Refused: the project changed | `final-gate` failed with `this run changed the project, which a tryout may only read`. | Look at the run's worktree and do not use the list. |
+| The list came too late | The confirmation says `<task> is finished` or `<task> was reviewed again since`, and where the list is; nothing is recorded. | Put the faults into a new task, or try out the change as it is now. |
 | Refused: incomplete list | `final-gate` failed with `fault <id> lacks ...` or `finding <id> is missing`. | Run it again; if it repeats, report it as a fault of hb. |
 
 ### Artifacts and hb ui

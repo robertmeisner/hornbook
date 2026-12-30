@@ -8,6 +8,7 @@ import { deliverProject, GATES, writeDeliveryArchonShim } from './deliver-fixtur
 import { hbHere } from './hb-here.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { hostPath } from '../src/host.mjs';
+import { loadManifest } from '../src/manifest.mjs';
 
 const AT = 'claude:coord';
 const HINT = /hb run hornbook-tryout --task DH-1 --as claude:coord/;
@@ -121,4 +122,11 @@ test('a recorded hb run says the same line, with the same exit code and the same
   await same('a large task', 1);
   triedOut(p, journal, head);
   await same('a head already tried out', 0);
+});
+
+test('tryout.paths is a list of paths, and any other form is refused by name', () => {
+  const dir = tmp();
+  const load = (tryout) => { writeJson(path.join(dir, 'hornbook.json'), { name: 'shop', version: '1.0.0', components: {}, tryout }); return loadManifest(dir); };
+  assert.deepEqual(load({ paths: ['src/pay/'] }).tryout, { paths: ['src/pay/'] });
+  for (const bad of [null, ['src/'], { paths: 'src/' }, { paths: [''] }, { path: ['src/'] }, { paths: [], when: 'always' }]) assert.throws(() => load(bad), /tryout must be/, JSON.stringify(bad));
 });

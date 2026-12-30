@@ -173,6 +173,9 @@ test('the list holds only what the refuter confirmed, and counts every other fin
   // The path stands as this system writes it, with backslashes on Windows.
   assert.ok(lines.includes(path.join(out, 'repairs', '2-1.patch')), lines);
   // A list the final gate refused is not shown as one that holds.
+  // A searcher failed: the list is complete, but only a passed run is confirmed.
+  assert.match(lines, /cannot be confirmed/);
+  assert.doesNotMatch(lines, /--digest/);
   assert.doesNotMatch(tryoutLines({ workflow: 'hornbook-tryout', artifacts: out, gates: { 'final-gate': 'failed' } }).join('\n'), /No total/);
   assert.equal(tryoutLines({ workflow: 'hornbook-recheck', artifacts: out, gates: {} }), null);
 });

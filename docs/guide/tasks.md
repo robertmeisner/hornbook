@@ -449,7 +449,7 @@ A person who is the product owner, owner, coordinator and implementer of their t
 
 4. **Approve.** `hb task ready <id> --channel "<your words and where you said them>" --as human:<name>` is your decision as product owner; delivery never records it.
 
-5. **Deliver to acceptance.** The same `hb deliver <id> --as human:<name>` claims the READY task, builds it, has the change reviewed and integrates it. Its stops are `confirmation-required` for findings, `admission-required` once the build reaches VERIFY in declared mode (supply a fresh `--admission` for the integration), `blocked`, and `acceptance-required`, the evidence packet.
+5. **Deliver to acceptance.** The same `hb deliver <id> --as human:<name>` claims the READY task, builds it, has the change reviewed and integrates it. Its stops are `confirmation-required` for findings, `attestation-required` on the fast lane (`hb task fast-lane-diff <id>` shows the change to read and names each changed picture, sound, video, font or PDF, which you open before you confirm the change), `admission-required` once the build reaches VERIFY in declared mode (supply a fresh `--admission` for the integration), `blocked`, and `acceptance-required`, the evidence packet.
 
 6. **Accept.** `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as human:<name>`, the form the packet printed, is the owner's decision after checking the result against the criteria.
 

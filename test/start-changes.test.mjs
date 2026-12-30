@@ -437,7 +437,8 @@ test('older-project guidance can be read locally before activation; current star
   assert.doesNotMatch(guide.stdout, /Current installed answer/);
   assert.deepEqual(fs.readFileSync(activeFile), before, 'reading the installed guide performs no update');
   assert.match(guide.stderr, /hb upgrade --bump patch/);
-  const launch = hb('run', 'hornbook-task');
+  const launch = hb('run', 'hornbook-task', 'fix the page');
+  assert.match(launch.stderr, /^hb: launch deferred: active release differs from the project baseline/m, 'the call reaches the start');
   assert.doesNotMatch(launch.stderr, /refuse until the project is updated/);
 
   activate(project, R2);

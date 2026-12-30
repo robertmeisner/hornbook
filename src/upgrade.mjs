@@ -115,10 +115,16 @@ export async function checkLedger(project, active, candidate, { preview = false,
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
-  // Preview needs evidence even for identical readers. A cached Git answer could hide missing local history.
-  if (preview) return compareTasks(project, stages(old), stages(next), patches);
-  // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
-  if (sameFiles(path.join(activeDir, 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, null, false);
+  // Readers with the same bin/lib bytes cannot derive different stages.
+  const alike = sameFiles(path.join(activeDir, 'bin/lib'), path.join(candidate, 'bin/lib'));
+  // Preview needs evidence even then, and a cached Git answer could hide missing local history: one uncached pass gives
+  // it for both sides (DH-3094).
+  if (preview) {
+    const facts = stages(old);
+    return compareTasks(project, facts, alike ? facts : stages(next), patches);
+  }
+  // Without a preview the list is only read and built (DH-1986).
+  if (alike) return void stages(next, null, false);
   // A candidate whose code that asks git differs asks it everything, so a wrong answer there shows as a different stage.
   const asks = (reader, dir) => { const file = path.join(dir, 'bin/lib/patch-id.mjs'); return `${reader.state.asker}\0${exists(file) ? fs.readFileSync(file, 'utf8') : ''}`; };
   const a = stages(old, store(activeDir)), b = stages(next, asks(old, activeDir) === asks(next, candidate) ? store(candidate) : null);

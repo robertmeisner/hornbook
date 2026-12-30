@@ -60,6 +60,8 @@ function workspace(t, corrupt = false, agent = false) {
     const cp = process.getBuiltinModule('node:child_process');
     const spawn = cp.spawnSync;
     cp.spawnSync = (file, args, opts) => {
+      // A registration starts Archon by way of a script that puts its process on record (DH-3100).
+      if (path.basename(args?.[0] ?? '') === 'registration-start.mjs') [, , file, ...args] = args;
       if (file !== ${JSON.stringify(tools.archon)}) return spawn(file, args, opts);
       record(args.join(' '));
       assert.deepEqual(args, ['provider', 'add', 'claude', 'codex', 'pi']);

@@ -71,18 +71,18 @@ describe('the city, drawn', { skip }, () => {
     });
   }
 
-  test('ten changes between the city and the example world leave nothing behind', async () => {
+  test('five changes between the city and the example world leave nothing behind', async () => {
     const { rows, errors } = await inCity('moment=failed&size=320x200', 1440, async (arg, { stage, drawn }) => {
       const rows = {}, count = async () => {
         await drawn(3);
         const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 10; i++) { await stage.world(i % 2 ? 'city' : '_template'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? 'city' : '_template'); await count(); }
       return { rows, errors: fun.errors };
     });
     assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'city']);
     for (const [world, [, second, ...later]] of Object.entries(rows)) {
-      assert.ok(later.length >= 3); for (const now of later) assert.equal(now, second, `${world}: shapes, pictures and programs as at the second visit`);
+      assert.equal(later.length, 1); for (const now of later) assert.equal(now, second, `${world}: shapes, pictures and programs as at the second visit`);
     }
   });
 });

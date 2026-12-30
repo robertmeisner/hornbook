@@ -16,7 +16,7 @@ import { admissionSetting, asker, buildModel, countedReceipts, delegated, depend
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
-import { nearest, rightId } from './lib/nearest.mjs';
+import { nearest, noteCommand, rightId } from './lib/nearest.mjs';
 import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
@@ -1407,7 +1407,8 @@ function prepare(args, sync) {
   if (!cmd) throw new Error('name a command, for example hb task list, or hb task show <id>; hb task help lists every command');
   if (!Object.hasOwn(commands, cmd)) {
     const near = nearest(cmd, Object.keys(commands));
-    throw new Error(`no backlog command ${cmd}; ${near ? `run ${retypeTask(opts, call.typed, { 0: near })}; ` : ''}hb task help lists every command`);
+    const right = noteCommand(cmd, opts._, { task: opts.task, as: opts.as, project: call.env.HB_TYPED_PROJECT }) ?? (near && retypeTask(opts, call.typed, { 0: near }));
+    throw new Error(`no backlog command ${cmd}; ${right ? `run ${right}; ` : ''}hb task help lists every command`);
   }
   // Started directly in a folder that is no project, the script never works on the one it lies in (DH-2937).
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });

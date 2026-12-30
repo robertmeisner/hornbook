@@ -11,6 +11,8 @@ const laneOf = (n) => ({ maxCriteria: n.laneCriteria, maxFiles: n.sourceFiles, m
 const { maxCriteria: _, ...LIMITS } = laneOf(TASK_SIZES.small);
 const HARNESS_DIRS = [...STATE_DIRS, '.agents', '.claude', '.archon'];
 const SENSITIVE_PATH = /schema|migration|auth|contract|security|safety|secret|credential|permission/i;
+// Pictures, sound, video, fonts and PDF: a person opens them, also where git counts lines (SVG, a Git LFS pointer) (DH-3092).
+const OPENABLE = /\.(png|jpe?g|gif|webp|avif|heic|bmp|tiff?|ico|svg|mp3|wav|ogg|opus|flac|m4a|aac|aiff?|mp4|m4v|webm|mov|mkv|avi|ogv|mpe?g|woff2?|ttf|otf|eot|pdf)$/i;
 
 // The lane's limits for one word of taskSize: the project's, unless the caller names the word of a card. The project's
 // `fastLane` numbers only lower them. `recorded` gives the numbers instead of the project's own (selectedLane).
@@ -136,22 +138,25 @@ export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(
       return { stats, digest: patch && createHash('sha256').update(JSON.stringify([base, head, patch])).digest('hex') };
     });
     const entries = stats.split('\0').filter(Boolean);
-    const source = { files: 0, lines: 0 }, support = { files: 0, lines: 0 };
+    const source = { files: 0, lines: 0 }, support = { files: 0, lines: 0 }, filesToOpen = [];
     for (const entry of entries) {
       const m = entry.match(/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/);
-      if (!m || m[1] === '-' || m[2] === '-') return { reason: 'binary or unreadable diff' };
+      if (!m) return { reason: 'unreadable diff' };
+      const openable = OPENABLE.test(m[3]);
+      if (!openable && (m[1] === '-' || m[2] === '-')) return { reason: `binary or unreadable diff: ${m[3]}` };
       const kind = fastLanePathClass(m[3]);
       if (kind === 'harness') return { reason: `diff changes the harness-managed path ${m[3]}` };
       const count = kind === 'source' ? source : support;
       count.files += 1;
-      count.lines += Number(m[1]) + Number(m[2]);
+      if (openable) filesToOpen.push(m[3]);
+      else count.lines += Number(m[1]) + Number(m[2]);
     }
     if (!entries.length || !digest) return { reason: 'empty or unreadable diff' };
     if (source.files > limits.maxFiles || source.lines > limits.maxLines) return { reason: `diff exceeds the fast lane source cap of ${limits.maxFiles} files and ${limits.maxLines} lines` };
     // A support overage is reviewed tests and docs: the coordinator or PO may attest it with a reason (DH-1534).
     const supportOver = support.files > limits.maxSupportFiles || support.lines > limits.maxSupportLines
       ? `diff exceeds the fast lane support cap of ${limits.maxSupportFiles} files and ${limits.maxSupportLines} lines` : undefined;
-    return { files: entries.length, lines: source.lines + support.lines, source, support, digest, ...(supportOver && { supportOver }) };
+    return { files: entries.length, lines: source.lines + support.lines, source, support, filesToOpen, digest, ...(supportOver && { supportOver }) };
   } catch {
     return { reason: 'cannot read diff' };
   }

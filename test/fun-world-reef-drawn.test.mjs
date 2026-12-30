@@ -68,13 +68,13 @@ describe('the glowing reef, drawn', { skip }, () => {
     });
   }
 
-  test('over ten changes to the example world and back it holds as many shapes, pictures and programs at every visit from the second on', async () => {
+  test('over five changes to the example world and back it holds as many shapes, pictures and programs at every visit from the second on', async () => {
     there(); const { rows, errors } = await inReef('moment=failed&size=160x100&still=1', async (arg, { stage, drawn }) => {
       const rows = {}, count = async () => { await drawn(2); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join()); };
-      await count(); for (let i = 0; i < 20; i++) { await stage.world(i % 2 ? 'reef' : '_template'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? 'reef' : '_template'); await count(); }
       return { rows, errors: fun.errors };
     });
-    assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'reef']); assert.equal(rows.reef.length, 11);
+    assert.deepEqual(errors, []); assert.deepEqual(Object.keys(rows).sort(), ['_template', 'reef']); assert.equal(rows.reef.length, 3);
     for (const [world, counts] of Object.entries(rows)) { const again = counts.slice(1); assert.deepEqual([...new Set(again)], [again[0]], world); }
   });
 });

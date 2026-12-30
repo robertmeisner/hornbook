@@ -583,16 +583,18 @@ const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archo
 const older = (list) => `Last known count. No newer run list from ${list.map((u) => `${u.name}, ${ageOf(u.ms)} old (${u.error})`).join('; ')}. The next page load asks again`;
 // DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
 // DH-3077: `off` says why no run is counted (`recorded`: of projects opened by their address, DH-3071), and `away` names the projects whose runs are not.
+// DH-3081: `elsewhere` counts the builds on other computers, which are known also where no run here is; they join the number.
 // DH-1737: each counter links the part of Live (`live` is its address) that lists what it counts: agents at work, the
 // landing, and the paused runs with what waits for a person (DH-3004). `runs` is the list of the runs where a page has its own.
 function runningCounter(running, live, runs = `${live}#part-agents`) {
   const link = (html, to = runs) => `<a class="counter-link" href="${to}">${html}</a>`;
-  const { count, landings, old, paused = 0, unread: some, error, why, off, recorded, away } = typeof running === 'number' ? { count: running } : running ?? {};
-  if (off) return link(`<span class="counter running unread" title="${escape(off)}">${recorded ? 'runs not known' : 'runs off'}</span>`);
+  const { count: here, landings, old, paused = 0, unread: some, error, why, off, recorded, away, elsewhere = 0 } = typeof running === 'number' ? { count: running } : running ?? {};
+  if (off && !elsewhere) return link(`<span class="counter running unread" title="${escape(off)}">${recorded ? 'runs not known' : 'runs off'}</span>`);
   const landing = landings > 0 ? link(`<span class="counter running">${landingLabel(landings)}</span>`, `${live}#part-landing`) : '';
+  const known = Number.isInteger(here), count = elsewhere ? (known ? here : 0) + elsewhere : here;
   if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs</span>`) + landing;
   const beside = landing + (paused ? link(`<span class="counter paused">${paused} paused</span>`, `${live}#part-first`) : '');
-  const left = [away?.length && `Not counted, in remote mode: ${away.join(', ')}`, some?.length && partly(some)].filter(Boolean);
+  const left = [elsewhere && !known && !off && (why ?? unread(error ?? 'no answer')), away?.length && `Not counted, in remote mode: ${away.join(', ')}`, some?.length && partly(some)].filter(Boolean);
   const mark = left.length ? ` <span class="dash" title="${escape(left.join('. '))}">partial</span>` : '';
   if (old) return link(`<span class="counter running unread aged" title="${escape(older(old))}"><span>${figures(runLabel(count))}${mark}${figures(`, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old`)}</span></span>`) + beside;
   return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}</span>`) + beside;

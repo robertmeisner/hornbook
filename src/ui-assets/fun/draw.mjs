@@ -4,7 +4,7 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { mediaIcons } from './media-icons.mjs';
-import { ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, remoteLine, remoteWords, sentence, told, working, worthTelling } from './now.mjs';
+import { ELSEWHERE, ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, remoteLine, remoteWords, sentence, told, working, worthTelling } from './now.mjs';
 import { beside, projects } from './projects.mjs';
 
 export { minutes };
@@ -78,13 +78,19 @@ export function attention(state, view) {
 // in remote mode it speaks of this computer alone.
 export const rest = (state, none, more = '') => (allRemote(state) ? (state.projects.some((p) => p.remote.recorded) ? ONLY_THERE : SWITCHED_OFF) : `${none}${state.projects.some((p) => p.remote) ? ' on this computer' : ''}.${more && ` ${more}`}`);
 
+// A task that another computer builds (DH-3081): the backlog names no step, no model and no sign of life of it.
+const built = (run, project, state) => thing('fun-agent', `elsewhere:${project.key}:${run.task}`, taskPage(project.key, run.task), `${run.task} of ${project.name} is ${ELSEWHERE}. The backlog says who took it and when; its steps are known only there. It leaves this list once the backlog holds the end of the build.`,
+  `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${run.kind} of ${unbroken(escape(run.task))}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
+  + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${ELSEWHERE}</span><span class="fun-quiet">taken by ${escape(run.holder)} ${minutes(run.minutes)} ago</span></span>`);
+
 function agents(state, view) {
-  const cards = state.projects.flatMap((project) => working(project).map((run) => thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
+  const none = allRemote(state) && !past(view) ? 'No build on another computer is on record.' : rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.');
+  const cards = state.projects.flatMap((project) => working(project).map((run) => (run.elsewhere ? built(run, project, state) : thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
     `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
     + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${run.step ? escape(words(run.step)) : past(view) ? '' : 'step not known'}</span>`
     + `<span class="fun-quiet">${[minutes(run.minutes) && `${minutes(run.minutes)} in all`, run.model && escape([run.model, run.effort].filter(Boolean).join(' '))].filter(Boolean).join(' · ')}</span>`
-    + `${run.over ? `<span class="fun-still">over usual by ${minutes(run.over)}</span>` : ''}${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`)));
-  return part('agents', 'Agents at work', `${cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} ${rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.')}</p>`}${several(state) || past(view) ? '' : beside(state)}`);
+    + `${run.over ? `<span class="fun-still">over usual by ${minutes(run.over)}</span>` : ''}${run.quietMinutes >= 10 ? `<span class="fun-still">no sign of life for ${minutes(run.quietMinutes)}</span>` : ''}</span>`))));
+  return part('agents', 'Agents at work', `${cards.length ? `<div class="fun-agents">${cards.join('')}</div>` : `<p class="fun-rest">${ASLEEP} ${none}</p>`}${several(state) || past(view) ? '' : beside(state)}`);
 }
 
 function landings(state) {

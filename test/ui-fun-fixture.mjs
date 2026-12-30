@@ -166,6 +166,8 @@ export async function serve(t, time, projects, extra = {}) {
     signals: new EventEmitter(),
     extra: {
       now: time.now, countMs: 60000,
+      // The records of these projects stand in their checkouts alone, so a fetch would take them back.
+      fetchNewest: async () => null,
       runList: async (dir) => { counts.runList += 1; const p = own(dir); if (p.error) throw new Error(p.error); return { runs: structuredClone(p.runs) }; },
       runRead: async () => { counts.runRead += 1; throw new Error('no run state in this test'); },
       taskRead: async ({ dir }, args) => { counts.taskRead += 1; const p = own(dir); if (args[0] === 'history' && p.history.length) return { history: p.history }; if (args[0] !== 'list' || !p.tasks) throw new Error(args[0] === 'show' ? `no task ${args[1]}` : 'not read in this test'); return { tasks: p.tasks }; },

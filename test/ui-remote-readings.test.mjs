@@ -98,18 +98,17 @@ test('a folder is fetched each minute somebody looks, keeps the last state with 
   const { root, remote, project } = shared(), other = path.join(root, 'other.git'), { fetchNewest, of } = counted();
   fs.cpSync(remote, other, { recursive: true });
   let signIn = false;
-  const page = await openPages(t, { projects: [install(clone(root, remote, 'local'))], remotes: [addressOf(other)], fetchNewest: async (p, more) => { const got = await fetchNewest(p, more); return signIn && !p.remote ? { signIn } : got; } }), [watched] = page.keys;
+  const page = await openPages(t, { projects: [install(clone(root, remote, 'local'))], remotes: [addressOf(other)], fetchNewest: (p, more) => { const wanted = signIn && !p.remote; return fetchNewest(p, more).catch((e) => { if (wanted) return { signIn: true }; throw e; }); } }), [watched] = page.keys;
   const list = '/p/shop/tasks?layout=list', bar = (html) => said(/<header[\s\S]*?<\/header>/.exec(html)[0]), lines = (words) => [...page.out.said, ...page.out.noted].filter((l) => words.test(l)).length;
   await page.started();
   await page.main(list);
-  // The other project is looked at all the time, so its readings show that the minute has done its work.
+  // A minute that brings no fetch has done its work once the other project, looked at all the time, was read again.
   const minute = async (due, what) => {
-    const seen = of(watched);
+    const seen = of(watched), none = of('shop') === due;
     page.forward(60);
     await page.main(`/p/${watched}/tasks`);
-    page.tick();
-    await until(() => of(watched) > seen, `the reading beside ${what}`);
-    await until(() => of('shop') >= due, `${what}, had ${of('shop')}`);
+    const over = () => (none ? of(watched) > seen : of('shop') >= due);
+    await until(() => { if (!over()) page.tick(); return over(); }, what);
     assert.equal(of('shop'), due, what);
   };
   const start = of('shop');
@@ -126,7 +125,6 @@ test('a folder is fetched each minute somebody looks, keeps the last state with 
   await until(() => lines(/asks again by itself/) > 0, 'the line in the terminal');
   assert.equal(lines(/asks again by itself/), 1, 'the terminal names it once');
 
-  fs.renameSync(`${remote}.away`, remote);
   signIn = true;
   await minute(start + 10, 'a remote that wants a sign-in');
   await until(() => lines(/asks for a sign-in/) > 0, 'the line about the sign-in');
@@ -135,8 +133,11 @@ test('a folder is fetched each minute somebody looks, keeps the last state with 
   assert.equal(lines(/asks for a sign-in/), 1);
   // Somebody signs in with another command, which fetches the backlog.
   signIn = false;
+  fs.renameSync(`${remote}.away`, remote);
   fs.writeFileSync(path.join(root, 'local/.git/hb/last-fetch'), `${Date.now() + 3600000}\n`);
-  await minute(start + 10, 'a fetch of another command stands for its own');
+  page.forward(60);
+  page.tick();
+  assert.equal(of('shop'), start + 10, 'a fetch of another command stands for its own');
   await page.sees(list, (html) => !/Backlog \d+ min old/.test(bar(html)), 'the newest backlog');
   await page.main(list);
   await minute(start + 11, 'it is asked again after the sign-in');

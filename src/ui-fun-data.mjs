@@ -62,7 +62,8 @@ export function nowReader(state) {
     if (!runs) unknown.push('its runs are not known, as the run list cannot be read');
     const { landing, lately: landed, unknown: dark } = away ? { landing: null, lately: [] } : await tryTo(own.landing, { landing: null, lately: [] }, 'its landing is not known');
     if (dark) unknown.push(dark);
-    const steps = await tryTo(own.steps, [], 'the steps of its tasks are not known');
+    // DH-3104: what follows from a backlog that cannot be read is not named beside it.
+    const steps = project.error ? [] : await tryTo(own.steps, [], 'the steps of its tasks are not known');
     const { facts } = own, attempts = off ? null : await tryTo(() => facts.attempts(runs ?? []), null, 'its failed runs cannot be read');
     // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
     const whole = Boolean(attempts?.some((a) => a.task));

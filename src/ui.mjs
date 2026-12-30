@@ -236,10 +236,11 @@ async function answer(state, project, parts, query) {
 // The runs in progress for the top bar and the menu (runningCount). The runs of a project in remote mode are not known
 // (DH-3077): `away` names the projects that are in it, and `off` says why where every one is. DH-3081: `elsewhere` counts
 // the builds on other computers, which the backlog tells of every project; one with such a build is not named as uncounted.
+// DH-3104: a build of which nothing was heard for hours is not counted, and `unreadBacklogs` names the projects where none is known.
 async function runsOf(state, projects) {
-  const builds = projects.map((p) => { try { return state.elsewhere(p, projects).length; } catch { return 0; } }), elsewhere = builds.reduce((n, x) => n + x, 0);
+  const builds = projects.map((p) => { try { return state.elsewhere(p, projects).filter((b) => b.quiet === undefined).length; } catch { return 0; } }), elsewhere = builds.reduce((n, x) => n + x, 0);
   const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !isAway(modes[i])), away = projects.filter((p, i) => !here.includes(p) && !builds[i]);
-  const uncounted = away.length ? { away: away.map((p) => p.name) } : {};
+  const lost = projects.filter((p) => p.error), uncounted = { ...(away.length && { away: away.map((p) => p.name) }), ...(lost.length && { unreadBacklogs: lost.map((p) => p.name) }) };
   if (projects.length && !here.length) return { elsewhere, off: projects.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded), ...uncounted };
   return { elsewhere, ...await runningCount(here, state.ownRuns), ...uncounted };
 }

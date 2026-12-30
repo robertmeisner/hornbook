@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { stamp } from '../components/backlog/lib/format.mjs';
+import { IDLE_CLAIM_MS } from '../components/backlog/lib/groom.mjs';
 import { BRANCH, git, ownClaimsPath } from '../components/backlog/lib/ledger.mjs';
 import { runRoute } from './archon.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
@@ -46,7 +47,8 @@ function ownWork(dir) {
   };
 }
 
-// `(project, shown)` answers the builds elsewhere of a project, [{ id, task, holder, at, minutes }]; `shown` are the
+// `(project, shown)` answers the builds elsewhere of a project, [{ id, task, holder, at, minutes }]; one of whose holder
+// nothing was heard for IDLE_CLAIM_MS has `quiet` too, the minutes since (DH-3104). `shown` are the
 // projects the page is about, of which the first checkout of a backlog tells them. The runs a project opened by its
 // address knows are those its backlog recorded, so none of its work is this computer's and nothing is waited for.
 export function elsewhereReader({ projects, now }) {
@@ -63,6 +65,9 @@ export function elsewhereReader({ projects, now }) {
     const at = now().getTime(), checkouts = projects.filter((p) => !p.remote && (p === project || (p.backlog && p.backlog === project.backlog)));
     const here = (claim) => at - Date.parse(claim.at) < WAIT_MS || checkouts.map(ownOf).some((o) => o.launched(claim) || o.wrote(claim));
     return project.claims.filter((claim) => !(!project.remote && here(claim)) && !ended(project, claim))
-      .map((claim) => ({ id: `elsewhere-${claim.id}`, task: claim.id, holder: claim.actor, at: claim.at, minutes: Math.max(0, Math.floor((at - Date.parse(claim.at)) / MIN)) }));
+      .map((claim) => {
+        const heard = at - Date.parse(claim.seen ?? claim.at); // an older task script does not tell the last record
+        return { id: `elsewhere-${claim.id}`, task: claim.id, holder: claim.actor, at: claim.at, minutes: Math.max(0, Math.floor((at - Date.parse(claim.at)) / MIN)), ...(heard > IDLE_CLAIM_MS && { quiet: Math.floor(heard / MIN) }) };
+      });
   };
 }

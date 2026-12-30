@@ -450,7 +450,7 @@ export function projectWarnings(projects, { roots, exists: present, skip = new S
   });
 }
 
-// A remote as Archon compares remotes (0.17.2, unchanged in the pinned 0.19.0): no scheme, no user part, `host:path`
+// A remote as Archon compares remotes (read in 0.17.2 and 0.19.0): no scheme, no user part, `host:path`
 // read as `host/path`, no trailing slashes or `.git`, in lower case. Host aliases and insteadOf rewrites are not resolved.
 export function remoteKey(url) {
   if (typeof url !== 'string' || !url.trim()) return null;
@@ -490,7 +490,7 @@ function physicalFolder(dir) {
   try { return folderKey(fs.realpathSync.native(dir)); } catch { return null; }
 }
 
-// The 0.20.2 list has paths without repository URLs. An alias still opens the checkout, so even an
+// The list has paths from 0.20 on, without repository URLs. An alias still opens the checkout, so even an
 // ambiguous match must stay out of the scratch-project cleanup advice.
 function aliasWarnings(projects, [project, main], relocation, platform) {
   const checkout = path.resolve(project);

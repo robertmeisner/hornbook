@@ -2,7 +2,18 @@
 
 `hb run hornbook-tryout` sends two or three agents to use a reviewed change the way its users will, lets another agent try to refute every fault they report, and gives you a short list of those that held up.
 
-A review reads a change; a user uses it. Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it, and the run records nothing on the ledger.
+A review reads a change; a user uses it. Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it. The run itself records nothing on the ledger; one command of the coordinator hands the faults and the tried repairs to the task's next build.
+
+## When it is worth it
+
+hb tells you. After a build that passed, `hb deliver` and `hb run --check` print one line that names the command when
+
+- the task is large: size class L or XL in `hb task sizes`; or
+- the change touches a file or folder your project names in `hornbook.json`: `"tryout": { "paths": ["src/payments/", "bin/shop.mjs"] }`. Name the places where a fault costs most, such as commands, checks and setup.
+
+A small ordinary change gets no such line, and neither does a change that was already tried out from this checkout. The line starts with `note:` and is on stderr; the exit code and the `--json` answer are the same without it.
+
+Start the tryout beside the landing. A landing check takes about as long, and a fault confirmed before the task is accepted goes back to repair in the same task.
 
 ## Start one
 
@@ -42,7 +53,30 @@ The agents are told to work only in throwaway copies in the system's temporary f
 
 After the faults come the findings that were left out, each with its reason, and what each searcher did. A searcher that did not finish is named there: nothing is known from its point of view, and the run then does not count as passed although its list is complete. With `--json` the same lines are in `tryout`. The run's artifacts folder holds the list as `proposal.json` and each patch in `repairs/`.
 
-Nothing is applied for you. Read the steps, decide which faults to repair, and test a patch before you use it: it only shows that a small repair exists. `hb` keeps the run's worktree until `hb clean --yes` removes it.
+Nothing is applied for you: a patch only shows that a small repair exists. `hb` keeps the run's worktree until `hb clean --yes` removes it.
+
+## Hand the faults to the next repair
+
+Read the steps and decide which faults you want repaired. The list ends with the command that confirms it; the task's coordinator gives it once:
+
+```
+hb run --check <run-id> --digest <sha256> --as <coordinator> --set-aside "2-1: the page wants it so"
+```
+
+- Every fault is recorded on the task as found by the run and accepted by you. Leave out `--set-aside`, or give it once for each fault you do not want repaired, with the fault's number and your reason. The reason is kept with the decision, and the fault does not reach the build.
+- The task goes back to repair (REVIEW), from VERIFY and from ACCEPTANCE. Its next build, for example with `hb deliver <id> --as <you>`, gets each fault with its steps and each tried repair as a [protected reference](runs.md#protected-references), and decides itself how much of a repair to use.
+- When you set every fault aside, or the list is empty, the task stays where it is, and the ledger keeps that somebody tried it out.
+
+Giving the command again adds nothing, and finishes one that stopped halfway. hb records nothing, and says why, in these cases:
+
+| Refusal | What to do |
+|---|---|
+| the list no longer has this sha256 | look at the list again and use the command it prints |
+| the run did not pass, for example because a searcher did not finish | record a fault that matters with a review of your own, or start the tryout again |
+| you are not the task's coordinator | let the coordinator confirm it, or a delegate |
+| a tried repair is gone or was changed | set its fault aside, or start a new tryout |
+| the task is finished | put the faults that matter into a new task with `hb task new`; the message names the file that holds the list |
+| the task was reviewed again since | when the change as it is now passed its review, try that one out; the message names the file that holds the old list |
 
 ## What it costs
 
@@ -50,6 +84,6 @@ Four tryouts made by hand on 2026-12-29 took 23 to 65 minutes each, beside 19 to
 
 A new project stops a run at 10 dollars, so a tryout like that one can stop just before its list is complete. By default, work on a subscription does not count toward that limit. If yours counts, [raise the limit](models.md#spend-limits) before you start.
 
-A run has four or five agent steps, or one fewer when no searcher reports anything. They use the models and the account of the [provider profile](models.md#provider-profiles) you start the run with. It is worth its time for a change many people will use, and seldom for a small internal one.
+A run has four or five agent steps, or one fewer when no searcher reports anything. They use the models and the account of the [provider profile](models.md#provider-profiles) you start the run with. It is worth its time for a large change, for one many people will use and for one that touches a place where a fault costs much, and seldom for a small internal one. Before the one confirmation existed, handing nine faults to the next build by hand took nine commands and three small scripts.
 
 See [workflows explained](../workflows.md#hornbook-tryout-use-a-reviewed-change-as-its-users-do) for its steps.

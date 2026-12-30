@@ -1625,7 +1625,8 @@ function carriedCode(model, id, { repo, base, head, tip }) {
 // `historical` derives one past ledger snapshot without reading current branch refs: dependencies stay active within
 // the snapshot, recorded receipt heads and pinned commit objects are checked when locally available, and missing local
 // commit objects are surfaced in `historicalGaps`.
-export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, historical = false, probe = null } = {}) {
+// `apart` leaves the task's own dependencies out of the question; only the landed rule below asks that way (DH-3111).
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, historical = false, probe = null, apart = false } = {}) {
   if (memo.has(id)) return memo.get(id);
   const task = model.tasks.get(id);
   if (!task) throw new Error(`no task ${id}`);
@@ -1881,7 +1882,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // The first task of an early start counts as met while it is at VERIFY, for the claim only (DH-2850).
   const dependencyReasons = (first) => {
     const reasons = [];
-    for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
+    for (const dep of ledgerOnly || apart ? [] : task.meta.dependencies ?? []) {
       if (of('dependency-override', (r) => r.dependency === dep).length) continue;
       if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
       if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
@@ -1892,10 +1893,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     }
     return reasons;
   };
+  // Dependencies hold a task back only until it has landed: until it would be at ACCEPTANCE or DONE without them (DH-3111).
+  // Only a verify or direct record can bring it there. The memo of its own keeps that answer out of every other reading.
+  const holdingBack = (first) => {
+    const reasons = dependencyReasons(first);
+    return reasons.length && of('verify').length + of('direct').length
+      && landed(deriveTask(model, id, { repo, stack: new Set([...stack].filter((x) => x !== id)), historical, apart: true }).stage) ? [] : reasons;
+  };
   if (ok) {
     if (legacyAt('IMPLEMENTING') && held) ok = gate('IMPLEMENTING', [], { legacy: true });
     else {
-      const reasons = dependencyReasons(early?.task);
+      const reasons = holdingBack(early?.task);
       if (!held) reasons.push('no active claim');
       else {
         if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
@@ -2135,7 +2143,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       // The decision's own owner when its receipt names one; otherwise the owner in force now.
       const judge = withOwner(model, task, decision);
       if (!roleHolder(delegations, 'owner', judge, decision?.order)) reasons.push(noOwner(model));
-      if (!decision) reasons.push('no owner acceptance');
+      // An unmet dependency informs whoever accepts; it does not hold the acceptance back.
+      if (!decision) reasons.push('no owner acceptance', ...dependencyReasons());
       else {
         if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
@@ -2151,8 +2160,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
   // A task delivered outside the workflows (hb task direct) skips the groom, the separate READY approval, the claim and
   // the run on its direct record, marked direct, while it still has a Description, settled material findings,
-  // repair evidence for every accepted one, its counted approving review, its dependencies landed and its head on the
-  // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
+  // repair evidence for every accepted one, its counted approving review and its head on the integration branch; otherwise
+  // its READY gate names what is missing, and its unmet dependencies too. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
   // A sibling record's head lives only in the sibling checkout, so neither its branch nor its reach is read here (DH-1817).
@@ -2167,7 +2176,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     historicalGaps.push('missing-branch-fact');
     return [];
   };
-  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled, keptHere), ...dependencyReasons(),
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers]), direct.range, settled, keptHere), ...holdingBack(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...directReach()];
   // Without the code the card names the stage: the gates up to it were passed where the code is.
@@ -2181,7 +2190,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     for (const s of ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']) gates.push({ into: s, ok: true, reasons: [], direct: true });
     const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
     const judge = withOwner(model, task, decision);
-    const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [noOwner(model)]), ...(!decision ? ['no owner acceptance'] : [
+    const reasons = [...(roleHolder(delegations, 'owner', judge, decision?.order) ? [] : [noOwner(model)]), ...(!decision ? ['no owner acceptance', ...dependencyReasons()] : [
       ...(decision.order <= direct.order ? ['the acceptance must follow its direct record'] : []),
       ...(decision.verify !== direct.file ? ['the acceptance does not bind the current direct record'] : []),
       ...(!holdsRole(delegations, 'owner', decider(decision), judge, decision.order) ? [`${decider(decision).id} is not the owner (${roleHolder(delegations, 'owner', judge, decision.order) || 'none named'}) or a delegate`] : []),

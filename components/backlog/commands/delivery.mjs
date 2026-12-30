@@ -58,12 +58,12 @@ function directStanding(model, id, actor) {
 // Whoever the ledger names as a builder of the task.
 const recordedBuilders = (valid) => [...valid.filter((r) => r.type === 'claim').map((r) => r.actor.id), ...valid.filter((r) => r.type === 'run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean);
 
-// hb task direct --preflight: the standing of each task before a range, a review or checks exist. It reads the ledger only.
-function directPreflight(opts, actor) {
-  const model = load(opts), standings = new Map(opts._.map((id) => [id, directStanding(model, id, actor)]));
-  const mayRecord = (id) => { const s = standings.get(id); return !!s?.role && !s.parent && !s.over; };
-  // One record covers the whole batch, so a dependency it delivers is met by that write: a task joins once everything it
-  // waits for lands, or is delivered with it, and tasks that wait for each other never join.
+// Whether the standing lets the actor record the task: every other gap can still be closed.
+const mayRecord = (s) => !!s?.role && !s.parent && !s.over;
+// The unmet dependencies of each task named in one direct command. One record covers the whole batch, so a dependency it
+// delivers is met by that write: a task joins once everything it waits for lands, or is delivered with it, and tasks that
+// wait for each other never join.
+function directWaits(model, standings) {
   const delivered = new Set();
   const waits = (id) => standings.get(id).d.unmetDependencies().filter((reason) => {
     const dep = /^dependency (\S+) is (?!in a cycle)/.exec(reason)?.[1];
@@ -73,8 +73,15 @@ function directPreflight(opts, actor) {
   });
   for (let size = -1; size !== delivered.size;) {
     size = delivered.size;
-    for (const id of standings.keys()) if (mayRecord(id) && !waits(id).length) delivered.add(id);
+    for (const [id, s] of standings) if (mayRecord(s) && !waits(id).length) delivered.add(id);
   }
+  return waits;
+}
+
+// hb task direct --preflight: the standing of each task before a range, a review or checks exist. It reads the ledger only.
+function directPreflight(opts, actor) {
+  const model = load(opts), standings = new Map(opts._.map((id) => [id, directStanding(model, id, actor)]));
+  const waits = directWaits(model, standings);
   let ask = false; // whether another actor could record one of them
   const tasks = [...standings].map(([id, { t, d, valid, role = null, over, gaps }]) => {
     if (d && !role && !over && (holderOf(model, t, 'po') || ownerHolder(model, t))) ask = true;
@@ -86,7 +93,7 @@ function directPreflight(opts, actor) {
       if (review) judged = { base: review.base, head: review.head };
       gaps.push(...directGaps(t, valid, builders, judged ?? undefined, d.settled, d.kept), ...waits(id));
     }
-    return { id, eligible: mayRecord(id), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, judged, gaps };
+    return { id, eligible: mayRecord(standings.get(id)), role, po: t ? holderOf(model, t, 'po') || null : null, owner: t ? ownerHolder(model, t) || null : null, judged, gaps };
   });
   const eligible = tasks.every((x) => x.eligible);
   print(opts, { actor: actor.id, eligible, ledger: model.commit ?? null, tasks }, [
@@ -596,11 +603,15 @@ export default {
     const fetched = new Set();
     const res = write(opts, actor, (model) => {
       const problems = [], changes = [];
+      const standings = new Map(ids.map((id) => [id, directStanding(model, id, actor)]));
+      const waits = directWaits(model, standings);
       for (const [id, baseRev, headRev, built] of entries) {
         const no = (why) => problems.push(`${id}: ${why}`);
-        const { t, d, valid, role, parent, gaps } = directStanding(model, id, actor);
+        const { t, d, valid, role, parent, gaps } = standings.get(id);
         gaps.forEach(no);
         if (!t || parent) continue;
+        // Asked here: once recorded, the task has landed and its dependencies no longer hold it back (DH-3111).
+        waits(id).forEach(no);
         if (call.live.includes(id)) no('it is in a run that has not ended; let the run end or cancel it first');
         const named = [...new Set(built.split(','))];
         const implementers = new Set([...named, ...recordedBuilders(valid)]);
@@ -630,7 +641,7 @@ export default {
           review: { receipt: review.file, reviewer: review.actor.id }, checks, checksCommit: checked, channel: String(opts.channel).trim(), ...ownerInForce(model, t) }, actor, role));
       }
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);
-      // What only the recorded task can show, its dependencies for one, is read on the model the write would leave.
+      // What only the recorded task can show is read on the model the write would leave.
       const check = (after) => {
         const short = ids.map((id) => after.derived(id)).filter((d) => d.stage !== 'ACCEPTANCE');
         if (short.length) throw refuse(`nothing recorded:\n  ${short.map((d) => `${d.id}: it would be ${d.stage}, not ACCEPTANCE: ${d.gates.find((g) => !g.ok)?.reasons.join('; ') ?? 'no gate says why'}`).join('\n  ')}`);

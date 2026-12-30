@@ -48,7 +48,7 @@ describe('backlog overlap by stage', () => {
     assert.equal(status('DH-1').stage, 'REVIEW');
     assert.equal(task(project, ['show', 'DH-2', '--json']).meta.status, 'DONE');
     const dependent = status('DH-2');
-    assert.equal(dependent.stage, 'READY');
+    assert.equal(dependent.stage, 'DONE');
     assert.equal(dependent.claim.actor.id, 'codex:w1');
     git(project, 'merge-base', '--is-ancestor', 'origin/hb/task/DH-2', 'origin/main');
     task(project, ['claim', 'DH-3'], { as: 'codex:w3' });

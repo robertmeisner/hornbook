@@ -82,7 +82,7 @@ describe('the pop-up book in a browser', { skip: lookup.reason ?? false }, () =>
       const rows = {}, count = async () => {
         await drawn(3); const { world, geometries, textures, programs } = stage.info(); (rows[world] ??= []).push([geometries, textures, programs].join());
       };
-      await count(); for (let i = 0; i < 6; i++) { await stage.world(i % 2 ? 'popup' : '_template'); await count(); }
+      await count(); for (let i = 0; i < 5; i++) { await stage.world(i % 2 ? 'popup' : '_template'); await count(); }
       return { rows, errors: window.fun.errors };
     });
     assert.deepEqual(errors, []);

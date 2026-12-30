@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkSpend } from '../src/archon.mjs';
+import { checkSpend } from '../src/run-costs.mjs';
 import { appendRunsLine, checkRun, journalLines, writeDeliveryLine } from '../src/verdict-recording.mjs';
 import { readJournal } from '../src/ui-workflows.mjs';
 import { DEFAULT_LIMITS } from '../src/limits.mjs';

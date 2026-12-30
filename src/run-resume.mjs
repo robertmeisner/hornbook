@@ -25,7 +25,8 @@ import { ledgerTip, routeChange, runRoute, taskScript } from './task-branch.mjs'
 import { messagePointer, recordedFullMessage, runMessageRoute, taskContentDigest } from './run-preflight.mjs';
 import { cardEffort, runEffort, withEffort, writeWorkflowSource } from './run-effort.mjs';
 import { readOnlyValue, runChildEnv } from './run-prepare.mjs';
-import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, claudeLaunch, gone, goneAnswer, homeDay, ownerGone, runChargeMode, runEnv, waitCommand, withProtectedSpend } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, claudeLaunch, gone, goneAnswer, ownerGone, runChargeMode, runEnv, waitCommand } from './archon.mjs';
+import { homeDay, withProtectedSpend } from './run-costs.mjs';
 
 // A full run id: the forms hb records, never a prefix that could name a different run between the check and the launch.
 export const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

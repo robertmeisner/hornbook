@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
-import { checkSpend, todaySpend } from '../src/archon.mjs';
+import { checkSpend, todaySpend } from '../src/run-costs.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { renderedSteps } from '../src/run-effort.mjs';
 import { buildBatch, checkRun, deepseekReader, deepseekSpend, runModes } from '../src/verdict-recording.mjs';

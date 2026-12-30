@@ -3,13 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import * as archonCalls from '../src/archon.mjs';
+import * as runCosts from '../src/run-costs.mjs';
 import * as verdictRecording from '../src/verdict-recording.mjs';
 import { runAttribution, runRecordReader } from '../src/runs.mjs';
 import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const archon = { ...archonCalls, ...verdictRecording };
+const archon = { ...runCosts, ...verdictRecording };
 
 const RUNS = 200;
 const runId = (i) => `run-${String(i).padStart(4, '0')}`;

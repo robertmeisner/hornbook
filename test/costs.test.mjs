@@ -6,7 +6,7 @@ import path from 'node:path';
 import { estimateFromCosts } from '../src/build.mjs';
 import os from 'node:os';
 import { accounting, renderCosts, renderProfileCosts, stepTable } from '../src/costs.mjs';
-import { updateCostRecord } from '../src/archon.mjs';
+import { updateCostRecord } from '../src/run-costs.mjs';
 import { stoppedSpend } from '../src/verdict-recording.mjs';
 import { statePath } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';

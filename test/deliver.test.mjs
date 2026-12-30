@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { updateCostRecord } from '../src/archon.mjs';
+import { updateCostRecord } from '../src/run-costs.mjs';
 import { buildBatch, checkRun } from '../src/verdict-recording.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { deliver } from '../src/deliver.mjs';

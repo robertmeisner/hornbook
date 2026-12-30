@@ -18,7 +18,8 @@ import { recordInterrupted } from './run-stops.mjs';
 import { pushRunHead, runRoute, taskScript } from './task-branch.mjs';
 import { managedBuildBranch } from './run-prepare.mjs';
 import { TERMINAL_RUN } from './run-resume.mjs';
-import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, ownerGone, pauseMs, resumeFirst, runHomeFor, runRelease, waitCommand } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, ownerGone, resumeFirst, runHomeFor, runRelease, waitCommand } from './archon.mjs';
+import { pauseMs } from './run-costs.mjs';
 
 // The task a run works on: the id after "Backlog task" in its message, else its first word when that has the task-id
 // form (taskIdInRun, as launch reads it), else null, so a run with no task such as a retrospective names none.

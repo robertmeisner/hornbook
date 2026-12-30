@@ -144,11 +144,31 @@ test('private route: only the private branch counts, and the public list is neve
   assert.doesNotMatch(setting, /origin|codex:public/);
 });
 
-test('unknown: a branch this checkout has not fetched claims no gap, and nothing but the ledger changes', () => {
+test('a branch the backlog names comes with the read, so its gap is named without a fetch by hand', () => {
   const p = project();
-  manifest(p, allow(OLD, NEW));
+  const list = (target, ...actors) => ({ target, actors });
+  manifest(p, JSON.stringify({ integration: { allow: [list('main', OLD, NEW), list('release/1', OLD)] } }));
+  // Another computer makes the branch and names it on a task; this checkout has heard of neither.
   const other = clone(p.root, p.remote, 'other');
   git(other, 'push', '-q', 'origin', 'main:release/1');
+  task(other, ['init']);
+  refine(other, 'DH-1', OLD, { ...Object.fromEntries(ROLES.map((role) => [role, OLD])), integration: 'release/1' });
+  const [refs, ...rest] = state(p);
+  const { warnings, notes, json } = handover(p);
+  assert.deepEqual([warnings.length, notes], [1, []], warnings.join('\n'));
+  has(warnings[0], 'release/1', NEW, `as last fetched from origin, ${OLD} may`);
+  assert.deepEqual(json.landingUnknown, []);
+  assert.deepEqual(json.landingGap, [{ branch: 'release/1', leads: [NEW], landers: [OLD], manifest: 'hornbook.json', remote: 'origin' }]);
+  assert.deepEqual(brief(p).landingGap, json.landingGap);
+  const text = task(p.project, ['brief']);
+  assert.equal(text.split('\nlanding gaps\n')[1]?.split('\n')[0], `  ${warnings[0].slice('warning: '.length)}`, text);
+  const arrived = `refs/remotes/origin/release/1 ${git(p.remote, 'rev-parse', 'release/1')}`;
+  assert.deepEqual(state(p), [[...refs, arrived].sort(), ...rest], 'only the copy of that branch is new here');
+});
+
+test('unknown: a branch origin does not have claims no gap, and nothing but the ledger changes', () => {
+  const p = project();
+  manifest(p, allow(OLD, NEW));
   const roles = Object.fromEntries(ROLES.map((role) => [role, OLD]));
   refine(p.project, 'DH-1', OLD, { ...roles, integration: 'release/1' });
   refine(p.project, 'DH-2', OLD, { ...roles, integration: 'hb/gone' });
@@ -159,11 +179,13 @@ test('unknown: a branch this checkout has not fetched claims no gap, and nothing
   assert.deepEqual([warnings, json.landingGap], [[], []]);
   assert.deepEqual(json.landingUnknown, [{ branch: 'release/1', remote: 'origin' }], 'a missing hb/ branch no longer exists: every ledger fetch copies those');
   assert.equal(notes.length, 1);
-  has(notes[0], 'release/1', 'unknown', 'has not fetched');
+  has(notes[0], 'release/1', 'unknown', 'no copy of it from origin');
   const text = task(p.project, ['brief']);
   assert.match(text, /\nlanding gaps\n  release\/1: .*unknown/);
   assert.doesNotMatch(text, /hb\/gone: /);
   assert.deepEqual(state(p), before);
+  // Once origin has the branch, a fetch by hand need not wait until hb asks origin for it again.
+  git(clone(p.root, p.remote, 'other'), 'push', '-q', 'origin', 'main:release/1');
   git(p.project, 'fetch', '-q', 'origin');
   assert.equal(brief(p).landingUnknown, undefined);
   // The tracking ref and tree exist, but the manifest blob is only available on the remote.

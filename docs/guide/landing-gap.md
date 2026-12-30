@@ -30,15 +30,15 @@ warning: main: no coordinator or PO of its open tasks (claude:new) may land ther
 
 When nobody may land, the line says so and names only the owner's way out.
 
-hb looks at every open task of the project, not only the ones handed over. It reads the branch as this checkout last fetched it and fetches nothing for the warning, so a change made since then shows after the next fetch. In a project with a [private workflow remote](tasks.md#private-workflow-remote) it reads that remote's branch and never the public origin's list.
+hb looks at every open task of the project, not only the ones handed over. It reads the branch as this checkout last fetched it. Each fetch of the backlog also brings the branches its tasks name, so a gap on a branch made on another computer is named at once. The warning itself fetches nothing: a change made since then shows after the next fetch. In a project with a [private workflow remote](tasks.md#private-workflow-remote) it reads that remote's branch and never the public origin's list.
 
-A branch this checkout has not fetched claims no gap. It gets a note instead:
+A branch of which this checkout has no copy claims no gap. Most often origin does not have that branch. It gets a note instead:
 
 ```text
-note: release/1: who may land there is unknown, because this checkout has not fetched it from origin
+note: release/1: who may land there is unknown, because this checkout has no copy of it from origin; hb brings one with the backlog once origin has the branch
 ```
 
-Fetch the branch with `git fetch` and read `hb brief` again. A branch hb can tell no longer exists is left out.
+Push the branch, or correct the name on the task. hb asks origin for a missing branch again after ten minutes; to see the answer at once, run `git fetch` and read `hb brief` again. A branch hb can tell no longer exists is left out.
 
 With `--json` the output carries `landingGap`, a list of `{ branch, leads, landers, manifest, remote }`, and `landingUnknown`, a list of `{ branch, remote }`. Both are empty when there is nothing to say.
 

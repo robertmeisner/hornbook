@@ -1,6 +1,7 @@
 // A landing gap (DH-2564): no coordinator or PO in force on a branch's open tasks, delegates included, is named for that
 // branch in integration.allow, so their finished work is refused only after its checks. Read from the branch's manifest as
-// last fetched on the workflow route: no fetch, no write, and never the public origin on a private route.
+// last fetched on the workflow route, with the backlog (DH-3116): no fetch of its own, no write, and never the public
+// origin on a private route.
 import { git } from './ledger.mjs';
 import { MANIFEST_NAMES } from './names.mjs';
 import { originRoute, workflowRef } from './remotes.mjs';
@@ -60,8 +61,8 @@ function landingOn(model, branch, { setting = false } = {}) {
 // Who may land on the project's own branch and on every branch the open `tasks` land on (DH-2565).
 export const landingLists = (model, tasks) => [...new Set([undefined, ...tasks].map((t) => branchOf(model, t)))].map((branch) => landingOn(model, branch)).filter(Boolean);
 
-// The gaps and the unfetched branches among the open `tasks`, in first-seen order; a parent, or a task that names neither
-// coordinator nor PO, does not count.
+// The gaps and the branches without a copy here among the open `tasks`, in first-seen order; a parent, or a task that
+// names neither coordinator nor PO, does not count.
 export function landingGaps(model, tasks) {
   const branches = new Map();
   for (const t of tasks) {
@@ -104,4 +105,4 @@ export function settingAdvice(model, branch) {
 
 // The one line for a branch: who may land there now, and the way out.
 export const gapText = (g) => `${g.branch}: no coordinator or PO of its open tasks (${g.leads.join(', ')}) may land there; as last fetched from ${g.remote}, ${g.landers.join(', ') || 'nobody'} may; to let one of them land, ${remedy(g)}`;
-export const unknownText = (u) => `${u.branch}: who may land there is unknown, because this checkout has not fetched it from ${u.remote}`;
+export const unknownText = (u) => `${u.branch}: who may land there is unknown, because this checkout has no copy of it from ${u.remote}; hb brings one with the backlog once ${u.remote} has the branch`;

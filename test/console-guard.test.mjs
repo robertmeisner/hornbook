@@ -93,6 +93,7 @@ for (const [name, expected, method, headers, env] of [
   ['a request without a host', answered, 'GET', {}],
   ['the page at the address the person set', answered, 'POST', { host: 'console.example.org', origin: PROXIED.WEB_UI_ORIGIN, ...site('same-origin', 'cors', 'empty') }, PROXIED],
   ['that page through a proxy that names this computer', answered, 'POST', { host: OWN, origin: PROXIED.WEB_UI_ORIGIN, ...site('same-origin', 'cors', 'empty') }, PROXIED],
+  ['its own script behind an https proxy that names this computer', answered, 'GET', { host: OWN, origin: 'https://console.example.org', ...site('same-origin', 'cors', 'script') }],
   ['another website where the person set an address', refused, 'POST', { host: 'console.example.org', origin: 'https://example.com' }, PROXIED],
   ['another host name where the set address cannot be read', refused, 'GET', { host: 'evil.example' }, { WEB_UI_ORIGIN: 'console' }],
   ['the computer name where the console listens on the network', answered, 'POST', { host: 'desk.lan:3099', origin: 'http://desk.lan:3099' }, OPEN],
@@ -105,6 +106,10 @@ for (const [name, expected, method, headers, env] of [
     [`a foreign host name with HOST=${HOST}`, refused, 'GET', { host: 'evil.example:3099' }, { HOST }],
     [`localhost with HOST=${HOST}`, answered, 'GET', { host: LOCAL }, { HOST }],
     [`the IPv6 address with HOST=${HOST}`, answered, 'GET', { host: '[::1]:3099' }, { HOST }],
+  ]),
+  ...[['[::1]', '[::1]:3099'], ['LOCALHOST', LOCAL], ['127.1', OWN], ['127.1', '127.1:3099'], ['127.0.0.2', '127.0.0.2:3099']].flatMap(([HOST, host]) => [
+    [`a website that points its own name at this computer with HOST=${HOST}, not ${host}`, refused, 'GET', { host: 'evil.example:3099', ...site('same-origin', 'cors', 'empty') }, { HOST }],
+    [`${host} with HOST=${HOST}`, answered, 'GET', { host }, { HOST }],
   ]),
   ['a hidden origin where the set address has no scheme', refused, 'POST', { host: OWN, origin: 'null' }, { WEB_UI_ORIGIN: LOCAL }],
   ['its own page where the set address has no scheme', answered, 'POST', { host: LOCAL, origin: `http://${LOCAL}`, ...site('same-origin', 'cors', 'empty') }, { WEB_UI_ORIGIN: LOCAL }],
@@ -134,7 +139,7 @@ for (const [name, port, own] of [['a given port', 3099], ['the default port', nu
 test('a refusal says how to open the console at another address', async () => {
   const { send } = await startServer(consoleEnv(3099));
   const text = await (await send('GET', { host: 'desk.lan:3099' })).text();
-  assert.equal(text, 'This console answers only its own page. To open it at another address, set WEB_UI_ORIGIN to that address, such as https://console.example.org, and start it again.');
+  assert.equal(text, 'This console answers only its own page. To open it at another address, set WEB_UI_ORIGIN to that address with its scheme, such as https://console.example.org or http://desk.example.org:8080. Then end this console, which hb ui may have left running, and open it again from hb ui; it may get another port.');
 });
 
 // Archon drops from its environment every name it finds in the project's .env.
@@ -145,3 +150,13 @@ for (const [name, HOST, expected] of [['127.0.0.1 hb gives', '127.0.0.1', '127.0
     assert.deepEqual(await ask('GET', { host: 'desk.lan:3099' }), expected === '127.0.0.1' ? refused : answered);
   });
 }
+
+test("with a WEB_UI_ORIGIN line in the project's .env the console still answers at the address hb had", async () => {
+  const own = { host: 'console.example.org', origin: PROXIED.WEB_UI_ORIGIN };
+  const { ask } = await startServer({ ...consoleEnv(3099, PROXIED), WEB_UI_ORIGIN: undefined });
+  assert.deepEqual(await ask('POST', own), answered);
+  assert.deepEqual(await ask('POST', { ...own, origin: 'https://example.com' }), refused);
+  const moved = await startServer({ ...consoleEnv(3099, PROXIED), WEB_UI_ORIGIN: 'https://other.example.org' });
+  assert.deepEqual(await moved.ask('GET', { host: 'other.example.org' }), answered);
+  assert.deepEqual(await moved.ask('GET', { host: 'console.example.org' }), refused, 'an address the environment holds counts alone');
+});

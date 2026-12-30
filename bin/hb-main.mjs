@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, recordedHere, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, staleRuns, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, confirmedTryout, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, recordedHere, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, staleRuns, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { readHostLoad } from '../src/host-load.mjs';
@@ -1388,6 +1388,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         : await checkRun(project, opts.check, actor, { digest: opts.digest, setAside: opts['set-aside'], reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
       if (checkTiming) checkTiming.record = performance.now() - recordStart;
       if (r.operatorStop) return showOperatorStop(r);
+      const confirmed = confirmedTryout(project, r);
+      if (confirmed) r.adjudicated = confirmed;
       // DH-1820: the page is built from every known home's list, as an ordinary check builds it, never from the run's own
       // home alone; the bound reader's verify still stops the write when the run's recorded evidence changed.
       const recoveryCosts = recovery && r.tokens ? timed('costRecord', () => updateCostRecord(project, undefined, undefined, recovery.verify, undefined, undefined, { timing: checkTiming })) : null;

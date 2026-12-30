@@ -5,7 +5,7 @@ import { readJson } from './util.mjs';
 import { gone } from './archon.mjs';
 
 // Throws the answer's refusal while the console Archon records in <home>/server.json is alive. A missing or unreadable
-// file, or a pid that is not a positive integer or is gone, holds nothing; no health read, as liveConsole in src/ui.mjs.
+// file, or a pid that is not a positive integer or is gone, holds nothing; no health read, as liveConsole in src/ui-console.mjs.
 // The first 300 characters (all the pump keeps) carry the pid and the route.
 // shortcut: a stale server.json whose pid another process reused holds the answer wrongly; the route still works.
 export function refuseWhileConsoleLive(runId, home) {

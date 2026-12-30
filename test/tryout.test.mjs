@@ -177,6 +177,11 @@ test('the list holds only what the refuter confirmed, and counts every other fin
   assert.match(lines, /cannot be confirmed.*start the tryout again.*hb run hornbook-tryout --task \S+ --as <you>.*its owner.*hb task reject \S+ --to REVIEW .*hb task record \S+ review --file/);
   assert.doesNotMatch(lines, /--digest/);
   assert.doesNotMatch(tryoutLines({ workflow: 'hornbook-tryout', artifacts: out, gates: { 'final-gate': 'failed' } }).join('\n'), /No total/);
+  // A list that a counted receipt already holds names the receipt, and nothing asks for a confirmation.
+  const kept = tryoutLines({ workflow: 'hornbook-tryout', artifacts: out, verdict: 'passed', gates: { 'final-gate': 'completed' }, adjudicated: { receipt: 'receipts/T-1/x-adjudication-1.json' } }).join('\n');
+  assert.match(kept, /No total/);
+  assert.match(kept, /receipts\/T-1\/x-adjudication-1\.json/);
+  assert.doesNotMatch(kept, /--digest|--set-aside|only your confirmation/);
   assert.equal(tryoutLines({ workflow: 'hornbook-recheck', artifacts: out, gates: {} }), null);
 });
 

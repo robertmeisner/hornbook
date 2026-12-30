@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { fixturesRoot, git, makeProject, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
+import { goneBranches, lastFetch } from '../components/backlog/lib/cache.mjs';
+import { fixturesRoot, git, makeProject, setup, sharedSnapshot, snapshot, task } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -138,6 +139,24 @@ for (const [name, build, backlog] of [['setup', () => setup(2), true], ['makePro
     assert.deepEqual(state(second, backlog), state(first, backlog));
   });
 }
+
+test('a copy of a project kept for an hour counts as fetched just now, and the kept one is not changed', () => {
+  const kept = setup(1);
+  const hourAgo = Date.now() - 3600000;
+  const files = { 'last-fetch': `${hourAgo}\n`, 'workflow/route/last-fetch': `${hourAgo}\n`, 'gone-branches.json': `${JSON.stringify({ 'hb/task/DH-1': hourAgo })}\n` };
+  const hb = path.join(kept.project, '.git/hb');
+  fs.mkdirSync(path.join(hb, 'workflow/route'), { recursive: true });
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(hb, file), text);
+  const start = Date.now();
+
+  const common = path.join(snapshot('kept for an hour', () => kept).project, '.git');
+
+  assert.ok(lastFetch(common, null) >= start, 'the ledger was fetched just now');
+  assert.ok(lastFetch(common, 'route') >= start, 'the ledger of the private route was fetched just now');
+  assert.ok(goneBranches(common).get('hb/task/DH-1') >= start, 'the missing branch was noted just now');
+  for (const [file, text] of Object.entries(files)) assert.equal(fs.readFileSync(path.join(hb, file), 'utf8'), text, `${file} of the kept project`);
+  assert.equal(fs.existsSync(path.join(makeProject().project, '.git/hb')), false, 'a copy without the times gets none');
+});
 
 test('each setup copy owns its worktrees, commits, backlog and remote', () => {
   const a = setup(2);

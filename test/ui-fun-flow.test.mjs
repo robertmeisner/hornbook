@@ -230,6 +230,9 @@ test('two checkouts of one backlog give the ways, their lists, the stations and 
     for (const [what, checkouts] of Object.entries(shared)) assert.deepEqual(seen(checkouts, min, way), one, `${what}, ${min ?? 'now'}, ${way}`);
   }
   assert.deepEqual([seen([shop], null, 'To accept:Done').went.length, seen([shop], null).lately.length], [1, 4], 'and there is something to count');
+  const agent = { id: 'b2', workflow: 'hornbook-task', kind: 'Build', task: 'DH-2', steps: [], step: null, minutes: 40, stopped: null }, [first, second] = shared['the runs in the second'];
+  const busy = draw({ ...live(), projects: [first.state, { ...second.state, runs: [agent] }] }, {});
+  assert.match(busy, /class="fun-token busy"[^>]*data-key="task:shop:DH-2"/, 'an agent of the second checkout is at work on the task the first one tells');
   const alone = seen([checkout('twin', whole, open, 'shop')], null, 'To accept:Done');
   assert.deepEqual([alone.went.length, alone.links], [1, ['twin']], 'on its own page the second checkout tells its own');
   const unread = shared['the runs in the second'].map((c, i) => (i ? c : { ...c, state: { ...c.state, tasks: null } }));

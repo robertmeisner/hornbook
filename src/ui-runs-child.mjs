@@ -2,7 +2,7 @@
 // src/ui-own-runs.mjs) so its synchronous steps never block the server's thread. It writes { listed } or { error } to
 // the named file by rename, so the parent never reads half an answer.
 import fs from 'node:fs';
-import { startRunsListing } from './archon.mjs';
+import { startRunsListing } from './run-listings.mjs';
 
 const { dir, homes, limit, timeout, out } = JSON.parse(process.argv[2]);
 let answer;

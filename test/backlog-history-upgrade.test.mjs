@@ -335,14 +335,15 @@ async function smallProject() {
   task(p, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], coord);
   advance(p, 'DH-1', 'DONE');
   assert.equal(task(p, ['list', '--json']).tasks.find((t) => t.id === 'DH-1').stage, 'DONE');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).fastLane.digest, digest);
   return p;
 }
 
-test('a candidate with the same diff code asks no diff of a delivered small task again; one with other diff code does', async () => {
+// DH-3124: the check compares what the gates decide, and the delivered diff only shows, so its reader never asks for it.
+test('a candidate asks no diff of a delivered small task again, with the same diff code or with other diff code', async () => {
   const p = await smallProject();
-  for (const [file, kept] of [['names.mjs', true], ['fast-lane.mjs', false]]) {
+  for (const file of ['names.mjs', 'fast-lane.mjs']) {
     const { asked } = await gitAsks(p, () => check(p, candidate({ [`lib/${file}`]: touched })), ['diff']);
-    if (kept) assert.deepEqual(asked, [], 'every delivered diff is kept');
-    else assert.ok(asked.length > 0, 'another lib/fast-lane.mjs works the diffs out itself');
+    assert.deepEqual(asked, [], `no diff asked with another lib/${file}`);
   }
 });

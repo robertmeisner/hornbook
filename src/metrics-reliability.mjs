@@ -2,6 +2,8 @@
 // they account for, from a project's runs.jsonl and the run records it links. Only categories and numbers leave here.
 import { isFastLaneStop, isProbeBlock, isUnreachable, isUsageLimit, runJournalRows } from './runs.mjs';
 import { currentWorkflow } from './names.mjs';
+import { sleepHistory } from './run-sleep.mjs';
+import { outside, sleepSpans } from './run-wall.mjs';
 
 const OUTCOMES = ['failed', 'paused', 'stopped'];
 const CAUSES = ['provider-limit', 'unreachable', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop',
@@ -25,8 +27,13 @@ export const reliabilityCatalogue = {
   },
   'reliability.timeLost': {
     name: 'Observed time lost',
-    definition: 'Elapsed time from an evidenced attempt start to its failure or stop and from a pause to its answer or the next start, clipped to the window and merged within each run; the sample size counts measured intervals; partial or unavailable where a pause without a known time may belong',
+    definition: 'Elapsed time from an evidenced attempt start to its failure or stop and from a pause to its answer or the next start, clipped to the window and merged within each run, without the time the computer is recorded to have slept; the sample size counts measured intervals; partial or unavailable where a pause without a known time may belong',
     unit: 'ms', source: SOURCE,
+  },
+  'reliability.sleepUnknown': {
+    name: 'Runs whose sleep is not known',
+    definition: 'Failed or stopped runs in the time lost for which it is not known whether the computer slept, so their time still holds any sleep: runs from before hb measured it, runs outside Linux and WSL, and runs with an attempt that no hb process watched to its end',
+    unit: 'runs', source: SOURCE,
   },
   'reliability.unknownDurations': {
     name: 'Interruptions without a measured duration',
@@ -43,7 +50,9 @@ const isEnd = row => ['passed', 'blocked', 'launch-failed'].includes(row.verdict
 // The interruptions of one journal, each { run, outcome, cause, at, start, end } with times in nanoseconds or null; a pause
 // that no row dates has `between`, the run's last dated row before it and its next one, null where there is none.
 // `coordinates(actor, run)` says whether the actor coordinates the run's task, or null when that is not known; a cancel it
-// cannot judge is `unjudged`, so the count of coordinator stops is not sure.
+// cannot judge is `unjudged`, so the count of coordinator stops is not sure. `sleeps` holds the recorded sleep of each run,
+// from the journal, because a continuation overwrites the run record; an incident whose attempt was not watched to its end
+// is `sleepUnknown`.
 export function readReliability(content, { timestamp, readRecord, coordinates = () => null }) {
   const runs = new Map();
   for (const { row } of runJournalRows(content)) {
@@ -52,10 +61,12 @@ export function readReliability(content, { timestamp, readRecord, coordinates = 
     rows.push({ ...row, time: timestamp(row.at) });
     runs.set(row.run, rows);
   }
-  const incidents = [];
+  const incidents = [], sleeps = new Map();
   const duplicates = duplicateRuns(runs);
   for (const [run, rows] of runs) {
     const episodes = new Map(), pendingStops = [], own = [];
+    const history = sleepHistory(rows);
+    sleeps.set(run, sleepSpans(history.sleeps, timestamp));
     // The earliest dated start of an attempt, from the rows before index i; a row without an attempt takes the latest one.
     const startOf = (i, attempt) => {
       const starts = rows.slice(0, i).filter(r => isStart(r) && r.time !== null);
@@ -113,6 +124,9 @@ export function readReliability(content, { timestamp, readRecord, coordinates = 
         incident = { run, outcome: 'failed', cause: null, at: row.time, start: startOf(i, attempt), end: row.time };
         episodes.set(key, incident);
       } else return;
+      // A spend stop and an interruption name no attempt: they end the one that started last.
+      const ran = attempt ?? rows.slice(0, i).findLast(isStart)?.attempt;
+      if (incident.outcome !== 'paused' && !history.watched(ran)) incident.sleepUnknown = true;
       own.push(incident);
     });
     // A recorded or proven duplicate is attributed once, to the run's first incident without another cause.
@@ -121,7 +135,7 @@ export function readReliability(content, { timestamp, readRecord, coordinates = 
     if (duplicate && first) first.cause = 'duplicate';
     for (const incident of own) incidents.push({ ...incident, cause: incident.cause ?? 'unclassified' });
   }
-  return { incidents, undated: incidents.filter(incident => incident.at === null).length };
+  return { incidents, sleeps, undated: incidents.filter(incident => incident.at === null).length };
 }
 
 function causeOf(row, record, coordinated) {
@@ -229,24 +243,28 @@ export function reliabilityRows({ reliability, coverage }, [since, until]) {
     gaps || (unjudged && cause === 'coordinator-stop') || undated.some(i => i.cause === cause))));
   // Clip each measured interval to the window and merge the intervals of one run, so a contained pause adds nothing.
   const intervals = new Map();
+  const sleepUnknown = new Set();
   let samples = 0;
-  for (const { run, start, end } of reliability.incidents) {
+  for (const { run, start, end, sleepUnknown: unknown } of reliability.incidents) {
     if (start === null || end === null || start > end) continue;
     const from = start > since ? start : since, to = end < until ? end : until;
     if (!(from < to || (start === end && since <= start && start < until))) continue;
     samples++;
+    if (unknown) sleepUnknown.add(run);
     intervals.set(run, [...intervals.get(run) ?? [], [from, to]]);
   }
   let total = 0n;
-  for (const list of intervals.values()) {
+  for (const [run, list] of intervals) {
+    const awake = span => outside(span, reliability.sleeps?.get(run) ?? []);
     let [from, to] = [null, null];
     for (const [a, b] of list.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (to === null || a > to) { if (to !== null) total += to - from; [from, to] = [a, b]; }
+      if (to === null || a > to) { if (to !== null) total += awake([from, to]); [from, to] = [a, b]; }
       else if (b > to) to = b;
     }
-    if (to !== null) total += to - from;
+    if (to !== null) total += awake([from, to]);
   }
   rows.push(count('reliability.timeLost', {}, samples, Number(total) / Number(NS_PER_MS), gaps || undated.length > 0));
+  rows.push(count('reliability.sleepUnknown', {}, sleepUnknown.size));
   const unknown = placed.filter(i => i.start === null || i.end === null || i.start > i.end).length;
   rows.push(count('reliability.unknownDurations', {}, unknown, undefined, gaps || undated.length > 0));
   return rows;

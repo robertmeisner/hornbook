@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { usdSum } from './costs.mjs';
 import { statePath } from './names.mjs';
+import { outside, sleepSpans } from './run-wall.mjs';
 
 const SOURCE = 'timing.jsonl, checks.json and run-record.json of each run; host-check records of lane and integration checks';
 export const timingCatalogue = {
@@ -14,7 +15,7 @@ export const timingCatalogue = {
   'timing.rerun.ms': { name: 'Named-test rerun time', definition: 'Elapsed ms of actual reruns of one named test (classification at the head and the claim baseline, and lane reruns alone) by source and observed outcome; the value is the total', unit: 'ms', source: SOURCE },
   'timing.wait.holders': { name: 'Slot holders while builds waited', definition: "Build check waits that found every slot held, by the holder's kind and project value: the number of waits and their total measured wait. A wait counts once with its full wait in each kind and project it names, so the rows of one wait can add up to more than it lasted; the `all` row counts each wait once. A wait recorded before holders were kept is eligible but not measured", unit: 'ms', source: SOURCE },
   'timing.check.busy': { name: 'Machine busy at build check start', definition: 'Median number of slots held besides its own (holders) and of test runs outside a slot (outside) and inside one (inSlots) when a build check was admitted; a check recorded before these figures were kept, or whose figures could not be read, is eligible but not measured', unit: 'count', source: SOURCE },
-  'timing.step.ms': { name: 'Workflow step time', definition: 'Recorded wall ms of each named workflow step, review rounds and separately identified attempts kept apart; the value is the median of observed samples', unit: 'ms', source: SOURCE },
+  'timing.step.ms': { name: 'Workflow step time', definition: 'Recorded wall ms of each named workflow step without the time the computer is recorded to have slept, review rounds and separately identified attempts kept apart; sleep is measured on Linux and WSL only, and a run without that measurement keeps its full step times; the value is the median of observed samples', unit: 'ms', source: SOURCE },
 };
 
 // `report` is the short route of a lane check: the named commands of checkTiers.reportOnly.
@@ -189,19 +190,22 @@ export function readHostTiming(project, { timestamp }) {
 
 // The timed steps of one run: stepTimings where the record has them, else the legacy stepUsage duration. `nodes` is the run's
 // outermost accounted nodes (runUsage); a step takes the tokens and USD of the one entry of its ID, and a node timed more than
-// once cannot be matched to one entry, so its usage stays unknown.
-export function readStepTiming(record, nodes) {
+// once cannot be matched to one entry, so its usage stays unknown. `sleeps` is the recorded sleep to leave out; the run pages
+// of hb ui pass none and show the times as Archon measured them.
+export function readStepTiming(record, nodes, sleeps) {
+  const spans = sleepSpans(sleeps);
+  const awake = (startedAt, durationMs) => { const from = Date.parse(startedAt); return Number.isFinite(from) ? outside([from, from + durationMs], spans) : durationMs; };
   const out = [];
   const seen = new Set();
   for (const t of Array.isArray(record.stepTimings) ? record.stepTimings : []) {
     const node = text(t?.node, ID), key = `${t?.node}\0${t?.attempt ?? t?.startedAt ?? ''}`;
     if (!node || ms(t.durationMs) === null || seen.has(key)) continue;
     seen.add(key);
-    out.push({ node, durationMs: t.durationMs, state: typeof t.state === 'string' ? t.state : null });
+    out.push({ node, durationMs: awake(t.startedAt, t.durationMs), state: typeof t.state === 'string' ? t.state : null });
   }
   const timed = new Set(out.map((x) => x.node));
   for (const [node, u] of Object.entries(object(record.stepUsage) ? record.stepUsage : {})) {
-    if (text(node, ID) && !timed.has(node) && ms(u?.durationMs) !== null) out.push({ node, durationMs: u.durationMs, state: 'completed' });
+    if (text(node, ID) && !timed.has(node) && ms(u?.durationMs) !== null) out.push({ node, durationMs: awake(u.at, u.durationMs), state: 'completed' });
   }
   const counts = new Map();
   for (const x of out) counts.set(x.node, (counts.get(x.node) ?? 0) + 1);

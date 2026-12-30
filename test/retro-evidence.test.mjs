@@ -82,6 +82,9 @@ const ledger = {
     { id: 'DH-10', stage: 'IMPLEMENTING', condition: null, children: ['DH-11'] },
     { id: 'DH-11', stage: 'READY', condition: null, parent: 'DH-10' },
     { id: 'DH-8', stage: 'DONE', condition: null },
+    // DH-3102: a pause left on a finished task holds nothing back any more.
+    { id: 'DH-12', stage: 'DONE', condition: 'PAUSED' },
+    { id: 'DH-13', stage: 'CLOSED', condition: 'PAUSED' },
   ] },
   // DH-1917: hb task history rows, ledger-wide; gather keeps owner rejections dated in each period and the latest pause of a paused task.
   history: { history: [

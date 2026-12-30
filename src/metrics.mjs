@@ -156,6 +156,8 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (!(row.deliveryLaunch || row.launchPending) || row.verdict !== undefined) journal.invalid++;
       continue;
     }
+    // A row that only tells of sleep is no launch, though it can name the run's Claude config folder.
+    if (row.sleepWatch && !row.workflow) continue;
     if (row.profile != null || row.deliveryLaunch?.profile != null) {
       profiles.set(row.run, recordedProfile(profiles.get(row.run), row.profile, row.deliveryLaunch?.profile));
     }
@@ -290,7 +292,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
     runs.push({ run: entry.run, profile, changedEffort, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, pool, usage, wallMs,
-      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes), jevAdvice: readJevAdvice(artifactsDir),
+      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes, record.sleeps), jevAdvice: readJevAdvice(artifactsDir),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }

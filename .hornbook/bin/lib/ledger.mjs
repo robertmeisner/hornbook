@@ -498,10 +498,12 @@ function fromAncestor(repo, commit, cache, fill) {
 // against the commit's tree before it counts as absent, because it prints "missing" for an unreadable blob too. Any git
 // process that exits non-zero, is killed, prints to stderr or answers fewer or more objects than asked throws, so a
 // partial batch gives no answer at all. A task whose file is gone or holds another id at that commit is looked for in
-// that commit's tasks/ folder only; only the parsed task is kept. Requests are read in chunks, one git process each,
-// so memory stays bounded.
-export const POINT_CHUNK = 200;
+// that commit's tasks/ folder only. One process names the objects of all requests; old commits share most of their texts,
+// so each different one is then read once, BLOB_CHUNK a process, and parsed once: requests share a task, which nobody changes.
 const HEADER = /^([0-9a-f]+) (\w+) (\d+)$/;
+const chunksOf = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+// Paths per ls-tree, which takes them as arguments: Windows limits the length of a command line.
+const PATH_CHUNK = 200;
 export function pointReader(repo) {
   const run = (args, input) => {
     const res = spawnGit(args, { cwd: repo, input, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
@@ -509,9 +511,19 @@ export function pointReader(repo) {
     if (res.status !== 0 || res.signal || err) throw new Error(`git ${args.join(' ')}: ${withSignal(res, err) || silentEnd(res)}`);
     return res.stdout;
   };
-  // One cat-file --batch over `names`: each object's text (a blob, or a commit when `commits`), false for another
-  // kind of object, null for a missing one.
-  const batch = (names, { commits = false } = {}) => {
+  // The objects `names` mean, as { oid, type }, null for a missing one.
+  const resolve = (names) => {
+    const lines = run(['cat-file', '--batch-check'], names.map((n) => `${n}\n`).join('')).toString('utf8').split('\n');
+    if (lines.pop() !== '' || lines.length !== names.length) throw new Error(`git cat-file --batch-check did not give one complete answer for each of the ${names.length} objects asked for`);
+    return lines.map((line, i) => {
+      if (line === `${names[i]} missing`) return null;
+      const m = HEADER.exec(line);
+      if (!m) throw new Error(`git cat-file --batch-check gave ${JSON.stringify(line)} for ${names[i]}`);
+      return { oid: m[1], type: m[2] };
+    });
+  };
+  // One cat-file --batch over `names`: each blob's text, false for another kind of object, null for a missing one.
+  const batch = (names) => {
     const buf = run(['cat-file', '--batch'], names.map((n) => `${n}\n`).join(''));
     let pos = 0;
     const out = names.map((name) => {
@@ -522,13 +534,13 @@ export function pointReader(repo) {
       const end = m ? nl + 1 + Number(m[3]) : -1;
       if (!m || buf[end] !== 10) throw new Error(`git cat-file --batch gave ${line ? JSON.stringify(line) : 'no complete answer'} for ${name}`);
       pos = end + 1;
-      return m[2] === 'blob' || (commits && m[2] === 'commit') ? buf.subarray(nl + 1, end).toString('utf8') : false;
+      return m[2] === 'blob' ? buf.subarray(nl + 1, end).toString('utf8') : false;
     });
     if (pos !== buf.length) throw new Error(`git cat-file --batch answered more than the ${names.length} objects asked for`);
     return out;
   };
   // The files of one commit that a path names, by ls-tree: what cat-file calls missing but the tree lists is unreadable.
-  const listed = (commit, paths) => run(['ls-tree', '-z', commit, '--', ...paths], undefined).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(l.indexOf('\t') + 1));
+  const listed = (commit, paths) => chunksOf(paths, PATH_CHUNK).flatMap((some) => run(['ls-tree', '-z', commit, '--', ...some], undefined).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(l.indexOf('\t') + 1)));
   // Task files of one commit's tasks/ folder, by id, for the ids asked about; `broken` when a file does not parse.
   const scan = (commit, ids) => {
     const entries = run(['ls-tree', '-z', commit, 'tasks/'], undefined).toString('utf8').split('\0').filter(Boolean)
@@ -544,52 +556,64 @@ export function pointReader(repo) {
   };
   return {
     read(requests, { lenient = false } = {}) {
-      const out = [];
-      for (let i = 0; i < requests.length; i += POINT_CHUNK) {
-        const chunk = requests.slice(i, i + POINT_CHUNK);
-        // The names of three objects per request: the commit itself, its config.yml, its task file.
-        const names = chunk.flatMap((q) => [`${q.commit}^{commit}`, `${q.commit}:config.yml`, q.file ? `${q.commit}:${q.file}` : `${q.commit}:`]);
-        const texts = batch(names, { commits: true });
-        const text = (k, n) => (typeof texts[3 * k + n] === 'string' ? texts[3 * k + n] : null);
-        const results = chunk.map((q, k) => {
-          if (texts[3 * k] !== null) return { config: text(k, 1), task: null, broken: false };
-          if (lenient) return null;
-          throw new Error(`cannot read ledger commit ${q.commit}`);
-        });
-        // Absent paths, confirmed against each commit's tree.
-        const absent = new Map();
-        chunk.forEach((q, k) => {
-          if (!results[k]) return;
-          const paths = [texts[3 * k + 1] === null && 'config.yml', q.file && texts[3 * k + 2] === null && q.file].filter(Boolean);
-          if (paths.length) absent.set(q.commit, [...new Set([...(absent.get(q.commit) ?? []), ...paths])]);
-        });
-        for (const [commit, paths] of absent) {
-          const present = listed(commit, paths);
-          chunk.forEach((q, k) => {
-            if (!results[k] || q.commit !== commit || !present.some((p) => (p === 'config.yml' && texts[3 * k + 1] === null) || (p === q.file && texts[3 * k + 2] === null))) return;
-            if (!lenient) throw new Error(`cannot read ${present.join(', ')} at ledger commit ${commit}`);
-            results[k] = null;
-          });
+      if (!requests.length) return [];
+      // Three objects per request: the commit itself, its config.yml, its task file.
+      const objects = resolve(requests.flatMap((q) => [`${q.commit}^{commit}`, `${q.commit}:config.yml`, q.file ? `${q.commit}:${q.file}` : `${q.commit}:`]));
+      const results = requests.map((q, k) => {
+        if (objects[3 * k] !== null) return { config: null, task: null, broken: false };
+        if (lenient) return null;
+        throw new Error(`cannot read ledger commit ${q.commit}`);
+      });
+      // Absent paths, confirmed against each commit's tree.
+      const absent = new Map();
+      requests.forEach((q, k) => {
+        if (!results[k]) return;
+        const paths = [objects[3 * k + 1] === null && 'config.yml', q.file && objects[3 * k + 2] === null && q.file].filter(Boolean);
+        if (paths.length) absent.set(q.commit, [...(absent.get(q.commit) ?? []), { k, paths }]);
+      });
+      for (const [commit, asked] of absent) {
+        const present = listed(commit, [...new Set(asked.flatMap(({ paths }) => paths))]);
+        for (const { k, paths } of asked) {
+          if (!paths.some((p) => present.includes(p))) continue;
+          if (!lenient) throw new Error(`cannot read ${present.join(', ')} at ledger commit ${commit}`);
+          results[k] = null;
         }
-        const lost = new Map();
-        chunk.forEach((q, k) => {
-          if (!results[k]) return;
-          const raw = text(k, 2);
-          let t = null;
-          try { t = raw === null ? null : parseTask(raw); } catch { results[k].broken = true; }
-          if (t?.meta.id === q.id) results[k].task = t;
-          else lost.set(q.commit, [...(lost.get(q.commit) ?? []), k]);
-        });
-        for (const [commit, ks] of lost) {
-          const { found, broken } = scan(commit, new Set(ks.map((k) => chunk[k].id)));
-          for (const k of ks) {
-            results[k].task = found.get(chunk[k].id) ?? null;
-            results[k].broken = !results[k].task && (results[k].broken || broken);
-          }
-        }
-        out.push(...results);
       }
-      return out;
+      const blob = (k, n) => (objects[3 * k + n]?.type === 'blob' ? objects[3 * k + n].oid : null);
+      const wanted = [...new Set(requests.flatMap((_, k) => (results[k] ? [blob(k, 1), blob(k, 2)] : [])).filter(Boolean))];
+      const texts = new Map();
+      for (const oids of chunksOf(wanted, BLOB_CHUNK)) {
+        batch(oids).forEach((text, j) => {
+          if (typeof text !== 'string') throw new Error(`cannot read object ${oids[j]} of the ledger`);
+          texts.set(oids[j], text);
+        });
+      }
+      const parsed = new Map();
+      const parse = (oid) => {
+        if (!parsed.has(oid)) {
+          let entry = { task: null, broken: true };
+          try { entry = { task: parseTask(texts.get(oid)), broken: false }; } catch { /* broken */ }
+          parsed.set(oid, entry);
+        }
+        return parsed.get(oid);
+      };
+      const lost = new Map();
+      requests.forEach((q, k) => {
+        if (!results[k]) return;
+        results[k].config = texts.get(blob(k, 1)) ?? null;
+        const { task, broken } = blob(k, 2) ? parse(blob(k, 2)) : { task: null, broken: false };
+        results[k].broken = broken;
+        if (task?.meta.id === q.id) results[k].task = task;
+        else lost.set(q.commit, [...(lost.get(q.commit) ?? []), k]);
+      });
+      for (const [commit, ks] of lost) {
+        const { found, broken } = scan(commit, new Set(ks.map((k) => requests[k].id)));
+        for (const k of ks) {
+          results[k].task = found.get(requests[k].id) ?? null;
+          results[k].broken = !results[k].task && (results[k].broken || broken);
+        }
+      }
+      return results;
     },
   };
 }

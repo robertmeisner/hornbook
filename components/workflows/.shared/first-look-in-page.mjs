@@ -106,7 +106,7 @@ export function inPage(key) {
     // Keeps in mind what the first window showed, lets nothing stick, and makes each box that scrolls as high as what it holds.
     // Returns where the first window stopped showing everything.
     open() {
-      let start = scrollY > 1 ? 0 : Math.floor(visualViewport.height);
+      let start = scrollY > 1 ? 0 : Math.ceil(visualViewport.height);
       const elements = [...all()];
       for (const e of elements) if (shown(e) && [...words(e), ...(painted(e) ? [e.getBoundingClientRect()] : [])].some(inFirst)) seenFirst.add(e);
       scrollTo({ top: 0, behavior: 'instant' });

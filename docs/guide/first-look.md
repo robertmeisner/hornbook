@@ -21,19 +21,36 @@ First look: run: npm run film | open: out/film.mp4 | who: a parent who has never
 | `who:` | one sentence about the person who sees it; always needed |
 | `goal:` | what that person wants to do; only for something people operate |
 
+An editor may wrap the line. It goes on up to the next blank line, list item or heading when what follows is indented, begins with one of the parts above or holds a `|` before one. For anything else the review says that the line cannot be read, so that no part is lost in silence.
+
 A groom proposes the line when a task's main result is something people look at or operate, and you approve it with the task. Without the line nobody looks and no model starts. It is not meant for a guide page that only comes along with a change, for text of a task or for code.
 
 ## What the agent sees
 
 The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-task) starts together with the review. A script takes the reviewed commit, in a folder of its own outside your project, and prepares the result:
 
-- **A page** is drawn by the Chrome or Chromium on your machine, window by window, at the width of a phone and of a desktop. Of a long page the agent sees the first five windows and the last one at each width. Where a bar stays at the top or bottom while the page scrolls, the windows overlap, so that nothing is only ever behind it. The answer says how many files the page asked for and did not find, such as a style sheet.
-- **A video** (also a moving `.gif`) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`.
+- **A page** is drawn by the Chrome or Chromium on your machine, at the width of a phone and of a desktop; the next section says how.
+- **A video** (also a `.gif` that moves) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`.
 - **A picture, a text or what a command printed** is shown as it is; the middle of a very long text is left out.
 
-The copy holds only committed files, so a command that needs installed packages does not find them there. What the command writes into its folder or the temporary folder is deleted with the copy. It runs under your account like any other command, though, so what it writes elsewhere stays: npm, for example, keeps logs and downloads in `.npm` in your home folder.
+### How a page is shown
 
-The agent gets this, your sentence about who it is and the goal, and nothing else: no title, no criteria, no code, no name of a folder of your project. It says what this is and for whom, what it would do next, where it hesitated, what stays in its mind, and how it would reach the goal. The answer names what was left out or not judged.
+At each width the agent gets up to six pictures:
+
+1. **The first window**, as a visitor meets it, with banners and bars.
+2. **The rest of the page** in pieces that overlap a little. Bars and banners that would cover something are taken away for these, and a box that scrolls inside the page is opened, so that its whole content is there. Of a very long page the agent sees the beginning and the lower end.
+
+hb goes down the page once before, so that what loads or fades in late is there, and waits up to three seconds for each picture until nothing moves. A page wider than the phone is shown in its whole width. 3D is drawn too. A page that sends its visitors on to another one is followed, and the answer names where it led.
+
+What is in no picture is named in the answer under "Left out": the middle of a very long page, the right part of a box that scrolls sideways, the rest of a box that could not be opened, or a banner that comes only later. The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
+
+### What the command and the agent can reach
+
+The copy holds only committed files, so a command that needs installed packages does not find them there. What the command writes into its folder or the temporary folder is deleted with the copy. It gets no variable of the run and no login of an agent from the environment. It runs under your account like any other command, though, so what it writes elsewhere stays: npm, for example, keeps logs and downloads in `.npm` in your home folder.
+
+The agent gets this, your sentence about who it is and the goal, and nothing else: no title, no criteria, no code, no name of a folder of your project (in what a command printed, such a name becomes `…`). It says what this is and for whom, what it would do next, where it hesitated, what stays in its mind, and how it would reach the goal. The answer names what was left out or not judged.
+
+The agent's program is the one the review uses, with the review's account. Where you switched off its updates or its reports to the maker through the environment, they stay off.
 
 Claude Code starts without any tool. Codex has no switch for that: hb turns off each tool that the installed version lists, and what remains can neither run a command nor open a file of your project. A personal `AGENTS.md` in your Codex folder is still read by Codex, so keep notes on a project out of it.
 
@@ -51,6 +68,7 @@ A look never fails a run and never holds the review longer than its limit: three
 - a format it cannot show, such as a PDF;
 - a command that failed and so made no file; the reason names its exit code;
 - a line in the Scope that cannot be read;
+- an account of the review whose folder lies inside the project, for example through `CLAUDE_CONFIG_DIR`: hb names the variable and starts no agent, because the agent would learn the folder's name or quietly take another account;
 - no free place in the [agent pool](agent-pool.md), where the look counts under the role `other`;
 - a review that runs through Pi, which has no program of its own that hb could start.
 

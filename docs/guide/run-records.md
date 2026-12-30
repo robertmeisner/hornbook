@@ -64,7 +64,7 @@ To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id
 
 ## Workflow storage across drives
 
-If a foreground or detached start reports that `staged-source` and the workspace store need the same real volume, Archon hit `EXDEV` while renaming a staged workflow into its store. Check both ends in the selected engine home, for example `<base>/hornbook-engines/0.20.2`.
+If a foreground or detached start reports that `staged-source` and the workspace store need the same real volume, Archon hit `EXDEV` while renaming a staged workflow into its store. Check both ends in the selected engine home, for example `<base>/hornbook-engines/0.21.2`.
 
 - The source is `<engine home>/staged-source/<id>`.
 - The destination is `<engine home>/workspaces/<owner>/<repo>/workflow-source/store/<key>`.

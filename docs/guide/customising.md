@@ -109,27 +109,27 @@ A harness that needs something from outside, such as a program on the computer o
 
 ### Archon projects and probes
 
-Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A project on 0.19.0 uses `<base>/hornbook-engines/0.19.0` beside the legacy base, so switching engines does not share a project registry or provider list; the same probe rules apply in each home. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
+Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A project on 0.21.2 uses `<base>/hornbook-engines/0.21.2` beside the legacy base, so switching engines does not share a project registry or provider list; the same probe rules apply in each home. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
 
 - Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
 - `hb run` and `hb run --check` do not read the shared project list when they decide a run's verdict. A project another job registers while a run goes cannot be shown to be that run's, so it never blocks the run and is not attributed to it. [Archon projects left by runs](../workflows.md#archon-projects-left-by-runs) describes this.
 - `hb doctor` flags missing or temporary project folders. Check for a [moved checkout](#a-checkout-that-replaces-a-registered-clone) before removing anything. Give the probe or scratch run that left a disposable registration its own `ARCHON_HOME`. When the list cannot be read, doctor prints `archon projects unavailable: <reason>`. These warnings describe the folder and never change a run's verdict.
 
-For a confirmed leftover, Archon 0.20 removes the registration with `archon project remove --project <id>`, run with the `ARCHON_HOME` of the engine that lists it; `archon project list` shows the ids. It takes the project off the list, with the worktrees Archon made for it, and refuses while work holds them; your own folder stays. An older Archon has no such command, so there you remove the project in the Archon Web UI. hb never removes or changes one itself; `hb uninstall --all --yes` prints the command for its own project. Removing a project is cleanup of the list alone: it is not a recovery step for a run, whose verdict never depends on another project being there.
+For a confirmed leftover, Archon 0.20 or newer removes the registration with `archon project remove --project <id>`, run with the `ARCHON_HOME` of the engine that lists it; `archon project list` shows the ids. It takes the project off the list, with the worktrees Archon made for it, and refuses while work holds them; your own folder stays. An older Archon has no such command, so there you remove the project in the Archon Web UI. hb never removes or changes one itself; `hb uninstall --all --yes` prints the command for its own project. Removing a project is cleanup of the list alone: it is not a recovery step for a run, whose verdict never depends on another project being there.
 
 #### A checkout that replaces a registered clone
 
-Run `hb doctor` from the new **main checkout**. An old address can still open that same folder through a Windows junction or a symbolic link. Archon 0.20.2 lists the registered path even when it supplies no repository URL. Doctor checks where the paths lead. For one verified alias with an ID, it names both folders and prints a move command. Only you decide whether to run it.
+Run `hb doctor` from the new **main checkout**. An old address can still open that same folder through a Windows junction or a symbolic link. Archon 0.20 or newer lists the registered path even when it supplies no repository URL. Doctor checks where the paths lead. For one verified alias with an ID, it names both folders and prints a move command. Only you decide whether to run it.
 
 An exact registration takes precedence. Doctor offers no move from a linked worktree, for an unverified path or on a name match alone. If several aliases match, compare the registrations and their run histories before choosing one. Keep the existing registration and its runs. Removing it in the Web UI or registering a fresh project can lose that history.
 
-1. Use the binary and `ARCHON_HOME` from the warning. For 0.20.2 the home is `<base>/hornbook-engines/0.20.2`, where the base is your configured `ARCHON_HOME` or the default `~/.archon`. Run `project list --json` with that binary and home. Record the project's `id` and old `path`, and verify that the destination is the intended checkout.
+1. Use the binary and `ARCHON_HOME` from the warning. For 0.21.2 the home is `<base>/hornbook-engines/0.21.2`, where the base is your configured `ARCHON_HOME` or the default `~/.archon`. Run `project list --json` with that binary and home. Record the project's `id` and old `path`, and verify that the destination is the intended checkout.
 2. Check `hb brief` and let running or paused work finish. Archon refuses a move while the checkout is held or if it would require moving storage.
 3. If this checkout replaces the old address, run the line doctor printed. It uses `project move --project <id> --path <absolute new checkout>` without a model or provider. For example, these POSIX commands show the list and move in the same engine.
 
    ```sh
-   ARCHON_HOME='/data/hornbook-engines/0.20.2' '/tools/archon/0.20.2/archon' project list --json
-   ARCHON_HOME='/data/hornbook-engines/0.20.2' '/tools/archon/0.20.2/archon' project move --project 'p1' --path '/work/new demo'
+   ARCHON_HOME='/data/hornbook-engines/0.21.2' '/tools/archon/0.21.2/archon' project list --json
+   ARCHON_HOME='/data/hornbook-engines/0.21.2' '/tools/archon/0.21.2/archon' project move --project 'p1' --path '/work/new demo'
    ```
 
    On Windows doctor prints PowerShell syntax. To list projects, keep the line through `& '<binary>'` and replace the rest with `project list --json`.

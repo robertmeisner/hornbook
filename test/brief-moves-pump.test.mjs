@@ -43,6 +43,28 @@ test('no pump starts builds: no read, a pump that may not start them, or no buil
   }
 });
 
+test('waiting landings and builds give one move that starts the pump, and a hold on the builds is still named (DH-3132)', () => {
+  const now = '2026-12-30T12:00:00.000Z', until = '2026-12-30T15:00:00.000Z';
+  const verify = { id: 'DH-1', stage: 'VERIFY', condition: null, children: [] };
+  const quotaStop = { level: 'stop', account: 'claude', reset: until };
+  const held = { pump: { state: 'stopped', reason: 'test', holds: [{ workflow: 'hornbook-task', route: 'claude/opus', until }] }, settings: null };
+  // An approved task that has waited 3 hours has a build move of its own; one approved just now is only proposed.
+  for (const since of ['2026-12-30T09:00:00.000Z', now]) {
+    const tasks = [verify, ...['DH-7', 'DH-8'].map((id) => ({ id, stage: 'READY', stageSince: since, condition: null, children: [] }))];
+    const move = (extra) => buildMove({ flow: { now }, tasks, as: 'claude:coord', pump: read('stopped'), ...extra });
+    const both = move();
+    assert.equal(both.action, 'start the pump to land 1 task and start 2 builds');
+    assert.match(both.reason, /; 2 READY tasks can be built together now \(DH-7, DH-8\);.* hb lane prep DH-1$/);
+    assert.equal(both.command, 'hb pump --as claude:coord --land --continuous --detach');
+    for (const [extra, words] of [[{ quotaStop }, `claude, the account builds use, is at its usage limit until ${until}`], [{ pump: held }, `the route claude/opus is held until ${until}`]]) {
+      const waits = move(extra);
+      assert.equal(waits.action, 'start the pump to land 1 task');
+      assert.ok(waits.reason.includes(`; 2 builds wait until the hold ends: ${words} (hb guide models#subscription-reset);`), waits.reason);
+      assert.equal(waits.command, both.command);
+    }
+  }
+});
+
 test('brief passes the pump: hb brief ranks the build move from its own monitor read', () => {
   const { project } = snapshot('brief moves pump one ready task', () => {
     const p = setup(1);

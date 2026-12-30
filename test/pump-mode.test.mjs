@@ -62,7 +62,7 @@ test('status file: a pump started with builds 14, grooms 6 and no --land records
   assert.equal(d.land, true);
 });
 
-test('brief line: a working pump shows its settings, landing or not; a stopped one shows only its state', async () => {
+test('brief line: a working pump shows its settings, landing or not; a stopped one the command that starts one', async () => {
   const dir = repo('brief');
   let live;
   await observePump(dir, ACTOR, options({ builds: 14, grooms: 6, cycles: 2, sleep: async () => { live = read(dir); } }));
@@ -87,7 +87,9 @@ test('brief line: a working pump shows its settings, landing or not; a stopped o
   const ended = read(dir);
   const stopped = await monitorStatus(dir, { now, limits, io: { readStatus: () => ended, probe: async () => null, readInFlight: () => ({ runs: [], unavailable: {} }) } });
   assert.equal(stopped.pump.state, 'stopped');
-  assert.ok(briefLines(stopped).includes('pump: stopped (ended: limit)'), briefLines(stopped).join('\n'));
+  assert.ok(briefLines(stopped).includes('pump: stopped (ended: limit); start it with hb pump --as <you> --land --continuous --detach'), briefLines(stopped).join('\n'));
+  // A pump that runs or whose state is unknown is not to be started (DH-3132).
+  for (const lines of [briefLines(landing), briefLines({ ...stopped, pump: { state: 'unavailable', reason: 'test' } })]) assert.doesNotMatch(lines.join('\n'), /start it with hb pump/);
   // A brief without a monitor read prints no pump line.
   assert.equal(briefLines(undefined).some((l) => l.startsWith('pump:')), false);
 });

@@ -71,6 +71,15 @@ test('the sentence, the counter and the 3D worlds count a build elsewhere with t
   }
 });
 
+test('with every project in remote mode the counter names those whose runs are not known beside a build of another one', async (t) => {
+  const time = clock(), [far, shelf] = ['far', 'shelf'].map((name) => project(name, time, { tasks: TASKS() }));
+  for (const p of [far, shelf]) p.elsewhere();
+  far.taken('DH-1');
+  const page = await serve(t, time, [far, shelf], { fetchNewest: async () => { throw new Error('offline'); } }), { body } = await page.get('/live');
+  assert.match(barOf(body), /1 run partial/);
+  assert.match(body, /<span class="dash" title="Not counted, in remote mode: shelf">partial</);
+});
+
 describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false }, () => {
   let browser;
   before(async () => { if (lookup.error) throw lookup.error; browser = await openBrowser(lookup.binary); });

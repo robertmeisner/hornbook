@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { clone, git, importCommits, makeReady, task } from './backlog-helpers.mjs';
+import { clone, git, importCommits, makeReady, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { partOf, said, thingIn } from './ui-fun-fixture.mjs';
 import { install, until } from './ui-page-helpers.mjs';
 import { addressOf, onMain, openPages, recordRun, shared } from './ui-remote-fixture.mjs';
@@ -118,7 +118,7 @@ test('what only the other computer knows is named on every page, also minutes af
 });
 
 // DH-3081: the claim in the backlog is all that is known of a build before its end.
-test('a task taken on another computer shows as being built, and once the backlog holds the end of that build a failed one stands under Look here first', async (t) => {
+test('a task taken on another computer shows as being built, and once the backlog holds the end of that build a failed one stands under Look here first until the task is taken again', async (t) => {
   const { remote, project } = shared();
   makeReady(project, 'DH-3');
   task(project, ['claim', 'DH-3'], { as: 'codex:w1' });
@@ -138,6 +138,20 @@ test('a task taken on another computer shows as being built, and once the backlo
   assert.doesNotMatch(partOf(after, 'agents'), /DH-3/);
   assert.match(said(partOf(after, 'first')), /Look here first.*DH-3 ended blocked/);
   assert.match(bar(after), /runs not known/);
+  const OPEN = /1 open failed attempt in the last 24 hours/, list = `/p/${key}/workflows?ended=open`;
+  assert.match(said(partOf(after, 'first')), OPEN);
+  assert.match(await page.main(list), /task\/DH-3/);
+
+  task(project, ['release', 'DH-3', '--reason', 'the build failed'], { as: 'claude:coord' });
+  task(project, ['record', 'DH-3', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  task(project, ['ready', 'DH-3', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-3'], { as: 'codex:w2' });
+  page.forward(61);
+  page.tick();
+  const again = await page.sees(live, (seen) => /codex:w2/.test(partOf(seen, 'agents')), 'the second build');
+  assert.doesNotMatch(said(partOf(again, 'first')), /open failed attempt|DH-3/, 'the attempt before it is settled');
+  assert.match(said(await page.main(list)), /1 failed, all settled.*No failed run of the last 24 hours is still open/, 'in the list too');
+  assert.match(await page.main(`/p/${key}/workflows?ended=failed`), new RegExp(`href="/p/${key}/task/DH-3">Being built on another computer<`));
 });
 
 test('a repository without code shows the same stages, and Documents says where its pages come from', async (t) => {
@@ -174,7 +188,7 @@ test('a missing remote is named unreadable without its address and holds up no o
   await until(() => page.out.said.some((l) => l.includes('start reads done')), 'the start reads');
   for (const at of ['tasks', 'live', 'workflows', 'metrics', 'docs']) {
     const { html } = await page.get(`/p/${bad}/${at}`);
-    if (at === 'live') assert.match(said(html), /its backlog cannot be read/);
+    if (at === 'live') { assert.match(said(html), /its backlog cannot be read/); assert.match(said(partOf(html, 'agents')), /Builds on another computer are not known until the backlog is read\.$/); }
     else assert.match(said(html), /This backlog cannot be read Git could not fetch the backlog\. Check the access to the repository.*again every minute/);
     assert.ok(!html.includes('gone away.git') && !html.includes('gone%20away'), at);
   }

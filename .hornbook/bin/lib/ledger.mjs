@@ -60,6 +60,9 @@ const silentEnd = (res) => res.error
   ? `Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`
   : `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
 
+// What git printed, and the signal when one ended it after that, since the text alone would look like the whole cause.
+const withSignal = (res, text) => (text && res.signal ? `${text}\nGit was ended by signal ${res.signal}` : text);
+
 // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
 export function configEnv(env, config) {
   if (!config) return env;
@@ -75,10 +78,10 @@ export function git(cwd, args, { input, env, allowFail = false, raw = false, byt
   const res = spawnGit(args, { cwd, input, encoding: bytes ? 'buffer' : 'utf8', maxBuffer: 1 << 28, env: effective, windowsHide: true }, { allowFail });
   if (res.status !== 0 && !allowFail) {
     const detail = (res.stderr?.length ? res.stderr : res.stdout ?? '').toString().trim();
-    throw new Error(`git ${args.join(' ')}: ${detail || silentEnd(res)}`);
+    throw new Error(`git ${args.join(' ')}: ${withSignal(res, detail) || silentEnd(res)}`);
   }
   const out = bytes ? res.stdout ?? Buffer.alloc(0) : res.stdout ?? '';
-  const err = (res.stderr ?? '').toString().trim();
+  const err = withSignal(res, (res.stderr ?? '').toString().trim());
   return { ok: res.status === 0, status: res.status, out: bytes || raw ? out : out.trim(), err, ...(ended && res.status !== 0 && !err ? { ended: silentEnd(res) } : {}) };
 }
 
@@ -454,7 +457,7 @@ export function pointReader(repo) {
   const run = (args, input) => {
     const res = spawnGit(args, { cwd: repo, input, maxBuffer: 1 << 28, env: callEnv, windowsHide: true });
     const err = (res.stderr ?? '').toString().trim();
-    if (res.status !== 0 || res.signal || err) throw new Error(`git ${args.join(' ')}: ${err || silentEnd(res)}`);
+    if (res.status !== 0 || res.signal || err) throw new Error(`git ${args.join(' ')}: ${withSignal(res, err) || silentEnd(res)}`);
     return res.stdout;
   };
   // One cat-file --batch over `names`: each object's text (a blob, or a commit when `commits`), false for another

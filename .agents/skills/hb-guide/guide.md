@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.870.
+Applies to builder 0.12.871.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, the [Live page of hb ui](../site/img/live-dark.webp) after the value points, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg), and the [task board](../site/img/board-dark.webp) and the [steps of a build](../site/img/steps-dark.webp) in hb ui. Each of these except the logo and the hero is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) and [before-and-after](assets/readme-before-after-narrow.svg) drawings. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all six diagrams, the four wide ones and the two narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -119,6 +119,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Interrupted post-fix checks](guide/findings.md#interrupted-post-fix-checks)
   - [Weighing findings](guide/findings.md#weighing-findings)
     - [A defect accepted before a change of hands](guide/findings.md#a-defect-accepted-before-a-change-of-hands)
+  - [Confirming the faults of a tryout](guide/findings.md#confirming-the-faults-of-a-tryout)
   - [Rechecking a repaired version](guide/findings.md#rechecking-a-repaired-version)
     - [Link a corrected requirement to its Grill](guide/findings.md#link-a-corrected-requirement-to-its-grill)
   - [Answering a finding with a dated note](guide/findings.md#answering-a-finding-with-a-dated-note)
@@ -655,9 +656,11 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Until the setup is pushed](guide/short-answers.md#until-the-setup-is-pushed)
   - [Wrong turns](guide/short-answers.md#wrong-turns)
 - [`guide/tryout.md`](guide/tryout.md): `hb run hornbook-tryout` sends two or three agents to use a reviewed change the way its users will, lets another agent try to refute every fault they report, and gives you a short list of those that held up.
+  - [When it is worth it](guide/tryout.md#when-it-is-worth-it)
   - [Start one](guide/tryout.md#start-one)
   - [What the run does](guide/tryout.md#what-the-run-does)
   - [Read the list](guide/tryout.md#read-the-list)
+  - [Hand the faults to the next repair](guide/tryout.md#hand-the-faults-to-the-next-repair)
   - [What it costs](guide/tryout.md#what-it-costs)
 
 ## Subscription quota

@@ -593,6 +593,7 @@ export default {
     if (privateEmails(opts._.join(' ')).size) throw refuse(emailRefusal(opts.task ? 'the task card' : 'the new idea', opts.task ? 'section Implementation Notes' : 'section Description'));
     const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
     if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
+    if (opts.task !== undefined && !String(opts.task).trim()) throw refuse('--task is empty, and nothing was written; run hb task lesson <text> --task <id> --as <host>:<name>, or the same without --task to file a new idea');
     const actor = makeActor(opts, call.env);
     if (opts.answers && !opts.task) throw new Error('usage: lesson <text> --task ID --answers <finding ref> --as <po>');
     if (!opts.task) {

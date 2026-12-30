@@ -963,7 +963,7 @@ export function assertRemoteBranch(branch, source) {
 const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands, rejoinCommands, retargetCommands];
 const ORDER = `docs init role-default new split improvement intake lesson answer goal-fit fixes save edit record
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
-confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
+confirm-recheck confirm-tryout ready claim next brief start next-step set goals optimise decision heartbeat release
 refresh close reopen direct landed pause resume accept backfill-acceptance reject scope-change
 handover appoint-coordinator delegate redact groom-hold start-hold still-waits land-yes override list sizes report show
 integration-fence integration-check path-ownership evidence paths status who history groom verify
@@ -1178,6 +1178,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        a code target adds its merges and the latest proof of a full read (--covered revalidates one)
   confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
                                        record a confirmed hornbook-recheck proposal (coordinator)
+  confirm-tryout <id> --run R --proposal F --digest D [--set-aside JSON]
+                                       record a confirmed hornbook-tryout list (coordinator); hb run --check calls it
   ready <id> --channel "<PO words>" [--decline]
   ready <id> ... --expect-version V    refuses, writing nothing, if the task is no longer at version V
   ready <id> ... --unless-held         refuses an approval, writing nothing, if the task is under a start hold

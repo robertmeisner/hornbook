@@ -34,14 +34,16 @@ export function inPage(key) {
   const inWindow = (r) => r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
   // A closed menu waits beside the page, where nobody can move it.
   const aside = (r) => r.right <= 0 || r.left >= across;
-  // Whether `e` lies in a closed part, one without height that cuts off what it holds. What is placed on its own is cut off only
-  // from the element it is placed in outwards.
+  // Whether `e` lies in a closed part, one without height or width that cuts off what it holds, or has no width itself. What is
+  // placed on its own is cut off only from the element it is placed in outwards. A mere wrapper has no box that could cut.
   function shut(e) {
     let { position } = css(e);
+    if (!e.getBoundingClientRect().width) return true;
     for (let p = up(e); p && p !== document.body && p !== html(); p = up(p)) {
       const s = css(p);
-      if (position === 'fixed' || (position === 'absolute' && s.position === 'static')) continue;
-      if (s.overflowY !== 'visible' && !p.getBoundingClientRect().height) return true;
+      if (s.display === 'contents' || position === 'fixed' || (position === 'absolute' && s.position === 'static')) continue;
+      const { width, height } = p.getBoundingClientRect();
+      if (s.overflowY !== 'visible' && !(width && height)) return true;
       ({ position } = s);
     }
     return false;
@@ -54,6 +56,9 @@ export function inPage(key) {
   // a grain over the page, hides nothing.
   const sheet = (rules) => { const made = new CSSStyleSheet(); made.replaceSync(`* { ${rules} }`); return made; };
   const FOUND = sheet('pointer-events: auto !important'), OPEN = sheet('scroll-snap-type: none !important; scroll-behavior: auto !important; content-visibility: visible !important');
+  const TRIED = 'data-hb-longer', LONGER = new CSSStyleSheet();
+  // A picture has no content of its own to make longer.
+  LONGER.replaceSync(`[${TRIED}]::after { content: '' !important; display: block !important; position: static !important; float: none !important; height: 9999px !important; max-height: none !important; transition: none !important } :is(img, svg, canvas, video, iframe, object, embed, input, select, textarea)[${TRIED}] { box-sizing: border-box !important; padding-bottom: 100px !important; transition: none !important }`);
   const adopt = (rules) => { for (const root of [document, ...[...all()].map((e) => e.shadowRoot).filter(Boolean)]) if (!root.adoptedStyleSheets.includes(rules)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, rules]; };
   let letsThrough;
 
@@ -281,13 +286,42 @@ export function inPage(key) {
         lifted.add(layer);
         return true;
       };
+      // Only what is opened grows. What stands beside it in a grid keeps the height a visitor sees, unless its row grows with what
+      // it holds. That is tried with longer content before anything is opened, because no style says so: one cell of each row at a
+      // time, as each time costs a layout of the page.
+      const cells = new Map(), rows = new Map(), held = new Map();
+      for (const box of boxes) for (let p = up(box); p; p = up(p)) if (/grid/.test(css(p).display)) cells.set(p, []);
+      for (const e of elements) {
+        let grid = up(e);
+        while (grid && css(grid).display === 'contents') grid = up(grid);
+        const { height, position, display } = css(e);
+        if (cells.has(grid) && !/absolute|fixed/.test(position) && !/none|contents/.test(display)) cells.get(grid).push({ e, height, r: e.getBoundingClientRect() });
+      }
+      adopt(LONGER);
+      for (const [grid, beside] of cells) {
+        rows.set(grid, css(grid).gridTemplateRows);
+        const inRow = new Map(), turns = [];
+        for (const cell of beside) {
+          const n = inRow.get(cell.r.top) ?? 0;
+          inRow.set(cell.r.top, n + 1);
+          (turns[n] ??= []).push(cell);
+        }
+        for (const turn of turns) {
+          for (const { e } of turn) e.setAttribute(TRIED, '');
+          for (const cell of turn) cell.keeps = cell.e.getBoundingClientRect().height <= cell.r.height + 1;
+          for (const { e } of turn) e.removeAttribute(TRIED);
+        }
+      }
       // A row of a grid may keep its height whatever it holds, and what grew would lie under the row below. Rows grow only into
-      // the height a grid has left, so it gets no height of its own. A row that had no height when the page was opened is closed.
-      const rows = new Map(elements.filter((e) => /grid/.test(css(e).display)).map((e) => [e, css(e).gridTemplateRows])), loosened = new Set();
+      // the height a grid has left, so it gets no height of its own.
       const loosen = (grid) => {
         const { height } = css(grid);
-        loosened.add(grid);
-        set(grid, { 'grid-template-rows': rows.get(grid).replace(/[\d.]+px/g, (high) => (parseFloat(high) ? `minmax(${high}, auto)` : high)), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
+        for (const { e, height: high, keeps } of cells.get(grid)) {
+          if (!keeps || opened.has(e) || grown.has(e)) continue;
+          held.set(e, [e.style.getPropertyValue('height'), e.style.getPropertyPriority('height')]);
+          set(e, { height: high });
+        }
+        set(grid, { 'grid-template-rows': rows.get(grid).replace(/[\d.]+px/g, 'minmax($&, auto)'), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
         if (/^column/.test(css(up(grid) ?? grid).flexDirection)) set(grid, { flex: '0 0 auto' });
       };
       // From the innermost box outwards, again until nothing changes: a box that grew needs room in all that hold it.
@@ -303,7 +337,9 @@ export function inPage(key) {
             opened.add(e);
           }
           for (let p = up(e); p && p !== html(); p = up(p)) {
-            if (!grown.has(p) && rows.has(p)) loosen(p);
+            if (grown.has(p)) continue;
+            if (held.has(p)) p.style.setProperty('height', ...held.get(p));
+            if (rows.has(p)) loosen(p);
             grown.add(p);
           }
           const most = MOST_WINDOWS * innerHeight, height = parseFloat(css(e).height) + rest(e);
@@ -315,8 +351,6 @@ export function inPage(key) {
           changed = true;
         }
       }
-      // A chart that follows the height of its row would make the row higher, and so itself, again and again.
-      for (const grid of loosened) set(grid, { 'grid-template-rows': css(grid).gridTemplateRows });
       // What grew upwards, as a sheet at the lower edge does, comes back to where it began, the outermost first.
       for (const e of elements.reverse()) {
         const was = tops.get(e), top = e.getBoundingClientRect().top;

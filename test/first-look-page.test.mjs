@@ -143,12 +143,22 @@ drawn('the frame of an application is opened: a part that takes the space the ot
   assert.doesNotMatch(answer, /^Left out/m);
 });
 
-drawn('of two panes above each other, and in a grid whose rows keep their height, nothing is squeezed or covered', async () => {
-  const { whole, answer } = await lookAt({ 'a.html': page(`<div style="width:50%;display:flex;flex-direction:column">
-    ${['red', 'green'].map((color) => `<div style="flex:1;min-height:0;overflow-y:auto;position:relative"><div style="height:120vh">Prices</div>${strip(color, 'calc(120vh - 100px)')}</div>`).join('')}</div>
-    <div style="width:50%;display:grid;grid-template-rows:minmax(0,1fr) 200px"><div style="overflow-y:auto;position:relative"><div style="height:300vh">Halls</div>${strip('blue', 'calc(300vh - 100px)')}</div>
-    <div style="background:rgb(255,0,255);position:relative"></div></div>`, 'body { height: 100vh; overflow: hidden; display: flex }') }, 'a.html');
-  for (const where of both) assert.deepEqual(whole(where), ['blue', 'green', 'magenta', 'red'], where);
+drawn('of panes above each other and in grids nothing is squeezed, covered or drawn open, and a chart that follows its box stays as it is', async () => {
+  // The first pane has no height left once the second is opened. Two parts are closed: the last row of the grid, and a group
+  // whose list scrolls by itself.
+  const pane = (color) => `<div style="flex:1;min-height:0;overflow-y:auto;position:relative"><div style="height:120vh">Prices</div>${strip(color, 'calc(120vh - 100px)')}</div>`;
+  const { whole, labels, answer } = await lookAt({ 'a.html': page(`<div style="width:50%;display:flex;flex-direction:column">
+    <div style="flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) 40px">${pane('red')}<button>Order</button></div>${pane('green')}</div>
+    <div style="width:50%;display:grid;grid-template:minmax(0,1fr) 200px 0px / 1fr 1fr"><div style="overflow-y:auto;position:relative"><div style="height:300vh">Halls</div>${strip('blue', 'calc(300vh - 100px)')}</div>
+    <div id="card"><svg id="chart" width="50"></svg></div>
+    <div style="grid-column:1/3;background:rgb(255,0,255)"><div style="display:grid;grid-template-rows:0fr"><div style="min-height:0;overflow:hidden"><div style="height:150px;overflow-y:auto;background:rgb(255,255,0)"><p style="height:400px">Filters</p></div></div></div></div>
+    <div style="grid-column:1/3;overflow:hidden"><p style="height:300px;margin:0;background:rgb(0,255,255)">Closed panel</p></div></div>
+    <script>new ResizeObserver(() => chart.setAttribute('height', card.clientHeight)).observe(card);</script>`, 'body { height: 100vh; overflow: hidden; display: flex }') }, 'a.html');
+  for (const [where, window] of [['phone', 844], ['desktop', 900]]) {
+    assert.deepEqual(whole(where), ['blue', 'green', 'magenta', 'red'], where);
+    // Three windows of the longest list and the row of 200 pixels below it.
+    assert.match(labels.findLast((label) => label.includes(where)), new RegExp(` of ${3 * window + 200} from the top \\(the lower end\\)$`));
+  }
   assert.doesNotMatch(answer, /^Left out/m);
 });
 

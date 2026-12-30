@@ -1,6 +1,6 @@
 # Viewing the backlog on a scratch board
 
-Backlog.md 2.0.6 renders the same Markdown task files as a Kanban board in a browser. Serve it from a disposable copy of the ledger's `tasks/` and `config.yml`, never from the `backlog/` checkout: the copy is safe to lose, and nothing done on the board can change the ledger. Version 2 changes the backlog it opens: its first command, even a list or a search, upgrades it without asking (it writes `config.yml`, adds folders and can rewrite task files), so open only a copy. The board is for viewing, searching and exporting. All editing goes through `hb task save` in the [backlog reference](backlog.md).
+Backlog.md 2.1.1 renders the same Markdown task files as a Kanban board in a browser. Serve it from a disposable copy of the ledger's `tasks/` and `config.yml`, never from the `backlog/` checkout: the copy is safe to lose, and nothing done on the board can change the ledger. Version 2 changes the backlog it opens: its first command, even a list or a search, upgrades it without asking (it writes `config.yml`, adds folders and can rewrite task files), so open only a copy. The board is for viewing, searching and exporting. All editing goes through `hb task save` in the [backlog reference](backlog.md).
 
 To follow a backlog without a checkout, run `hb ui --remote <URL>` from any folder with the Git address that holds `refs/heads/hb/backlog`, including a separate private store. Use existing Git access and keep secrets out of the command. Repeat `--remote` or combine it with `--project`. The project gets the same menu and pages as a local one and stands in the same Project list. The page reads the backlog again about every minute while you look and says how old its reading is. If a read fails, check access in Git separately and leave the page open for its next try. What was fetched stays in `.hornbook-remotes` in the home folder after the page is turned off. Fill in each `<URL>` when restarting by hand.
 
@@ -27,10 +27,10 @@ The scratch folder now holds `backlog/config.yml` and `backlog/tasks/`, and noth
 
 ```bash
 cd "$scratch"
-npx -y -p backlog.md@2.0.6 backlog browser --port 6420 --no-open
+npx -y -p backlog.md@2.1.1 backlog browser --port 6420 --no-open
 ```
 
-Open <http://127.0.0.1:6420>. The first run downloads Backlog.md 2.0.6 into npm's cache and needs the npm registry; it installs nothing in the project or globally. If the port is busy, use another one with `--port` and open that port. Everything the server keeps stays in the scratch folder. Never add `--host`: whoever reaches the server from another machine can read and change what it serves without a password.
+Open <http://127.0.0.1:6420>. The first run downloads Backlog.md 2.1.1 into npm's cache and needs the npm registry; it installs nothing in the project or globally. If the port is busy, use another one with `--port` and open that port. Everything the server keeps stays in the scratch folder. Never add `--host`: whoever reaches the server from another machine can read and change what it serves without a password.
 
 ### When it names a file it cannot read
 
@@ -50,10 +50,10 @@ A fresh folder contains no stale task from the previous snapshot, so a task remo
 Run these in the scratch folder. They read the copy and write only inside it.
 
 ```bash
-npx -y -p backlog.md@2.0.6 backlog board export board.md
-npx -y -p backlog.md@2.0.6 backlog search "rate limit" --plain
-npx -y -p backlog.md@2.0.6 backlog task list --plain --max-count 100000
-npx -y -p backlog.md@2.0.6 backlog task view APP-1
+npx -y -p backlog.md@2.1.1 backlog board export board.md
+npx -y -p backlog.md@2.1.1 backlog search "rate limit" --plain
+npx -y -p backlog.md@2.1.1 backlog task list --plain --max-count 100000
+npx -y -p backlog.md@2.1.1 backlog task view APP-1
 ```
 
 `board export` writes a Markdown board to the named file; add `--force` to overwrite an earlier export. `search` takes a query and optional `--status`, `--priority` and `--limit` filters. `search` and `task list` print 50 items as plain text unless `--max-count` names another number, and `--count` prints only how many there are. `task view` prints the parts Backlog.md knows, which still leave out Scope, Excluded, Open Questions and the roles; `hb task show APP-1` prints the whole task.
@@ -72,7 +72,7 @@ if scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")" && [ -n "$sc
    git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog" &&
    (set -o pipefail; git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"); then
   echo "scratch: $scratch"
-  cd "$scratch" && npx -y -p backlog.md@2.0.6 backlog browser --port 6420 --no-open
+  cd "$scratch" && npx -y -p backlog.md@2.1.1 backlog browser --port 6420 --no-open
 else
   echo "Could not create the scratch board snapshot; do not start the board." >&2
 fi

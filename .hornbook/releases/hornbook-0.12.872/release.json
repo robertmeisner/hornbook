@@ -1,0 +1,4424 @@
+{
+  "id": "hornbook-0.12.872",
+  "name": "hornbook",
+  "version": "0.12.872",
+  "content": "eef31de62650e6cb5003f6aead9bac7b318a8cd07e94d78c90a1541f583d73fa",
+  "lockFingerprint": "e00a332bea4b753a419921b9a23a302c533fcce6754a10803440fb3836c063ee",
+  "builder": {
+    "version": "0.12.872",
+    "fingerprint": "92bb42a86677d8a1592d958d45b6989d6560798ef884881bae2afa20a7f3cb21",
+    "hostFingerprint": "de01db0906837e383d91335238065fff89a2060998b3db90de528520799d2015",
+    "revision": null,
+    "sourceContent": "cd7acf29ddb8f718b765596eada4f67455cb7355beaa7097a33c6c95f017099c",
+    "source": "files:cd7acf29ddb8f718b765596eada4f67455cb7355beaa7097a33c6c95f017099c"
+  },
+  "components": {
+    "archon": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "0.20.2",
+      "license": "MIT",
+      "description": "Archon is the workflow engine that runs each harness workflow as a series of agent steps and keeps the run state.",
+      "rationale": "The harness uses it so grooming, building, review and landing run as fixed steps with retry limits rather than as one long free chat.",
+      "effect": "Without it no workflow runs, so hb run cannot groom, build or land a task and every step would have to be done by hand."
+    },
+    "rtk": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "1.4.0",
+      "license": "Apache-2.0",
+      "description": "RTK is a command-line proxy that shortens the output of common commands such as git, test runners and searches before an agent reads it.",
+      "rationale": "The harness uses it so agents spend fewer tokens on long command output in every session and workflow step.",
+      "effect": "Without it agents read full command output, which costs more tokens and time per step but removes no function."
+    },
+    "pi": {
+      "kind": "tool",
+      "enabled": true,
+      "version": "1.12.0",
+      "license": "MIT",
+      "description": "Pi is a coding agent command-line tool from earendil-works; hb can install its exact pinned release, checked against the release's SHA256SUMS, in the hb tool store.",
+      "rationale": "The harness offers it for projects that want a pinned Pi CLI managed with Archon and RTK instead of a separate global install; it is separate from the Pi adapter Archon bundles.",
+      "effect": "It is off unless a project sets components.pi.enabled to true in its hornbook.json; turned on, hb apply, hb sync and hb tools download about 50 to 60 MB for this platform."
+    },
+    "ponytail": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "5.4.0",
+      "license": "MIT",
+      "description": "Ponytail is a plugin and skill holding the lean-code rules: the smallest complete change and no features nobody asked for.",
+      "rationale": "The harness uses it as the single source of those rules, so every agent and workflow step writes code the same lean way.",
+      "effect": "Without it agents tend to write larger changes with extra options and abstractions, which take longer to review and carry more risk of defects."
+    },
+    "egm": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "0.2.0",
+      "license": "Apache-2.0",
+      "description": "Elephant-Goldfish is a plugin of reviewer personas, each a checklist for reading a change or a task from one angle.",
+      "rationale": "The harness uses its persona files in the review steps of its workflows, so tasks and changes get structured, independent reviews.",
+      "effect": "Without it the review steps have no persona files to apply, so reviews are less structured and more defects reach acceptance."
+    },
+    "core": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-5a9ce85f67c2",
+      "license": "project",
+      "description": "Core is a small plugin that loads the harness's effective policy into every Claude Code session.",
+      "rationale": "The harness uses it so every interactive session starts with the same project rules, roles and gates.",
+      "effect": "Without it Claude Code sessions start without the policy, so agents may skip workflows or gates and make mistakes the rules prevent."
+    },
+    "read-guard": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-d7173ae875e2",
+      "license": "project",
+      "description": "Read-guard is a Claude Code plugin that stops unbounded reads of large files, refuses a find of the whole disk and offers a cheap reading subagent instead.",
+      "rationale": "The harness uses it to keep large files from filling an agent's context and raising the cost of every later turn.",
+      "effect": "Without it agents may read whole large files, which costs more tokens and time, and a find of the whole disk can hold a step open long after its answer (once for 22 minutes)."
+    },
+    "shell-guard": {
+      "kind": "plugin",
+      "enabled": false,
+      "version": "local-017788d081cc",
+      "license": "project",
+      "description": "Shell-guard is a Claude Code plugin that stops the clearest unsafe shell commands before they run and names the safer call.",
+      "rationale": "The harness offers it for projects that want a hard stop on commands such as ending processes by name, rewriting Git state or recursive deletes.",
+      "effect": "It is off by default; turned on, it lowers the risk of an agent destroying work, but a refused unsafe command stops the step until the agent uses the safer call."
+    },
+    "fun-worlds": {
+      "kind": "worlds",
+      "enabled": true,
+      "version": "local-0183e238e0c0",
+      "license": "project",
+      "description": "Fun-worlds adds 3D worlds to the Live view of hb ui: the same agents, tasks and landings, drawn as a living scene that a person picks on the page.",
+      "rationale": "The harness offers it for people who like to watch the work as a picture on a second screen; every fact also stands in words on the plain page.",
+      "effect": "It is off by default and changes no agent's work; turned on, Live offers the worlds in a browser that can draw 3D, which costs the computer some graphics power."
+    },
+    "policy": {
+      "kind": "policy",
+      "enabled": true,
+      "version": "local-9d0d383582a0",
+      "license": "project",
+      "description": "Policy is the one rule file of the harness: how agents use hb, write code, report evidence and treat secrets and boundaries.",
+      "rationale": "The harness uses it as the shared rule set that every session and workflow step reads, so all agents follow the same rules.",
+      "effect": "Without it sessions and workflow steps get no shared rules, so agents work inconsistently and the risk of skipped gates and leaked secrets rises."
+    },
+    "backlog": {
+      "kind": "backlog",
+      "enabled": true,
+      "version": "local-1f707c21cf0a",
+      "license": "project",
+      "description": "Backlog is the task script that keeps the project's tasks, receipts and roles on the ledger branch.",
+      "rationale": "The harness uses it as the single record of what is planned, who approved it and what was delivered, which every gate reads.",
+      "effect": "Without it there is no backlog or ledger, so no task can be groomed, claimed, approved or accepted and no workflow can run."
+    },
+    "delivery": {
+      "kind": "plugin",
+      "enabled": true,
+      "version": "local-e6e9ff133f64",
+      "license": "project",
+      "description": "Delivery is a plugin of skills for every role in delivering backlog work: coordinator, PO, owner, implementer, reviewer and tester.",
+      "rationale": "The harness uses it so each agent knows the steps, gates and commands of its role without being told in every prompt.",
+      "effect": "Without it agents lack the role guidance, so they spend more turns finding the right command and more often stop at a refused gate."
+    },
+    "workflows": {
+      "kind": "workflows",
+      "enabled": true,
+      "version": "local-f6824dbc6ea2",
+      "license": "project",
+      "description": "Workflows is the set of Archon workflows the harness ships: groom, task, adjudicate, recheck, conflict, integrate, retro, maintain, judge, tryout and self-test.",
+      "rationale": "The harness uses them as the fixed routes for refining, building, reviewing and landing work, each with its own checks.",
+      "effect": "Without them hb run has no workflow to start, so tasks are refined and built by hand without the shipped checks and reviews."
+    },
+    "authoring": {
+      "kind": "skills",
+      "enabled": true,
+      "version": "local-90a572c85815",
+      "license": "project",
+      "description": "Authoring is a skill that guides an agent in creating, changing and validating harness workflows for the pinned Archon.",
+      "rationale": "The harness offers it to projects that write their own workflows, so the workflow files match what the pinned Archon accepts.",
+      "effect": "It is off by default; without it an agent writing a workflow guesses Archon's format more often, which costs more failed runs."
+    }
+  },
+  "plugins": [
+    {
+      "id": "ponytail",
+      "dir": "hb-ponytail",
+      "name": "ponytail"
+    },
+    {
+      "id": "egm",
+      "dir": "hb-egm",
+      "name": "egm"
+    },
+    {
+      "id": "core",
+      "dir": "hb-core",
+      "name": "hb-core"
+    },
+    {
+      "id": "read-guard",
+      "dir": "hb-read-guard",
+      "name": "hb-read-guard"
+    },
+    {
+      "id": "delivery",
+      "dir": "hb-delivery",
+      "name": "hb-delivery"
+    }
+  ],
+  "skills": {
+    "ponytail": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "ponytail",
+      "reuse": false
+    },
+    "hb-delivery": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-testing": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-report": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-coordinator": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-batch": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-handover": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-review": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-po": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-owner": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-implementer": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-engineering": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-project-shape": {
+      "surfaces": [
+        "codex"
+      ],
+      "component": "delivery",
+      "reuse": false
+    },
+    "hb-archon": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "component": "authoring",
+      "reuse": false
+    },
+    "hb-guide": {
+      "surfaces": [
+        "claude",
+        "codex",
+        "pi"
+      ],
+      "reuse": false
+    }
+  },
+  "tools": {
+    "archon": {
+      "version": "0.20.2",
+      "assets": {
+        "win32-x64": {
+          "name": "archon-windows-x64.exe",
+          "sha256": "8c07691db765d6306c47d96aa20651b2c6dd210e2a70e729775ff806a71dfac1"
+        },
+        "linux-x64": {
+          "name": "archon-linux-x64",
+          "sha256": "9e30715822c5368a8e4dd190d9521e39e66514ba8ae5d0c013bf5e9660cb6cee"
+        },
+        "darwin-arm64": {
+          "name": "archon-darwin-arm64",
+          "sha256": "4f9a8b0792989dfbf4b01dc30a397d0eb3cda3b1ebc4588014295b0c1d98e4fd"
+        }
+      },
+      "bin": {
+        "win32-x64": "archon-windows-x64.exe",
+        "linux-x64": "archon-linux-x64",
+        "darwin-arm64": "archon-darwin-arm64"
+      },
+      "repo": "coleam00/Archon",
+      "tag": "v0.20.2",
+      "commit": "ab9e3062a45bc5dc77533fbad55538b1cc0ed251"
+    },
+    "rtk": {
+      "version": "1.4.0",
+      "assets": {
+        "win32-x64": {
+          "name": "rtk-oss-x86_64-pc-windows-msvc.zip",
+          "sha256": "21b784caca5ade58b7db59ef91cd57d6ba453fe16f4416d47351526b0f65ae37"
+        },
+        "linux-x64": {
+          "name": "rtk-oss-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838"
+        },
+        "darwin-arm64": {
+          "name": "rtk-oss-aarch64-apple-darwin.tar.gz",
+          "sha256": "a8914701b8b7406924b48f2427e819c79fc6e0a56c7f4ef871301cf4fe1b56cc"
+        }
+      },
+      "bin": {
+        "win32-x64": "rtk.exe",
+        "linux-x64": "rtk",
+        "darwin-arm64": "rtk"
+      },
+      "repo": "rtk-ai/rtk",
+      "tag": "v1.4.0",
+      "commit": "53db0fe8254ac6589b4c7f8ff8e4d00b880a3a56"
+    },
+    "pi": {
+      "version": "1.12.0",
+      "assets": {
+        "win32-x64": {
+          "name": "pi-windows-x64.zip",
+          "sha256": "e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee"
+        },
+        "linux-x64": {
+          "name": "pi-linux-x64.tar.gz",
+          "sha256": "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966"
+        },
+        "darwin-arm64": {
+          "name": "pi-darwin-arm64.tar.gz",
+          "sha256": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208"
+        }
+      },
+      "bin": {
+        "win32-x64": "pi.exe",
+        "linux-x64": "pi/pi",
+        "darwin-arm64": "pi/pi"
+      },
+      "repo": "earendil-works/pi",
+      "tag": "v1.12.0",
+      "commit": "145f6b3a1f9239e82e587ad60a17290227ae1b55"
+    }
+  },
+  "gates": {
+    "hornbook-adjudicate": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-conflict": [
+      "provenance",
+      "check",
+      "final-gate"
+    ],
+    "hornbook-groom": [
+      "provenance",
+      "baseline-check",
+      "split-state",
+      "integrity",
+      "final-gate"
+    ],
+    "hornbook-integrate": [
+      "provenance",
+      "candidate",
+      "final-gate"
+    ],
+    "hornbook-judge": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-maintain": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-recheck": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-retro": [
+      "provenance",
+      "final-gate"
+    ],
+    "hornbook-selftest": [
+      "provenance",
+      "required-check",
+      "verdict-gate",
+      "final-gate"
+    ],
+    "hornbook-task": [
+      "provenance",
+      "verify",
+      "final-gate"
+    ],
+    "hornbook-tryout": [
+      "provenance",
+      "final-gate"
+    ]
+  },
+  "sessions": {
+    "hornbook-adjudicate": {
+      "propose": "fresh"
+    },
+    "hornbook-conflict": {
+      "resolve": "fresh",
+      "repair": "fresh"
+    },
+    "hornbook-groom": {
+      "draft-r1": "fresh",
+      "grill-structure-r1": "fresh",
+      "grill-risk-r1": "fresh",
+      "synthesize-r1": "fresh",
+      "draft-r2": {
+        "resume": "draft-r1"
+      },
+      "grill-structure-r2": {
+        "resume": "grill-structure-r1"
+      },
+      "grill-structure-fresh-r2": "fresh",
+      "grill-risk-r2": {
+        "resume": "grill-risk-r1"
+      },
+      "grill-risk-fresh-r2": "fresh",
+      "synthesize-r2": {
+        "resume": "synthesize-r1"
+      },
+      "synthesize-fresh-r2": "fresh",
+      "draft-r3": {
+        "resume": "draft-r2"
+      },
+      "grill-structure-r3": {
+        "resume": "grill-structure-r2"
+      },
+      "grill-structure-fresh-r3": "fresh",
+      "grill-risk-r3": {
+        "resume": "grill-risk-r2"
+      },
+      "grill-risk-fresh-r3": "fresh",
+      "synthesize-r3": {
+        "resume": "synthesize-r2"
+      },
+      "synthesize-fresh-r3": "fresh"
+    },
+    "hornbook-integrate": {},
+    "hornbook-judge": {
+      "judge": "fresh"
+    },
+    "hornbook-maintain": {
+      "report": "fresh"
+    },
+    "hornbook-recheck": {
+      "review": "fresh"
+    },
+    "hornbook-retro": {
+      "report": "fresh"
+    },
+    "hornbook-selftest": {},
+    "hornbook-task": {
+      "implement-continue": {
+        "resume": "implement"
+      },
+      "review-r1": "fresh",
+      "fix-r1": {
+        "resume": "implement"
+      },
+      "review-r2": {
+        "resume": "review-r1"
+      },
+      "fix-r2": {
+        "resume": "implement"
+      },
+      "review-r3": {
+        "resume": "review-r2"
+      },
+      "fix-r3": {
+        "resume": "implement"
+      }
+    },
+    "hornbook-tryout": {
+      "choose": "fresh",
+      "search-1": "fresh",
+      "search-2": "fresh",
+      "search-3": "fresh",
+      "refute": "fresh"
+    }
+  },
+  "sessionFallbacks": {},
+  "agents": [
+    "claude",
+    "codex",
+    "pi"
+  ],
+  "backlog": {
+    "scriptHash": "1f707c21cf0a13488056dd2e1fc4dddf3f0aeace15f7f96632a6e12205a5f0b2",
+    "rules": []
+  },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project",
+    "suggestions": "keep"
+  },
+  "jev": true,
+  "estimate": {
+    "label": "estimate",
+    "source": "docs/costs.md",
+    "workflows": {
+      "hornbook-adjudicate": {
+        "runs": 507,
+        "seconds": 94,
+        "usd": null
+      },
+      "hornbook-task": {
+        "runs": 2614,
+        "seconds": 1895,
+        "usd": null
+      },
+      "hornbook-groom": {
+        "runs": 1708,
+        "seconds": 726,
+        "usd": null
+      },
+      "hornbook-selftest": {
+        "runs": 148,
+        "seconds": 353,
+        "usd": null
+      },
+      "hornbook-integrate": {
+        "runs": 161,
+        "seconds": 1,
+        "usd": null
+      },
+      "hornbook-recheck": {
+        "runs": 622,
+        "seconds": 251,
+        "usd": null
+      },
+      "hb-probe-1": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.04
+      },
+      "hb-probe-2": {
+        "runs": 1,
+        "seconds": 0,
+        "usd": 0.03
+      },
+      "hornbook-conflict": {
+        "runs": 195,
+        "seconds": 672,
+        "usd": null
+      },
+      "hornbook-retro": {
+        "runs": 43,
+        "seconds": 857,
+        "usd": null
+      },
+      "hornbook-judge": {
+        "runs": 12,
+        "seconds": 50,
+        "usd": 0.53
+      },
+      "hornbook-tryout": {
+        "runs": 5,
+        "seconds": 2712,
+        "usd": 8.07
+      }
+    },
+    "classes": {
+      "S": {
+        "tasks": 747,
+        "seconds": 1680,
+        "usd": 3.66
+      },
+      "M": {
+        "tasks": 1110,
+        "seconds": 2880,
+        "usd": 7.64
+      },
+      "L": {
+        "tasks": 461,
+        "seconds": 3840,
+        "usd": 15.67
+      },
+      "XL": {
+        "tasks": 167,
+        "seconds": 4620,
+        "usd": 20.93
+      }
+    }
+  },
+  "stepCaps": {
+    "hornbook-adjudicate": {},
+    "hornbook-conflict": {},
+    "hornbook-groom": {},
+    "hornbook-integrate": {},
+    "hornbook-judge": {},
+    "hornbook-maintain": {},
+    "hornbook-recheck": {},
+    "hornbook-retro": {},
+    "hornbook-selftest": {},
+    "hornbook-task": {},
+    "hornbook-tryout": {}
+  },
+  "providerProfiles": {
+    "runtime": "profile-selection",
+    "failover": false,
+    "profiles": [
+      {
+        "id": "codex-builds",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "~/.claude"
+          },
+          "codex": {
+            "codexHome": "~/.codex"
+          }
+        },
+        "providers": [
+          "claude",
+          "codex"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "high"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "low",
+            "implement-continue": "low",
+            "review": "high",
+            "fix": "low"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "repair": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "grill-structure": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "grill-risk": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "synthesize": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "implement-continue": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "review": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "fix": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "search-1": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "search-2": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "search-3": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            },
+            "refute": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "high"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": {
+              "resume": "implement"
+            },
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": {
+              "resume": "implement"
+            },
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": {
+              "resume": "implement"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {},
+        "variants": {
+          "hornbook-adjudicate": "0eed00a3dc2a9de6fdbe5b04d8f06e24b1025b308aa403548e42a50d743641da",
+          "hornbook-conflict": "903c7fb968bbffe807422609f931c44f0da91cdd4417f5f6abd01a258ea99ded",
+          "hornbook-groom": "e340b80ef08361fb81608934859c26c4d00cf549eae6b6163ab039a14b74a7dd",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "865f5f39ae57df348c9372151d325c6f9fde509425b0e50ba155f758d40833a2",
+          "hornbook-maintain": "1559951644e003637da7bf66a2beda0f84836a72d4cd8e9cfc57197ce6950099",
+          "hornbook-recheck": "4db733d64dc8b432ae06aea8ec29c97f2633009a01f420709bb4b63620aec47a",
+          "hornbook-retro": "29613bc1ebd489e78f168b845881cee29cd1e1b4c1c7d52a47cef158c31caad8",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "39d055388700b464ca19a3a9d6b133877ff2de62687a0a6da84e547c1d2c46d7",
+          "hornbook-tryout": "09a328e437440fb3937ad9fdcbf36eb09ff7a067900a737e457a46dd5395c0ab"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-conflict": {
+            "repair": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-groom": {},
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-recheck": {},
+          "hornbook-retro": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {},
+          "hornbook-tryout": {}
+        }
+      },
+      {
+        "id": "claude-personal",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "~/.claude"
+          }
+        },
+        "providers": [
+          "claude"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "high",
+            "implement-continue": "high",
+            "review": "high",
+            "fix": "high"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "repair": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "grill-structure": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "grill-risk": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "synthesize": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "medium"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "implement-continue": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "review": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "fix": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-1": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-2": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-3": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "refute": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": {
+              "resume": "implement"
+            },
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": {
+              "resume": "implement"
+            },
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": {
+              "resume": "implement"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {},
+        "variants": {
+          "hornbook-adjudicate": "0eed00a3dc2a9de6fdbe5b04d8f06e24b1025b308aa403548e42a50d743641da",
+          "hornbook-conflict": "c70fe68f4b527c5c6fa04a3db6fd296c1d583e0fa68497fa2dbb9f0dc256cbae",
+          "hornbook-groom": "4b7332207d08d19bcb5a2059d181e3cb8a4eb48358703042ed27be2826a52306",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "865f5f39ae57df348c9372151d325c6f9fde509425b0e50ba155f758d40833a2",
+          "hornbook-maintain": "1559951644e003637da7bf66a2beda0f84836a72d4cd8e9cfc57197ce6950099",
+          "hornbook-recheck": "d1ba67852ed26e85edbef5319f6e193d56cf3b393bb0a6f27287f29fb77b48d8",
+          "hornbook-retro": "29613bc1ebd489e78f168b845881cee29cd1e1b4c1c7d52a47cef158c31caad8",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "6a81711bf32a60af5b1e2879509a74f0c98a728fba1e7b31b612c73fd25c60ee",
+          "hornbook-tryout": "224dff10c49592858cf3e580670cbbd3e3e8cdb68fc51e1ce04efc5ad16f6fde"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "repair": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-groom": {
+            "draft-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "refute": {
+              "usd": 9999,
+              "samples": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "claude-subscription",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "claudeConfigDir": "~/.claude-work"
+          }
+        },
+        "providers": [
+          "claude"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "high",
+            "implement-continue": "high",
+            "review": "high",
+            "fix": "high"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "repair": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "grill-structure": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "grill-risk": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "synthesize": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "medium"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "implement-continue": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "review": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "fix": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-1": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-2": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "search-3": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            },
+            "refute": {
+              "provider": "claude",
+              "model": "opus",
+              "effort": "high"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": {
+              "resume": "implement"
+            },
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": {
+              "resume": "implement"
+            },
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": {
+              "resume": "implement"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {},
+        "variants": {
+          "hornbook-adjudicate": "0eed00a3dc2a9de6fdbe5b04d8f06e24b1025b308aa403548e42a50d743641da",
+          "hornbook-conflict": "c70fe68f4b527c5c6fa04a3db6fd296c1d583e0fa68497fa2dbb9f0dc256cbae",
+          "hornbook-groom": "4b7332207d08d19bcb5a2059d181e3cb8a4eb48358703042ed27be2826a52306",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "865f5f39ae57df348c9372151d325c6f9fde509425b0e50ba155f758d40833a2",
+          "hornbook-maintain": "1559951644e003637da7bf66a2beda0f84836a72d4cd8e9cfc57197ce6950099",
+          "hornbook-recheck": "d1ba67852ed26e85edbef5319f6e193d56cf3b393bb0a6f27287f29fb77b48d8",
+          "hornbook-retro": "29613bc1ebd489e78f168b845881cee29cd1e1b4c1c7d52a47cef158c31caad8",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "6a81711bf32a60af5b1e2879509a74f0c98a728fba1e7b31b612c73fd25c60ee",
+          "hornbook-tryout": "224dff10c49592858cf3e580670cbbd3e3e8cdb68fc51e1ce04efc5ad16f6fde"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "repair": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-groom": {
+            "draft-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "refute": {
+              "usd": 9999,
+              "samples": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "claude-api",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "apiKeyEnv": {
+              "anthropic": {
+                "child": "ANTHROPIC_API_KEY",
+                "source": "CORI_CLAUDE_API_KEY"
+              }
+            }
+          }
+        },
+        "providers": [
+          "claude"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "high",
+            "implement-continue": "high",
+            "review": "high",
+            "fix": "high"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "repair": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "grill-structure": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "grill-risk": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "synthesize": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "medium"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "implement-continue": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "review": {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high"
+            },
+            "fix": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-1": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-2": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-3": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "refute": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": "fresh",
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": "fresh",
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": "fresh"
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {
+          "hornbook-task": [
+            {
+              "node": "fix",
+              "source": "implement"
+            }
+          ]
+        },
+        "variants": {
+          "hornbook-adjudicate": "3a60c9b8b506136abeefbbcea9e2f90536483f758f041ec160f6d410a58a1136",
+          "hornbook-conflict": "dfaac7b7041405e382625c7ab77d5ff4d1fb36b2687892dd4becef6234f11d83",
+          "hornbook-groom": "5f9d89b96499e881250d2fc37965e07eaef5296062462e9c36e0595d39791e05",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "7c3777db9f845ae8c9eb14f0f759077c40928f87c6cf06a33dfae4fc0fd8cbd0",
+          "hornbook-maintain": "0665d3797d30aeddafe87b40eb6f6e0f5012917eb71cfcf2670590c1360faa4c",
+          "hornbook-recheck": "98731e281c4ed3b5aa14ef810146d01e6c28bf7c628f85c20ed637d64ca7d506",
+          "hornbook-retro": "9fdd501d8dabc0733b80c0548c26951d7fd47a7cf41052b551538b3fb856f900",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "8707f2223770b65c77823c5c084bdab060668dfd98608b83020baa02660217b6",
+          "hornbook-tryout": "2209a78a2a7537b4366f2b664eee1bdc2472d6017e80ed1986f1e7226f576482"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "repair": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-groom": {
+            "draft-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "refute": {
+              "usd": 9999,
+              "samples": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "pi",
+        "modelClass": null,
+        "accounts": {
+          "pi": {
+            "apiKeyEnv": {
+              "anthropic": {
+                "child": "ANTHROPIC_API_KEY",
+                "source": "CORI_CLAUDE_API_KEY"
+              }
+            }
+          }
+        },
+        "providers": [
+          "pi"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "high",
+            "implement-continue": "high",
+            "review": "high",
+            "fix": "high"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "pi",
+              "model": "anthropic/claude-haiku-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "repair": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "grill-structure": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "grill-risk": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "synthesize": {
+              "provider": "pi",
+              "model": "anthropic/claude-haiku-5-5",
+              "effort": "medium",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "pi",
+              "model": "anthropic/claude-opus-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "implement-continue": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "review": {
+              "provider": "pi",
+              "model": "anthropic/claude-opus-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "fix": {
+              "provider": "pi",
+              "model": "anthropic/claude-haiku-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "search-1": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "search-2": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "search-3": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            },
+            "refute": {
+              "provider": "pi",
+              "model": "anthropic/claude-sonnet-5-5",
+              "effort": "high",
+              "key": "ANTHROPIC_API_KEY"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": "fresh",
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": "fresh",
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": "fresh"
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {
+          "hornbook-task": [
+            {
+              "node": "fix",
+              "source": "implement"
+            }
+          ]
+        },
+        "variants": {
+          "hornbook-adjudicate": "21058bc30a98142a076d830046783a0a1ea4a3d354123fac90f7634119501fc1",
+          "hornbook-conflict": "3f0650a0f6d4faacb0265ff5b400095be1d218ee93ce237d3271add8148edade",
+          "hornbook-groom": "121764c704b6b35c014195b30670626227ad5af3496533985c5076e3b17b8f90",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "58625dce3b2f7239664bd64dae6abdb3a3474fa69e91887bf0f4427bca890478",
+          "hornbook-maintain": "48b5896c0b8ac237e47658e7606022fcb062cffbd566c670c877756a1a8caa42",
+          "hornbook-recheck": "435605aab6042e014cca9cca9a7c095963299f2121986d21151aa60b665e6cac",
+          "hornbook-retro": "d2191844f299f4a878cb9ea6bb8f795a7e94148503cecded41c28eb44b69f2a6",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "e2c3eb936f1e624102da55e747643b2e5bfa40436da02db4dd504167175bf215",
+          "hornbook-tryout": "7a343543a37e675e513f9c179a3fb07344bb31fad6105f1488424f8f84fcfde8"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {},
+          "hornbook-conflict": {},
+          "hornbook-groom": {},
+          "hornbook-integrate": {},
+          "hornbook-judge": {},
+          "hornbook-maintain": {},
+          "hornbook-recheck": {},
+          "hornbook-retro": {},
+          "hornbook-selftest": {},
+          "hornbook-task": {},
+          "hornbook-tryout": {}
+        }
+      },
+      {
+        "id": "codex",
+        "modelClass": "frontier",
+        "accounts": {
+          "codex": {
+            "codexHome": "~/.codex"
+          }
+        },
+        "providers": [
+          "codex"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "medium"
+          },
+          "hornbook-conflict": {
+            "resolve": "low",
+            "repair": "low"
+          },
+          "hornbook-groom": {
+            "draft": "low",
+            "grill-structure": "medium",
+            "grill-risk": "medium",
+            "synthesize": "low"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "medium"
+          },
+          "hornbook-maintain": {
+            "report": "low"
+          },
+          "hornbook-recheck": {
+            "review": "medium"
+          },
+          "hornbook-retro": {
+            "report": "low"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "low",
+            "implement-continue": "low",
+            "review": "medium",
+            "fix": "low"
+          },
+          "hornbook-tryout": {
+            "choose": "medium",
+            "search-1": "medium",
+            "search-2": "medium",
+            "search-3": "medium",
+            "refute": "medium"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "repair": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "grill-structure": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "grill-risk": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "synthesize": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "implement-continue": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            },
+            "review": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "fix": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "low"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "search-1": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "search-2": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "search-3": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            },
+            "refute": {
+              "provider": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "medium"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": {
+              "resume": "implement"
+            },
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": {
+              "resume": "implement"
+            },
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": {
+              "resume": "implement"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {},
+        "variants": {
+          "hornbook-adjudicate": "8b9bdd309121d48514b8acf8d242232742f3a02ab291a1b93d55acd0146386e6",
+          "hornbook-conflict": "c84c7f5b3f633cc92c2083f35d7f895bebb8403bb5ee7a7be0732b6c29bc2952",
+          "hornbook-groom": "156bc7a2028dc13482c9602648f45a27a2e9bfe18481e9512289dab90bc01d77",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "5653201c4803d97cb96ae1caba48d2941cbd79914ccf63e8623c0e37e4e5ffaf",
+          "hornbook-maintain": "438b701aef832b91aaeddb45a45b392beb4c633806ad5d6b0a21ae2feb8e16fa",
+          "hornbook-recheck": "05d0e85082e2af2a6b9018942fde599560dfdce242e5bb97b4f8b10949772eb5",
+          "hornbook-retro": "01884002f957a41a1bcb2f91842b9aeb219fa7d2364a48ef6417f1ebc590e72c",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "05edd345a672cf0b7787651a3d312ae89b4be0b6ca81ec6fd40e9390b6ab315b",
+          "hornbook-tryout": "bc5b8854e4487c33dfa4d6b80d8bdb8484d50bedb2e58d656c694297d697aa20"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {},
+          "hornbook-conflict": {},
+          "hornbook-groom": {},
+          "hornbook-integrate": {},
+          "hornbook-judge": {},
+          "hornbook-maintain": {},
+          "hornbook-recheck": {},
+          "hornbook-retro": {},
+          "hornbook-selftest": {},
+          "hornbook-task": {},
+          "hornbook-tryout": {}
+        }
+      },
+      {
+        "id": "pi-openai",
+        "modelClass": null,
+        "accounts": {
+          "pi": {
+            "apiKeyEnv": {
+              "openai": {
+                "child": "OPENAI_API_KEY",
+                "source": "HB_OPENAI_API_KEY"
+              }
+            }
+          }
+        },
+        "providers": [
+          "pi"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "medium"
+          },
+          "hornbook-conflict": {
+            "resolve": "medium",
+            "repair": "medium"
+          },
+          "hornbook-groom": {
+            "draft": "medium",
+            "grill-structure": "medium",
+            "grill-risk": "medium",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "medium"
+          },
+          "hornbook-maintain": {
+            "report": "medium"
+          },
+          "hornbook-recheck": {
+            "review": "medium"
+          },
+          "hornbook-retro": {
+            "report": "medium"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "medium",
+            "implement-continue": "medium",
+            "review": "medium",
+            "fix": "medium"
+          },
+          "hornbook-tryout": {
+            "choose": "medium",
+            "search-1": "medium",
+            "search-2": "medium",
+            "search-3": "medium",
+            "refute": "medium"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "repair": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "grill-structure": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "grill-risk": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "synthesize": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "implement-continue": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "review": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "fix": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "search-1": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "search-2": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "search-3": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            },
+            "refute": {
+              "provider": "pi",
+              "model": "openai/gpt-6.3-astra",
+              "effort": "medium",
+              "key": "OPENAI_API_KEY"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": {
+              "resume": "implement"
+            },
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": {
+              "resume": "implement"
+            },
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": {
+              "resume": "implement"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {},
+        "variants": {
+          "hornbook-adjudicate": "1f522e4d449421871f8d0d67553a0d76c8afb73ffd3b8d9589debbb093a0cf43",
+          "hornbook-conflict": "83d48587fe980569fb77ef0114fff931834d55c3587b2367cf0c1aef2317e39a",
+          "hornbook-groom": "cf47ea8f15dbe297a0912ec09a8951bbbbc268e83e95adb764dbb92dfbaa2461",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "5fc349b7149851af18f756f8f0401dde8857186d647bdaae81d644152248cb1c",
+          "hornbook-maintain": "06f4e72f9781bd710a1135f777eb968263464548f34cfed1f6d8e407aef87fb8",
+          "hornbook-recheck": "7ea46a1502d1b39383245ccdf3ff92fe969469871c56f89cf3cb1166f286f59d",
+          "hornbook-retro": "f54847439399d0ce3df3dcba582f9465524f42f1174c78f76af4208a922e9c01",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "a2f41ee8609725fa59a1316ae910ea9444eac064e9cb4d50fc2c92f6c69c2f21",
+          "hornbook-tryout": "d60e701023f16145291bc7f1679af53853f20cd2adcbf43688223c55ddc79c12"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {},
+          "hornbook-conflict": {},
+          "hornbook-groom": {},
+          "hornbook-integrate": {},
+          "hornbook-judge": {},
+          "hornbook-maintain": {},
+          "hornbook-recheck": {},
+          "hornbook-retro": {},
+          "hornbook-selftest": {},
+          "hornbook-task": {},
+          "hornbook-tryout": {}
+        }
+      },
+      {
+        "id": "davero-api-key",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "apiKeyEnv": {
+              "anthropic": {
+                "child": "ANTHROPIC_API_KEY",
+                "source": "HB_DAVERO_ANTHROPIC_API_KEY"
+              }
+            }
+          }
+        },
+        "providers": [
+          "claude"
+        ],
+        "efforts": {
+          "hornbook-adjudicate": {
+            "propose": "high"
+          },
+          "hornbook-conflict": {
+            "resolve": "high",
+            "repair": "high"
+          },
+          "hornbook-groom": {
+            "draft": "high",
+            "grill-structure": "high",
+            "grill-risk": "high",
+            "synthesize": "medium"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "high"
+          },
+          "hornbook-maintain": {
+            "report": "high"
+          },
+          "hornbook-recheck": {
+            "review": "high"
+          },
+          "hornbook-retro": {
+            "report": "high"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": "high",
+            "implement-continue": "high",
+            "review": "high",
+            "fix": "high"
+          },
+          "hornbook-tryout": {
+            "choose": "high",
+            "search-1": "high",
+            "search-2": "high",
+            "search-3": "high",
+            "refute": "high"
+          }
+        },
+        "models": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "repair": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-groom": {
+            "draft": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "grill-structure": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "grill-risk": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "synthesize": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "medium"
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "implement-continue": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "review": {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high"
+            },
+            "fix": {
+              "provider": "claude",
+              "model": "claude-haiku-5-5",
+              "effort": "high"
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-1": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-2": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "search-3": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            },
+            "refute": {
+              "provider": "claude",
+              "model": "claude-sonnet-5-5",
+              "effort": "high"
+            }
+          }
+        },
+        "gates": {
+          "hornbook-adjudicate": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-conflict": [
+            "provenance",
+            "check",
+            "final-gate"
+          ],
+          "hornbook-groom": [
+            "provenance",
+            "baseline-check",
+            "split-state",
+            "integrity",
+            "final-gate"
+          ],
+          "hornbook-integrate": [
+            "provenance",
+            "candidate",
+            "final-gate"
+          ],
+          "hornbook-judge": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-maintain": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-recheck": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-retro": [
+            "provenance",
+            "final-gate"
+          ],
+          "hornbook-selftest": [
+            "provenance",
+            "required-check",
+            "verdict-gate",
+            "final-gate"
+          ],
+          "hornbook-task": [
+            "provenance",
+            "verify",
+            "final-gate"
+          ],
+          "hornbook-tryout": [
+            "provenance",
+            "final-gate"
+          ]
+        },
+        "sessions": {
+          "hornbook-adjudicate": {
+            "propose": "fresh"
+          },
+          "hornbook-conflict": {
+            "resolve": "fresh",
+            "repair": "fresh"
+          },
+          "hornbook-groom": {
+            "draft-r1": "fresh",
+            "grill-structure-r1": "fresh",
+            "grill-risk-r1": "fresh",
+            "synthesize-r1": "fresh",
+            "draft-r2": {
+              "resume": "draft-r1"
+            },
+            "grill-structure-r2": {
+              "resume": "grill-structure-r1"
+            },
+            "grill-structure-fresh-r2": "fresh",
+            "grill-risk-r2": {
+              "resume": "grill-risk-r1"
+            },
+            "grill-risk-fresh-r2": "fresh",
+            "synthesize-r2": {
+              "resume": "synthesize-r1"
+            },
+            "synthesize-fresh-r2": "fresh",
+            "draft-r3": {
+              "resume": "draft-r2"
+            },
+            "grill-structure-r3": {
+              "resume": "grill-structure-r2"
+            },
+            "grill-structure-fresh-r3": "fresh",
+            "grill-risk-r3": {
+              "resume": "grill-risk-r2"
+            },
+            "grill-risk-fresh-r3": "fresh",
+            "synthesize-r3": {
+              "resume": "synthesize-r2"
+            },
+            "synthesize-fresh-r3": "fresh"
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": "fresh"
+          },
+          "hornbook-maintain": {
+            "report": "fresh"
+          },
+          "hornbook-recheck": {
+            "review": "fresh"
+          },
+          "hornbook-retro": {
+            "report": "fresh"
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "resume": "implement"
+            },
+            "review-r1": "fresh",
+            "fix-r1": "fresh",
+            "review-r2": {
+              "resume": "review-r1"
+            },
+            "fix-r2": "fresh",
+            "review-r3": {
+              "resume": "review-r2"
+            },
+            "fix-r3": "fresh"
+          },
+          "hornbook-tryout": {
+            "choose": "fresh",
+            "search-1": "fresh",
+            "search-2": "fresh",
+            "search-3": "fresh",
+            "refute": "fresh"
+          }
+        },
+        "sessionFallbacks": {
+          "hornbook-task": [
+            {
+              "node": "fix",
+              "source": "implement"
+            }
+          ]
+        },
+        "variants": {
+          "hornbook-adjudicate": "3a60c9b8b506136abeefbbcea9e2f90536483f758f041ec160f6d410a58a1136",
+          "hornbook-conflict": "dfaac7b7041405e382625c7ab77d5ff4d1fb36b2687892dd4becef6234f11d83",
+          "hornbook-groom": "5f9d89b96499e881250d2fc37965e07eaef5296062462e9c36e0595d39791e05",
+          "hornbook-integrate": "f5d7526d0fc0e798f7604d195064437c1f7ad3fad1ae61b5779d0942db95a768",
+          "hornbook-judge": "7c3777db9f845ae8c9eb14f0f759077c40928f87c6cf06a33dfae4fc0fd8cbd0",
+          "hornbook-maintain": "0665d3797d30aeddafe87b40eb6f6e0f5012917eb71cfcf2670590c1360faa4c",
+          "hornbook-recheck": "98731e281c4ed3b5aa14ef810146d01e6c28bf7c628f85c20ed637d64ca7d506",
+          "hornbook-retro": "9fdd501d8dabc0733b80c0548c26951d7fd47a7cf41052b551538b3fb856f900",
+          "hornbook-selftest": "7ab811d61d2c887a50521dd5a3bd94ab3dd064167d818cb80609c7e91ea23412",
+          "hornbook-task": "8707f2223770b65c77823c5c084bdab060668dfd98608b83020baa02660217b6",
+          "hornbook-tryout": "2209a78a2a7537b4366f2b664eee1bdc2472d6017e80ed1986f1e7226f576482"
+        },
+        "stepCaps": {
+          "hornbook-adjudicate": {
+            "propose": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-conflict": {
+            "resolve": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "repair": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-groom": {
+            "draft-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "draft-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-structure-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "grill-risk-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "synthesize-fresh-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-integrate": {},
+          "hornbook-judge": {
+            "judge": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-maintain": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-recheck": {
+            "review": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-retro": {
+            "report": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-selftest": {},
+          "hornbook-task": {
+            "implement-continue": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "review-r3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "fix-r3": {
+              "usd": 9999,
+              "samples": 0
+            }
+          },
+          "hornbook-tryout": {
+            "choose": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-1": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-2": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "search-3": {
+              "usd": 9999,
+              "samples": 0
+            },
+            "refute": {
+              "usd": 9999,
+              "samples": 0
+            }
+          }
+        }
+      }
+    ]
+  },
+  "buildModels": {
+    "default": {
+      "model": "gpt-6.3-astra",
+      "class": "frontier"
+    },
+    "profiles": {
+      "codex-builds": {
+        "model": "gpt-6.3-astra",
+        "class": "frontier"
+      },
+      "claude-personal": {
+        "model": "opus",
+        "class": "frontier"
+      },
+      "claude-subscription": {
+        "model": "opus",
+        "class": "frontier"
+      },
+      "claude-api": {
+        "model": "claude-sonnet-5-5",
+        "class": "mid"
+      },
+      "pi": {
+        "model": "anthropic/claude-sonnet-5-5",
+        "class": "mid"
+      },
+      "codex": {
+        "model": "gpt-6.3-astra",
+        "class": "frontier"
+      },
+      "pi-openai": {
+        "model": "openai/gpt-6.3-astra",
+        "class": "frontier"
+      },
+      "davero-api-key": {
+        "model": "claude-sonnet-5-5",
+        "class": "mid"
+      }
+    }
+  },
+  "startupRules": {
+    "room": 8500,
+    "used": 5774,
+    "base": 5305,
+    "harness": 0,
+    "project": 469,
+    "left": 2726,
+    "over": 0,
+    "summary": 1500,
+    "leftOut": []
+  },
+  "shortSteps": {
+    "default": {
+      "hornbook-adjudicate": [],
+      "hornbook-conflict": [],
+      "hornbook-groom": [],
+      "hornbook-integrate": [],
+      "hornbook-judge": [],
+      "hornbook-maintain": [],
+      "hornbook-recheck": [],
+      "hornbook-retro": [],
+      "hornbook-selftest": [],
+      "hornbook-task": [
+        "implement"
+      ],
+      "hornbook-tryout": []
+    },
+    "profiles": {
+      "codex-builds": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [
+          "implement"
+        ],
+        "hornbook-tryout": []
+      },
+      "claude-personal": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [
+          "implement"
+        ],
+        "hornbook-tryout": []
+      },
+      "claude-subscription": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [
+          "implement"
+        ],
+        "hornbook-tryout": []
+      },
+      "claude-api": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [],
+        "hornbook-tryout": []
+      },
+      "pi": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [],
+        "hornbook-tryout": []
+      },
+      "codex": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [
+          "implement"
+        ],
+        "hornbook-tryout": []
+      },
+      "pi-openai": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [
+          "implement"
+        ],
+        "hornbook-tryout": []
+      },
+      "davero-api-key": {
+        "hornbook-adjudicate": [],
+        "hornbook-conflict": [],
+        "hornbook-groom": [],
+        "hornbook-integrate": [],
+        "hornbook-judge": [],
+        "hornbook-maintain": [],
+        "hornbook-recheck": [],
+        "hornbook-retro": [],
+        "hornbook-selftest": [],
+        "hornbook-task": [],
+        "hornbook-tryout": []
+      }
+    }
+  },
+  "release": {
+    "checks": {
+      "private-promotion": "node -e \"console.error('Automatic release disabled. Follow docs/testing.md and run scripts/verify-release.mjs before private promotion.'); process.exit(1)\"",
+      "release-sensitive": "npm test -- test/backlog.test.mjs test/legacy-names.test.mjs test/rule-contexts.test.mjs test/probe.test.mjs test/dh-787-cli-first-run.test.mjs test/dh-787-doctor-first-run.test.mjs test/dh-787-required-fields.test.mjs test/dh-787-setup-messages.test.mjs"
+    },
+    "after": []
+  },
+  "archon": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "effort": "high",
+    "workflowSkills": [
+      "hb-engineering",
+      "ponytail",
+      "hb-testing",
+      "hb-project-shape"
+    ],
+    "workflowPlugins": [
+      "read-guard"
+    ],
+    "models": {
+      "hornbook-adjudicate": {
+        "propose": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        }
+      },
+      "hornbook-conflict": {
+        "resolve": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        },
+        "repair": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        }
+      },
+      "hornbook-groom": {
+        "draft": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        },
+        "grill-structure": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "grill-risk": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "synthesize": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        }
+      },
+      "hornbook-integrate": {},
+      "hornbook-judge": {
+        "judge": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        }
+      },
+      "hornbook-maintain": {
+        "report": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        }
+      },
+      "hornbook-recheck": {
+        "review": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        }
+      },
+      "hornbook-retro": {
+        "report": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        }
+      },
+      "hornbook-selftest": {},
+      "hornbook-task": {
+        "implement": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        },
+        "implement-continue": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        },
+        "review": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "fix": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "low"
+        }
+      },
+      "hornbook-tryout": {
+        "choose": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "search-1": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "search-2": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "search-3": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        },
+        "refute": {
+          "provider": "codex",
+          "model": "gpt-6.3-astra",
+          "effort": "medium"
+        }
+      }
+    },
+    "modelSource": "workflow-models.yaml",
+    "providers": [
+      "codex"
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "ff2c700b0a6a3b4ce49fa3da26fc748aa2336ed0c55b223cbe5d2b1f23fe5349",
+  "fingerprint": "e00a332bea4b753a419921b9a23a302c533fcce6754a10803440fb3836c063ee",
   "components": {
     "archon": {
       "kind": "tool",
@@ -60,23 +60,23 @@
       "source": {
         "type": "github-release",
         "repo": "earendil-works/pi",
-        "constraint": "1.11.0"
+        "constraint": "1.12.0"
       },
-      "version": "1.11.0",
-      "tag": "v1.11.0",
-      "commit": "968e93846beaa5c881d32ed95dd8b7be072e323f",
+      "version": "1.12.0",
+      "tag": "v1.12.0",
+      "commit": "145f6b3a1f9239e82e587ad60a17290227ae1b55",
       "assets": {
         "win32-x64": {
           "name": "pi-windows-x64.zip",
-          "sha256": "551ef784e8cb1e9ad72fe0ba266302072517794e695db2463c1b6f5a39115811"
+          "sha256": "e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee"
         },
         "linux-x64": {
           "name": "pi-linux-x64.tar.gz",
-          "sha256": "347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba"
+          "sha256": "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966"
         },
         "darwin-arm64": {
           "name": "pi-darwin-arm64.tar.gz",
-          "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621"
+          "sha256": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208"
         }
       },
       "license": "MIT"
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-8da948f50922",
+      "version": "local-1f707c21cf0a",
       "snapshot": "content",
-      "treeSha256": "8da948f5092259d0d9c8bf13df7592bd842dcfb715935dadf5a49db9b356e7c4",
+      "treeSha256": "1f707c21cf0a13488056dd2e1fc4dddf3f0aeace15f7f96632a6e12205a5f0b2",
       "license": "project"
     },
     "delivery": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-18addce34015",
+      "version": "local-e6e9ff133f64",
       "snapshot": "content",
-      "treeSha256": "18addce34015391890035a44e4c3ff4c7db94e5d92e9b80e5f8576b6da134429",
+      "treeSha256": "e6e9ff133f645c95df0d69b064f2d0d3495089cb4253ba7b4d24749448fa112d",
       "license": "project"
     },
     "workflows": {

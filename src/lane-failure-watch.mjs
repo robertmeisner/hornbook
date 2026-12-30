@@ -1,6 +1,4 @@
 // Runs in the heavy-check supervisor while the synchronous lane host waits.
-import fs from 'node:fs';
-import path from 'node:path';
 import { keepOutput } from './integrate.mjs';
 import { LEAK_GUARD, MAX_ALONE, repeatFailure, resultsList, soloAttempt, soloRunAsync, unrunnable } from './rerun-alone.mjs';
 
@@ -35,13 +33,11 @@ export function watchFailures({ project, run, singleTest, execution }, env, stop
       stop();
     });
   }
-  const name = path.basename(results);
-  const watcher = fs.watch(path.dirname(results), (_, file) => {
-    if (!file || file === name || file === name + '.live') inspect();
-  });
+  // A timer, because other programs can hold every file watcher of the user. Each list is complete, so a late look misses nothing.
+  const look = setInterval(inspect, 250);
   function close(cancel = false) {
     closed = true;
-    watcher.close();
+    clearInterval(look);
     if (cancel) controller.abort();
     return active;
   }

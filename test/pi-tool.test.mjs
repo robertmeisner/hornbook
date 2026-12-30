@@ -81,10 +81,8 @@ test('AC 1: the shipped profile pins Pi 1.12.0 off, this repository opts in, and
       'darwin-arm64': 'fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208',
     },
   };
-  // DH-3108: this repository's lock moves with its next activation. An entry of 1.11.0 must not be kept then.
-  const waits = lock.version === '1.11.0';
-  assert.deepEqual(pinOf(await resolveComponent('pi', pi, waits ? lock : undefined)), release);
-  if (!waits) assert.deepEqual(pinOf(lock), release);
+  assert.deepEqual(pinOf(await resolveComponent('pi', pi)), release);
+  assert.deepEqual(pinOf(lock), release);
 });
 
 test('AC 2: an archive with a pi/ wrapper installs an executable pi/pi, and a flat one still installs', async () => {

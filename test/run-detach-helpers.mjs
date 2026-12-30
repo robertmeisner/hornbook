@@ -35,18 +35,13 @@ export const recordHolders = (project) => git(project, 'for-each-ref', '--format
   .map((line) => { const [sha, ref] = line.split(' '); return { sha, ref, holder: holderOf(project, sha) }; });
 const commandOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { return null; } };
 
-// Resolves after ms, or as soon as one of files is gone (its git process finished, or someone removed it). Watching the
+// Resolves after ms, or as soon as one of files is gone (its git process finished, or someone removed it). Looking at the
 // files starts no process.
 export const untilGone = (ms, files) => new Promise((resolve) => {
-  const watchers = [];
-  // macOS can miss an unlink immediately after fs.watch starts. Recheck only the file, never Git.
   const check = () => { if (files.some((f) => !fs.existsSync(f))) done(); };
-  const fallback = process.platform === 'darwin' && files.length ? setInterval(check, 100) : null;
-  const done = () => { clearInterval(fallback); clearTimeout(timer); for (const w of watchers) w.close(); resolve(); };
+  const recheck = setInterval(check, 100);
+  const done = () => { clearInterval(recheck); clearTimeout(timer); resolve(); };
   const timer = setTimeout(done, ms);
-  for (const f of files) {
-    try { watchers.push(fs.watch(f, check).on('error', done)); } catch { done(); }
-  }
   check();
 });
 

@@ -552,16 +552,13 @@ function acceptFinding(root, project, base, head) {
 
 function waitForFile(file) {
   return new Promise((resolve, reject) => {
-    const done = () => { clearTimeout(timer); clearInterval(recheck); watcher.close(); };
+    const done = () => { clearTimeout(timer); clearInterval(recheck); };
     const found = () => {
       if (!fs.existsSync(file)) return;
       done();
       resolve();
     };
-    let parent = path.dirname(file);
-    while (!fs.existsSync(parent)) parent = path.dirname(parent);
-    const watcher = fs.watch(parent, { recursive: true }, found);
-    const recheck = setInterval(found, 250); // Watches can miss a change.
+    const recheck = setInterval(found, 250);
     const timer = setTimeout(() => { done(); reject(new Error(`fixture did not produce ${path.basename(file)}`)); }, 10000);
     found();
   });

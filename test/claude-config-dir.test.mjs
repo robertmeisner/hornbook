@@ -385,7 +385,6 @@ const waitForCompletion = ({ run, log }) => new Promise((resolve, reject) => {
     done = true;
     clearTimeout(timer);
     clearInterval(recheck);
-    watcher.close();
     if (error) reject(error); else resolve();
   };
   const check = (late) => {
@@ -399,34 +398,26 @@ const waitForCompletion = ({ run, log }) => new Promise((resolve, reject) => {
       else finish(new Error(`run ${run}: ${code ? `the stand-in exited ${code}` : 'timed out waiting for the stand-in to exit'} while the run was ${status}; ${log}:\n${text}`));
     } catch (error) { finish(error); }
   };
-  const watcher = fs.watch(log, () => check());
-  const recheck = setInterval(check, 250); // Watches can miss a change.
+  const recheck = setInterval(check, 250);
   const timer = setTimeout(() => check(true), 60000);
-  watcher.on('error', finish);
   check();
 });
-test('completion survives a missed notification and ignores other completed runs', async t => {
+// Whether a wait has not settled yet, once everything already due has run.
+const open = (wait) => Promise.race([wait.then(() => false, () => false), new Promise((resolve) => setImmediate(resolve, true))]);
+test('completion is seen on the timer and other completed runs are ignored', async t => {
   fresh();
   const started = { run: UUID, log: path.join(root, 'completion.log') };
   fs.writeFileSync(started.log, 'supervisor-pid 2147483647\n');
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const watchers = [];
-  t.mock.method(fs, 'watch', (file, check) => {
-    assert.equal(file, started.log);
-    const watcher = new EventEmitter();
-    watcher.close = t.mock.fn();
-    watchers.push(watcher);
-    return watcher.on('change', check);
-  });
-  const closed = () => watchers.map((w) => w.close.mock.callCount());
+  const clear = t.mock.method(globalThis, 'clearInterval');
   const waiting = waitForCompletion(started);
   publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
   t.mock.timers.tick(1000);
-  assert.deepEqual(closed(), [0]);
+  assert.equal(await open(waiting), true);
   publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'completed' }] });
   fs.appendFileSync(started.log, 'archon exited 0\n');
   t.mock.timers.tick(1000);
-  assert.deepEqual(closed(), [1], 'a missed notification must still resolve completion');
+  assert.equal(await open(waiting), false, 'the timer must see the completion');
   await waiting;
   // Another run's completion never stands in for this one, even after a clean exit.
   publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }] });
@@ -436,9 +427,10 @@ test('completion survives a missed notification and ignores other completed runs
   publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'running' }] });
   const stuck = assert.rejects(waitForCompletion(started), new RegExp(`run ${UUID}: timed out .* while the run was running`));
   t.mock.timers.tick(59999);
-  assert.deepEqual(closed(), [1, 1, 0]);
+  assert.equal(await open(stuck), true);
   t.mock.timers.tick(1);
-  assert.deepEqual(closed(), [1, 1, 1]);
+  assert.equal(await open(stuck), false);
+  assert.equal(clear.mock.callCount(), 3, 'each of the three waits ends its timer once');
   await stuck;
 });
 
@@ -447,15 +439,14 @@ test('a stand-in that exits before completion is reported with its log before th
   fresh();
   const started = { run: UUID, log: path.join(root, 'premature.log') };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const watcher = new EventEmitter();
-  watcher.close = t.mock.fn();
-  t.mock.method(fs, 'watch', () => watcher);
+  const clear = t.mock.method(globalThis, 'clearInterval');
   publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
   fs.writeFileSync(started.log, 'supervisor-pid 2147483647\nEPERM: operation not permitted, rename\n');
   const outcome = waitForCompletion(started).then(() => null, (error) => error);
   fs.appendFileSync(started.log, 'archon exited 1\n');
   t.mock.timers.tick(1000);
-  assert.equal(watcher.close.mock.callCount(), 1, 'a premature exit must end the wait before the deadline');
+  assert.equal(await open(outcome), false, 'a premature exit must end the wait before the deadline');
+  assert.equal(clear.mock.callCount(), 1);
   assert.match((await outcome).message, new RegExp(`${UUID}.*exited 1.*running[\\s\\S]*EPERM: operation not permitted`));
 });
 test('a supervisor whose start time cannot be read is still waited for while it lives', async t => {

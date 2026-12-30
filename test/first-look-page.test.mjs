@@ -283,11 +283,13 @@ drawn('a chat, a side bar and a frame that open away from their beginning are sh
 });
 
 drawn('below the main box the window goes on to its own end, unless the page has locked it', async () => {
-  const list = `<div style="height:100vh;overflow-y:auto;position:relative"><div style="height:220vh">Orders</div>${strip('red', 'calc(220vh - 100px)')}</div>`;
+  // The long list in the main box gets only the pictures that the way down does not need.
+  const list = `<div style="height:100vh;overflow-y:auto;position:relative"><ul style="height:120px;overflow-y:auto;margin:0"><li style="height:4000px">Sizes</li></ul>
+    <div style="height:calc(140vh - 120px)">Orders</div>${strip('red', 'calc(140vh - 100px)')}</div>`;
   const foot = `<footer style="height:200px;position:relative">Imprint${strip('green', '100px')}</footer>`;
   const { whole, answer } = await lookAt({ 'a.html': page(list + foot) }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['green', 'red'], where);
-  assert.doesNotMatch(answer, /^Left out/m);
+  assert.deepEqual(answer.match(/^Left out: .*/gm), both.map((where) => `Left out: on a ${where}, the rest of a box that scrolls by itself, which begins with "Sizes".`));
   const locked = await lookAt({ 'a.html': page(list + foot, 'body { height: 100vh; overflow: hidden }') }, 'a.html');
   for (const where of both) {
     assert.deepEqual(locked.whole(where), ['red'], where);

@@ -187,7 +187,7 @@ export function inPage(key) {
     let most = innerWidth * innerHeight * 0.3, found = null;
     for (const e of boxes()) {
       const { view, rest } = ask(e), { left, top, right, bottom } = seen(e), size = Math.max(0, right - left) * Math.max(0, bottom - top);
-      if (rest > view / 2 && view < innerHeight * 1.5 && size > most) { most = size; found = e; }
+      if (rest > NEAR && view < innerHeight * 1.5 && size > most) { most = size; found = e; }
     }
     return found;
   }
@@ -349,7 +349,8 @@ export function inPage(key) {
   // Ends the scroll lock that came with a dialog or a cover. The frame of an application, in which a box scrolls, has no other.
   function unlock() {
     if (main() || !closed(css(sourceOf(document)).overflowY)) return;
-    for (const e of [html(), document.body]) if (closed(css(e).overflowY)) set(e, { 'overflow-y': 'visible' });
+    // Only one of the two may scroll, the root where both were closed.
+    if (sourceOf(document) === html()) { set(html(), { 'overflow-y': 'auto' }); if (closed(css(document.body).overflowY)) set(document.body, { overflow: 'visible' }); } else set(document.body, { 'overflow-y': 'auto' });
     if (css(document.body).position === 'fixed') set(document.body, { position: 'static' });
   }
   const size = () => {
@@ -588,8 +589,8 @@ export function inPage(key) {
         if (!text) continue;
         const lines = missing(entry);
         if (!lines.length) { joined = false; continue; }
-        const rects = linesOf(key), heights = lines.map((i) => rects[i]?.top + scrollY);
-        if (told.some((box) => within(e, box)) || heights.every((y) => left.some(([from, to]) => y >= from && y <= to))) continue;
+        const rects = linesOf(key), places = lines.map((i) => rects[i]).filter(Boolean);
+        if (told.some((box) => within(e, box)) || places.every((r) => left.some(([from, to]) => r.bottom + scrollY > from && r.top + scrollY < to))) continue;
         if (joined) texts.push(`${texts.pop()} ${text}`); else texts.push(text);
         joined = true;
       }

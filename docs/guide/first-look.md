@@ -36,14 +36,26 @@ The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-tas
 
 ### How a page is shown
 
-At each width the agent gets up to six pictures:
+hb looks at a page as a visitor does. It only scrolls: the size, the place and the order of everything on the page stay as they are. At each width the agent gets up to six pictures:
 
 1. **The first window**, as a visitor meets it, with banners and bars.
-2. **The rest of the page** in pieces that overlap a little. Bars and banners that would cover something are taken away for these, and a box that scrolls inside the page is opened, so that its whole content is there. Of a very long page the agent sees the beginning and the lower end.
+2. **The rest of the page** in pieces that overlap a little, down to its lower end. Where the page itself does not scroll, as in many applications, hb goes down the large box that holds its content instead.
+3. **A box that scrolls by itself**, such as a list, a table, a chat or a frame, once a picture has shown it as it stands. Such a picture is cut to the box, and boxes beside each other go on in the same picture. A box that opens at its end, as a chat does, is shown like that first and then from its beginning. These pictures are only taken when the way down the page does not need them.
+
+Dialogs, banners and bars are taken away after the first window when they cover something that scrolls; a low header, a contents list beside the text or a map stays. A page that a consent window had locked can be scrolled once that window is gone. Of a very long page or box the agent sees the beginning and the lower end.
 
 hb goes down the page once before, so that what loads or fades in late is there, and waits up to three seconds for each picture until nothing moves. A page wider than the phone is shown in its whole width. 3D is drawn too. A page that sends its visitors on to another one is followed, and the answer names where it led.
 
-What a visitor could reach but no picture shows is named in the answer under "Left out": the middle of a very long page, the rest of a box that scrolls sideways or of a long list of choices, what a frame that hb cannot look into may hold beyond its edge, or a text by its first words. hb compares the two for this, and the agent is told the same, so that it takes none of it for a fault. What only a click would show is not named. Only missing words are named, not a missing picture or photo. hb also does not notice what a page puts in place of its first words later than about two seconds, or what appears only while someone scrolls a box inside the page. The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
+What a visitor could reach but no picture shows is named in the answer under "Left out": the middle of a very long page, the rest of a box that scrolls, what lies below a window that the page does not let anybody scroll, what a frame that hb cannot look into may hold beyond its edge, or a text by its first words. Several boxes of one kind share a line with their number. hb compares the two for this, and the agent is told the same, so that it takes none of it for a fault. A picture is called "the whole page" only when nothing on the page goes on.
+
+Some things hb does not do:
+
+- It does not move a box sideways, and it does not turn the mouse wheel where a page moves only by it. Both are named under "Left out".
+- It does not click. What only a click would show is not named, and neither is the next picture of a slider with arrows.
+- Only missing words are named, not a missing picture or photo. What a page puts in place of its first words later than about two seconds is not noticed.
+- On a page with many lists the pictures go to the first ones, and a very long list is shown in part.
+
+The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
 
 ### What the command and the agent can reach
 

@@ -7,7 +7,7 @@ import { syncBuiltins } from './runtime-fakes.cjs';
 import { advance, fixtures, importCommits, receiptFile, task, taskFile } from './backlog-helpers.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 
-test('list reuses both delivered diffs after a ledger write', () => {
+test('list works out no delivered diff; status works out each once and reuses it after a ledger write', () => {
   const { project } = fixtures.tasks(2);
   const coord = { as: 'claude:coord' };
   const ids = ['DH-1', 'DH-2'];
@@ -31,7 +31,8 @@ test('list reuses both delivered diffs after a ledger write', () => {
     for (const key of Object.keys(answers)) if (key.startsWith('d:')) delete answers[key];
     fs.writeFileSync(file, JSON.stringify(answers));
   }
-  function list() {
+  // What a command printed, and the git diffs it started.
+  function counted(args) {
     let diffs = 0;
     const spawn = cp.spawnSync;
     cp.spawnSync = function spawnSync(command, args, options) {
@@ -40,25 +41,31 @@ test('list reuses both delivered diffs after a ledger write', () => {
     };
     syncBuiltins();
     try {
-      const { ledger, tasks } = task(project, ['list', '--json']);
-      return { ledger, rows: JSON.stringify(tasks.filter((r) => ids.includes(r.id))), diffs };
+      const shown = task(project, args);
+      return { shown, diffs };
     } finally { cp.spawnSync = spawn; syncBuiltins(); }
   }
-  // The compact list omits the digest. Read it from each task's status.
-  const digests = () => ids.map((id) => {
-    const status = task(project, ['status', id, '--json']);
-    assert.equal(status.stage, 'DONE');
-    return status.fastLane.digest;
+  // The list shows only that a task is in the fast lane, so it leaves the diffs out (DH-3124).
+  const list = () => {
+    const { shown: { ledger, tasks }, diffs } = counted(['list', '--json']);
+    assert.equal(diffs, 0);
+    return { ledger, rows: JSON.stringify(tasks.filter((r) => ids.includes(r.id))) };
+  };
+  // Each task's status shows them; returns the git diffs that took.
+  const status = () => ids.map((id, i) => {
+    const { shown, diffs } = counted(['status', id, '--json']);
+    assert.equal(shown.stage, 'DONE');
+    assert.equal(shown.fastLane.digest, expected[i]);
+    assert.equal(shown.fastLane.eligible, true);
+    return diffs;
   });
   const cold = list();
-  assert.equal(cold.diffs, 4);
-  assert.deepEqual(digests(), expected);
+  assert.ok(status().every((diffs) => diffs > 0), 'the first status works the diff out');
   task(project, ['new', 'Another task'], coord);
   const warm = list();
   assert.notEqual(warm.ledger, cold.ledger);
   assert.equal(warm.rows, cold.rows);
-  assert.deepEqual(digests(), expected);
-  assert.equal(warm.diffs, 0);
+  assert.deepEqual(status(), [0, 0]);
 });
 
 test('list checks each of 60 delegations once across 40 tasks', (t) => {

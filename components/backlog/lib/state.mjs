@@ -1338,10 +1338,14 @@ export function asker(repo, store = memoryStore()) {
   let expected = () => [];
   let deliveries;
   let groups;
+  // The ranges that make the same change, by each of them (DH-3124).
+  let alike;
+  const sameAs = (r) => alike?.get(r.join(':')) ?? [r];
   let size = 32;
   const tried = new Set();
   // The id of a..b, computed with the ids of the deliveries still to come and remembered with them, or undefined. A range is
-  // tried in one group only, so what fails there costs one more process, not one per question.
+  // tried in one group only, so what fails there costs one more process, not one per question. One range stands for all
+  // with the same change, and its id is remembered for each.
   const grouped = (kind, a, b) => {
     const list = commits();
     const fits = ([x, y]) => !tried.has(`${x}:${y}`) && list.has(x, y);
@@ -2207,9 +2211,11 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const imported = !!legacy && legacy.legacyStage !== 'IDEA';
   const worked = !!firstWork || imported;
   const stage = carded ?? (passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA');
-  let fastLane = null;
+  // The fast lane's facts need the task's whole diff and few readers show them, so the first read of the field works them
+  // out (DH-3124).
   const laneSettings = selectedLane(model.hb, selected);
-  if (!historical && selected?.attestation === 'observable' && laneSettings.enabled) {
+  const fastLaneFacts = () => {
+    if (historical || selected?.attestation !== 'observable' || !laneSettings.enabled) return null;
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
@@ -2221,10 +2227,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible' && (!diff.supportOver || (typeof r.reason === 'string' && !!r.reason.trim()))));
     // The limits in force travel with the lane, so a build can name them to its builder before it starts (DH-2003).
     const { maxFiles, maxLines, maxSupportFiles, maxSupportLines } = laneSettings;
-    fastLane = { selected: true, limits: { maxFiles, maxLines, maxSupportFiles, maxSupportLines }, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
+    return { selected: true, limits: { maxFiles, maxLines, maxSupportFiles, maxSupportLines }, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
       // The command that attests it, named only where it would not refuse: a reviewed open task at VERIFY with an attestable diff (DH-1717).
       ...(stage === 'VERIFY' && !closed && headReviewed && !diff.reason && !attestation && { next: `hb task fast-lane-diff ${id}` }) };
-  }
+  };
   // A claim's paths follow the counted path changes recorded after it; a role change moves no paths but still joins the
   // versions the walk crosses, so a path change after a role-only save is found. Every reader of the claim (who,
   // path-ownership, a later claim's overlap check, the shared-path notes) therefore sees the claim's current snapshot.
@@ -2270,7 +2276,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, get fastLane() { const value = fastLaneFacts(); Object.defineProperty(result, 'fastLane', { value, writable: true }); return value; }, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // Its preflight asks for the unmet dependencies too, which the gates name only once READY is met.

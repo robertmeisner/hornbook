@@ -49,4 +49,10 @@ describe('what lies in front of a page', { concurrency: 2, skip: noBrowser }, ()
       </script>`) }, 'a.html');
     for (const where of both) assert.deepEqual(whole(where), ['green'], where);
   });
+
+  test('a cover over words that stay in place is taken away when nobody has seen them', async () => {
+    const { whole } = await lookAt({ 'a.html': page(`<div style="position:fixed;top:0;width:100%;height:500px"><p>Closed today</p>${strip('green', '300px')}</div>
+      <div style="position:fixed;inset:0;background:black;color:white">Welcome</div>`) }, 'a.html');
+    for (const where of both) assert.deepEqual(whole(where), ['green'], where);
+  });
 });

@@ -503,17 +503,19 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   await look(slides.art, 1, 'claude', 'm', { source: slides.dir, env: programs(agent), ...quiet });
   assert.deepEqual(colours(agent.calls()[1]), ['red', 'red', 'red', 'blue', 'blue', 'blue']);
 
-  // A file that was cut off, as by a copy that stopped, with its index at the start, and one that needs none.
-  for (const [name, ...how] of [['clip.mp4', '-movflags', '+faststart'], ['clip.mkv']]) {
-    run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=320x240:d=8:r=10', '-c:v', 'mpeg4', ...how, name], { cwd: folder });
+  // A file that was cut off, as by a copy that stopped, with its index at the start, and one that needs none. With one picture
+  // a second the last times of what is left hold the same picture.
+  for (const [name, rate, ...how] of [['clip.mp4', 10, '-movflags', '+faststart'], ['clip.mkv', 10], ['slow.mp4', 1, '-movflags', '+faststart']]) {
+    run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=s=320x240:d=8:r=${rate}`, '-c:v', 'mpeg4', ...how, name], { cwd: folder });
     const bytes = fs.readFileSync(path.join(folder, name));
-    for (const [file, broken] of [[bytes, false], [bytes.subarray(0, bytes.length / 2), true]]) {
+    for (const [file, broken] of [[bytes, false], [bytes.subarray(0, bytes.length / 2), true]].slice(rate === 1 ? 1 : 0)) {
       const clip = project(`First look: open: ${name} | who: a visitor`, { [name]: file }), viewer = standIn({ answer: 'A clock.' });
       await look(clip.art, 1, 'claude', 'm', { source: clip.dir, env: programs(viewer), ...quiet });
       const pictures = claudePictures(viewer.calls()[0]).map((picture) => picture.toString('base64')), answer = await read(clip.art, 1);
       assert.ok(pictures.length > 2, `${name}: ${answer}`);
       assert.equal(new Set(pictures).size, pictures.length, `${name}, ${broken ? 'cut off' : 'whole'}: no picture twice`);
-      assert.equal(/damaged/.test(answer), broken, `${name}: ${answer}`);
+      assert.equal(/^The video file is damaged: .* up to 0:0[345] of the 0:08 it names\.$/m.test(answer), broken, `${name}: ${answer}`);
+      assert.equal(/damaged/.test(answer), broken);
     }
   }
 

@@ -147,14 +147,14 @@ async function drawPage({ page, copy, root, seen, open, browserFor, widths = WID
           fs.writeFileSync(file, Buffer.from(data, 'base64'));
           files.push(file);
           if (files.length === MAX_WINDOWS || at.total - at.window - at.top <= 1) break;
-          // The next window begins where this one was last seen; bars never slow it below a quarter of a window.
-          const { top, window } = at, unseen = top + window - at.below, step = Math.max(window - at.above - at.below, window / 4);
+          // The next window begins where this one was last seen. Where bars cover all of it, it still moves on a little.
+          const { top, window } = at, unseen = top + window - at.below, step = Math.max(window - at.above - at.below, window / 20);
           const last = files.length === MAX_WINDOWS - 1;
           at = await go(last ? at.total : top + step);
           const missed = at.top + at.above - unseen;
           if (last) skipped = missed > 1 ? Math.ceil(missed / step) : 0;
           // A bar that came with this scroll hides what would be seen next, so it goes back by that much.
-          else if (missed > 1) at = await go(Math.max(unseen - at.above, top + window / 4));
+          else if (missed > 1) at = await go(Math.max(unseen - at.above, top + window / 20));
         }
         // The top windows in order, then the lower end.
         const count = files.length + skipped;

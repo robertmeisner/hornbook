@@ -27,11 +27,11 @@ A groom proposes the line when a task's main result is something people look at 
 
 The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-task) starts together with the review. A script takes the reviewed commit, in a folder of its own outside your project, and prepares the result:
 
-- **A page** is drawn by the Chrome or Chromium on your machine, window by window, at the width of a phone and of a desktop. Of a long page the agent sees the first five windows and the last one at each width.
+- **A page** is drawn by the Chrome or Chromium on your machine, window by window, at the width of a phone and of a desktop. Of a long page the agent sees the first five windows and the last one at each width. Where a bar stays at the top or bottom while the page scrolls, the windows overlap, so that nothing is only ever behind it. The answer says how many files the page asked for and did not find, such as a style sheet.
 - **A video** (also a moving `.gif`) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`.
 - **A picture, a text or what a command printed** is shown as it is; the middle of a very long text is left out.
 
-The copy holds only committed files, so a command that needs installed packages does not find them there. Whatever the command writes stays in the copy, which is deleted afterwards.
+The copy holds only committed files, so a command that needs installed packages does not find them there. What the command writes into its folder or the temporary folder is deleted with the copy. It runs under your account like any other command, though, so what it writes elsewhere stays: npm, for example, keeps logs and downloads in `.npm` in your home folder.
 
 The agent gets this, your sentence about who it is and the goal, and nothing else: no title, no criteria, no code, no name of a folder of your project. It says what this is and for whom, what it would do next, where it hesitated, what stays in its mind, and how it would reach the goal. The answer names what was left out or not judged.
 
@@ -49,11 +49,12 @@ A look never fails a run and never holds the review longer than its limit: three
 
 - no Chrome, Chromium or `ffmpeg` on this machine;
 - a format it cannot show, such as a PDF;
+- a command that failed and so made no file; the reason names its exit code;
 - a line in the Scope that cannot be read;
 - no free place in the [agent pool](agent-pool.md), where the look counts under the role `other`;
 - a review that runs through Pi, which has no program of its own that hb could start.
 
-At the end, also at the limit, hb ends the agent, the browser and the command with what they started. On Windows a program the command started through another one that has already ended can stay; let such a command end what it starts.
+At the end, also at the limit, hb ends the agent, the browser and the command with what they started. On Windows a program the command started through another one that has already ended can stay; let such a command end what it starts. On Linux and macOS a program can stay when it removed its environment and, on Linux, also left the folder it was started in.
 
 ## What it costs
 

@@ -201,3 +201,38 @@ test('DH-2949: each project tells its own moments, and of the landings only the 
   const accepted = all(three({ landing: landing({ id: 'lane-7' }), tasks: open.filter((t) => t.id !== 'DH-7'), lately: [{ kind: 'accepted', task: 'DH-7', at }] }, {}, at)), told = worldMoments(was, accepted);
   assert.deepEqual([told.map((m) => [m.kind, m.task]), newlyDone(was, told).map((t) => t.id)], [[['done', 'mill:DH-7']], ['mill:DH-7']]);
 });
+
+// DH-3112: a world of all projects tells two checkouts of one backlog as it tells one that knows everything both know.
+test('two checkouts of one backlog give a world the numbers of one alone, also where only one of them knows a run or a landing', () => {
+  const book = finishedWork(DONE.map((t) => ({ ...t, id: `shop:${t.id}` }))), [record] = history.projects, local = (e) => !e.kind.startsWith('step');
+  const ended = [{ kind: 'step', task: 'DH-5', step: 'review', says: 'was reviewed', at: ago(4) }, ...busy.lately], own = { ...busy, lately: ended };
+  // Each is [what a checkout has now, its records]: everything, or the backlog with a part of what happened in the folder.
+  const has = (more, keep) => [{ ...own, ...more }, record.events.filter(keep)];
+  const all = [own, record.events], none = { runs: [], landing: null, lately: ended.filter((e) => e.kind === 'step') };
+  const SHARED = {
+    'the same twice': [all, all],
+    'the runs in the second': [has({ ...none, landing: own.landing }, (e) => !e.kind.startsWith('run-')), has({ landing: null }, (e) => !e.kind.startsWith('landing-'))],
+    'the landings in the second': [has({ landing: null }, (e) => !e.kind.startsWith('landing-')), has({ ...none, landing: own.landing }, (e) => !e.kind.startsWith('run-'))],
+    'nothing of its own in the second': [all, has(none, (e) => !local(e))],
+  };
+  const told = (checkouts, { min = null, change = (x) => x, at = ago(0) } = {}) => {
+    const names = ['shop', 'twin'], state = { ...now({}, [], at), projects: checkouts.map(([more], i) => project({ key: names[i], name: names[i], sameAs: i ? 'shop' : null, ...change(more) })) };
+    const records = { at: ago(0), projects: checkouts.map(([, events], i) => ({ ...record, key: names[i], name: names[i], events })) };
+    return worldFacts({ now: min === null ? state : stateAt(state, records, T - min * 60000), history: records, finished: book, key: null, past: min !== null });
+  };
+  const numbers = ({ state, flows }) => ({
+    sentence: state.sentence, work: state.work, needs: state.project.needsYou, done: state.done, flows: flows.map((f) => [f.id, f.count, f.tasks]), landing: state.landing && [state.landing.tasks, state.landing.words], alarms: state.alarms.map((a) => a.words),
+    stations: state.stations.map((s) => [s.key, s.count, [...s.tasks].sort(), s.agents.length]), agents: state.agents.map((a) => [a.run.split(':').at(-1), a.task, a.station]).sort(), tasks: state.tasks.map((t) => [t.key, t.station, t.since, t.agent?.split(':').at(-1) ?? null]).sort(),
+  });
+  for (const min of [null, 0, 35, 42, 200]) {
+    const one = numbers(told([all], { min }));
+    for (const [what, checkouts] of Object.entries(SHARED)) { const both = told(checkouts, { min }); form(both, what); assert.deepEqual(numbers(both), one, `${what}, ${min ?? 'now'}`); }
+  }
+  // One second later a build has ended, a landing has landed in part and its task is accepted: each is told once.
+  const at = ago(-1 / 60), end = [{ kind: 'run', id: 'a', task: 'DH-3', workflow: 'hornbook-task', name: 'Build', verdict: 'passed', says: 'passed', at }, { kind: 'landing', id: 'lane-1', tasks: ['DH-6', 'DH-5'], outcome: 'landed in part', at }, { kind: 'accepted', task: 'DH-7', at }];
+  const change = (more) => ({ ...more, tasks: open.filter((t) => t.id !== 'DH-7').map((t) => (t.id === 'DH-3' ? { ...t, stage: 'VERIFY' } : t.id === 'DH-6' ? { ...t, stage: 'ACCEPTANCE' } : t)), runs: more.runs.filter((r) => r.id !== 'a'), landing: null,
+    lately: [...end.filter((e) => (e.kind === 'run' ? more.runs.length : e.kind === 'landing' ? more.landing : true)), ...more.lately] });
+  const moments = (checkouts) => worldMoments(told(checkouts), told(checkouts, { change, at })).map((m) => [m.kind, m.target.split(':').at(-1), m.words, m.station, m.tasks]).sort();
+  assert.deepEqual(moments([all]).map(([kind]) => kind), ['agent-end', 'done', 'landed', 'move', 'move'], 'and there is something to tell');
+  for (const [what, checkouts] of Object.entries(SHARED)) assert.deepEqual(moments(checkouts), moments([all]), what);
+});

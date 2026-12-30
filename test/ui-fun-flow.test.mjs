@@ -198,6 +198,44 @@ test('the page draws each way with its tasks of the last hour and day, says it i
   assert.match(open, /href="\/p\/shop\/task\/DH-3"/, 'the tasks that went a chosen way can be opened');
 });
 
+// DH-3112: the moves are in the backlog and in the runs and landings of a checkout, so two checkouts of one backlog know
+// them in part or twice. Each way of sharing the records out must read as one checkout that knows them all.
+test('two checkouts of one backlog give the ways, their lists, the stations and the last ten minutes of one alone', () => {
+  made(stateAt, 'what was going on at a time');
+  const steps = [step(100, 'DH-1', 'po-decision'), step(59, 'DH-1', 'claim'), step(9, 'DH-1', 'review'), step(90, 'DH-2', 'po-decision'), step(6, 'DH-3', 'verify'), step(4, 'DH-3', 'owner-decision')];
+  const runs = [start(58, 'b1', 'DH-1'), end(9, 'b1', 'DH-1'), start(40, 'b2', 'DH-2')], lands = [landing(30, 7, 'l1', ['DH-3']), landing(5, 2, 'l2', ['DH-1'], 'given up')], open = { id: 'l3', tasks: ['DH-1'], begun: ago(1) };
+  const infos = { 'DH-1': task('VERIFY', 9), 'DH-2': task('IMPLEMENTING', 40), 'DH-3': task('DONE', 4) }, tasks = [{ id: 'DH-1', title: 'One', stage: 'VERIFY' }, { id: 'DH-2', title: 'Two', stage: 'IMPLEMENTING' }, { id: 'DH-4', title: 'Four', stage: 'IDEA' }];
+  const lately = (events) => events.filter((e) => T - Date.parse(e.at) < 10 * MIN).flatMap((e) => (e.kind === 'step' ? [e.step === 'owner-decision' ? { kind: 'accepted', task: e.task, at: e.at } : { ...e, says: e.step }] : e.kind === 'run-ended' ? [{ ...e, kind: 'run' }] : e.kind === 'landing-ended' ? [{ ...e, kind: 'landing' }] : []));
+  const checkout = (key, events, landed, sameAs = null) => {
+    const now = landed && { id: landed.id, tasks: landed.tasks, steps: [], step: null, doing: null, failed: false, done: null, all: null, minutes: 1, left: null, failures: [] };
+    return { state: { ...live({ tasks, landing: now, lately: lately(events) }).projects[0], key, name: key, sameAs }, record: past(events, infos, { key, name: key, landing: landed }) };
+  };
+  const seen = (checkouts, min, way) => {
+    const history = { at: ago(0), projects: checkouts.map((c) => c.record) }, now = { ...live(), projects: checkouts.map((c) => c.state) }, at = min === null ? null : T - min * MIN;
+    const html = draw(at === null ? now : stateAt(now, history, at), { history, at, way }), keys = (of) => [...new Set([...html.matchAll(new RegExp(`data-key="${of}`, 'g'))].map((m) => m[1]))].sort();
+    const words = (of) => [...html.matchAll(of)].map((m) => m.slice(1).join(' ').replace(/<[^>]+>/g, ''));
+    return { ways: words(/data-key="(way:[^"]+)"[\s\S]*?<span class="fun-count">([\s\S]*?)<\/span>/g), stations: words(/data-key="(station:[^"]+)" href[\s\S]*?<b>([^<]*)<\/b>/g),
+      went: keys('went:[^:"]+:([^"]+)"'), links: words(/<li data-key="went:([^:"]+):/g).filter((key) => key !== 'shop'), lately: keys('lately:[^:"]+:([^"]+)"') };
+  };
+  const whole = [...steps, ...runs, ...lands], shop = checkout('shop', whole, open);
+  const shared = {
+    'the same history twice': [shop, checkout('twin', whole, open, 'shop')],
+    'the runs in the second': [checkout('shop', [...steps, ...lands], open), checkout('twin', [...steps, ...runs], null, 'shop')],
+    'the landings in the second': [checkout('shop', [...steps, ...runs], null), checkout('twin', [...steps, ...lands], open, 'shop')],
+    'the first one listed last': [checkout('twin', [...steps, ...lands], open, 'shop'), checkout('shop', [...steps, ...runs], null)],
+  };
+  for (const min of [null, 0, 3, 8, 35, 95]) for (const way of ['Build:Waiting to land', 'Waiting to land:Landing', 'To accept:Done']) {
+    const one = seen([shop], min, way);
+    assert.ok(one.ways.length >= 7 && one.stations.length === 8, 'the page shows the ways and the stations');
+    for (const [what, checkouts] of Object.entries(shared)) assert.deepEqual(seen(checkouts, min, way), one, `${what}, ${min ?? 'now'}, ${way}`);
+  }
+  assert.deepEqual([seen([shop], null, 'To accept:Done').went.length, seen([shop], null).lately.length], [1, 4], 'and there is something to count');
+  const alone = seen([checkout('twin', whole, open, 'shop')], null, 'To accept:Done');
+  assert.deepEqual([alone.went.length, alone.links], [1, ['twin']], 'on its own page the second checkout tells its own');
+  const unread = shared['the runs in the second'].map((c, i) => (i ? c : { ...c, state: { ...c.state, tasks: null } }));
+  assert.deepEqual(seen(unread, null).stations.slice(0, 7).filter((x) => !x.endsWith('–')), [], 'where the first one is not read yet, the second gives no zero for it');
+});
+
 test('the answer behind the page gives three days with their titles, opens no receipt, and later only what is new', async (t) => {
   const time = clock(T), shop = project('shop', time, { tasks: [row('DH-1', 'Shorter checkout', 'ACCEPTANCE', { stageSince: ago(30) }), row('DH-2', 'Clear prices', 'IMPLEMENTING'), row('DH-3', 'Not named', 'READY')] });
   shop.journal({ launch: 'l-9', run: ID(9), workflow: 'hornbook-task', task: 'DH-2', at: ago(4 * DAY) }, { launch: 'l-1', run: ID(1), workflow: 'harness-task', task: 'DH-1', at: ago(90) }, 'half a li', { run: ID(1), workflow: 'harness-task', verdict: 'passed', at: ago(60) });

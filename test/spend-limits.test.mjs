@@ -46,6 +46,8 @@ for (const v of ['test', repoArchon.version]) {
 // Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
 // run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until it has answered
 // `answers` polls or the file `until` exists. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
+// run.ended marks the run as over, whatever process has its id by then: the run writes it at its end, and a cancel or an
+// abandon writes it too, also a refused one, because hb ends the run's process before it asks for either.
 // argv.jsonl logs every call.
 const LIMIT_MS = 120000;
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
@@ -56,7 +58,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   // answered is an append-only log, one line per answer: appending never truncates it, and a count of complete lines never reads a partial one.
   const answered = () => (has('answered') ? (fs.readFileSync(f('answered'), 'utf8').match(/\\n/g) ?? []).length : 0);
   const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n'); process.exit(0); };
-  const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
+  const alive = () => { if (has('run.ended')) return false; try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
   if (path.basename(process.argv[1] ?? '') === 'project') {
@@ -79,6 +81,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     out({ status: statuses[0] });
   }
   if (sub === 'get') out(json('final.json', {}));
+  if (['cancel', 'abandon'].includes(sub)) fs.writeFileSync(f('run.ended'), '');
   if (['cancel', 'abandon'].includes(sub) && has(sub + '.fail')) { fs.writeSync(2, sub + ' refused'); process.exit(1); }
   if (sub === 'wait' && id === ${JSON.stringify(RUN)}) {
     out({ ok: true, action: 'wait', runId: id, result: 'attention', attention: { kind: 'terminal', runId: id, status: 'completed' } });
@@ -89,6 +92,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     out({ ok: true, status: 'admitted', workflowName: 'w', runId: ${JSON.stringify(RUN)} });
   }
   if (sub === 'run') {
+    fs.rmSync(f('run.ended'), { force: true });
     fs.writeFileSync(f('run.pid'), String(process.pid));
     // What the run's steps would inherit from this process: PATH and the self-update setting.
     fs.writeFileSync(f('run.env'), JSON.stringify({ PATH: Object.entries(process.env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '', DISABLE_AUTOUPDATER: process.env.DISABLE_AUTOUPDATER ?? null }));
@@ -98,6 +102,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     const ended = () => (wait?.until ? has(wait.until) : wait?.answers ? answered() >= wait.answers : false);
     while (wait ? !ended() && performance.now() < limit : performance.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
+    fs.writeFileSync(f('run.ended'), '');
   }
   process.exit(0);
 }

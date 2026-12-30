@@ -20,7 +20,17 @@ if (process.versions.bun) {
 // The new run id the stand-in gives an adopted run: the fixture run id with its last digit changed, so a test knows it.
 export const standInAdoptedId = (UUID) => `${UUID.slice(0, -1)}${UUID.endsWith('9') ? '8' : '9'}`;
 
-// This function is also embedded in the generated stand-in so tests exercise its actual publisher.
+// Windows refuses to rename or replace a file another process has open for a moment, so try again for up to 10 seconds.
+// This function and the next are also embedded in the generated stand-in, so tests exercise its actual publisher.
+function renameWhenFree(fs, from, to) {
+  for (const deadline = Date.now() + 10_000; ;) {
+    try { return fs.renameSync(from, to); } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() + 25 > deadline) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+}
+
 export function publishStandInState(fs, stateDir, s) {
   const file = path.join(stateDir, 'state.json');
   const temp = path.join(stateDir, '.state-' + process.pid + '-' + crypto.randomUUID() + '.tmp');
@@ -32,13 +42,8 @@ export function publishStandInState(fs, stateDir, s) {
     fs.writeFileSync(fd, JSON.stringify(s));
     fs.closeSync(fd);
     fd = undefined;
-    // Windows refuses to replace a file another process has open for a moment, so try again for up to 10 seconds.
-    for (const deadline = Date.now() + 10_000; owned;) {
-      try { fs.renameSync(temp, file); owned = false; } catch (e) {
-        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() + 25 > deadline) throw e;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-      }
-    }
+    renameWhenFree(fs, temp, file);
+    owned = false;
   } finally {
     try { if (fd !== undefined) fs.closeSync(fd); }
     finally { if (owned) fs.rmSync(temp, { force: true }); }
@@ -71,6 +76,7 @@ if (process.argv.includes('--supervise')) {
   const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const hang = () => { process.on('SIGTERM', () => {}); sleep(60000); process.exit(0); };
   const state = () => JSON.parse(fs.readFileSync(f('state.json'), 'utf8'));
+  ${renameWhenFree.toString()}
   const save = (s) => (${publishStandInState.toString()})(fs, stateDir, s);
   const set = (id, status) => { const s = state(); const r = s.runs.find((x) => x.id === id); if (r) r.status = status; save(s); };
   const out = (o) => fs.writeSync(1, JSON.stringify(o));
@@ -92,7 +98,7 @@ if (process.argv.includes('--supervise')) {
       if (has('registrations')) fs.appendFileSync(f('registrations'), '+');
       let exits = [];
       const taken = f('register.exits.' + process.pid);
-      try { fs.renameSync(f('register.exits'), taken); exits = JSON.parse(fs.readFileSync(taken, 'utf8')); fs.unlinkSync(taken); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      try { renameWhenFree(fs, f('register.exits'), taken); exits = JSON.parse(fs.readFileSync(taken, 'utf8')); fs.unlinkSync(taken); } catch (e) { if (e.code !== 'ENOENT') throw e; }
       const exit = exits.shift();
       if (exits.length) fs.writeFileSync(f('register.exits'), JSON.stringify(exits));
       if (exit === 1) { fs.writeSync(1, 'EEXIST: file already exists'); process.exit(1); }

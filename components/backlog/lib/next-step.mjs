@@ -20,6 +20,7 @@
 //   refined version still waits for (an open question, an empty field) where nothing asks for another refinement, groomHold, startHold (the task's hold in force, or undefined),
 //   historyFetch (the fetch a clone with cut-off history needs before a recorded landing can be confirmed, or undefined),
 //   form: how a person's decision is recorded here, 'words' (also when unset) or 'summary' (state.mjs quotesForm),
+//   takeOver: whether the task was released with only the confirmation of a known defect left (state.mjs confirmationDue),
 //   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
 //   file: the task's path in the checkout }
 // Returns { mine, lines, held }: mine is true when the actor is the one who acts; held is true when the lines only name a
@@ -274,6 +275,11 @@ function stepFor(v) {
       }
       return wait(`${id} is being built by ${v.claimant}`);
     case 'REVIEW': {
+      if (v.takeOver) {
+        const due = `${id} was released with its work done and waits only for an independent check of a known defect`;
+        return has('implementer') ? mine(`${due}; claim it to order that check:`, `hb task claim ${id} --as ${as}`)
+          : wait(`${due}; its implementer (${v.implementer || 'none'}) claims it to order that check: hb task claim ${id} --as <an implementer>`);
+      }
       if (v.openCode) {
         // hb deliver weighs the findings for the claimant only; another actor keeps the weighing lines.
         if (solo(v) && has('claimant')) return mine(deliver(v, as));

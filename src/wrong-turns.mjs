@@ -108,12 +108,10 @@ function runWorkflow(project, [workflow, ...rest], opts, typed, tokens) {
     const [word] = message.split(/\s/), own = idHere(project, word);
     if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }, asOption(opts)) : `the same command with ${own} in place of ${word}`}`];
   }
-  // A build of nothing would only cost money. An empty --task, as from a variable that is not set, names no task either.
+  // A build of nothing would only cost money, and one without a task ends at its first gate. An empty --task, as from a variable that is not set, names no task either.
   if (workflow === 'hornbook-task' && !opts.task && !message && opts['message-file'] === undefined && !opts.preflight) {
     const empty = tokens.flatMap((t) => (t.kind === 'positional' && !t.value.trim() ? [t.index] : t.kind === 'option' && t.name === 'task' ? [t.index, ...(t.inlineValue ? [] : [t.index + 1])] : []));
-    const form = (more) => command(typed, tokens, Object.fromEntries(empty.map((i) => [i, null])), more);
-    return [`hb run ${workflow} needs a task or an instruction, and nothing was started; for a task of the backlog run ${form(` --task <id>${asOption(opts)}`)}`,
-      `for a build without a task, whose work stays unpublished, run ${form(' "<what to build>"')}`];
+    return [`hb run ${workflow} needs a task, and nothing was started; run ${command(typed, tokens, Object.fromEntries(empty.map((i) => [i, null])), ` --task <id>${asOption(opts)}`)}`];
   }
   const folder = path.dirname(path.dirname(workflowFile(project, 'hornbook-task', 'installed')));
   if (currentWorkflow(workflow) !== workflow || !fs.existsSync(folder) || fs.existsSync(workflowFile(project, workflow, 'installed'))) return null;

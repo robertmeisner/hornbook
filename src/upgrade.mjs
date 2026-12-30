@@ -421,7 +421,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       // Without the remote only the replay can be judged, as --accept-replay reads nothing but this checkout (DH-3084).
       if (unreached) {
         const alone = 'a changed replay alone can be accepted offline with --accept-replay';
-        throw new Error([`nothing was activated, ${active.release ?? 'no release'} stays active: --accept needs the workflow remote, which could not be reached; run the same command again when it can`,
+        throw new Error([`nothing was activated, ${active.release ?? 'no release'} stays active: --accept needs the shared backlog, and the backlog could not be fetched; run the same command again once that works`,
           moved ? `${alone}, but here tasks change their stage too, which needs the remote` : report.ok ? alone : `${alone}: ${accepting('accept-replay', report.fingerprint)}`, unreached.message.trim()].join('\n'));
       }
       const agreed = fingerprint && (accept ? accept.fingerprint === fingerprint : !moved && acceptReplay?.fingerprint === report.fingerprint);

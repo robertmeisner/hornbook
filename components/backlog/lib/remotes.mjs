@@ -209,11 +209,14 @@ export function workflowConfig(project, run) {
   let worktree;
   let bare = false;
   if (nearestGit) {
-    const paths = git(dir, ['rev-parse', '--show-toplevel', '--absolute-git-dir'], options);
+    const paths = git(dir, ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { ...options, ended: true });
     const [top, admin, end, ...extra] = paths.out.split(/\r?\n/);
     checkout = real(top);
     const gitDir = real(admin);
-    if (!paths.ok || !checkout || !gitDir || end !== '' || extra.length) throw refuse('the checkout root could not be identified');
+    if (!paths.ok || !checkout || !gitDir || end !== '' || extra.length) {
+      const said = paths.ok ? '' : paths.err?.split(/\r?\n/).at(-1) || paths.ended;
+      throw refuse(`the checkout root could not be identified${said ? `: ${said}` : ''}`);
+    }
     worktree = sameDirectory(real(path.join(nearestGit, '.git')), gitDir) ? nearestGit
       : ancestors.find((candidate) => sameDirectory(checkoutGitDir(candidate, git, options), gitDir));
     if (!worktree) throw refuse('the worktree could not be identified');

@@ -126,7 +126,7 @@ export const EXAMPLE = {
   optimise: 'hb optimise review --as claude:coordinator',
   judge: 'hb judge calibrate --as claude:coordinator --count 10 (prints the task count and estimated cost before the first judge run; hb guide judge)',
   acceptance: 'hb acceptance APP-3 (prints one test command per file its acceptance criteria name; hb guide acceptance-checks)',
-  slot: 'hb slot --short -- npx vitest run test/cart.test.js (a long run: hb slot -- npx vitest run; hb guide checks)',
+  slot: 'hb slot --short -- npx vitest run test/cart.test.js (any heavy command can wait in line, such as a compiler, a render or an export: hb slot -- <command> runs it one at a time with hb\'s own long checks, and --short is for short work only; start a tool without the helper program it would leave running; hb guide checks)',
   projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',

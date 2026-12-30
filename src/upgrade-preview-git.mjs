@@ -65,8 +65,8 @@ function checkAttributes(cwd, conversions) {
     file(entry.slice(match.length));
   }
   // On disk a rule counts only for files in its own folder and below, so only the folders of files Git names are opened,
-  // each after its parent. Like `git ls-files`, this follows no link, although a diff does read the rules behind a linked
-  // folder. Paths stay bytes (latin1).
+  // each after its parent. A tracked folder that is a link now is opened too, because a diff reads the rules behind it
+  // (DH-3101). Paths stay bytes (latin1).
   const opened = new Map();
   const open = folder => {
     if (!opened.has(folder)) opened.set(folder, (!folder || open(parent(folder))) && search(folder));
@@ -76,7 +76,7 @@ function checkAttributes(cwd, conversions) {
   const search = folder => {
     const bytes = Buffer.from(folder, 'latin1'), name = bytes.toString(), unreadable = name.includes('\ufffd');
     const dir = unreadable ? Buffer.concat([Buffer.from(root + '/'), bytes]) : path.join(root, name);
-    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!/^\.gitattributes$/i.test(entry.name) || !(entry.isFile() || entry.isSymbolicLink())) continue;
       if (unreadable) throw new Error();

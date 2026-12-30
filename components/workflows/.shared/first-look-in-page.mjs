@@ -14,10 +14,14 @@ export function inPage(key) {
   const REPLACED = new Set(['IMG', 'svg', 'CANVAS', 'VIDEO', 'IFRAME', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'OBJECT', 'EMBED']);
   // The height of the slices a picture or an area of colour is looked at in, and how far a box may scroll without a name for it.
   const SLICE = 20, LITTLE = 8;
-  const seenFirst = new WeakSet(), stays = new Set(), hidden = new Set(), opened = new Set(), grown = new Set(), late = new Map(), cut = new Map();
+  const stays = new Set(), hidden = new Set(), opened = new Set(), grown = new Set(), late = new Map(), cut = new Map();
   // What a visitor can reach and what a picture showed, as the parts (lines of a text, slices of a picture) of each text or element.
   const met = new Map(), pictured = new Map(), ids = new WeakMap();
-  let before = new Map(), source, locked = { x: false, y: false }, below = false, scrolled = false, count = 0;
+  // The highest opacity each element had where a visitor met it, and what the first picture showed.
+  const clearest = new WeakMap(), first = [];
+  // The boxes that had a height when the page was opened, and how far the page can be moved sideways.
+  const high = new WeakSet();
+  let before = new Map(), source, locked = { x: false, y: false }, across = Infinity, below = false, scrolled = false, count = 0;
 
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -28,9 +32,18 @@ export function inPage(key) {
   function* all(from = document) { for (const e of from.querySelectorAll('*')) { yield e; if (e.shadowRoot) yield* all(e.shadowRoot); } }
   const shown = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const inWindow = (r) => r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+  // A closed menu waits beside the page, where nobody can move it.
+  const aside = (r) => r.right <= 0 || r.left >= across;
   const plain = (text) => text.replace(/\s+/g, ' ').trim();
   const begins = (text) => `begins with "${text.length > 60 ? `${text.slice(0, 60)}…` : text}"`;
   const quote = (e) => { const text = plain(e.innerText ?? e.textContent ?? ''); return text ? `, which ${begins(text)}` : ''; };
+
+  // Everything can be found by its place, also what lets a click through to what lies under it. A picture that does so, such as
+  // a grain over the page, hides nothing.
+  const sheet = (rules) => { const made = new CSSStyleSheet(); made.replaceSync(`* { ${rules} }`); return made; };
+  const FOUND = sheet('pointer-events: auto !important'), OPEN = sheet('scroll-snap-type: none !important; scroll-behavior: auto !important; content-visibility: visible !important');
+  const adopt = (rules) => { for (const root of [document, ...[...all()].map((e) => e.shadowRoot).filter(Boolean)]) if (!root.adoptedStyleSheets.includes(rules)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, rules]; };
+  let letsThrough;
 
   // Where an element shows words or a picture of its own.
   function words(e) {
@@ -51,7 +64,7 @@ export function inPage(key) {
   const stack = (x, y, root = document) => root.elementsFromPoint(x, y).filter((e) => e.getRootNode() === root).flatMap((e) => (e.shadowRoot ? [...stack(x, y, e.shadowRoot), e] : [e]));
   const opacity = (e) => { let all = 1; for (; e; e = up(e)) all *= css(e).opacity; return all; };
   // Whether nobody sees what lies under `e`.
-  const hides = (e) => (/^(?:IMG|VIDEO|IFRAME)$/.test(e.tagName) || (e instanceof SVGGeometryElement && css(e).fill !== 'none') || painted(e, 0.5)) && opacity(e) > 0.5;
+  const hides = (e) => (/^(?:IMG|VIDEO|IFRAME)$/.test(e.tagName) || (e instanceof SVGGeometryElement && css(e).fill !== 'none') || (letsThrough.has(e) ? alpha(css(e).backgroundColor) > 0.5 : painted(e, 0.5))) && opacity(e) > 0.5;
   const standsStill = (e) => { for (; e; e = up(e)) if (stays.has(e) || /fixed|sticky/.test(css(e).position)) return true; return false; };
   // What lies on the content `e` at a point: an element, null for nothing, or undefined where `e` is not there at all, because a
   // box cuts it off or it is hidden. `through` looks past what stays in place while the page moves.
@@ -111,38 +124,50 @@ export function inPage(key) {
     if (read.get(key)?.data !== key.data) read.set(key, { data: key.data, words: plain(key.data).replace(/\d[\d.,]*/g, '0') });
     return read.get(key).words;
   }
+  // Keeps each part with the opacity it had.
   function keep(map, { e, key, i }) {
     const at = id(key);
-    if (!map.has(at)) map.set(at, { e, key, words: wordsOf(key), text: key.nodeType === 3 ? plain(key.data) : '', parts: new Set() });
-    map.get(at).parts.add(i);
+    if (!map.has(at)) map.set(at, { e, key, words: wordsOf(key), text: key.nodeType === 3 ? plain(key.data) : '', parts: new Map() });
+    map.get(at).parts.set(i, opacity(e));
   }
+  // What a visitor can reach. A menu that is closed has no opacity at all; what fades in has a little.
+  function reach(part) {
+    const now = opacity(part.e);
+    if (now <= 0.02) return;
+    clearest.set(part.e, Math.max(now, clearest.get(part.e) ?? 0));
+    keep(met, part);
+  }
+  // Whether a picture showed that part of what was `kept` as clearly as a visitor meets it. Some words are always faint.
+  const clear = ({ e, parts: kept }, i) => kept.get(i) >= Math.min(0.3, clearest.get(e) ?? 0.3);
+  // Asked for once for each text, because a browser works them all out anew every time.
+  const linesOf = (text) => { const range = document.createRange(); range.selectNodeContents(text); return range.getClientRects(); };
   const middle = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
   // Keeps in mind what a visitor meets where the page stands now, also behind a bar, which the page moves out from under.
-  // A menu that is closed has no opacity at all; what fades in has a little.
-  function meet() { for (const part of parts(0, innerHeight)) if (on(part.e, ...middle(part.r), true) === null && opacity(part.e) > 0.02) keep(met, part); }
+  function meet() { for (const part of parts(0, innerHeight)) if (on(part.e, ...middle(part.r), true) === null) reach(part); }
   // The parts a picture shows that ends `right` and reaches from `top` to `bottom` in the window. No point beyond the window can
   // be asked for what lies there; a wide page is only checked for what cuts it off.
   function* visible(top, bottom, right) {
     for (const part of parts(top, bottom)) {
       const [x, y] = middle(part.r);
-      if (x >= 0 && x <= right && (x < innerWidth && y < innerHeight ? on(part.e, x, y) === null : uncut(part.e, x, y)) && opacity(part.e) >= 0.3) yield part;
+      if (x >= 0 && x <= right && (x < innerWidth && y < innerHeight ? on(part.e, x, y) === null : uncut(part.e, x, y))) yield part;
     }
   }
   // Keeps in mind what a picture showed: what was there before it was taken and is there still. What came or went meanwhile may
   // not be in it.
-  function picture(top, bottom, right, first) {
+  function picture(top, bottom, right) {
     const now = new Map();
-    for (const { key, i } of visible(top, bottom, right)) now.set(key, (now.get(key) ?? new Set()).add(i));
+    for (const { e, key, i } of visible(top, bottom, right)) now.set(key, (now.get(key) ?? new Map()).set(i, opacity(e)));
     for (const [at, entry] of before) {
-      const both = [...entry.parts].filter((i) => now.get(entry.key)?.has(i));
+      const both = [...entry.parts].filter(([i]) => now.get(entry.key)?.has(i));
       if (!both.length) continue;
-      pictured.set(at, { ...entry, parts: new Set([...pictured.get(at)?.parts ?? [], ...both]) });
-      if (first) for (let e = entry.e; e; e = up(e)) seenFirst.add(e);
+      const shown = new Map(pictured.get(at)?.parts);
+      for (const [i, was] of both) shown.set(i, Math.max(shown.get(i) ?? 0, Math.min(was, now.get(entry.key).get(i))));
+      pictured.set(at, { ...entry, parts: shown });
     }
   }
-  // Whether no box between `e` and `outer` cuts off that point.
+  // Whether no box from `e` itself up to `outer` cuts off that point.
   function uncut(e, x, y, outer = null) {
-    for (let p = up(e); p && p !== outer && p !== document.body && p !== html(); p = up(p)) {
+    for (let p = e; p && p !== outer && p !== document.body && p !== html(); p = up(p)) {
       const r = p.getBoundingClientRect();
       if (css(p).overflow !== 'visible' && (x < r.left || x > r.right || y < r.top || y > r.bottom)) return false;
     }
@@ -153,8 +178,9 @@ export function inPage(key) {
   const there = ([at, { key }]) => key.isConnected && id(key) === at;
   function missing(entry) {
     const [at, { words, parts: reached }] = entry, now = there(entry);
-    if (now && pictured.has(at)) return [...reached].filter((i) => !pictured.get(at).parts.has(i));
-    return (now || words) && !(words && [...pictured].some((p) => p[1].words.includes(words) && !(now && there(p)))) ? [...reached] : [];
+    if (now && pictured.has(at)) return [...reached.keys()].filter((i) => !clear(pictured.get(at), i));
+    const shown = (p) => p[1].words.includes(words) && [...p[1].parts.keys()].some((i) => clear(p[1], i)) && !(now && there(p));
+    return (now || words) && !(words && [...pictured].some(shown)) ? [...reached.keys()] : [];
   }
 
   const html = () => document.documentElement;
@@ -167,17 +193,19 @@ export function inPage(key) {
   const go = async (y) => { scrollTo(0, y); await frames(); };
 
   const inner = (e) => { if (e.tagName !== 'IFRAME') return e; try { return e.contentDocument?.scrollingElement ?? e; } catch { return e; } };
-  const rest = (e) => (e.clientHeight ? inner(e).scrollHeight - e.clientHeight : 0);
+  const rest = (e) => (e.clientHeight || high.has(e) ? inner(e).scrollHeight - e.clientHeight : 0);
   const scrollsBox = (e, side) => e !== source && e !== html() && !/^(?:TEXTAREA|SELECT|INPUT)$/.test(e.tagName) && (e.tagName === 'IFRAME' || /auto|scroll/.test(css(e)[side])) && shown(e);
 
   // Keeps in mind what no picture will show of `e` and all it holds.
   function name(e) {
     for (const box of [e, ...all(e.shadowRoot ?? e)]) {
-      if (!shown(box)) continue;
+      if (!shown(box) || aside(box.getBoundingClientRect())) continue;
       const say = (what) => cut.set(what, [...(cut.get(what) ?? []), box]);
       if (scrollsBox(box, 'overflowY') && rest(box) > LITTLE) say(`the rest of a box that scrolls by itself${quote(box)}`);
-      if (scrollsBox(box, 'overflowX') && inner(box).scrollWidth > box.clientWidth + LITTLE && box.clientWidth) say(`the right part of a box that scrolls sideways${quote(box)}`);
+      if (scrollsBox(box, 'overflowX') && inner(box).scrollWidth > box.clientWidth + LITTLE && box.clientWidth) say(`the rest of a box that scrolls sideways${quote(box)}`);
       if (box.tagName === 'TEXTAREA' && rest(box) > LITTLE) say('the rest of a long text field');
+      if (box.tagName === 'SELECT' && (box.multiple || box.size > 1) && rest(box) > LITTLE) say(`the rest of a list of choices${quote(box)}`);
+      if (box.tagName === 'IFRAME' && inner(box) === box && box.scrolling !== 'no' && box.clientWidth > LITTLE && box.clientHeight > LITTLE) say('what a frame that cannot be looked into may hold beyond its edge');
     }
   }
 
@@ -187,6 +215,8 @@ export function inPage(key) {
     async go(y) { await go(y); return scrollY; },
     // Comes before every picture; the one it was taken for is then kept in mind by picture(), the first window by open().
     before(from = scrollY, to = from + visualViewport.height, right = visualViewport.width) {
+      letsThrough ??= new WeakSet([...all()].filter((e) => css(e).pointerEvents === 'none'));
+      adopt(FOUND);
       before = new Map();
       for (const part of visible(from - scrollY, to - scrollY, right)) keep(before, part);
     },
@@ -201,11 +231,10 @@ export function inPage(key) {
     open() {
       scrolled = scrollY > 1;
       const elements = [...all()];
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync('* { scroll-snap-type: none !important; scroll-behavior: auto !important; content-visibility: visible !important; pointer-events: auto !important }');
-      for (const root of [document, ...elements.map((e) => e.shadowRoot).filter(Boolean)]) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+      adopt(OPEN);
       // The first picture holds less than the window when a phone shows a wider page in its full size.
-      picture(0, visualViewport.height, visualViewport.width, true);
+      picture(0, visualViewport.height, visualViewport.width);
+      first.push(...pictured.values());
       scrollTo({ top: 0, behavior: 'instant' });
 
       // The window takes over how the root element scrolls, or, where that says nothing, how the body does.
@@ -215,14 +244,16 @@ export function inPage(key) {
       locked = { x: closed(css(source).overflowX), y: closed(css(source).overflowY) };
       below = locked.y && Math.max(html().scrollHeight, document.body?.scrollHeight ?? 0) > innerHeight + 20;
 
-      const boxes = new Set(elements.filter((e) => scrollsBox(e, 'overflowY'))), closedBoxes = new Set(), lifted = new Set(), things = content(), tops = new Map();
+      across = size().width;
+      const boxes = new Set(elements.filter((e) => scrollsBox(e, 'overflowY') && !aside(e.getBoundingClientRect()))), closedBoxes = new Set(), lifted = new Set(), things = content(), tops = new Map();
+      for (const e of boxes) if (e.clientHeight) high.add(e);
       // Nobody has to see it now: what lies in a box that scrolls can be reached.
       for (const part of parts(-Infinity, Infinity)) {
         const [x, y] = middle(part.r);
         let box = part.e;
         while (box && !(boxes.has(box) && rest(box) > LITTLE)) box = up(box);
         const r = box?.getBoundingClientRect();
-        if (r && x > r.left && x < r.right && uncut(part.e, x, y, box) && opacity(part.e) > 0.02) keep(met, part);
+        if (r && x > r.left && x < r.right && !aside(part.r) && uncut(part.e, x, y, box)) reach(part);
       }
       const layerOf = (e) => { let layer = null; for (let p = e; p; p = up(p)) if (css(p).position === 'fixed') layer = p; return layer; };
       const moving = content(true).filter(({ e }) => !layerOf(e));
@@ -238,6 +269,13 @@ export function inPage(key) {
         lifted.add(layer);
         return true;
       };
+      // A row of a grid may keep its height whatever it holds, and what grew would lie under the row below. Rows grow only into
+      // the height a grid has left, so it gets no height of its own.
+      const loosen = (grid) => {
+        const { gridTemplateRows, height } = css(grid);
+        set(grid, { 'grid-template-rows': gridTemplateRows.replace(/[\d.]+px/g, 'minmax($&, auto)'), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
+        if (/^column/.test(css(up(grid) ?? grid).flexDirection)) set(grid, { flex: '0 0 auto' });
+      };
       // From the innermost box outwards, again until nothing changes: a box that grew needs room in all that hold it.
       elements.reverse();
       for (let pass = 0, changed = true; pass < 6 && changed; pass++) {
@@ -250,13 +288,16 @@ export function inPage(key) {
             inner(e).scrollTop = 0;
             opened.add(e);
           }
+          for (let p = up(e); p && p !== html(); p = up(p)) {
+            if (!grown.has(p) && /grid/.test(css(p).display)) loosen(p);
+            grown.add(p);
+          }
           const most = MOST_WINDOWS * innerHeight, height = parseFloat(css(e).height) + rest(e);
           if (height > most) closedBoxes.add(e);
           set(e, { height: `${Math.min(height, most)}px`, 'max-height': 'none', transition: 'none' });
           // In a column the space the others leave would win over the height; in a row the same would change the width.
           const parent = up(e);
           if (parent && /^column/.test(css(parent).flexDirection)) set(e, { flex: '0 0 auto' });
-          for (let p = up(e); p && p !== html(); p = up(p)) grown.add(p);
           changed = true;
         }
       }
@@ -306,9 +347,8 @@ export function inPage(key) {
       for (const entry of met) {
         const left = missing(entry), { key } = entry[1];
         if (!left.length || !key.isConnected) continue;
-        const range = document.createRange(), box = key.nodeType === 3 ? null : key.getBoundingClientRect();
-        if (!box) range.selectNodeContents(key);
-        for (const i of left) { const top = box ? box.top + i * SLICE : range.getClientRects()[i]?.top; if (top !== undefined) start = Math.min(start, Math.max(0, top + scrollY)); }
+        const box = key.nodeType === 3 ? null : key.getBoundingClientRect(), rects = box ? null : linesOf(key);
+        for (const i of left) { const top = box ? box.top + i * SLICE : rects[i]?.top; if (top !== undefined) start = Math.min(start, Math.max(0, top + scrollY)); }
       }
       return Math.floor(start);
     },
@@ -318,11 +358,15 @@ export function inPage(key) {
     uncover() {
       // Nothing under an open dialog can be found by its place. Its end is no news for the page.
       for (const e of all()) if (e.inert) e.inert = false;
+      let behind = false;
       for (const dialog of document.querySelectorAll('dialog:modal')) {
         name(dialog);
         addEventListener('close', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
         dialog.close();
+        behind = true;
       }
+      // What lay behind a dialog could not be met before.
+      if (behind) meet();
       const things = content();
       let found = false;
       for (const e of all()) if (/fixed|sticky/.test(css(e).position)) stays.add(e);
@@ -331,7 +375,7 @@ export function inPage(key) {
         found = true;
         if (css(bar).position === 'sticky') { unstick(bar); continue; }
         hidden.add(bar);
-        if (!seenFirst.has(bar)) late.set(bar, quote(bar));
+        if (!first.some((entry) => within(entry.e, bar) && [...entry.parts.keys()].some((i) => clear(entry, i)))) late.set(bar, quote(bar));
         name(bar);
         set(bar, { opacity: '0', transition: 'none', animation: 'none' });
       }
@@ -354,10 +398,9 @@ export function inPage(key) {
       for (const entry of met) {
         const { e, key, text } = entry[1];
         if (!text) continue;
-        const left = missing(entry), range = document.createRange();
-        range.selectNodeContents(key);
-        const heights = left.map((i) => range.getClientRects()[i]?.top + scrollY);
+        const left = missing(entry);
         if (!left.length) { joined = false; continue; }
+        const rects = linesOf(key), heights = left.map((i) => rects[i]?.top + scrollY);
         if (named.some((box) => within(e, box)) || heights.every((y) => gaps.some(([from, to]) => y >= from && y <= to))) continue;
         if (joined) texts.push(`${texts.pop()} ${text}`); else texts.push(text);
         joined = true;

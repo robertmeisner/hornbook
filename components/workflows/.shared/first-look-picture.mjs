@@ -1,5 +1,5 @@
-// Shows a picture file for a first look: once, in its own shape, not larger than a model sees it, and where it is transparent
-// on a ground that its content stands out from.
+// Shows a picture file for a first look: in its own shape, not larger than a model sees it, and one that is transparent twice,
+// on a white and on a dark ground. No choice between them is right for every word of a chart.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openBrowser, withPage } from './browser.mjs';
@@ -11,7 +11,7 @@ const COMMON = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg
 const MAX_BYTES = 3.5 * 1024 * 1024;
 // A drawing has no size of its own in pixels, so a small one is shown at least this long.
 const DRAWING = 800;
-const GROUNDS = { white: 255, dark: 40, grey: 136 };
+const GROUNDS = { white: 255, dark: 40 };
 // An SVG that gives itself no size fills the window it is opened in.
 const SIZED = /<svg\b[^>]*?\s(?:viewBox\s*=|width\s*=\s*["']?[\d.]+(?![\d.%]))/i;
 
@@ -35,8 +35,8 @@ async function place(url, drawing, size) {
   return width && height ? [width, height] : null;
 }
 
-// Whether the picture lets its ground through, and the ground on which its light and its dark parts can be seen.
-async function groundFor(data) {
+// Whether the picture lets its ground through.
+async function transparent(data) {
   const picture = new Image();
   picture.src = `data:image/png;base64,${data}`;
   await picture.decode();
@@ -45,28 +45,27 @@ async function groundFor(data) {
   pen.drawImage(picture, 0, 0);
   // The last row and column can hold half a pixel of a picture made smaller.
   const { data: all } = pen.getImageData(0, 0, canvas.width - 1 || 1, canvas.height - 1 || 1);
-  let clear = 0, seen = 0, light = 0, dark = 0;
-  for (let i = 0; i < all.length; i += 4) {
-    if (all[i + 3] < 250) clear++;
-    if (all[i + 3] < 128) continue;
-    const bright = 0.3 * all[i] + 0.6 * all[i + 1] + 0.1 * all[i + 2];
-    seen++;
-    if (bright > 180) light++; else if (bright < 80) dark++;
-  }
-  if (!clear) return null;
-  const some = seen * 0.02;
-  return light <= some ? 'white' : dark <= some ? 'dark' : 'grey';
+  for (let i = 3; i < all.length; i += 4) if (all[i] < 250) return true;
+  return false;
+}
+
+// Whether a WebP or PNG file says that it moves. Pictures taken at regular times can miss that.
+function animated(file, type) {
+  const bytes = fs.readFileSync(file);
+  if (type === 'image/webp') return bytes.toString('latin1', 12, 16) === 'VP8X' && (bytes[20] & 2) > 0;
+  return type === 'image/png' && bytes.subarray(0, bytes.indexOf('IDAT')).includes('acTL');
 }
 
 // Returns { pictures, notes, notJudged } for `file`, a picture of the copy.
 export async function drawPicture({ file, copy, root, seen, env, open, browserFor }) {
   const extension = path.extname(file).toLowerCase(), drawing = extension === '.svg';
   const type = fs.statSync(file).size <= MAX_BYTES && COMMON[extension];
-  const asItIs = { pictures: [{ file, type, label: 'the picture' }], notes: [], notJudged: [] };
+  const movement = 'movement, because a part of the picture never stood still', moves = animated(file, COMMON[extension]);
+  const asItIs = { pictures: [{ file, type, label: 'the picture' }], notes: [], notJudged: moves ? [movement] : [] };
   const { binary } = browserFor();
   if (!binary) {
     if (!type) throw new Missing('no Chrome or Chromium was found on this machine to draw it with');
-    return { ...asItIs, notJudged: ['fine detail and transparent places, because no Chrome or Chromium was found on this machine to look for them'] };
+    return { ...asItIs, notJudged: [...asItIs.notJudged, 'fine detail and transparent places, because no Chrome or Chromium was found on this machine to look for them'] };
   }
   // The browser loads a file of this machine only into a page that comes from there too.
   const empty = 'hb-first-look.html';
@@ -86,15 +85,20 @@ export async function drawPicture({ file, copy, root, seen, env, open, browserFo
         return (await browser.send('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } }, sessionId)).data;
       };
       const { data, stood } = await still(() => shot({ format: 'png' }, { r: 0, g: 0, b: 0, a: 0 }), () => false, STILL_MS, 2);
-      const ground = await evaluate(`(${groundFor})(${JSON.stringify(data)})`);
-      const notes = [...(ground ? [`The picture is transparent in places, so it was shown on a ${ground} ground.`] : []), ...notFound('picture', server, heard)];
-      if (type && !ground && scale === 1) return { ...asItIs, notes };
-      const c = GROUNDS[ground ?? 'white'], out = path.join(seen, '1.jpg');
-      fs.writeFileSync(out, Buffer.from(await shot({ format: 'jpeg', quality: 90 }, { r: c, g: c, b: c, a: 1 }), 'base64'));
-      return { pictures: [{ file: out, type: 'image/jpeg', label: 'the picture' }], notes, notJudged: [
+      const clear = await evaluate(`(${transparent})(${JSON.stringify(data)})`);
+      const notes = [...(clear ? ['The picture is transparent in places, so it was shown twice, on a white and on a dark ground.'] : []), ...notFound('picture', server, heard)];
+      const notJudged = [
         ...(scale < 1 ? ['fine detail, because the picture was shown smaller than it is'] : []),
-        ...(stood ? [] : ['movement, because a part of the picture never stood still']),
-      ] };
+        ...(stood && !moves ? [] : [movement]),
+      ];
+      if (type && !clear && scale === 1) return { ...asItIs, notes, notJudged };
+      const pictures = [];
+      for (const [ground, c] of Object.entries(clear ? GROUNDS : { white: GROUNDS.white })) {
+        const out = path.join(seen, `${ground}.jpg`);
+        fs.writeFileSync(out, Buffer.from(await shot({ format: 'jpeg', quality: 90 }, { r: c, g: c, b: c, a: 1 }), 'base64'));
+        pictures.push({ file: out, type: 'image/jpeg', label: clear ? `the ${pictures.length ? 'same ' : ''}picture, on a ${ground} ground` : 'the picture' });
+      }
+      return { pictures, notes, notJudged };
     });
   } catch (e) {
     if (e instanceof Missing) throw e;

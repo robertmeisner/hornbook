@@ -150,8 +150,11 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   small = factor * scale < 0.6;
   for (let n = 2; y < height; n++) {
     if (n === MAX_PICTURES && height - y > window) {
-      leftOut.push(`the page from ${Math.round(y + OVERLAP)} to ${Math.round(height - window)} of ${height} pixels below its top`);
-      gaps.push([y, height - window]);
+      // The last picture still shows the first pixels of that way.
+      if (height - window - y > OVERLAP) {
+        leftOut.push(`the page from ${Math.round(y + OVERLAP)} to ${Math.round(height - window)} of ${height} pixels below its top`);
+        gaps.push([y, height - window]);
+      }
       y = height - window;
     }
     const at = await ask('go', y);

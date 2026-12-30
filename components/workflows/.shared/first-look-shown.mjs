@@ -20,14 +20,14 @@ const lastLine = (text) => text.trim().split('\n').at(-1).trim();
 
 // The environment of git, ffmpeg and the task's command: this step's own without the variables that name the project, the run
 // or an account of an agent, so a command cannot use those. The engine names the ones it adds, inputs of the run among them;
-// the list here is for an engine that does not.
+// the list here is for an engine that does not. Python holds back its lines, but not its warnings, unless somebody sees them.
 const RUN = /^(?:GIT_|ARCHON_|HB_|HORNBOOK_|CLAUDE|ANTHROPIC|CODEX|OPENAI|LOOP_|(?:ARTIFACTS_DIR|STATE_DIR|LOG_DIR|ADOPTED_RUN_DIR|PACK_DIR|NODE_SCRATCH_DIR|WORKFLOW_ID|BASE_BRANCH|USER_MESSAGE|ARGUMENTS|TYPED_ARTIFACTS_FILE|NODE_OUTCOMES_FILE|PWD|OLDPWD)$)/i;
 export function commandEnv(env, tmp) {
   let named = [];
   try { named = JSON.parse(env.ARCHON_RUN_ENV_KEYS); } catch { /* an engine that names none */ }
   const added = new Set(Array.isArray(named) ? named : []);
   const kept = Object.entries(env).filter(([name]) => !RUN.test(name) && !added.has(name));
-  return { ...Object.fromEntries(kept), GIT_TERMINAL_PROMPT: '0', TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+  return { ...Object.fromEntries(kept), GIT_TERMINAL_PROMPT: '0', PYTHONUNBUFFERED: '1', TMPDIR: tmp, TMP: tmp, TEMP: tmp };
 }
 
 // A checkout of commit `head` in the new folder `copy`. It borrows the project's stored files instead of copying them and has
@@ -131,7 +131,7 @@ export async function prepare({ look, source, head, root, env, start, onStage, o
     onStage('the command ran');
     const { code, signal, error, stdout } = await start(look.run, [], { inTerminal: true, cwd: copy, env: quiet, first: TEXT_START, last: TEXT_END });
     if (error) throw new Missing(`the command could not be started: ${error.message}`);
-    if (code !== 0) failed = `The command ended with ${signal ? `the signal ${signal}` : `exit code ${code}`}.`;
+    if (code !== 0) failed = `The command ended with ${signal ? `the signal ${signal}` : `exit code ${code}`}. Nobody could type anything into it.`;
     printed = clean(stripVTControlCharacters(stdout)).trim();
   }
   try {

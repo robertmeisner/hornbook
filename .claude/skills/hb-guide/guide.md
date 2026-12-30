@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.868.
+Applies to builder 0.12.869.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, the [Live page of hb ui](../site/img/live-dark.webp) after the value points, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg), and the [task board](../site/img/board-dark.webp) and the [steps of a build](../site/img/steps-dark.webp) in hb ui. Each of these except the logo and the hero is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) and [before-and-after](assets/readme-before-after-narrow.svg) drawings. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all six diagrams, the four wide ones and the two narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -581,6 +581,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What hb leaves to people](guide/numbered-files.md#what-hb-leaves-to-people)
 - [`guide/ui-fun-mode.md`](guide/ui-fun-mode.md): Live is the first page of `hb ui`, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
   - [What it shows](guide/ui-fun-mode.md#what-it-shows)
+  - [What another computer builds](guide/ui-fun-mode.md#what-another-computer-builds)
   - [Compare your projects](guide/ui-fun-mode.md#compare-your-projects)
   - [The counters in the top bar](guide/ui-fun-mode.md#the-counters-in-the-top-bar)
   - [The flow and the last day](guide/ui-fun-mode.md#the-flow-and-the-last-day)
@@ -626,7 +627,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [A time limit for every trial](guide/change-proofs.md#a-time-limit-for-every-trial)
     - [Faults on the old code](guide/change-proofs.md#faults-on-the-old-code)
   - [What a refinement leaves to the build](guide/change-proofs.md#what-a-refinement-leaves-to-the-build)
-- [`guide/ui-remote.md`](guide/ui-remote.md): Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours, without a copy of its code. You need Git and read access to the repository, and you can show such projects beside your local ones.
+- [`guide/ui-remote.md`](guide/ui-remote.md): Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours. You need Git and read access to the repository, and you can show such projects beside your local ones.
   - [Open the page](guide/ui-remote.md#open-the-page)
   - [Several projects](guide/ui-remote.md#several-projects)
   - [What the pages show](guide/ui-remote.md#what-the-pages-show)

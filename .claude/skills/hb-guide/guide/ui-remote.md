@@ -1,6 +1,8 @@
 # Hornbook guide: Open a project by its address
 
-Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours, without a copy of its code. You need Git and read access to the repository, and you can show such projects beside your local ones.
+Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours. You need Git and read access to the repository, and you can show such projects beside your local ones.
+
+The project comes without a copy of its code when the Git server offers partial downloads, as GitHub does. From another server the code comes along in the download.
 
 ## Open the page
 
@@ -46,15 +48,15 @@ The first start brings the newest state of the backlog and shows the tasks. The 
 - **Tasks, Decisions and Improvements** come from the backlog: every layout of Tasks, each task with its history, and the stage of each task.
 - **Workflows and Metrics** show the runs that the backlog recorded, on whichever computer they ran: start, end, result, tokens and cost. A value that was not recorded is named so. Runs that ended before 20 December 2026 hold no start. Metrics counts the recorded runs of the days you choose; figures that need the whole history of the backlog are named as not known.
 - **Documents** shows the documents of the default branch. In a repository without code, it shows the copies that the backlog holds, and says so.
-- **Live** shows the tasks, the recorded builds of the last day and its [3D worlds](ui-fun-mode.md). A world that the project brings itself is not offered, as nothing of such a project runs here.
+- **Live** shows the tasks, [what is being built](ui-fun-mode.md#what-another-computer-builds) with who took it and when, the recorded builds of the last day and its [3D worlds](ui-fun-mode.md). A world that the project brings itself is not offered, as nothing of such a project runs here.
 
-Such a project is always in [remote mode](ui-fun-mode.md#what-it-shows). What only the computer that runs it knows is named as not known, in its place: the step of a run, logs, load, setup, the suggestions that runs left, builds under way, and landings, also past ones. A landed task shows through its stage. A build appears once the backlog records its end.
+Such a project is always in [remote mode](ui-fun-mode.md#what-it-shows). What only the computer that runs it knows is named as not known, in its place: the step of a run, logs, load, setup, the suggestions that runs left, and landings, also past ones. A landed task shows through its stage. A task shows as being built from the moment somebody takes it, also when that is on this computer, until the backlog records the end of the build; the run itself then stands under Workflows, and a failed one also under **Look here first** in Live.
 
 You cannot start or change anything from these pages. hb writes nothing to the backlog or the repository, checks out no file and runs no code of the project.
 
 ## How fresh a page is
 
-Live, Workflows and Metrics say how old the reading is. On every page of the project the mark `runs not known` in the top bar says it when you point at it, and from two minutes on the top bar shows it, as `Backlog 12 min old`. hb reads again about once a minute while somebody looks, and a page updates itself. After five minutes without a look, the readings rest until you return.
+Live, Workflows and Metrics say how old the reading is. While nothing is being built, the mark `runs not known` in the top bar says it on every page of the project when you point at it. From two minutes on the top bar shows the age, as `Backlog 12 min old`. hb reads again about once a minute while somebody looks, and a page updates itself. After five minutes without a look, the readings rest until you return.
 
 When a reading fails, the same places name it and the pages keep the last state. When the first reading fails, the page says that the backlog cannot be read, and hb goes on trying each minute; other projects do not wait for it. If it keeps failing, check the address, the branch and your Git access. In another terminal, run `git ls-remote --exit-code <URL> refs/heads/hb/backlog` with the same address, and sign in there if Git asks. If you need a different address, restart with the corrected command.
 

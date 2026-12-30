@@ -289,7 +289,7 @@ export function inPage(key) {
       // Only what is opened grows. What stands beside it in a grid keeps the height a visitor sees, unless its row grows with what
       // it holds. That is tried with longer content before anything is opened, because no style says so: one cell of each row at a
       // time, as each time costs a layout of the page.
-      const cells = new Map(), rows = new Map(), held = new Map();
+      const cells = new Map(), rows = new Map();
       for (const box of boxes) for (let p = up(box); p; p = up(p)) if (/grid/.test(css(p).display)) cells.set(p, []);
       for (const e of elements) {
         let grid = up(e);
@@ -317,9 +317,7 @@ export function inPage(key) {
       const loosen = (grid) => {
         const { height } = css(grid);
         for (const { e, height: high, keeps } of cells.get(grid)) {
-          if (!keeps || opened.has(e) || grown.has(e)) continue;
-          held.set(e, [e.style.getPropertyValue('height'), e.style.getPropertyPriority('height')]);
-          set(e, { height: high });
+          if (keeps && !opened.has(e) && !grown.has(e)) set(e, { height: high });
         }
         set(grid, { 'grid-template-rows': rows.get(grid).replace(/[\d.]+px/g, 'minmax($&, auto)'), height: 'max-content', 'min-height': height, 'max-height': 'none', transition: 'none' });
         if (/^column/.test(css(up(grid) ?? grid).flexDirection)) set(grid, { flex: '0 0 auto' });
@@ -337,9 +335,7 @@ export function inPage(key) {
             opened.add(e);
           }
           for (let p = up(e); p && p !== html(); p = up(p)) {
-            if (grown.has(p)) continue;
-            if (held.has(p)) p.style.setProperty('height', ...held.get(p));
-            if (rows.has(p)) loosen(p);
+            if (!grown.has(p) && rows.has(p)) loosen(p);
             grown.add(p);
           }
           const most = MOST_WINDOWS * innerHeight, height = parseFloat(css(e).height) + rest(e);

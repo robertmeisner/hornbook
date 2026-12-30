@@ -4,7 +4,8 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { agoOf, clockOf, flow, nowOf, strip } from './flow.mjs';
 import { mediaIcons } from './media-icons.mjs';
-import { ELSEWHERE, ONLY_THERE, SWITCHED_OFF, allRemote, first, landingNow, minutes, newest, once, quiet, remoteLine, remoteWords, sentence, told, unread, unreadOf, working, worthTelling } from './now.mjs';
+import { ELSEWHERE, ONLY_THERE, SWITCHED_OFF, allRemote, first, homes, landingNow, minutes, newest, once, quiet, remoteLine, remoteWords, sentence, told, unread, unreadOf, working, worthTelling } from './now.mjs';
+import { joined } from './past.mjs';
 import { beside, projects } from './projects.mjs';
 
 export { minutes };
@@ -122,7 +123,9 @@ function landings(state) {
 const NEXT = { run: 'Its page shows each step and how it ended.', landing: 'Its page shows what landed and how the checks went.', version: 'New runs start on this version.', accepted: 'The task is done.', step: 'The task’s page shows it with everything before it.' };
 function lately(state, view) {
   const since = (event) => Math.max(0, Math.floor((Date.parse(state.at) - Date.parse(event.at)) / 60000)), down = (a, b) => (a.at < b.at ? 1 : -1);
-  const items = state.projects.flatMap((project) => newest(project.lately.filter(worthTelling).sort(down), 60000).map((event) => ({ event, project }))).sort((a, b) => down(a.event, b.event));
+  // The checkouts of one backlog make one list, so the end of a run in one and a record in the other are one line too.
+  const home = homes(state.projects), all = (h) => state.projects.filter((p, i) => home[i] === h).flatMap((project) => project.lately.filter(worthTelling).map((event) => ({ event, project }))).sort((a, b) => down(a.event, b.event));
+  const items = [...new Set(home)].flatMap((h) => { const own = all(h), kept = new Set(newest(own.map((x) => x.event), 60000)); return own.filter((x) => kept.has(x.event)); }).sort((a, b) => down(a.event, b.event));
   if (!items.length) return '';
   const row = ({ event, project }) => {
     const { text, kind, task } = told(event, project), key = `lately:${project.key}:${event.kind}:${event.id ?? event.task ?? event.release}:${event.at}`;
@@ -165,5 +168,6 @@ export function headline(state, view) {
 export function draw(state, view = {}) {
   // The part Projects tells each checkout for itself; every other part tells a backlog once.
   const whole = known(state, view), shown = once(whole);
+  if (view.history) view = { ...view, history: joined(view.history, state.projects) };
   return `${headline(shown, view)}<div class="fun-parts" data-key="parts">${PARTS.map((draws) => draws(draws === projects ? whole : shown, view)).join('')}</div>${strip(view)}`;
 }

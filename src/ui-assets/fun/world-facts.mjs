@@ -4,8 +4,8 @@
 // known is null, and a thing of which a required number is not known is null as a whole.
 import { dayOf } from './days.mjs';
 import { minutes } from './draw.mjs';
-import { ELSEWHERE, elsewhere, first, landingNow, sentence, stations, stopped, told, working, worthTelling } from './now.mjs';
-import { HOUR, moves } from './past.mjs';
+import { ELSEWHERE, elsewhere, first, homes, landingNow, once, sentence, stations, stopped, told, working, worthTelling } from './now.mjs';
+import { HOUR, joined, moves } from './past.mjs';
 
 // The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, whose
 // Build is Building and Review here.
@@ -161,9 +161,10 @@ export function worldFacts({ now, history, finished, key, past = false }) {
 }
 
 // ----- all projects as one -----
-// Two projects can have a task of the same number, so in this picture each number, run and landing carries the key of its project.
+// Two projects can have a task of the same number, so in this picture each number, run and landing carries the key of its
+// project. Of two checkouts of one backlog a run and a landing carry that of their own, and its tasks that of the first, `home`.
 export const inProject = (key, id) => `${key}:${id}`;
-const named = (key, x) => ({ ...x, ...(x.id && { id: inProject(key, x.id) }), ...(x.task && { task: inProject(key, x.task) }), ...Object.fromEntries(['tasks', 'brought'].filter((k) => x[k]).map((k) => [k, x[k].map((id) => inProject(key, id))])) });
+const named = (key, x, home = key) => ({ ...x, ...(x.id && { id: inProject(key, x.id) }), ...(x.task && { task: inProject(home, x.task) }), ...Object.fromEntries(['tasks', 'brought'].filter((k) => x[k]).map((k) => [k, x[k].map((id) => inProject(home, id))])) });
 // past.mjs works a history out once for each object, so the one with these names is kept as well.
 const records = new WeakMap(), NOTHING = { events: [], landing: null, unknown: [], tasks: {} };
 function recordOf(record) {
@@ -175,15 +176,20 @@ const sum = (numbers) => numbers.reduce((n, x) => n + x, 0);
 
 /**
  * The facts of every project, worked out one by one and put together: { state, flows, parts }. Of a project that cannot be read
- * the known half is told, and the page names what is missing. Null while no project can be read.
+ * the known half is told, and the page names what is missing. Null while no project can be read. Of the checkouts of one
+ * backlog the first tells the tasks and with them every run, since a run says where its task stands; each tells its landing.
  */
 function allFacts({ now, history, finished, past }) {
-  const { projects } = now, readable = (p) => Boolean(p.runs && p.tasks);
+  const { projects } = once(now), home = homes(projects), readable = (p) => Boolean(p.runs && p.tasks);
   if (!history || !finished || !projects.some(readable)) return null;
-  const parts = projects.map((p) => {
-    const names = (list) => (list ?? []).map((x) => named(p.key, x)), own = { ...p, tasks: names(p.tasks), runs: names(p.runs), elsewhere: names(p.elsewhere), lately: names(p.lately), landing: p.landing && named(p.key, p.landing) };
-    const record = history.projects.find((x) => x.key === p.key);
-    return { ...worldFacts({ now: { at: now.at, projects: [own] }, history: { projects: [record ? recordOf(record) : { ...NOTHING, key: p.key }] }, finished, key: p.key, past }), readable: readable(p) };
+  const records = joined(history, projects).projects;
+  const parts = projects.map((p, i) => {
+    const h = home[i], group = projects.filter((_, j) => home[j] === h), tellers = p === h ? group : [];
+    const names = (of) => tellers.flatMap((q) => (of(q) ?? []).map((x) => named(q.key, x, h.key)));
+    const own = { ...p, tasks: names((q) => q.tasks), runs: names((q) => q.runs), elsewhere: names((q) => q.elsewhere), landing: p.landing && named(p.key, p.landing, h.key), ...(p.landed && { landed: p.landed.map((id) => inProject(h.key, id)) }),
+      lately: [...p.lately.filter((e) => e.kind !== 'run').map((e) => named(p.key, e, h.key)), ...names((q) => q.lately.filter((e) => e.kind === 'run'))] };
+    const record = records.find((x) => x.key === p.key);
+    return { ...worldFacts({ now: { at: now.at, projects: [own] }, history: { projects: [record && !record.repeats ? recordOf(record.whole ?? record) : { ...NOTHING, key: p.key }] }, finished, key: p.key, past }), readable: group.every(readable) };
   });
   const states = parts.map((x) => x.state), all = (of) => states.flatMap((x) => x[of]), [{ state: one }] = parts, releases = new Set(states.map((x) => x.project.release));
   // The landing that needs a look first: one that failed, then the oldest.
@@ -217,12 +223,13 @@ export function worldMoments(was, is) {
   // A world shows one landing, so what happens to another one is told by its tasks alone.
   const shown = (key) => !b.landing || [a.landing?.key, b.landing.key].includes(key);
   const before = (part) => was.parts.find((x) => x.state.project.key === part.state.project.key);
-  const out = is.parts.flatMap((part) => { const old = before(part); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key) : []; });
+  const out = is.parts.flatMap((part) => { const old = before(part); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key, is.parts) : []; });
   // The sum also grows when a number that nobody knew is known again, so each project is compared with itself; the call tells the sum.
   const more = is.parts.some((part) => { const old = before(part); return old && moreWaits(old.state, part.state); });
   return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(b, more)].sort((x, y) => x.time - y.time);
 }
-function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.key) {
+// `parts` are those that tell the tasks of a landing, which another checkout of its backlog may do.
+function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.key, parts = [is]) {
   const a = was.state, b = is.state, out = [], add = (...told) => out.push(momentOf(b.at, ...told));
   const open = new Map(a.tasks.map((t) => [t.key, t])), still = new Map(b.tasks.map((t) => [t.key, t])), before = new Map(a.agents.map((x) => [x.id, x]));
   const known = new Set(was.project.lately.map((e) => JSON.stringify(e))), events = is.project.lately.filter(worthTelling), fresh = events.filter((e) => !known.has(JSON.stringify(e)));
@@ -260,10 +267,10 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
     add(broke ? 'agent-stop' : 'agent-end', id, old?.station ?? still.get(e.task)?.station ?? 'version', broke ? 'bad' : 'plain', told(e, is.project).text, { agent: id, task: e.task ?? null }, e.at);
   }
 
-  const closed = new Set(events.filter((e) => e.step === 'close').map((e) => e.task)), joined = (id) => (still.has(id) ? still.get(id).station === 'accept' : !closed.has(id));
+  const closed = new Set(parts.flatMap((x) => x.project.lately).filter((e) => e.step === 'close').map((e) => e.task)), stands = new Map(parts.flatMap((x) => x.state.tasks).map((t) => [t.key, t.station])), arrived = (id) => (stands.has(id) ? stands.get(id) === 'accept' : !closed.has(id));
   const l = b.landing?.key === landingKey ? b.landing : null, old = a.landing?.key === l?.key ? a.landing : null;
   for (const e of fresh.filter((x) => x.kind === 'landing' && shown(x.id))) {
-    const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter(joined) : e.tasks;
+    const { text } = told(e, is.project), brought = e.outcome === 'landed in part' ? e.tasks.filter(arrived) : e.tasks;
     if (e.outcome === 'given up') add('dropped', 'landing', 'landing', 'bad', text, { tasks: e.tasks }, e.at);
     else if (e.outcome !== 'failed') add('landed', 'landing', 'landing', 'good', text, { tasks: brought }, e.at);
     else if (![a.landing, l].some((x) => x?.key === e.id && x.failed.length)) add('test-failed', 'landing', 'landing', 'bad', text, { files: ['the full check'] }, e.at);

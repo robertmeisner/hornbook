@@ -209,7 +209,8 @@ function acquire(lock, clock, waitMs = LOCK_MS) {
   }
 }
 
-// The comment inside the section keeps it: Git removes a section that an unset leaves empty.
+// Git removes a section that an unset leaves empty, unless a comment stands in it or right before it. The one inside keeps
+// this section whatever comes before it.
 const USER_SECTION = '[user]\n\t# Keep this line: a name or address set here gives way to the one in the files included below.\n';
 
 // Brings the harness up to date and returns its path. Writes nothing when the content is unchanged. Runs under the lock:

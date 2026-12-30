@@ -24,24 +24,51 @@ function collector(first, last) {
   };
 }
 
+// The same for what a terminal shows: of a line that writes over itself only what stands after its last carriage return.
+// shortcut: a line without an end that is longer than both limits together is taken as it is; hold more of it if one is seen.
+function terminal(first, last) {
+  const out = collector(first, last);
+  let open = '';
+  const shown = (line) => { const end = line.replace(/\r{1,9}$/, ''); return end.slice(end.lastIndexOf('\r') + 1); };
+  return {
+    add(text) {
+      const lines = (open + text).split('\n');
+      open = lines.pop();
+      for (const line of lines) out.add(`${shown(line)}\n`);
+      // What a later carriage return wrote over is gone; one at the end may still belong to the end of the line.
+      open = open.slice(open.slice(0, -9).lastIndexOf('\r') + 1);
+      if (open.length > first + last) { out.add(open); open = ''; }
+    },
+    text() { out.add(shown(open)); open = ''; return out.text(); },
+    cut: out.cut,
+  };
+}
+
+// Runs a command line in the shell with one and the same output for both of its own, as a terminal does. Two pipes, each read
+// when it has something, would mix up the order.
+const ONE_OUTPUT = `require('node:child_process').spawn(process.argv[1], { shell: true, stdio: ['ignore', 1, 1], windowsHide: true })
+  .on('exit', (code, signal) => { process.exitCode = code ?? 1; if (signal) process.kill(process.pid, signal); })`;
+
 // Starts programs for the look whose folder is `root`. start() resolves with { code, signal, error, stdout, stderr, cut } once
-// the program has ended and its output was read; a process it left behind cannot hold that answer back.
+// the program has ended and its output was read; a process it left behind cannot hold that answer back. With `inTerminal`, `cmd`
+// is a command line, and stdout is what a terminal shows of it.
 export function programs(root) {
   const children = new Set();
   let stopped = false;
-  function start(cmd, args, { first = 32 * 1024 * 1024, last = 1024, input, onOutput = () => {}, onError = () => {}, merge = false, ...options } = {}) {
+  function start(cmd, args, { first = 32 * 1024 * 1024, last = 1024, input, onOutput = () => {}, onError = () => {}, inTerminal = false, ...options } = {}) {
     if (stopped) return Promise.reject(new Error('the first look has ended'));
     const startedAt = Date.now();
+    if (inTerminal) [cmd, args] = [process.execPath, ['-e', ONE_OUTPUT, '--', cmd]];
     const child = spawn(cmd, args, { ...options, detached: DETACHED, windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     const entry = { child, startedAt };
     children.add(entry);
-    const out = collector(first, last), err = merge ? out : collector(4000, 4000);
+    const out = (inTerminal ? terminal : collector)(first, last), err = collector(4000, 4000);
     child.stdout.setEncoding('utf8').on('data', (d) => { out.add(d); onOutput(d); });
     child.stderr.setEncoding('utf8').on('data', (d) => { err.add(d); onError(d); });
     if (input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(input); }
     return new Promise((resolve) => {
       let drain;
-      const done = (end) => { clearTimeout(drain); resolve({ ...end, stdout: out.text(), stderr: merge ? '' : err.text(), cut: out.cut() }); };
+      const done = (end) => { clearTimeout(drain); resolve({ ...end, stdout: out.text(), stderr: err.text(), cut: out.cut() }); };
       child.once('error', (error) => done({ code: null, signal: null, error }));
       child.once('exit', (code, signal) => { drain = setTimeout(() => done({ code, signal }), DRAIN_MS); });
       child.once('close', (code, signal) => done({ code, signal }));

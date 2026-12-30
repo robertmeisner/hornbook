@@ -147,7 +147,7 @@ test('the agent runs on the account of the review and keeps its switches, or it 
   // The settings of a cloud are the review's account only when the review runs there.
   const key = path.join(dir, 'key.json'), clouds = [['GOOGLE_APPLICATION_CREDENTIALS', 'CLAUDE_CODE_USE_VERTEX'], ['AWS_CONFIG_FILE', 'CLAUDE_CODE_USE_BEDROCK'], ['AWS_SHARED_CREDENTIALS_FILE', 'CLAUDE_CODE_USE_BEDROCK']];
   for (const [i, [name, cloud]] of clouds.entries()) {
-    for (const off of [{}, { [cloud]: '0' }, { [clouds[(i + 1) % 2][1]]: '1' }]) {
+    for (const off of [{}, { [cloud]: '0' }, { [clouds[i ? 0 : 1][1]]: '1' }]) {
       const { call: started, answer } = await asked(dir, 'claude', { [name]: key, ...off });
       assert.ok(started, `${name} beside ${JSON.stringify(off)}: ${answer}`);
       assert.equal(started.env[name], undefined);
@@ -483,6 +483,10 @@ test('a picture is shown once, in its own shape and on a ground it can be seen o
   const one = await lookAt({ 'logo.gif': Buffer.from('R0lGODdhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64') }, 'logo.gif');
   assert.match(one.text, /You see a picture for the first time/);
   assert.equal(one.seen.length, 1, 'a moving picture file with one picture');
+  const { dir, art } = project('First look: open: photo.png | who: a visitor', { 'photo.png': png(80, 60, [255, 0, 0, 255]) }), agent = standIn({ answer: 'x' });
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => ({ binary: null }), ...quiet });
+  assert.equal(claudePictures(agent.calls()[0]).length, 1, 'no browser to measure it with');
+  assert.match(await read(art, 1), /^Not judged: fine detail and transparent places, because no /m);
 });
 
 test('without a video tool the answer says that', async () => {

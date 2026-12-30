@@ -10,15 +10,23 @@ const PROGRAMS = { claude: { variable: 'CLAUDE_BIN_PATH', called: 'Claude Code' 
 // The variables an agent gets: what any program needs on this machine, and the account variables of its own provider.
 const MACHINE = /^(?:PATH|PATHEXT|HOME|USER|LOGNAME|USERNAME|USERDOMAIN|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMW6432|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|SHELL|LANG|LANGUAGE|TZ|LC_\w+|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR)|(?:HTTPS?|ALL|NO)_PROXY|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|__CF_USER_TEXT_ENCODING)$/i;
 const ACCOUNT = {
-  claude: /^(?:CLAUDE_CONFIG_DIR|ANTHROPIC_\w+|CLAUDE_API_KEY|CLAUDE_CODE_(?:OAUTH_TOKEN|USE_\w+|SKIP_\w+_AUTH|GIT_BASH_PATH)|AWS_\w+|GOOGLE_\w+|GCLOUD_\w+|CLOUD_ML_REGION|VERTEX_\w+)$/i,
+  claude: /^(?:CLAUDE_CONFIG_DIR|ANTHROPIC_\w+|CLAUDE_API_KEY|CLAUDE_CODE_(?:OAUTH_TOKEN|USE_\w+|SKIP_\w+_AUTH|GIT_BASH_PATH))$/i,
   codex: /^(?:CODEX_HOME|CODEX_API_KEY|CODEX_CA_CERTIFICATE|OPENAI_\w+)$/i,
+};
+// A cloud's own settings are the account only where the review is switched to that cloud. Elsewhere they belong to other work
+// on this machine and stay out.
+const CLOUDS = [[/^AWS_\w+$/i, /^CLAUDE_CODE_USE_\w*(?:BEDROCK|AWS|MANTLE)/i], [/^(?:GOOGLE_\w+|GCLOUD_\w+|CLOUD_ML_REGION|VERTEX_\w+)$/i, /^CLAUDE_CODE_USE_\w*VERTEX/i]];
+const accountOf = (provider, env) => {
+  const on = Object.entries(env).filter(([, value]) => value && !/^(?:0|false|no|off)$/i.test(value)).map(([name]) => name);
+  const clouds = provider === 'claude' ? CLOUDS.filter(([, uses]) => on.some((name) => uses.test(name))).map(([settings]) => settings) : [];
+  return (name) => [ACCOUNT[provider], ...clouds].some((settings) => settings.test(name));
 };
 // hb's agent pool reads these before it starts the program, and hands none of them on. The pool's folder lies inside the
 // project's git folder, so they go only to the pool's own launcher (src/node-env.mjs names it), never to the program itself.
 const POOL = /^HB_AGENT_POOL(?:_DIR|_WORKFLOW|_FAST_LANE|_ECONOMY|_FIRST_OUTPUT_MS)?$/;
 const POOL_LAUNCHER = /^hb-agent-(?:claude|codex)-/;
-// What hb or the person switched off for the agent's program: updating itself and sending reports.
-const SWITCHED_OFF = /^(?:DISABLE_(?:AUTOUPDATER|TELEMETRY|ERROR_REPORTING|BUG_COMMAND|FEEDBACK_COMMAND)|DO_NOT_TRACK|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)$/i;
+// What hb or the person switched off for the agent's program: updating itself, sending reports and answering with another model.
+const SWITCHED_OFF = /^(?:DISABLE_(?:AUTOUPDATER|TELEMETRY|ERROR_REPORTING|BUG_COMMAND|FEEDBACK_COMMAND)|DO_NOT_TRACK|CLAUDE_CODE_DISABLE_(?:NONESSENTIAL_TRAFFIC|REFUSAL_FALLBACK))$/i;
 
 const inside = (folder, file) => { const to = path.relative(folder, file); return !to || (!to.startsWith('..') && !path.isAbsolute(to)); };
 
@@ -47,14 +55,14 @@ const names = (value, folders) => (path.isAbsolute(value) && fs.existsSync(value
 // program would quietly take another account. A log is no account.
 function agentEnv(provider, file, env, hidden, tmp) {
   const pooled = POOL_LAUNCHER.test(path.basename(file));
-  const out = {};
+  const ofAccount = accountOf(provider, env), out = {};
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue;
-    const account = /^(?:HOME|USERPROFILE)$/i.test(name) || (ACCOUNT[provider].test(name) && !/_LOG$/i.test(name));
+    const account = /^(?:HOME|USERPROFILE)$/i.test(name) || (ofAccount(name) && !/_LOG$/i.test(name));
     if (/^PATH$/i.test(name)) out[name] = value.split(path.delimiter).filter((dir) => dir && !hidden.some((folder) => inside(folder, dir))).join(path.delimiter);
     else if (pooled && POOL.test(name)) out[name] = value;
     else if (/^(?:CLAUDE_CONFIG_DIR|CODEX_HOME)$/.test(name) && account && value && !path.isAbsolute(value)) return { reason: `${name} names the review's account by a path that only leads there from the project` };
-    else if (!(account || MACHINE.test(name) || ACCOUNT[provider].test(name) || SWITCHED_OFF.test(name))) continue;
+    else if (!(account || MACHINE.test(name) || ofAccount(name) || SWITCHED_OFF.test(name))) continue;
     else if (!names(value, hidden)) out[name] = value;
     else if (account) return { reason: `${name} names a folder of the project or the run for the review's account, and a first look may know neither` };
   }

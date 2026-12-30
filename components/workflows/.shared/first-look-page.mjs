@@ -8,14 +8,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { openBrowser, withPage } from './browser.mjs';
 import { KEY, inPage } from './first-look-in-page.mjs';
 
-export const WIDTHS = [[390, 'on a phone'], [1440, 'on a desktop']];
+const WIDTHS = [[390, 'on a phone'], [1440, 'on a desktop']];
 const MAX_PICTURES = 6;
 // Two pieces share this much, so no line of text is cut in both.
 const OVERLAP = 64;
 // A model gets a picture whose longer side has at most about this many pixels; it would make a larger one smaller itself.
-const LONGEST = 1560;
+export const LONGEST = 1560;
 // How long one place may take to stand still, and one on a page that already did not.
-const STILL_MS = 3000, RESTLESS_MS = 600;
+export const STILL_MS = 3000;
+const RESTLESS_MS = 600;
 
 const TYPES = { '.html': 'text/html', '.htm': 'text/html', '.svg': 'image/svg+xml', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
@@ -56,7 +57,7 @@ function home(copy, page) {
 
 // Serves the copy to the browser on this machine only. An address the root folder does not hold is also looked up in each
 // folder from the page's own up to the copy. `gone` holds the addresses not found.
-async function serve(copy, page) {
+export async function serve(copy, page) {
   const { folders, root, given } = home(copy, page), gone = new Set();
   const server = http.createServer((request, response) => {
     let found = null;
@@ -83,7 +84,7 @@ async function serve(copy, page) {
 
 // Hears what the browser's one open tab does: the address it shows now and how often it went to one, the address it is on its
 // way to, and the files from other addresses that did not load.
-function listen(browser, origin) {
+export function listen(browser, origin) {
   const asked = new Map(), failed = new Set();
   const heard = { at: null, moves: 0, next: null, failed };
   let tab;
@@ -103,7 +104,7 @@ function listen(browser, origin) {
 
 // Takes a picture of one place again and again until `alike` in a row are the same and nothing is on its way to an end. On a
 // phone the browser draws the same letters in two ways by turns, so a picture may also be the one before the last again.
-async function still(take, moving, ms, alike) {
+export async function still(take, moving, ms, alike) {
   const end = performance.now() + ms, before = [await take()];
   for (let same = 1; ;) {
     await delay(200);
@@ -116,7 +117,7 @@ async function still(take, moving, ms, alike) {
 }
 
 // The pictures of the page the tab shows at one width. `save` takes each with the words that name it.
-async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, save, firstOnly }) {
+async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, save }) {
   const ask = (name, ...args) => evaluate(`window[${JSON.stringify(KEY)}].${name}(${args.map((a) => JSON.stringify(a)).join()})`);
   const shot = (more) => browser.send('Page.captureScreenshot', { format: 'jpeg', quality: 80, ...more }, sessionId).then(({ data }) => data);
   const leftOut = [];
@@ -128,7 +129,6 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   };
   // A page often begins its movements a moment after it has loaded.
   const first = await stand(() => shot(), 3);
-  if (firstOnly) { save(first, ''); return { leftOut, restless, small }; }
   await ask('stay');
   await ask('open');
   await ask('walk');
@@ -139,9 +139,10 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   // The first window showed only the left part of a wider page.
   const wide = across > inWindow + 1;
   if (wide) y = 0;
-  if (across > width * 3 && !(await evaluate('document.documentElement.localName === "svg"'))) {
-    leftOut.push(`what lies to the right of the first ${width * 3} pixels`);
-    across = width * 3;
+  const most = Math.max(width * 3, inWindow);
+  if (across > most) {
+    leftOut.push(`what lies to the right of the first ${Math.round(most)} pixels`);
+    across = most;
   }
   const pieces = [], gaps = [];
   if (height > y) y = Math.max(0, y - OVERLAP);
@@ -179,8 +180,14 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
   return { leftOut, restless, small };
 }
 
-// Draws `page`, a file of the copy, and returns { pictures, leftOut, notes, notJudged }. `firstOnly` takes the first window alone.
-export async function drawPage({ page, copy, root, seen, env, open, browserFor, widths = WIDTHS, firstOnly = false }) {
+// The note on the files a page or a picture (`what`) asked for in vain, if there are any.
+export function notFound(what, { gone }, { failed }) {
+  const count = gone.size + failed.size;
+  return count ? [`The ${what} asked for ${count} ${count === 1 ? 'file that was' : 'files that were'} not found${failed.size ? ` or did not load, ${failed.size} of them at other addresses` : ''}.`] : [];
+}
+
+// Draws `page`, a file of the copy, and returns { pictures, leftOut, notes, notJudged }.
+export async function drawPage({ page, copy, root, seen, env, open, browserFor }) {
   const { binary } = browserFor();
   if (!binary) throw new Missing('no Chrome or Chromium was found on this machine to draw it with');
   const server = await serve(copy, page);
@@ -191,7 +198,7 @@ export async function drawPage({ page, copy, root, seen, env, open, browserFor, 
     // Without a graphics card the browser draws 3D on the processor, as it would for a visitor.
     const browser = await open(() => openBrowser(binary, { profileIn: root, prefix: 'browser-', software3d: true, env }));
     heard = listen(browser, server.origin);
-    for (const [width, where] of widths) {
+    for (const [width, where] of WIDTHS) {
       const scale = width <= 480 ? 1.5 : 1;
       // A page that sends its visitors on is left for the one it sends them to.
       for (let url = server.url, times = 0; ; times++) {
@@ -202,12 +209,12 @@ export async function drawPage({ page, copy, root, seen, env, open, browserFor, 
         const save = (data, what) => {
           const file = path.join(seen, `${pictures.length + taken.length + 1}.jpg`);
           fs.writeFileSync(file, Buffer.from(data, 'base64'));
-          taken.push({ file, type: 'image/jpeg', label: `the page ${where}, ${width} pixels wide${what && `: ${what}`}` });
+          taken.push({ file, type: 'image/jpeg', label: `the page ${where}, ${width} pixels wide: ${what}` });
         };
         try {
           const got = await withPage(browser, url, { width, scale, preload: `(${inPage})(${JSON.stringify(KEY)})` }, (tab) => {
             begun = heard.moves;
-            return piecesOf({ browser, tab, width, scale, save, firstOnly });
+            return piecesOf({ browser, tab, width, scale, save });
           });
           if (sent()) throw new Error('the page sent its visitors on');
           if (times || begun > 1) {
@@ -234,9 +241,8 @@ export async function drawPage({ page, copy, root, seen, env, open, browserFor, 
     if (e instanceof Missing) throw e;
     throw new Missing(`the page could not be drawn: ${e.message.split('\n')[0]}`);
   } finally { server.close(); }
-  const elsewhere = heard.failed.size, count = server.gone.size + elsewhere, files = count === 1 ? 'file that was' : 'files that were';
   return { pictures, leftOut, notJudged: [...notJudged], notes: [
     ...[...sentTo].map((at) => `The page sent its visitors on to ${at}.`),
-    ...(count ? [`The page asked for ${count} ${files} not found${elsewhere ? ` or did not load, ${elsewhere} of them at other addresses` : ''}.`] : []),
+    ...notFound('page', server, heard),
   ] };
 }

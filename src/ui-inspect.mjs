@@ -284,7 +284,7 @@ export async function inspectCommand(address, { port = 3090, out, tap, json = fa
   if (!lookup.binary) { fail(`hb: ui inspect has no browser: ${lookup.reason}`); return 1; }
   let browser;
   try {
-    browser = await openBrowser(lookup.binary);
+    browser = await openBrowser(lookup.binary, { env });
     const folder = out === undefined ? fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-inspect-')) : (fs.mkdirSync(out, { recursive: true }), path.resolve(out));
     const shots = await inspect(browser, url.href, { out: folder, tap, waitMs, waiting: (line) => fail(`hb: ui inspect ${url.href}: ${line}`) });
     const findings = shots.flatMap((s) => s.findings);

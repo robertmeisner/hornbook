@@ -60,7 +60,7 @@ export function standIn(behaviour) {
   const file = path.join(dir, 'agent.mjs');
   fs.copyFileSync(path.join(import.meta.dirname, 'fixtures/first-look/agent.mjs'), file);
   fs.writeFileSync(path.join(dir, 'behaviour.json'), JSON.stringify(behaviour));
-  return { file, calls: () => fs.readdirSync(dir).filter((n) => n.startsWith('call-')).sort().map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'))) };
+  return { file, calls: () => fs.readdirSync(dir).filter((n) => n.startsWith('call-')).sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'))) };
 }
 export const programs = (agent, more = {}) => ({ ...process.env, CLAUDE_BIN_PATH: agent.file, CODEX_BIN_PATH: agent.file, ...more });
 // An installed Chrome on Windows does not start in the home folder of a test, so the browser gets the person's own there.

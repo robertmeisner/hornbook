@@ -1,21 +1,19 @@
 // Prepares what the agent of a first look sees, in a copy of the reviewed commit that lies outside the project: a page
-// (first-look-page.mjs), frames and subtitles of a video, a picture, a text, or what a command printed. Only committed files are
-// in the copy, and what the command writes stays in it.
+// (first-look-page.mjs), frames and subtitles of a video, a picture (first-look-picture.mjs), a text, or what a command printed.
+// Only committed files are in the copy, and what the command writes stays in it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { findBrowser } from './browser.mjs';
-import { Missing, WIDTHS, drawPage, inside, own, real } from './first-look-page.mjs';
+import { Missing, drawPage, inside, own, real } from './first-look-page.mjs';
+import { PICTURE, drawPicture } from './first-look-picture.mjs';
 
 export { Missing };
 const MAX_FRAMES = 8;
-const PICTURE_BYTES = 3.5 * 1024 * 1024;
 const TEXT_START = 30000, TEXT_END = 10000;
 
 export const VIDEO = /\.(?:mp4|webm|mov|mkv|m4v|gif)$/i;
-const PAGE = /\.(?:html?|svg)$/i;
-const PICTURE = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-const DRAWN_PICTURE = /\.(?:png|jpe?g|webp|avif|bmp|gif)$/i;
+const PAGE = /\.html?$/i;
 // A GIF with one picture is no video. Each picture of a GIF begins with these bytes.
 const moves = (file) => VIDEO.test(file) && (!/\.gif$/i.test(file) || (fs.readFileSync(file, 'latin1').match(/\x00\x21\xf9\x04[^]{4}\x00[\x2c\x21]/g) ?? []).length > 1);
 const lastLine = (text) => text.trim().split('\n').at(-1).trim();
@@ -131,7 +129,7 @@ export async function prepare({ look, source, head, root, env, start, onStage, o
   let printed = null, failed = null;
   if (look.run) {
     onStage('the command ran');
-    const { code, signal, error, stdout } = await start(look.run, [], { shell: true, cwd: copy, env: quiet, merge: true, first: TEXT_START, last: TEXT_END });
+    const { code, signal, error, stdout } = await start(look.run, [], { inTerminal: true, cwd: copy, env: quiet, first: TEXT_START, last: TEXT_END });
     if (error) throw new Missing(`the command could not be started: ${error.message}`);
     if (code !== 0) failed = `The command ended with ${signal ? `the signal ${signal}` : `exit code ${code}`}.`;
     printed = clean(stripVTControlCharacters(stdout)).trim();
@@ -166,12 +164,9 @@ async function show({ look, printed, copy, root, seen, env, browserEnv, start, o
     return { what: 'a page on a phone and on a desktop, each time first the window as a visitor meets it, then the rest in pieces that overlap, with boxes that scroll opened and without the bars that stay in place', texts: [],
       ...await drawPage({ page: file, copy, root, seen, env: browserEnv, open, browserFor }) };
   }
-  if (DRAWN_PICTURE.test(file)) {
-    const type = PICTURE[path.extname(file).toLowerCase()];
-    if (type && fs.statSync(file).size <= PICTURE_BYTES) return { what: 'a picture', pictures: [{ file, type, label: 'the picture' }], texts: [], notes: [], notJudged: [], leftOut: [] };
+  if (PICTURE.test(file)) {
     onStage('the picture was drawn');
-    const { pictures } = await drawPage({ page: file, copy, root, seen, env: browserEnv, open, browserFor, widths: WIDTHS.slice(1), firstOnly: true });
-    return { what: 'a picture', pictures: pictures.map((p) => ({ ...p, label: 'the picture, fitted into a desktop window' })), texts: [], notes: [], notJudged: ['fine detail, because the picture was shown smaller than it is'], leftOut: [] };
+    return { what: 'a picture', texts: [], leftOut: [], ...await drawPicture({ file, copy, root, seen, env: browserEnv, open, browserFor }) };
   }
   const short = shorten(clean(readText(file)));
   return { what: 'a text', pictures: [], texts: [{ label: 'The text', text: short.text }], notes: [], notJudged: [], leftOut: short.cut ? ['the middle of a long text'] : [] };

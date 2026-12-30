@@ -348,11 +348,11 @@ test('the record-deletion store scan checks links without entering them and refu
   if (process.platform === 'win32') return; // a file link needs a privilege there
   // A link cycle cannot be resolved: hb says so and deletes nothing.
   fs.symlinkSync('cycle-b', path.join(store, 'cycle-a')); fs.symlinkSync('cycle-a', path.join(store, 'cycle-b'));
-  assert.throws(scan, (e) => e.code === 'HB_STORE_UNREADABLE' && /^cannot resolve user store link \S+cycle-[ab] \(ELOOP\)/.test(e.message));
+  assert.throws(scan, (e) => e.code === 'HB_STORE_UNREADABLE' && /^cannot resolve user store link .+cycle-[ab] \(ELOOP\)/.test(e.message));
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records', '--project', project], { env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^hb: cannot resolve user store link \S+cycle-[ab] \(ELOOP\)/);
+  assert.match(result.stderr, /^hb: cannot resolve user store link .+cycle-[ab] \(ELOOP\)/);
   assert.equal(fs.readFileSync(path.join(state, 'data', 'keep'), 'utf8'), 'records');
 });
 

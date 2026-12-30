@@ -14,6 +14,7 @@ import { statePath } from '../src/names.mjs';
 import { clone, git, setup, snapshot, task } from './backlog-helpers.mjs';
 import { hasSsh, listen, nothingLeft, start, wait, within } from './silent-remote-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
 import { install, readAt } from './ui-page-helpers.mjs';
 
 const fixture = () => snapshot('silent-remote', () => setup(1));
@@ -237,7 +238,7 @@ setInterval(() => { for (const line of ${JSON.stringify(lines)}) {
     const page = start(t, [fileURLToPath(new URL('./silent-remote-ui.mjs', import.meta.url)), project], { cwd: project, env });
     const url = await within(30000, () => /^hb: ui: (http:\S+)$/m.exec(page.out)?.[1]);
     assert.ok(url, `the panel opened\n${page.out}${page.err}`);
-    assert.ok(await within(20000, () => /asks for a sign-in; run hb --project \S+ task list /.test(page.out)), page.out);
+    assert.ok(await within(20000, () => page.out.includes(`asks for a sign-in; run hb --project ${projectArg(project)} task list `)), page.out);
     const before = asked;
     git(project, 'remote', 'set-url', 'origin', remote);
     task(project, ['list']);

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { withPage } from '../components/workflows/.shared/browser.mjs';
 import { LIMIT_MS, VIDEO_LIMIT_MS, askedLook, look, read } from '../components/workflows/.shared/first-look.mjs';
 import { processesNaming, windowsDescendants } from '../components/workflows/.shared/first-look-processes.mjs';
@@ -34,7 +35,8 @@ const SITE = { 'tickets.txt': 'Two tickets for tonight\n', 'office.mjs': `${DIFF
 
 // A project with one commit holding `files`, and a run's folder whose task has `line` in its Scope.
 function project(line, files = {}) {
-  const dir = scratch('box-office');
+  // The space is written as %20 in a file address.
+  const dir = scratch('box office');
   for (const [name, content] of Object.entries({ ...SITE, ...files })) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     fs.writeFileSync(path.join(dir, name), content);
@@ -46,6 +48,12 @@ function project(line, files = {}) {
   fs.writeFileSync(path.join(art, 'message.md'), `Task: DH-1 ${TITLE}\n\nOutcome:\n${DESCRIPTION}\n\nScope:\nA page that sells tickets.\n${line}\n\nExcluded:\n- none\n\nAcceptance criteria:\n1. ${CRITERION}\n`);
   reviewHead(art, dir, 1);
   return { dir, art };
+}
+// Commits what the test changed in the project and makes that commit the one of the first review.
+function commit(dir, art) {
+  git(dir, 'add', '-A');
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'more');
+  reviewHead(art, dir, 1);
 }
 function reviewHead(art, dir, round) {
   fs.mkdirSync(path.join(art, 'review-heads'), { recursive: true });
@@ -84,6 +92,13 @@ test('the line in the Scope: what it asks for, and what makes it unreadable', ()
   const all = { open: 'site/a.html', who: 'a visitor on a phone', goal: 'buy two tickets' };
   assert.deepEqual(asked('First look: open: site/a.html | who: a visitor on a phone | goal: buy two tickets'), all);
   assert.deepEqual(asked('- `First look: open: site/a.html | who: a visitor on a phone | goal: buy two tickets`'), all);
+  for (const start of ['**First look**:', '**First look:**', '- [ ] First look:', '1. [x] `First look:`']) {
+    assert.deepEqual(asked(`${start} open: site/a.html | who: a visitor on a phone | goal: buy two tickets`), all, start);
+  }
+  // One pair of backticks around a whole value belongs to the text of the task, not to the command.
+  assert.deepEqual(asked('First look: open: `out/a.txt` | who: a clerk | run: `node a.mjs | sort`'), { open: 'out/a.txt', who: 'a clerk', run: 'node a.mjs | sort' });
+  assert.equal(asked('First look: run: `cat a` | sort `cat b` | who: x').run, '`cat a` | sort `cat b`');
+  assert.match(asked('First look: open: `` | who: x').problem, /open: is empty/);
   assert.deepEqual(asked('First look: run: node a.mjs | sort | who: a clerk'), { run: 'node a.mjs | sort', who: 'a clerk' });
   assert.equal(asked('A page. A task names it with `First look: open: a.html | who: x`.'), null, 'a sentence that mentions a look asks for none');
   for (const [line, why] of [['open: a.html', /who: is missing/], ['who: a clerk', /neither a file .* nor a command/], ['look: a.html | who: x', /none of open:/], ['open: a.html | who: x | gaol: y', /holds a bar/],
@@ -102,13 +117,14 @@ test('the line in the Scope: what it asks for, and what makes it unreadable', ()
 test('alone: the agent gets the result, who it is and the goal, and nothing that names the task, the project or the run', async () => {
   // The program prints its own folder and one of the project, as a real one may in an error message.
   const { dir, art } = project('First look: run: node print.mjs | who: a visitor at the hall | goal: collect the order');
-  fs.writeFileSync(path.join(dir, 'print.mjs'), `console.log('Order 7 is ready at', ${JSON.stringify(dir)}, process.cwd());\n`);
-  git(dir, 'add', '-A');
-  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'print');
-  reviewHead(art, dir, 1);
+  fs.writeFileSync(path.join(dir, 'print.mjs'), `console.log('Order 7 is ready at', ${JSON.stringify(dir)}, process.cwd(), ${JSON.stringify(pathToFileURL(dir).href)});\n`);
+  commit(dir, art);
   for (const provider of ['claude', 'codex']) {
     const agent = standIn({ answer: 'It is a cloakroom.' });
+    // An account folder beside the project, whose name begins with the project's.
+    const account = `${dir}-account`;
     const env = programs(agent, { ARTIFACTS_DIR: art, PWD: dir, WORKFLOW_ID: 'the id of this run', HB_TASK_NOTE: TITLE, PROJECT_NOTE: dir, HB_AGENT_POOL_ARTIFACTS: art, HB_AGENT_POOL_DIR: dir, ANTHROPIC_API_KEY: 'key-a', OPENAI_API_KEY: 'key-o',
+      CLAUDE_CONFIG_DIR: account, CODEX_HOME: account, ANTHROPIC_LOG: path.join(dir, 'log'), OPENAI_LOG: pathToFileURL(path.join(dir, 'log')).href,
       PATH: [path.join(dir, 'node_modules', '.bin'), process.env.PATH].join(path.delimiter) });
     await look(art, 1, provider, 'model-x', { source: dir, env, ...quiet });
     const [call, ...more] = agent.calls();
@@ -116,9 +132,10 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
     const text = provider === 'claude' ? claudeText(call) : call.input;
     assert.match(text, /You are a visitor at the hall\./);
     assert.match(text, /You want to: collect the order\./);
-    assert.match(text, /Order 7 is ready at … …/);
-    const given = JSON.stringify([call.args, call.input, call.env]);
-    for (const secret of [TITLE, DESCRIPTION, CRITERION, DIFF, 'DH-1', path.basename(dir), path.basename(art), 'the id of this run']) assert.ok(!given.includes(secret), `${provider}: the agent was told ${secret}`);
+    assert.match(text, /Order 7 is ready at … …\S* file:\/\/\/?…/);
+    assert.equal(call.env[provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'], account, 'it has the account of the review');
+    const given = JSON.stringify([call.args, call.input, { ...call.env, CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' }]);
+    for (const secret of [TITLE, DESCRIPTION, CRITERION, DIFF, 'DH-1', path.basename(dir), encodeURIComponent(path.basename(dir)), path.basename(art), 'the id of this run']) assert.ok(!given.includes(secret), `${provider}: the agent was told ${secret}`);
     assert.deepEqual(call.files, [], 'it starts in an empty folder');
     assert.ok(path.relative(dir, call.folder).startsWith('..') && path.relative(art, call.folder).startsWith('..'), 'outside the project and the run');
     assert.ok(!fs.existsSync(call.folder), 'which is gone afterwards');
@@ -186,6 +203,7 @@ test('a look that cannot happen ends its step with 0 and gives the review the re
   assert.match(step('First look: open: gone.txt | who: x', 'claude', nowhere), /missing: gone\.txt is not in the reviewed commit/);
   assert.match(step('First look: open: a.pdf | who: x', 'claude', nowhere, { 'a.pdf': '%PDF-1.7\n' }), /missing: a \.pdf file is a format a first look cannot show/);
   assert.match(step('First look: run: node -e 0 | who: x', 'claude', nowhere), /missing: the command printed nothing/);
+  assert.match(step('First look: run: node -e "process.exit(3)" | open: out.txt | who: x', 'claude', nowhere), /missing: out\.txt is not in the reviewed commit and the command did not make it\. The command ended with exit code 3\.$/m);
 
   await t.test('no place in the agent pool', { skip: !POSIX && 'the agent pool is offered on Linux and macOS only' }, async () => {
     const { dir, art } = project(line);
@@ -255,12 +273,31 @@ test('at the limit, three minutes or five for a video, the read answers and agen
   assert.match(await read(film.art, 1, { clock }), /missing: its step ended without an answer/);
 });
 
+test('a wall clock that runs ahead of the timers ends the look itself, before the read gives it up', async (t) => {
+  const agent = standIn({ hang: true });
+  const { dir, art } = project('First look: open: tickets.txt | who: a visitor');
+  const now = Date.now.bind(Date);
+  let ahead = 0, looks = false, done = false;
+  t.mock.method(Date, 'now', () => now() + ahead);
+  const stop = new AbortController();
+  const looked = look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), stopped: stop.signal, ...quiet, onStage: (stage) => { looks ||= stage === 'the agent looked at it'; } }).then(() => { done = true; });
+  try {
+    await until(() => looks, 'the start of the agent');
+    ahead = LIMIT_MS;
+    await until(() => done, 'the end of the look by the wall clock');
+    assert.match(await read(art, 1), /missing: time ran out after 3 minutes while the agent looked at it/);
+  } finally { stop.abort(); await looked; }
+});
+
 test('the look leaves nothing behind: no process, no folder, no file in the project', { skip: !POSIX && 'a detached process is found through its environment on Linux and macOS' }, async () => {
   // The command writes files and leaves a server running whose parent has ended.
   const { dir, art } = project('First look: run: node make.mjs | open: out/page.txt | who: a visitor', { 'make.mjs': `
     import { spawn } from 'node:child_process'; import fs from 'node:fs';
     fs.mkdirSync('out'); fs.writeFileSync('out/page.txt', 'Made just now'); fs.writeFileSync('office.mjs', 'changed'); fs.writeFileSync(process.env.TMPDIR + '/more', 'x');
     const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', windowsHide: true }); server.unref();
+    // One that names the look's folder nowhere, as after a start with an empty environment.
+    const bare = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore', env: {}, windowsHide: true }); bare.unref();
+    fs.writeFileSync(process.env.SERVER + '-bare', String(bare.pid));
     fs.writeFileSync(process.env.SERVER, String(server.pid));` });
   const server = path.join(scratch('server'), 'pid');
   const folders = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('hb-first-look-'));
@@ -270,6 +307,10 @@ test('the look leaves nothing behind: no process, no folder, no file in the proj
   const [call] = agent.calls();
   assert.match(claudeText(call), /Made just now/);
   assert.throws(() => process.kill(Number(fs.readFileSync(server, 'utf8')), 0), 'the server has ended');
+  // This test ends what the look left, so a failure leaves nothing running either.
+  let left = true;
+  try { process.kill(Number(fs.readFileSync(`${server}-bare`, 'utf8')), 'SIGKILL'); } catch { left = false; }
+  if (process.platform === 'linux') assert.equal(left, false, 'the server without an environment has ended');
   assert.deepEqual(processesNaming(path.dirname(call.folder)), []);
   assert.deepEqual(folders(), before);
   assert.equal(git(dir, 'status', '--porcelain', '--ignored'), '');
@@ -315,6 +356,22 @@ test('after a repair somebody looks again only when it answered a blocker that c
   }
 });
 
+// The browser reads its own pictures back: `ask` gets the size of each and the name of the colour at a point.
+async function inPictures(pictures, ask) {
+  const browser = await openBrowser(lookup.binary);
+  try {
+    return await withPage(browser, 'about:blank', { width: 1440 }, ({ evaluate }) => evaluate(`Promise.all(${JSON.stringify(pictures.map((p) => p.toString('base64')))}.map(async (data) => {
+      const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode();
+      const { width, height } = image, canvas = Object.assign(document.createElement('canvas'), { width, height });
+      const c = canvas.getContext('2d'); c.drawImage(image, 0, 0);
+      const all = c.getImageData(0, 0, width, height).data;
+      const names = { '100': 'red', '010': 'green', '001': 'blue', '101': 'magenta' };
+      const name = (x, y) => names[[0, 1, 2].map((i) => Number(all[(y * width + x) * 4 + i] > 200)).join('')];
+      return (${ask})({ width, height, name });
+    }))`));
+  } finally { await browser.close(); }
+}
+
 test('a page is drawn from its top to its lower end at both widths; without a browser the read says so', { skip: noBrowser }, async () => {
   if (lookup.error) throw lookup.error;
   const block = (color, height) => `<div style="background:${color};height:${height}px"></div>`;
@@ -330,22 +387,51 @@ test('a page is drawn from its top to its lower end at both widths; without a br
   assert.equal(pictures.length, 12, 'six windows at each width');
   const labels = claudeText(call).match(/^\d+\. the page on a .*$/gm);
   for (const [at, label] of [[0, /phone, 390 .*\(the top\)/], [5, /phone, 390 .*\(the lower end\)/], [6, /desktop, 1440 .*\(the top\)/], [11, /desktop, 1440 .*\(the lower end\)/]]) assert.match(labels[at], label);
-  // The browser reads its own pictures back: the size, and the colour of the first and the last pixel.
-  const browser = await openBrowser(lookup.binary);
-  try {
-    const seen = await withPage(browser, 'about:blank', { width: 1440 }, ({ evaluate }) => evaluate(`Promise.all(${JSON.stringify([0, 5, 6, 11].map((i) => pictures[i].toString('base64')))}.map(async (data) => {
-      const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode();
-      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
-      const c = canvas.getContext('2d'); c.drawImage(image, 0, 0);
-      const name = (x, y) => ['red', 'green', 'blue'][[...c.getImageData(x, y, 1, 1).data].slice(0, 3).findIndex((v) => v > 200)];
-      return [image.width, name(0, 0), name(image.width - 1, image.height - 1)];
-    }))`));
-    assert.deepEqual(seen, [[585, 'red', 'red'], [585, 'blue', 'blue'], [1440, 'red', 'red'], [1440, 'blue', 'blue']]);
-  } finally { await browser.close(); }
+  const seen = await inPictures([0, 5, 6, 11].map((i) => pictures[i]), `({ width, height, name }) => [width, name(0, 0), name(width - 1, height - 1)]`);
+  assert.deepEqual(seen, [[585, 'red', 'red'], [585, 'blue', 'blue'], [1440, 'red', 'red'], [1440, 'blue', 'blue']]);
   assert.match(await read(art, 1), /^Left out: on a phone, the windows 6 to 13 of 14\.$/m);
 
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => ({ binary: null }), ...quiet });
   assert.match(await read(art, 1), /missing: no Chrome or Chromium was found on this machine/);
+});
+
+test('what bars cover, what fades in late and what the site\'s own folder holds is in a picture, and files not found are counted', { skip: noBrowser }, async () => {
+  if (lookup.error) throw lookup.error;
+  // A bar stays at the lower edge, and a second one sticks to the top once its place has scrolled away. Each strip is seen
+  // only by a window that starts less than one window further down, or, the last one, only at the lower end.
+  const strip = (at, more) => `<div style="position:absolute;top:${at};height:100px;width:100%" ${more}></div>`;
+  const { dir, art } = project('First look: open: site/shop/tickets.html | who: a visitor on a phone', {
+    'site/shop/tickets.html': `<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/look.css">
+      <style>body { margin: 0; height: calc(200vh + 400px); position: relative } .bar { background: black; width: 100%; z-index: 1 }
+        .red { background: rgb(255,0,0) } .green { background: rgb(0,255,0) } .blue { background: rgb(0,0,255); opacity: 0; transition: opacity .3s } .in { opacity: 1 }</style>
+      <div style="height:300px"></div><div class="bar" style="position:sticky;top:0;height:100px"></div><div class="bar" style="position:fixed;bottom:0;height:200px"></div>
+      ${strip('100px', 'id="styled"')}${strip('calc(100vh - 150px)', 'class="red"')}${strip('100vh', 'class="green"')}${strip('calc(200vh + 80px)', 'class="blue"')}
+      <img src="/gone.png"><img src="/private/">
+      <script>new IntersectionObserver(([e]) => e.isIntersecting && setTimeout(() => e.target.classList.add('in'), 100), { threshold: 1, rootMargin: '0px 0px -200px 0px' }).observe(document.querySelector('.blue'));</script>`,
+    'site/look.css': '#styled { background: rgb(255,0,255) }',
+  });
+  if (POSIX) {
+    // A link out of the project is not found, also where it stands for a folder.
+    const outside = path.join(scratch('outside'), 'private.html');
+    fs.writeFileSync(outside, 'x');
+    fs.mkdirSync(path.join(dir, 'site/private'));
+    fs.symlinkSync(outside, path.join(dir, 'site/private/index.html'));
+    commit(dir, art);
+  }
+  const agent = standIn({ answer: 'Strips.' });
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => lookup, ...quiet });
+  const [call] = agent.calls();
+  const labels = claudeText(call).match(/^\d+\. the page on a .*$/gm);
+  // Per picture, the colours that are there over the whole height of their strip.
+  const seen = await inPictures(claudePictures(call), `({ width, height, name }) => {
+    const rows = {}; for (let y = 0; y < height; y++) { const n = name(width >> 1, y); if (n) rows[n] = (rows[n] ?? 0) + 1; }
+    return Object.keys(rows).filter((n) => rows[n] > 95 * (width === 585 ? 1.5 : 1));
+  }`);
+  for (const where of ['phone', 'desktop']) {
+    const colours = new Set(seen.filter((_, i) => labels[i].includes(where)).flat());
+    assert.deepEqual([...colours].sort(), ['blue', 'green', 'magenta', 'red'], `${where}: late, under the upper bar, styled from the site's folder, under the lower bar`);
+  }
+  assert.match(await read(art, 1), /^The page asked for 2 files that were not found\.$/m);
 });
 
 test('a video is shown from start to end with its subtitles, and sound and timing are named as not judged', { skip: noFfmpeg }, async () => {
@@ -365,6 +451,16 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   });
   assert.deepEqual(colours, ['red', 'green', 'blue']);
   assert.match(await read(art, 1), /^Not judged: the sound and the timing of the video/m);
+
+  if (!POSIX) return;
+  // A subtitle file that is a link out of the project belongs to somebody else.
+  run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'film.mkv', '-map', '0:v', '-c', 'copy', 'silent.mkv'], { cwd: folder });
+  fs.copyFileSync(path.join(folder, 'silent.mkv'), path.join(dir, 'film.mkv'));
+  fs.symlinkSync(path.join(folder, 's.srt'), path.join(dir, 'film.srt'));
+  commit(dir, art);
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), ...quiet });
+  assert.doesNotMatch(claudeText(agent.calls()[1]), /Welcome to the hall/);
+  assert.match(await read(art, 1), /^The video has no subtitles that could be read\.$/m);
 });
 
 test('without a video tool the answer says that', async () => {

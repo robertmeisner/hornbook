@@ -75,7 +75,8 @@ describe('questions of a fresh copy (DH-2780)', () => {
     forget();
     const one = gitCalls(() => printed(project, ['status', 'DH-1'])).calls;
     // A limit: hb reads the credential helpers from git config only on WSL.
-    assert.ok(one.length <= 18, `${one.length} git processes:\n${one.map((c) => c.args.join(' ')).join('\n')}`);
+    // DH-3116: three of them find the integration branches the backlog names, which the fetch brings too.
+    assert.ok(one.length <= 22, `${one.length} git processes:\n${one.map((c) => c.args.join(' ')).join('\n')}`);
   });
 
   test('one list of all commits answers as git does', () => {

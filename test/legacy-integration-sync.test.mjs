@@ -36,8 +36,9 @@ const commitOn = (remote, branch, message) => {
   return commit;
 };
 const originRefs = (remote) => git(remote, 'for-each-ref', '--format=%(refname) %(objectname)');
-// Fetch bookkeeping: the tracking refs and hb's private fetch copy under refs/hb/fetched/ (DH-1864) move on every ledger fetch.
-const localRefs = (project) => git(project, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !l.startsWith('refs/remotes/origin/hb/') && !l.startsWith('refs/hb/fetched/')).join('\n');
+// Fetch bookkeeping: the tracking refs, origin/main with them (DH-3116), and hb's private fetch copy under refs/hb/fetched/
+// (DH-1864) move on every ledger fetch.
+const localRefs = (project) => git(project, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => !l.startsWith('refs/remotes/origin/hb/') && !l.startsWith(`refs/remotes/origin/${MAIN} `) && !l.startsWith('refs/hb/fetched/')).join('\n');
 const lockDirOf = (project) => path.dirname(targetLock(project, MAIN));
 
 const sync = (project, args = []) => {
@@ -72,7 +73,7 @@ test('without --apply it prints the heads and the plan and changes no ref and ta
     assert.doesNotMatch(r.all, /stopped:/, `${name}: a plan is not a stop`);
     assert.ok(r.out.includes(tip(remote, MAIN)) && r.out.includes(tip(remote, LEGACY)), `${name}: both heads are printed`);
     assert.equal(originRefs(remote), originBefore, `${name}: origin`);
-    assert.equal(localRefs(project), localBefore, `${name}: local refs outside refs/remotes/origin/hb/`);
+    assert.equal(localRefs(project), localBefore, `${name}: local refs outside the fetched ones`);
     assert.ok(!fs.existsSync(lockDirOf(project)), `${name}: no lock`);
   }
 });
@@ -284,7 +285,7 @@ test('a recorded retirement stops the helper before any comparison or push, with
       assert.match(r.err, /retired.*legacyRetiredHead|legacyRetiredHead.*retired/, r.all);
       assert.doesNotMatch(r.all, /comparison 1/, 'no comparison runs');
       assert.equal(originRefs(remote), originBefore, `${equal ? 'equal' : 'unequal'} ${args.join(' ')}: origin`);
-      assert.equal(localRefs(project), localBefore, `${equal ? 'equal' : 'unequal'} ${args.join(' ')}: local refs outside refs/remotes/origin/hb/`);
+      assert.equal(localRefs(project), localBefore, `${equal ? 'equal' : 'unequal'} ${args.join(' ')}: local refs outside the fetched ones`);
       assert.ok(!fs.existsSync(lockDirOf(project)), 'no lock is taken');
     }
   }
@@ -307,7 +308,7 @@ test('--unless-retired notes a recorded retirement and exits 0, with and without
       assert.match(r.out, /note: the legacy branch is retired .*legacyRetiredHead/);
       assert.doesNotMatch(r.all, /comparison 1|plan:/, `${label}: no comparison runs`);
       assert.equal(originRefs(remote), originBefore, `${label}: origin`);
-      assert.equal(localRefs(project), localBefore, `${label}: local refs outside refs/remotes/origin/hb/`);
+      assert.equal(localRefs(project), localBefore, `${label}: local refs outside the fetched ones`);
       assert.ok(!fs.existsSync(lockDirOf(project)), `${label}: no lock`);
     }
   }

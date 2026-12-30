@@ -369,7 +369,7 @@ describe('ledger cache', () => {
 
   test('an ancestry question that failed on a missing object is asked again once the object is present', () => {
     const { root, remote, project } = fixtures.at('VERIFY');
-    // Another clone integrates and records verify; this clone has not fetched main, so it lacks the integrated commit.
+    // Another clone integrates and records verify; this clone fetched the backlog alone, so it lacks the integrated commit.
     const other = clone(root, remote, 'q');
     const reviewedHead = git(other, 'rev-parse', 'origin/hb/task/DH-1');
     const before = git(other, 'rev-parse', 'origin/main');
@@ -379,11 +379,12 @@ describe('ledger cache', () => {
     git(other, 'push', '-q', 'origin', 'main');
     const integrated = git(other, 'rev-parse', 'HEAD');
     task(other, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-    const missing = counted(project, ['status', 'DH-1', '--json'], { env: FETCH });
+    git(project, 'fetch', '-q', '--refmap=', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+    const missing = counted(project, ['status', 'DH-1', '--json', '--no-fetch']);
     assert.equal(JSON.parse(missing.out).stage, 'VERIFY');
     assert.ok(missing.gits.some((g) => g.args[0] === 'merge-base' && g.status === 128));
     git(project, 'fetch', '-q', 'origin', 'main');
-    assert.equal(JSON.parse(counted(project, ['status', 'DH-1', '--json'], { env: FETCH }).out).stage, 'ACCEPTANCE');
+    assert.equal(JSON.parse(counted(project, ['status', 'DH-1', '--json', '--no-fetch']).out).stage, 'ACCEPTANCE');
   });
 
   test('two script versions taking turns both stay warm; only the 4 most recently used folders remain', () => {

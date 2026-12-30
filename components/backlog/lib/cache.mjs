@@ -53,6 +53,13 @@ export const lastFetch = (common, route) => attempt(() => { const n = Number(fs.
 export const recordFetch = (common, route) => { if (common) writeFile(fetchFile(common, route), `${Date.now()}\n`); };
 export const forgetFetch = (common, route) => { if (common) attempt(() => fs.rmSync(fetchFile(common, route), { force: true })); };
 
+// DH-3116: the branches a backlog names that origin did not have, as Map(name, epoch ms it was seen missing). They are kept
+// on disk, so for ten minutes no hb process asks origin for one of them again.
+const GONE_MS = 10 * 60000;
+const goneFile = (common) => path.join(common, 'hb/gone-branches.json');
+export const goneBranches = (common) => new Map(Object.entries((common && readJson(goneFile(common))) ?? {}).filter(([, at]) => { const age = Date.now() - at; return age >= 0 && age < GONE_MS; }));
+export const recordGone = (common, gone) => { if (common) writeFile(goneFile(common), `${JSON.stringify(Object.fromEntries(gone))}\n`); };
+
 // Snapshot: { commit, files: [[path, blob, content]], order: [[path, index, commit]] }, in readTree/addedOrder order.
 // On disk a snapshot is its file list, files-<commit>.bin (node:v8): { format, commit, files: [[path, blob]], order }, where
 // hb.json alone keeps its text, [path, blob, text], since its text may be a diagnostic placeholder of this commit.

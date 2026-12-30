@@ -93,7 +93,7 @@ function left(state) {
 function agents(state, view) {
   // The backlog alone tells of a build elsewhere. Of an earlier time none is told, so nothing is missing there.
   const far = allRemote(state) && !past(view), blind = !past(view) && state.projects.some((p) => unread(p) || (far && !p.tasks));
-  const lost = several(state) && unreadOf(state);
+  const lost = several(state) && escape(unreadOf(state));
   const unseen = blind ? `Builds on another computer are not known until ${lost ? `${lost} ${lost.startsWith('the backlogs') ? 'are' : 'is'}` : `${several(state) ? 'every' : 'the'} backlog is`} read.` : '', fold = left(state);
   const none = far ? unseen || (fold ? 'No agent is known to be at work.' : 'No build on another computer is on record.') : blind ? `No agent is at work that hb ui knows of. ${unseen}` : rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.');
   const cards = state.projects.flatMap((project) => working(project).map((run) => (run.elsewhere ? built(run, project, state) : thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),

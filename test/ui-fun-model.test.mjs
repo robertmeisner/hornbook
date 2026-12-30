@@ -63,6 +63,13 @@ test('with several projects the sentence names none of them, and what it leaves 
   for (const said of ['south: its backlog cannot be read', 'east: its runs are not known', 'east: its backlog cannot be read']) assert.ok(text.includes(said), said);
   for (const { key } of [west, middle]) assert.match(html, new RegExp(`data-key="project:${key}:remote"`));
   assert.ok(text.includes('Builds on another computer are not known until the backlogs of south and east are read.'), 'the line under the agents names them');
+  // A project's name is whatever its hornbook.json says, so it reaches the page as text: under the agents and in the panel of a chosen way.
+  const odd = { key: 'odd', name: 'Shop <img src=x onerror=alert(1)>', ...lost }, history = { at, projects: [{ key: 'odd', name: odd.name, events: [], tasks: {}, unknown: [] }] };
+  for (const state of [now(project(odd)), now(project(odd), project())]) {
+    const drawn = draw(state, { history, way: 'Ready:Build' });
+    assert.doesNotMatch(drawn, /<img/);
+    assert.ok(/data-key="went"[\s\S]*?<\/div>/.exec(drawn)[0].includes('the backlog of Shop &lt;img src=x onerror=alert(1)&gt; cannot be read'), 'escaped once');
+  }
 });
 
 // DH-3077: a project that is worked on from another computer, whose backlog was read a day before `now`.

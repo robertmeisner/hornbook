@@ -50,7 +50,7 @@ function went(state, way) {
   const items = [...way.day].reverse(), now = Date.parse(state.at);
   const ul = (rows) => `<ul class="fun-events">${rows.map((m) => `<li data-key="${escape(`went:${m.project}:${m.task}:${m.at}`)}">${thing('fun-event', `went:${m.project}:${m.task}:${m.at}`, taskPage(m.project, m.task), `It went from ${way.from} to ${way.to} at ${clockOf(m.at)}. Its page shows it with everything before it.`,
     `<b>${unbroken(escape(m.task))}</b> ${escape(m.title ?? '')} <span class="fun-quiet">${agoOf(Date.parse(m.at), now)}</span>`)}</li>`).join('')}</ul>`;
-  return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : ''}${items.length && !way.dark ? '' : `<p class="fun-rest">${way.dark || 'No task went this way in the last day.'}</p>`}</div>`;
+  return `<div class="fun-went" data-key="went"><h3>${escape(way.from)} to ${escape(way.to)}</h3>${items.length ? folded('went', items, SHOWN, ul) : ''}${items.length && !way.dark ? '' : `<p class="fun-rest">${escape(way.dark || 'No task went this way in the last day.')}</p>`}</div>`;
 }
 
 // Why work piles up at a station and how fast the tasks of a project go, in the sentences src/ui-flow-words.mjs makes.

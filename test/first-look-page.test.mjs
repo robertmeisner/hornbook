@@ -2,23 +2,30 @@
 // holds strips of one colour, 100 pixels high, at the places a way to draw pages loses, and the test asks which strips are whole.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import { lookAt, noBrowser } from './first-look-kit.mjs';
 
 const RGB = { red: '255,0,0', green: '0,255,0', blue: '0,0,255', magenta: '255,0,255', yellow: '255,255,0', cyan: '0,255,255' };
 const strip = (color, at, style = '') => `<div style="position:absolute;left:0;width:100%;top:${at};height:100px;background:rgb(${RGB[color]});${style}"></div>`;
 const page = (body, style = '') => `<!doctype html><meta name="viewport" content="width=device-width"><style>body { margin: 0; position: relative } ${style}</style>${body}`;
 const both = ['phone', 'desktop'];
-const drawn = (name, run) => test(name, { skip: noBrowser }, run);
+// A look mostly waits until a page stands still, so two run beside each other.
+const cases = [];
+const drawn = (name, run) => cases.push([name, run]);
 
 drawn('a page wider than the phone is shown in its whole width, and a box that scrolls sideways is named', async () => {
-  // A phone shows such a page smaller, so its window holds more of the page than the phone is high.
+  // A phone shows such a page at three quarters of its size, so its window holds more of the page than the phone is high.
   const { whole, answer } = await lookAt({ 'a.html': page(`<table style="width:520px;height:2600px"><tr><td>Prices</table>
     ${strip('green', '820px')}${strip('red', '1080px')}${strip('yellow', '2000px', 'left:430px;width:80px')}${strip('blue', '2500px')}
     <pre style="position:absolute;top:300px;margin:0;width:300px;overflow-x:auto"><span style="display:block;width:5000px">npm run tickets</span></pre>
     <div style="position:fixed;bottom:0;width:100%;height:90px;background:black"></div>`) }, 'a.html');
-  for (const where of both) assert.deepEqual(whole(where, 80), ['blue', 'green', 'red', 'yellow'], where);
+  for (const where of both) assert.deepEqual(whole(where, 70), ['blue', 'green', 'red', 'yellow'], where);
   assert.match(answer, /^Left out: on a phone, the right part of a box that scrolls sideways, which begins with "npm run tickets"\.$/m);
+  // With this tag the phone shows the page in its full size, and the lower part of its window, with the bar, is out of sight.
+  const full = await lookAt({ 'a.html': page(`<table style="width:520px;height:1500px"><tr><td>Prices</table>${strip('green', '860px')}${strip('red', '1055px', 'height:60px')}
+    <div style="position:fixed;bottom:0;width:100%;height:60px;background:black;color:white">Take our cookies</div>`).replace('device-width', 'device-width, initial-scale=1') }, 'a.html');
+  for (const where of both) assert.deepEqual(full.whole(where, 55), ['green', 'red'], where);
+  assert.match(full.answer, /^Left out: on a phone, .*"Take our cookies"/m);
 });
 
 drawn('a page whose body scrolls is shown to its end, and what the first picture cuts is whole in the next', async () => {
@@ -32,10 +39,14 @@ drawn('a page whose body scrolls is shown to its end, and what the first picture
 
 drawn('panes that scroll beside each other are shown to the end of each', async () => {
   // The whole is a little higher than the window, so the document scrolls too.
-  const { whole } = await lookAt({ 'a.html': page(`<div style="display:flex;height:calc(100vh + 8px)">
+  const { whole, answer } = await lookAt({ 'a.html': page(`<div style="display:flex;height:calc(100vh + 8px)">
     <nav style="overflow-y:auto;width:40%;position:relative"><div style="height:200vh">Halls</div>${strip('green', 'calc(200vh - 100px)')}</nav>
-    <main style="overflow-y:auto;width:60%;position:relative"><div style="height:300vh">Tickets</div>${strip('red', '120vh')}${strip('blue', 'calc(300vh - 100px)')}</main></div>`) }, 'a.html');
-  for (const where of both) assert.deepEqual(whole(where), ['blue', 'green', 'red'], where);
+    <main style="overflow-y:auto;width:60%;position:relative"><div style="height:300vh">Tickets</div>${strip('red', '120vh')}${strip('blue', 'calc(300vh - 100px)')}</main></div>
+    <div style="position:fixed;top:20vh;left:20%;width:60%;height:100px;overflow:auto;background:black;color:white">House rules<div style="height:900px"></div></div>`) }, 'a.html');
+  for (const where of both) {
+    assert.deepEqual(whole(where), ['blue', 'green', 'red'], where);
+    assert.match(answer, new RegExp(`^Left out: on a ${where}, the rest of a box that scrolls by itself, which begins with "House rules"`, 'm'));
+  }
 });
 
 drawn('what lies behind a bar of any kind is in a picture, and a bar that comes later is named', async () => {
@@ -96,3 +107,5 @@ drawn('a built site gets the address it was built for, and a wide drawing is sho
   const { whole } = await lookAt({ 'map.svg': `<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="600"><rect width="300" height="300" fill="rgb(255,0,0)"/><rect x="2700" width="300" height="300" fill="rgb(0,0,255)"/></svg>` }, 'map.svg');
   for (const where of both) assert.deepEqual(whole(where, 90), ['blue', 'red'], where);
 });
+
+describe('a page in pictures', { concurrency: 2, skip: noBrowser }, () => { for (const [name, run] of cases) test(name, run); });

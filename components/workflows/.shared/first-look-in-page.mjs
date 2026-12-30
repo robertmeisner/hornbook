@@ -1,0 +1,220 @@
+// Runs inside a page a first look draws (first-look-page.mjs), put there before the page's own scripts. It opens what scrolls by
+// itself, goes once down the page, takes away what covers content while the page moves, and names what no picture can show.
+export const KEY = '__hbFirstLook';
+
+export function inPage(key) {
+  // A web component may close its inside to others; here each one stays open to be looked at.
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (options) { return attach.call(this, { ...options, mode: 'open' }); };
+  if (window !== window.top) return;
+
+  // The most windows one box is opened to. A list that makes its rows as they come into view would else make all of them.
+  const MOST_WINDOWS = 20;
+  const REPLACED = new Set(['IMG', 'svg', 'CANVAS', 'VIDEO', 'IFRAME', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'OBJECT', 'EMBED']);
+  const seenFirst = new WeakSet(), stays = new Set(), hidden = new Set(), opened = new Set(), grown = new Set(), late = [], cut = new Set();
+  let source, locked = { x: false, y: false }, below = false;
+
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const css = (e) => getComputedStyle(e);
+  const set = (e, styles) => { for (const [name, value] of Object.entries(styles)) e.style.setProperty(name, value, 'important'); };
+  const up = (e) => e.assignedSlot ?? e.parentElement ?? e.getRootNode().host ?? null;
+  const within = (e, outer) => { for (; e; e = up(e)) if (e === outer) return true; return false; };
+  function* all(from = document) { for (const e of from.querySelectorAll('*')) { yield e; if (e.shadowRoot) yield* all(e.shadowRoot); } }
+  const shown = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const inWindow = (r) => r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight;
+  // The first picture holds less than the window when a phone shows a wider page in its full size.
+  const inFirst = (r) => inWindow(r) && r.left < visualViewport.width && r.top < visualViewport.height;
+  const quote = (e) => { const text = (e.innerText ?? e.textContent ?? '').replace(/\s+/g, ' ').trim(); return text ? `, which begins with "${text.length > 60 ? `${text.slice(0, 60)}…` : text}"` : ''; };
+
+  // Where an element shows words or a picture of its own.
+  function words(e) {
+    if (REPLACED.has(e.tagName)) return [e.getBoundingClientRect()];
+    const range = document.createRange();
+    return [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim()).flatMap((n) => { range.selectNodeContents(n); return [...range.getClientRects()]; });
+  }
+  const painted = (e) => { const s = css(e); return s.backgroundImage !== 'none' || !/^(?:transparent|rgba\(.*, 0\))$/.test(s.backgroundColor); };
+  // Where an element is seen at all: its own area when it has a background, else that of what it holds. A layer over the
+  // whole window that holds one small bar is seen only there.
+  const area = (e) => (!shown(e) ? [] : painted(e) && e.getBoundingClientRect().height ? [e.getBoundingClientRect()]
+    : [...words(e), ...[...(e.shadowRoot ?? e).children].flatMap(area)]);
+
+  // Whether `bar` lies over the content `e` at a point. Two elements in different web components are compared by those.
+  function over(bar, e, x, y) {
+    const chain = (n) => { const out = [n]; for (let r = n.getRootNode(); r.host; r = r.host.getRootNode()) out.push(r.host); return out; };
+    for (const a of chain(bar)) for (const b of chain(e)) {
+      if (a.getRootNode() !== b.getRootNode()) continue;
+      if (a === b) return true;
+      const stack = a.getRootNode().elementsFromPoint(x, y);
+      const top = stack.findIndex((s) => a.contains(s)), lower = stack.findIndex((s) => b.contains(s) && !a.contains(s));
+      return top >= 0 && (lower < 0 || top < lower);
+    }
+    return true;
+  }
+  // What the window, or the whole page, holds that somebody would miss: words, pictures, and an area of colour without anything in it.
+  function content(everywhere = false) {
+    const out = [];
+    for (const e of all()) {
+      if (!e.checkVisibility({ visibilityProperty: true })) continue;
+      const rects = words(e);
+      if (!rects.length && !e.firstElementChild && !e.shadowRoot && painted(e)) rects.push(e.getBoundingClientRect());
+      for (const r of rects) if (everywhere || inWindow(r)) out.push({ e, r });
+    }
+    return out;
+  }
+  // The highest place where `bar` covers one of `things`, or null.
+  function covers(bar, things) {
+    let highest = null;
+    for (const a of area(bar)) for (const { e, r } of things) {
+      const left = Math.max(a.left, r.left, 0), right = Math.min(a.right, r.right, innerWidth), top = Math.max(a.top, r.top, 0), bottom = Math.min(a.bottom, r.bottom, innerHeight);
+      if (right - left < 2 || bottom - top < 2 || (highest !== null && a.top >= highest) || within(e, bar)) continue;
+      if (over(bar, e, (left + right) / 2, (top + bottom) / 2)) highest = a.top;
+    }
+    return highest;
+  }
+
+  const html = () => document.documentElement;
+  const size = () => {
+    const root = document.scrollingElement ?? html();
+    const ends = [...opened, ...grown].map((e) => e.getBoundingClientRect().bottom + scrollY);
+    return { width: locked.x ? innerWidth : Math.max(innerWidth, root.scrollWidth), height: Math.ceil(locked.y ? Math.max(innerHeight, ...ends) : Math.max(innerHeight, root.scrollHeight)), window: innerHeight, across: visualViewport.width };
+  };
+  const go = async (y) => { scrollTo(0, y); await frames(); };
+
+  const inner = (e) => { if (e.tagName !== 'IFRAME') return e; try { return e.contentDocument?.scrollingElement ?? e; } catch { return e; } };
+  const rest = (e) => (e.clientHeight ? inner(e).scrollHeight - e.clientHeight : 0);
+  const scrollsBox = (e, side) => e !== source && e !== html() && !/^(?:TEXTAREA|SELECT|INPUT)$/.test(e.tagName) && (e.tagName === 'IFRAME' || /auto|scroll/.test(css(e)[side])) && shown(e);
+
+  // Keeps in mind what no picture will show of `e` and all it holds.
+  function name(e) {
+    for (const box of [e, ...all(e.shadowRoot ?? e)]) {
+      if (!shown(box)) continue;
+      if (scrollsBox(box, 'overflowY') && rest(box) > 8) cut.add(`the rest of a box that scrolls by itself${quote(box)}`);
+      if (scrollsBox(box, 'overflowX') && inner(box).scrollWidth > box.clientWidth + 8 && box.clientWidth) cut.add(`the right part of a box that scrolls sideways${quote(box)}`);
+      if (box.tagName === 'TEXTAREA' && rest(box) > 8) cut.add('the rest of a long text field');
+    }
+  }
+
+  Object.defineProperty(window, key, { value: {
+    size, go,
+    // Whether something still moves towards an end or a picture in the window is not there yet.
+    moving: () => document.getAnimations().some((a) => a.playState === 'running' && a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime))
+      || [...document.images].some((i) => !i.complete && inWindow(i.getBoundingClientRect())),
+    // The page itself wants to go elsewhere or to load again after a while. It stays as the visitor met it.
+    stay() { if (document.querySelector('meta[http-equiv="refresh" i]')) window.stop(); },
+
+    // Keeps in mind what the first window showed, lets nothing stick, and makes each box that scrolls as high as what it holds.
+    // Returns where the first window stopped showing everything.
+    open() {
+      let start = scrollY > 1 ? 0 : Math.floor(visualViewport.height);
+      const elements = [...all()];
+      for (const e of elements) if (shown(e) && [...words(e), ...(painted(e) ? [e.getBoundingClientRect()] : [])].some(inFirst)) seenFirst.add(e);
+      scrollTo({ top: 0, behavior: 'instant' });
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('* { scroll-snap-type: none !important; scroll-behavior: auto !important; content-visibility: visible !important; pointer-events: auto !important }');
+      for (const root of [document, ...elements.map((e) => e.shadowRoot).filter(Boolean)]) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+
+      // The window takes over how the root element scrolls, or, where that says nothing, how the body does.
+      const own = css(html());
+      source = document.body && own.overflowX === 'visible' && own.overflowY === 'visible' ? document.body : html();
+      const closed = (value) => /hidden|clip/.test(value);
+      locked = { x: closed(css(source).overflowX), y: closed(css(source).overflowY) };
+      below = locked.y && Math.max(html().scrollHeight, document.body?.scrollHeight ?? 0) > innerHeight + 20;
+
+      for (const e of elements) {
+        if (css(e).position !== 'sticky') continue;
+        const before = e.getBoundingClientRect();
+        set(e, { position: 'relative', inset: 'auto' });
+        stays.add(e);
+        if (inFirst(before) && Math.abs(e.getBoundingClientRect().top - before.top) > 2) start = Math.min(start, before.top);
+      }
+
+      const boxes = new Set(elements.filter((e) => scrollsBox(e, 'overflowY'))), closedBoxes = new Set(), lifted = new Set(), things = content();
+      const layerOf = (e) => { let layer = null; for (let p = e; p; p = up(p)) if (css(p).position === 'fixed') layer = p; return layer; };
+      const moving = content(true).filter(({ e }) => !layerOf(e));
+      // A box in a layer that stays in place grows only when the layer hides nothing and has room below; then it moves with the page.
+      const lift = (e) => {
+        const layer = layerOf(e);
+        if (!layer || lifted.has(layer)) return true;
+        const r = layer.getBoundingClientRect();
+        if (covers(layer, things) !== null || moving.some(({ r: other }) => other.bottom > r.bottom && other.left < r.right - 2 && other.right > r.left + 2)) return false;
+        set(layer, { position: 'absolute', inset: 'auto', top: '0px', left: '0px', margin: '0px', 'box-sizing': 'border-box', width: `${r.width}px`, height: `${r.height}px`, 'max-height': 'none' });
+        const now = layer.getBoundingClientRect();
+        set(layer, { top: `${r.top - now.top}px`, left: `${r.left - now.left}px` });
+        lifted.add(layer);
+        return true;
+      };
+      // From the innermost box outwards, again until nothing changes: a box that grew needs room in all that hold it.
+      elements.reverse();
+      for (let pass = 0, changed = true; pass < 6 && changed; pass++) {
+        changed = false;
+        for (const e of elements) {
+          if (!(boxes.has(e) || grown.has(e)) || closedBoxes.has(e) || rest(e) <= 1) continue;
+          if (boxes.has(e) && !opened.has(e)) {
+            if (!lift(e)) { closedBoxes.add(e); continue; }
+            const r = e.getBoundingClientRect(), moved = inner(e).scrollTop > 1;
+            if (inFirst(r)) start = Math.min(start, Math.max(0, moved ? r.top : r.bottom));
+            inner(e).scrollTop = 0;
+            opened.add(e);
+          }
+          const most = MOST_WINDOWS * innerHeight, height = parseFloat(css(e).height) + rest(e);
+          if (height > most) closedBoxes.add(e);
+          set(e, { height: `${Math.min(height, most)}px`, 'max-height': 'none', 'flex-shrink': '0', transition: 'none' });
+          for (let p = up(e); p && p !== html(); p = up(p)) grown.add(p);
+          changed = true;
+        }
+      }
+      return start;
+    },
+
+    // Once down the page, so that what comes late is there. Finds what stays in the window meanwhile, whatever keeps it there.
+    async walk() {
+      const places = () => new Map([...all()].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => inWindow(r) && r.height < innerHeight * 3));
+      let before = places();
+      for (let stop = 0; stop < 40; stop++) {
+        const from = scrollY;
+        await go(from + innerHeight * 0.8);
+        await wait(80);
+        const after = places();
+        if (scrollY - from > 50) for (const [e, r] of after) {
+          if (e === document.body || e === html() || !before.has(e) || Math.abs(before.get(e).top - r.top) > 2) continue;
+          let outer = up(e);
+          while (outer && !stays.has(outer)) outer = up(outer);
+          if (!outer) stays.add(e);
+        }
+        before = after;
+        if (scrollY + innerHeight < size().height - 1 && scrollY > from) continue;
+        // The end may be the moment to load more.
+        await wait(400);
+        if (scrollY + innerHeight >= size().height - 1 || scrollY <= from) break;
+      }
+      await go(0);
+      await wait(80);
+    },
+
+    // Takes away what stays in place and covers content where the page stands now. Returns the highest such place in the page.
+    uncover() {
+      const things = content();
+      let highest = null;
+      for (const e of all()) if (css(e).position === 'fixed') stays.add(e);
+      for (const bar of stays) {
+        if (hidden.has(bar) || !bar.isConnected || !shown(bar)) continue;
+        const at = covers(bar, things);
+        if (at === null) continue;
+        highest = Math.min(highest ?? Infinity, Math.max(0, at + scrollY));
+        hidden.add(bar);
+        if (![bar, ...bar.querySelectorAll('*'), ...(bar.shadowRoot ? all(bar.shadowRoot) : [])].some((e) => seenFirst.has(e))) late.push(quote(bar));
+        name(bar);
+        set(bar, { opacity: '0', transition: 'none', animation: 'none' });
+      }
+      return highest;
+    },
+
+    // What is in no picture although the page holds it.
+    unseen() {
+      name(html());
+      return [...(below && !opened.size ? ['what lies below the first window, because the page does not scroll there'] : []), ...cut,
+        ...late.map((words) => `a part that stays in place and is not in the first picture${words}`)];
+    },
+  } });
+}

@@ -1,6 +1,6 @@
 // The headless browser hb draws pages with: found on this machine, driven over the Chrome DevTools protocol through a pipe
 // with Node's own modules, so no npm dependency is needed. `hb ui inspect` (src/ui-inspect.mjs), the drawn tests and the
-// first look of a task's run (first-look-shown.mjs) use it. Two copies are shipped, byte-identical: components/backlog/lib (hb
+// first look of a task's run (first-look-page.mjs) use it. Two copies are shipped, byte-identical: components/backlog/lib (hb
 // itself) and components/workflows/.shared (a workflow step).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -45,12 +45,12 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
 // commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
 // close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
-// (WebGL) on the processor, for a test that asks for it; without it a page gets no 3D at all.
+// (WebGL) on the processor, for who asks for it; without it a page gets no 3D at all. `env` is the browser's environment.
 export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false,
-  isolateSites = false } = {}) {
+  isolateSites = false, env = process.env } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
   // --disable-gpu alone still starts Chrome's software 3D renderer, which loads the system's graphics drivers before the
-  // first frame; --disable-software-rasterizer leaves it out (DH-2753). The software 3D a test asks for is SwiftShader,
+  // first frame; --disable-software-rasterizer leaves it out (DH-2753). The software 3D is SwiftShader,
   // which comes with the browser and needs no graphics card (DH-2892).
   const drawing = software3d ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu', '--disable-software-rasterizer'];
   // With isolateSites a frame without an origin runs in a process of its own, so one that hangs does not stop the page (DH-2899).
@@ -59,7 +59,7 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
     '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
     ...drawing, ...processes, '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
+  ], { env, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
   const pending = new Map();

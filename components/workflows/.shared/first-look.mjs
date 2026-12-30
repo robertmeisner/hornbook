@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { askAgent, spellings } from './first-look-agent.mjs';
+import { askAgent, withoutFolders } from './first-look-agent.mjs';
 import { programs } from './first-look-processes.mjs';
 import { Missing, VIDEO, prepare } from './first-look-shown.mjs';
 import { STOP_SIGNALS } from './process-tree.mjs';
@@ -23,22 +23,37 @@ const LATE_MS = 10 * 1000;
 
 const KEYS = ['open', 'run', 'who', 'goal'];
 // The line, also as a list item, as a box to tick, bold or in backticks: the marks before the words, those at the colon, the rest.
-const LINE = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?([`*_]*)First look([`*_]*:[`*_]*)[ \t]*(.*)$/gmi;
+const LINE = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?([`*_]*)First look([`*_]*[ \t]*:[`*_]*)[ \t]*(.*)$/i;
+const FIELD = /^\s*(?:open|run|who|goal)\s*:/i;
 
 // The look a task asks for: { open, run, who, goal }, { problem } for a line that cannot be read, or null without a line.
 // Only a line of its own in the Scope counts, so a sentence that mentions a first look asks for none.
 export function askedLook(message) {
   const [, scope = ''] = /^Scope:[ \t]*\n?([\s\S]*?)(?=^Excluded:|(?![\s\S]))/m.exec(message.replace(/\r\n/g, '\n')) ?? [];
-  // A backtick opened before the words and not closed at the colon ends the line.
-  const lines = [...scope.matchAll(LINE)].map(([, before, colon, rest]) => (before.includes('`') && !colon.includes('`') ? rest.trim().replace(/`$/, '') : rest).trim());
-  if (!lines.length) return null;
-  if (lines.length > 1) return { problem: `the Scope holds ${lines.length} lines that begin with "First look:", and one look is possible` };
+  const found = [], rows = scope.split('\n');
+  for (const [i, row] of rows.entries()) {
+    const [, before, colon, rest] = LINE.exec(row) ?? [];
+    if (rest === undefined) continue;
+    let line = rest.trim();
+    // An editor may have wrapped the line. What follows up to a blank line, a list item or a heading belongs to it: joined where
+    // its indent, a bar or the name of a part says so, else named, so that no part is lost in silence.
+    for (const next of rows.slice(i + 1)) {
+      if (/^\s*(?:$|[-*+][ \t]|\d+[.)][ \t]|#|```|~~~)/.test(next) || LINE.test(next)) break;
+      const part = FIELD.test(next);
+      if (!(part || /^[ \t]/.test(next) || /^\||\|\s*(?:open|run|who|goal)\s*:/i.test(next) || line.endsWith('|'))) return { problem: `it goes on in the next line ("${next.trim().slice(0, 40)}"), so put all of it into one line, or a blank line after it` };
+      line += `${part && !line.endsWith('|') ? ' |' : ''} ${next.trim()}`;
+    }
+    // A backtick opened before the words and not closed at the colon ends the line.
+    found.push(before.includes('`') && !colon.includes('`') ? line.replace(/`[.,;]?$/, '') : line);
+  }
+  if (!found.length) return null;
+  if (found.length > 1) return { problem: `the Scope holds ${found.length} lines that begin with "First look:", and one look is possible` };
   const look = {};
   // A bar parts two fields only before a field's name, so a command may hold one.
-  for (const part of lines[0].split(/\|(?=\s*(?:open|run|who|goal)\s*:)/i)) {
+  for (const part of found[0].split(/\|(?=\s*(?:open|run|who|goal)\s*:)/i)) {
     const [, name, written] = /^\s*(\w+)\s*:\s*(.*?)\s*$/.exec(part) ?? [];
     // Backticks around a whole value are the task's way to write it, and a shell would run what stands between them.
-    const value = written?.replace(/^`([^`]*)`$/, '$1').trim();
+    const value = written?.replace(/^`([^`]*)`[.,;]?$/, '$1').trim();
     const key = name?.toLowerCase();
     if (!KEYS.includes(key)) return { problem: `"${part.trim()}" is none of open:, run:, who: and goal:` };
     if (key in look) return { problem: `${key}: is there twice` };
@@ -138,10 +153,16 @@ const both = (folder) => { try { return [folder, fs.realpathSync.native(folder)]
 // The folders neither the agent nor its message may name: the project, its main checkout, and the run's. One that holds the
 // home folder names nothing by itself.
 function hiddenFolders(source, art, home) {
+  const git = (...args) => execFileSync('git', args, { cwd: source, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   let main = [];
-  try { main = [path.dirname(path.resolve(source, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: source, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim()))]; } catch { /* no main checkout */ }
+  try {
+    const common = path.resolve(source, git('rev-parse', '--git-common-dir'));
+    // A bare repository stands for itself; what lies beside it is not the project's.
+    const bare = path.basename(common) !== '.git' || git(`--git-dir=${common}`, 'rev-parse', '--is-bare-repository') === 'true';
+    main = [bare ? common : path.dirname(common)];
+  } catch { /* no main checkout */ }
   const holdsHome = (folder) => home && !path.relative(folder, home).startsWith('..') && !path.isAbsolute(path.relative(folder, home));
-  return [...new Set([source, art, ...main].flatMap(both))].filter((folder) => !holdsHome(folder)).sort((a, b) => b.length - a.length);
+  return [...new Set([source, art, ...main].flatMap(both))].filter((folder) => !holdsHome(folder));
 }
 
 // The step. Writes the answer of this round, or the reason why there is none, and leaves nothing running and no folder behind.
@@ -168,7 +189,7 @@ export async function look(art, round, provider, model, { source = process.cwd()
     for (const name of ['agent', 'seen', 'tmp']) fs.mkdirSync(path.join(root, name));
     const head = readJson(path.join(art, 'review-heads', `${two(round)}.json`))?.head;
     const hidden = hiddenFolders(source, art, env.HOME || env.USERPROFILE);
-    const clean = (text) => [...hidden, root].reduce((t, folder) => t.replace(new RegExp(spellings(folder), 'gi'), '…'), text);
+    const clean = (text) => withoutFolders(text, [...hidden, root]);
     work = (async () => {
       if (!head) throw new Missing('the commit of this review round is not recorded');
       const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: at, open: (start) => {

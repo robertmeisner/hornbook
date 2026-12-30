@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { finalRun } from '../src/verdict-recording.mjs';
 import { suggestionTitle } from '../src/suggestions.mjs';
 import { MAX_RECORD_CHARS, noteTaskRecord } from '../src/task-record.mjs';

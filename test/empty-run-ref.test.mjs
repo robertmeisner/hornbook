@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { git, run, setup, tmp } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 

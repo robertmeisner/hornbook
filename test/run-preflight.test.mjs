@@ -10,7 +10,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { writeFile } from '../src/util.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { taskRunLimitCheck, prepareRun, runChildEnv } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { preflightRun, readRunInput, releaseSourceWarnings } from '../src/run-preflight.mjs';

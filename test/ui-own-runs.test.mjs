@@ -13,7 +13,7 @@ import { ownRunsReader } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import * as archonCalls from '../src/archon.mjs';
 import * as runListings from '../src/run-listings.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { writeJson } from '../src/util.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { readJournal, runHref } from '../src/ui-workflows.mjs';

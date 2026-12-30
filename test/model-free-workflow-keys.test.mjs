@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { toolPath } from '../src/tools.mjs';

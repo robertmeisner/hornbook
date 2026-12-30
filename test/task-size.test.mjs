@@ -78,8 +78,9 @@ test('the hornbook-task run message includes the claim baseline, with and withou
   // Over 24000 characters is refused for a command-line workflow before Archon runs; runWorkflow has no check of its own.
   assert.throws(() => preflightRun(project, 'hornbook-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24,000-character limit: hornbook-groom takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file\n${BRIEF_POINTER}` });
   assert.equal(preflightRun(project, 'hornbook-groom', 'x'.repeat(24000), {}).message.length, 24000);
-  const source = fs.readFileSync(path.join(import.meta.dirname, '../src/archon.mjs'), 'utf8');
+  const source = fs.readFileSync(path.join(import.meta.dirname, '../src/run-start.mjs'), 'utf8');
   const runWorkflow = source.slice(source.indexOf('export async function runWorkflow'), source.indexOf('\n}\n', source.indexOf('export async function runWorkflow')));
+  assert.match(runWorkflow, /^export async function runWorkflow\(/);
   assert.doesNotMatch(runWorkflow, /24000|message\.length/);
 });
 

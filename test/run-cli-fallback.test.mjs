@@ -22,7 +22,7 @@ const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-cli-fallback-'));
 const install = path.join(root, 'program files', 'hornbook');
 for (const dir of ['bin', 'src', 'components/backlog']) fs.cpSync(path.join(ROOT, dir), path.join(install, dir), { recursive: true });
 const cli = path.join(install, 'bin/hb.mjs');
-const archon = await import(pathToFileURL(path.join(install, 'src/archon.mjs')).href);
+const archon = await import(pathToFileURL(path.join(install, 'src/run-start.mjs')).href);
 const detach = await import(pathToFileURL(path.join(install, 'src/detach.mjs')).href);
 
 // A configured project: the backlog component, an active release whose Archon is a stand-in, and the ledger that

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { git, task } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
-import { resolveTaskLaunch } from '../src/archon.mjs';
+import { resolveTaskLaunch } from '../src/run-start.mjs';
 import { checkBuildCapacity } from '../src/run-prepare.mjs';
 import { appendRunsLine } from '../src/verdict-recording.mjs';
 import path from 'node:path';

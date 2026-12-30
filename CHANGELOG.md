@@ -6,6 +6,58 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.879] - 2026-12-30
+
+### Before you update
+
+1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.879`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.879` in the project instead, and write `npx hb` wherever these notes say `hb`. (`hb update` is something else: it renews the pinned parts of a project.)
+2. **Settle stopped builds.** They cannot go on after step 3. `hb brief` names those that wait at a usage limit or were cut off. Continue one with `hb run --resume <run-id> --as <who claimed the task>`.
+3. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder, and commit and push what it changes, together with `package.json` and its lock file when hb is in there. On your other computers, do step 1 again, pull and run `hb sync`. When hb is in the project's `package.json`, pull first, then run `npm install` and `npx hb sync` instead. [Updating](docs/guide/updating.md).
+4. **Start `hb ui` again** on every computer where you use it, and read what it prints in the terminal: it ends an Archon console that an older hb left running, or says why it did not and gives the command that ends it (see below).
+
+If you come from a version before 0.12.864, read "Before you update" of 0.12.864 below too: since then some commands print less unless you ask for all of it. If you come from a version before 0.12.722, restart the computer before step 4: `hb ui` does not notice a console that old.
+
+### Show a finished result to somebody who does not know the project
+
+- Whoever builds or reviews a page, a video or a program knows what it is meant to say, and no longer sees where it fails to say it. Put one line of its own into the Scope of a task, and an agent that knows nothing about your project looks at the finished result while the review runs, says how it understands it, and the review reports where that differs from the task: `First look: open: site/tickets.html | who: a visitor on a phone | goal: buy two tickets`.
+- It works for pages, pictures, videos, texts and what a program prints. A page needs Chrome or Chromium on the computer that builds, a video needs `ffmpeg`. It costs one short call of a model and mostly runs beside the review. When a task is refined, hb proposes the line if its main result is something people look at or use, and you approve it with the task. Without the line nobody looks and no model starts.
+- The look shows a long form to its end, also inside a dialog, and names what did not fit in its pictures. When the end of a video file is missing but the rest can still be played, it says so, and a page it opens cannot store a download on your computer. A command you name in the line does not get the environment variables that hb knows as keys or logins of your agents; it can still read a key kept in a file.
+
+[A first look at a finished result](docs/guide/first-look.md).
+
+### `hb ui` no longer uses an old Archon console without protection
+
+- Since 0.12.873 the console refuses what other websites send it, but one that was left running over the update did not. `hb ui` now notices such a console and no longer links to it. It ends it when it can prove that hb started it and no workflow run is in progress in it. Otherwise it says in its terminal why it left it running and how to end it; do that once its runs are done, because until then it still answers other websites. The Archon console link then opens a protected one.
+
+### Finished work lands without somebody starting each step
+
+- `hb pump` works in the background: it builds what is ready, checks finished tasks together and lands them. When it is not running, `hb brief` and `hb start` now tell the coordinator to start it, with the whole command: `hb pump --as <you> --land --continuous --detach`. Before, both advised landing by hand, and finished work waited until somebody came back. Landing by hand still works for a task that has to land now, and it stays the only way when your tasks are on a private remote. [Landing tasks together](docs/guide/landing-together.md).
+
+### Accept a film or another file that stays outside Git
+
+- A new page shows how to review, accept and hand over exactly the file that was finished, when it must not go into Git: a small text file names it by its content, and `hb store get` hands out those bytes. [Results that stay outside Git](docs/guide/results-outside-git.md).
+- `hb store put` now replaces a stored copy that is damaged. Before, it kept the damaged one and said nothing.
+
+### The same state on every computer
+
+- A task accepted on one computer reads as done on every other one: hb now fetches the branches your tasks land on, usually `main`, together with the backlog. Before, it stayed at Verify there until somebody ran `git fetch`.
+- The Live page of `hb ui` names a build with its title from the start, and says that a slow task list is still being read; before, it said that the backlog cannot be read.
+- With two copies of a project open, the dashboard now counts each task once also while one of them cannot be read, and a project it could not read at its start appears once that is repaired.
+- A task that has landed keeps its place in every list when the task it was built on goes back for repair. Before, it fell back to an early stage although nothing about it had changed.
+
+### Numbers and lists you can use sooner
+
+- `hb runs report` and `hb metrics` leave out the hours in which the computer slept, so a run over night no longer looks ten hours long. hb can measure this only on Linux and WSL; for every other run, and for runs from before this version, the report says for how many it does not know.
+- The first list of the tasks of a large project in a new copy appears sooner: with 3,100 tasks after 74 seconds instead of 135 on our computer. Later lists are as fast as before.
+
+### Smaller things
+
+- The first click on the task board or the Archon console says that it is downloading, how much, and that this happens once per version, and the page waits for it. Before, it only said that the program was starting, and the task board gave up after two minutes even while it was still downloading.
+- [The README](README.md) links a five-minute film that shows how Hornbook works.
+- In its list of ideas that nobody has yet weighed against the project's goals, `hb brief` puts those with five or more notes first, shows how many notes each has, and names what you can do: keep collecting, refine one outcome, or split the idea.
+- In a [tryout](docs/guide/tryout.md), agents use a reviewed change and list its faults. Once the coordinator has confirmed them, hb now names one next step that works for each person; before, some of the steps it named were refused.
+- The check before a landing also works when other programs have used up the computer's file watchers.
+
 ## [0.12.873] - 2026-12-30
 
 ### Before you update

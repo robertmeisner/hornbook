@@ -21,9 +21,10 @@ import { giveUpInstead, prepareRecovery } from './run-resume.mjs';
 import { resolveTaskLaunch } from './run-start.mjs';
 import { otherEngineTaskRows, checkBuildCapacity, continuedSignInStop, prepareRun } from './run-prepare.mjs';
 import { prepareMessage, removeMessageFile, removeTempDir, restoreMessageFile, runMessageRoute } from './run-preflight.mjs';
-import { quotaWatcher } from './run-stops.mjs';
+import { projectSleeps, quotaWatcher } from './run-stops.mjs';
+import { sleepWatch } from './run-sleep.mjs';
 import { appendRunsLine, checkRun, claudeConfigOf, journalLines, lastAttemptOf, launchLine, recordedHere, withRecordLock, writeDeliveryLine } from './verdict-recording.mjs';
-import { runArtifacts } from './run-verify.mjs';
+import { runArtifacts, runArtifactsOf } from './run-verify.mjs';
 import { forgetSavedListing } from './run-listings.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { cleanFinished } from './clean-finished.mjs';
@@ -886,7 +887,9 @@ export async function supervise() {
   // this message before it exits, so the attempt never names its dead pid with no handoff.
   if (attempt) { try { handoffTaskAttempt(attempt, process.pid); } catch { /* spawnTaskArchon hands it to Archon below */ } }
   try { process.send?.('owned', () => {}); } catch { /* the stager is already gone */ }
-  const beatTimer = setInterval(beat, timing.heartbeatMs);
+  const sleepWatcher = sleepWatch({ append: (row) => appendRunsLine(project, row), attempt: Number(continuation?.attempt) || 0, say: (m) => out(`${m}\n`) });
+  if (runId) sleepWatcher.named(runId);
+  const beatTimer = setInterval(() => { beat(); sleepWatcher.look(); }, timing.heartbeatMs);
   // A Claude protected run takes its dedicated key from this supervisor's environment, once, into the helper that adds it
   // to the client's requests. The key reaches no file, argument or run environment (DH-2135).
   let helper;
@@ -944,7 +947,7 @@ export async function supervise() {
       ...(task && { task }), ...(deliveryLaunch && { deliveryLaunch }), ...(claudeConfig && { claudeConfig }), ...(profile && { profile }), ...(quotaSource && { quotaSource }),
       ...(boundary && { stepBoundary: boundary.dir }),
       ...(continuation && { recovery: continuation.mode, attempt: continuation.attempt, actor: continuation.actor, originalActor: continuation.originalActor, ...(continuation.sourceRun && { sourceRun: continuation.sourceRun }) }),
-      at: new Date().toISOString() });
+      ...sleepWatcher.begun(runId), at: new Date().toISOString() });
     if (boundary) out(`protected run ${id}\n`);
   };
   const onData = (d) => {
@@ -1017,6 +1020,7 @@ export async function supervise() {
       const named = idInLog(log);
       if (named) { try { nameRun(named); } catch { /* the launcher still has the log and the run list */ } }
     }
+    sleepWatcher.end();
     // The launcher or recovery may wait on Archon's end; it never has to wait for the recording that follows.
     out(`archon exited ${code ?? 'none'}\n`);
     clearTimeout(namingTimer);
@@ -1097,6 +1101,11 @@ export async function supervise() {
         await recordDetached(project, runId, actor, currentAttempt, detail, out);
         if (recordedHere.has(runId)) cleanFinished(project, runId, { print: (line) => out(`hb: ${line}\n`) });
       }
+    }
+    const artifacts = !boundary && runArtifactsOf(detail, runId);
+    if (artifacts) {
+      try { await projectSleeps(project, runId, artifacts); }
+      catch (e) { out(`hb: the sleep of the computer during run ${runId} is not added to its record: ${String(e?.message ?? e).split('\n')[0]}\n`); }
     }
     process.exit(code ?? 1);
   };

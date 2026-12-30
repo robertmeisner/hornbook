@@ -12,8 +12,9 @@ import { withArchonHome } from './archon-home.mjs';
 import { statePath } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
-import { deliveryLines, settle, verifyAndRecord, writeDeliveryLine } from './verdict-recording.mjs';
+import { appendRunsLine, deliveryLines, settle, verifyAndRecord, writeDeliveryLine } from './verdict-recording.mjs';
 import { quotaWatcher } from './run-stops.mjs';
+import { sleepWatch } from './run-sleep.mjs';
 import { ledgerChanges } from './task-branch.mjs';
 import { removeMessageFile, removeTempDir } from './run-preflight.mjs';
 import { completeRunListing, prepareRun } from './run-prepare.mjs';
@@ -88,6 +89,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   const quota = quotaWatcher(project);
+  const sleep = sleepWatch({ append: (row) => appendRunsLine(project, row), say: (m) => console.error(m) });
   // A launch that ended before Archon recorded its run leaves no branch hb named for it (DH-1754).
   const dropBranch = () => {
     const line = !branch && where[0] === '--branch' ? dropUnrunBranch(project, where[1]) : null;
@@ -98,7 +100,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // run of an applying release records its Claude config folder, found from the output or from the run list alike.
   const writeFoundRunLine = (id) => {
     // DH-1693: the Archon home the run runs under, so hb ui reads its runs from there too.
-    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(plain.ARCHON_HOME && { archonHome: plain.ARCHON_HOME }), ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }) };
+    const folder = { quotaDomain: prep.quotaDomain ?? null, ...(plain.ARCHON_HOME && { archonHome: plain.ARCHON_HOME }), ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }), ...(prep.billing && { billing: prep.billing }), ...(prep.profile && { profile: prep.profile }), ...(prep.deepseek && { deepseek: true }), ...(quotaSource && { quotaSource }), ...sleep.begun(id) };
     if (prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch, ...folder });
     // Any other run given a task says so too, so the task counts as having a run until its verdict is recorded (DH-383).
     else if (task && !launch) writeDeliveryLine(project, { run: id, workflow, task, ...folder });
@@ -214,6 +216,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
       const status = statusAsker();
       const poll = () => {
+        sleep.look();
         if (stop || limited || exited() || !runId) return;
         const detail = status(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain));
         // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
@@ -247,6 +250,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       child.on('close', (code) => { if (stop || limited) end(); else resolve(code); });
     });
   } finally {
+    // Archon has exited here on every route, so the run was watched to its end.
+    sleep.end();
     clearInterval(poller);
     clearInterval(visibilityTimer);
     clearInterval(viewTimer);

@@ -4,20 +4,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, task } from './backlog-helpers.mjs';
+import { clone, git, task } from './backlog-helpers.mjs';
 import { said } from './ui-fun-fixture.mjs';
-import { until } from './ui-page-helpers.mjs';
+import { install, until } from './ui-page-helpers.mjs';
 import { addressOf, onMain, openPages, shared } from './ui-remote-fixture.mjs';
+import { fetchAside } from '../src/ui-project.mjs';
 import { fetchBacklog, fetchBeside, storeOf } from '../src/ui-remote-git.mjs';
 
-const fetches = (project, beside) => (beside ? fetchBeside(project, beside.code) : fetchBacklog(project));
+const fetches = (project, beside, signal) => (!project.remote ? fetchAside(project, { signal }) : beside ? fetchBeside(project, beside.code) : fetchBacklog(project));
 // The page's fetch, counted: `held(project)` says which project's fetches wait until `release()` or the page's stop.
 function counted(held = () => false) {
   const asked = [], waiting = [];
   const fetchNewest = async (project, { signal, beside }) => {
     asked.push(`${project.key} ${beside ? 'beside' : 'backlog'}`);
     if (held(project)) await new Promise((resolve, reject) => { waiting.push(resolve); signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }); });
-    return fetches(project, beside);
+    return fetches(project, beside, signal);
   };
   return { fetchNewest, asked, of: (key) => asked.filter((a) => a === `${key} backlog`).length, release: () => waiting.splice(0).forEach((go) => go()) };
 }
@@ -90,6 +91,56 @@ test('readings go on for five minutes after the last look, rest then, and a new 
   }
   await page.main(`/p/${key}/tasks`);
   await until(() => of(key) === 8, 'the reading of the new look');
+});
+
+// DH-3081: what another computer did to a folder's backlog arrives by itself, while somebody looks.
+test('a folder is fetched each minute somebody looks, keeps the last state with its age when a fetch fails, and asks no remote again that wants a sign-in', async (t) => {
+  const { root, remote, project } = shared(), other = path.join(root, 'other.git'), { fetchNewest, of } = counted();
+  fs.cpSync(remote, other, { recursive: true });
+  let signIn = false;
+  const page = await openPages(t, { projects: [install(clone(root, remote, 'local'))], remotes: [addressOf(other)], fetchNewest: (p, more) => { const wanted = signIn && !p.remote; return fetchNewest(p, more).catch((e) => { if (wanted) return { signIn: true }; throw e; }); } }), [watched] = page.keys;
+  const list = '/p/shop/tasks?layout=list', bar = (html) => said(/<header[\s\S]*?<\/header>/.exec(html)[0]), lines = (words) => [...page.out.said, ...page.out.noted].filter((l) => words.test(l)).length;
+  await page.started();
+  await page.main(list);
+  // A minute that brings no fetch has done its work once the other project, looked at all the time, was read again.
+  const minute = async (due, what) => {
+    const seen = of(watched), none = of('shop') === due;
+    page.forward(60);
+    await page.main(`/p/${watched}/tasks`);
+    const over = () => (none ? of(watched) > seen : of('shop') >= due);
+    await until(() => { if (!over()) page.tick(); return over(); }, what);
+    assert.equal(of('shop'), due, what);
+  };
+  const start = of('shop');
+  for (let m = 1; m <= 7; m += 1) await minute(start + Math.min(m, 5), `minute ${m} of a look brings another fetch for five minutes`);
+  task(project, ['new', 'Gift cards'], { as: 'claude:coord' });
+  await page.main(list);
+  await page.sees(list, (html) => html.includes('Gift cards'), 'the new task after a rest');
+  assert.equal(of('shop'), start + 6);
+
+  fs.renameSync(remote, `${remote}.away`);
+  for (let m = 1; m <= 3; m += 1) { await page.main(list); await minute(start + 6 + m, `minute ${m} without the remote`); }
+  const old = await page.sees(list, (html) => /Backlog \d+ min old/.test(bar(html)), 'the age of the last state');
+  assert.match(old, /Gift cards/, 'the last state stays');
+  await until(() => lines(/asks again by itself/) > 0, 'the line in the terminal');
+  assert.equal(lines(/asks again by itself/), 1, 'the terminal names it once');
+
+  signIn = true;
+  await minute(start + 10, 'a remote that wants a sign-in');
+  await until(() => lines(/asks for a sign-in/) > 0, 'the line about the sign-in');
+  for (let m = 1; m <= 3; m += 1) { await page.main(list); await minute(start + 10, 'the remote is not asked again'); }
+  assert.match(bar((await page.get(list)).html), /Backlog \d+ min old/);
+  assert.equal(lines(/asks for a sign-in/), 1);
+  // Somebody signs in with another command, which fetches the backlog.
+  signIn = false;
+  fs.renameSync(`${remote}.away`, remote);
+  fs.writeFileSync(path.join(root, 'local/.git/hb/last-fetch'), `${Date.now() + 3600000}\n`);
+  page.forward(60);
+  page.tick();
+  assert.equal(of('shop'), start + 10, 'a fetch of another command stands for its own');
+  await page.sees(list, (html) => !/Backlog \d+ min old/.test(bar(html)), 'the newest backlog');
+  await page.main(list);
+  await minute(start + 11, 'it is asked again after the sign-in');
 });
 
 test('a remote that never answers is asked once, is named after a minute, delays no other project, and ends with the page', async (t) => {

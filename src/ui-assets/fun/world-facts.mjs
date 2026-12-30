@@ -4,7 +4,7 @@
 // known is null, and a thing of which a required number is not known is null as a whole.
 import { dayOf } from './days.mjs';
 import { minutes } from './draw.mjs';
-import { first, landingNow, sentence, stations, told, working, worthTelling } from './now.mjs';
+import { ELSEWHERE, elsewhere, first, landingNow, sentence, stations, stopped, told, working, worthTelling } from './now.mjs';
 import { HOUR, moves } from './past.mjs';
 
 // The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, whose
@@ -46,6 +46,7 @@ const STEP_KIND = {
   task: [[/^implement/, 'build'], [/review/, 'review'], [/^fix|^repair/, 'repair'], [/verify|check|gate/, 'check'], [/./, 'build']],
 };
 function workOf(run) {
+  if (run.elsewhere) return { workflow: 'task', step: null, kind: 'build', doing: ELSEWHERE };
   const { workflow, kind, doing } = WORK[run.workflow] ?? { workflow: 'task' }, step = run.step?.split(', ').at(-1) ?? null;
   if (kind) return { workflow, step, kind, doing: doing ?? DOING[kind] };
   const own = run.workflow !== 'hornbook-task' && !WORK[run.workflow], by = STEP_KIND[workflow].find(([says]) => says.test(step ?? '-'))[1];
@@ -54,6 +55,8 @@ function workOf(run) {
 // Where work of a kind stands when its task does not say it.
 const STANDS = { draft: 'refine', question: 'refine', settle: 'refine', build: 'build', repair: 'build', review: 'review', check: 'review', merge: 'landing' };
 const nameOf = (run) => `${run.kind}${run.task ? ` of ${run.task}` : ''}`;
+// Every agent of a project: its runs here and the builds on other computers (DH-3081).
+const runsOf = (p) => [...p.runs, ...elsewhere(p)];
 const plain = (step) => step.replaceAll('-', ' ');
 
 function agentOf(run, at) {
@@ -119,7 +122,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   const p = now.projects.find((x) => x.key === key), record = history?.projects.find((x) => x.key === key), t = Date.parse(now.at);
   if (!p?.runs || !p.tasks || !record || !finished) return null;
   const last = new Map(moves(record, -Infinity, t).map((m) => [m.task, m])), runs = new Map();
-  for (const run of [...p.runs].sort((a, b) => Boolean(a.stopped) - Boolean(b.stopped))) if (run.task && !runs.has(run.task)) runs.set(run.task, run);
+  for (const run of runsOf(p).sort((a, b) => Boolean(a.stopped) - Boolean(b.stopped))) if (run.task && !runs.has(run.task)) runs.set(run.task, run);
   // When a task came to its station. Inside the page's Build no record says when it went to its review or back from it.
   const sinceOf = (task, place, station, kind) => {
     const move = last.get(task.id), info = record.tasks[task.id];
@@ -137,7 +140,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   }));
   // A task that is off the list and in the finished work is done; one that is only off the list is not known.
   const over = (id) => { const f = finished.get(id); return f && (!past || (f.time ?? -Infinity) <= t) ? 'done' : undefined; };
-  const at = new Map(tasks.map((x) => [x.key, x.station])), agents = p.runs.map((run) => agentOf(run, at.get(run.task) ?? over(run.task))), landing = landingOf(landingNow(p));
+  const at = new Map(tasks.map((x) => [x.key, x.station])), agents = runsOf(p).map((run) => agentOf(run, at.get(run.task) ?? over(run.task))), landing = landingOf(landingNow(p));
   const done = past ? finished.countAt(t) : finished.list.length, went = moves(record, t - HOUR, t), busy = working(p).length + (landing ? 1 : 0);
   const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
   const state = {
@@ -150,7 +153,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
     // hb has the computer's load only as a share and does not count the checks that wait for a place.
     done: { count: done, listed: done, today }, computer: null, testPlaces: null,
     others: past ? [] : now.projects.filter((x) => x !== p && x.runs && x.tasks).map((x) => ({
-      key: x.key, name: x.name, release: x.release, needsYou: x.waiting, agents: working(x).length, stopped: x.runs.length - working(x).length,
+      key: x.key, name: x.name, release: x.release, needsYou: x.waiting, agents: working(x).length, stopped: stopped(x).length,
       landing: Boolean(landingNow(x)), failed: landingNow(x) ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
     })),
   };
@@ -178,7 +181,7 @@ function allFacts({ now, history, finished, past }) {
   const { projects } = now, readable = (p) => Boolean(p.runs && p.tasks);
   if (!history || !finished || !projects.some(readable)) return null;
   const parts = projects.map((p) => {
-    const names = (list) => (list ?? []).map((x) => named(p.key, x)), own = { ...p, tasks: names(p.tasks), runs: names(p.runs), lately: names(p.lately), landing: p.landing && named(p.key, p.landing) };
+    const names = (list) => (list ?? []).map((x) => named(p.key, x)), own = { ...p, tasks: names(p.tasks), runs: names(p.runs), elsewhere: names(p.elsewhere), lately: names(p.lately), landing: p.landing && named(p.key, p.landing) };
     const record = history.projects.find((x) => x.key === p.key);
     return { ...worldFacts({ now: { at: now.at, projects: [own] }, history: { projects: [record ? recordOf(record) : { ...NOTHING, key: p.key }] }, finished, key: p.key, past }), readable: readable(p) };
   });
@@ -244,7 +247,7 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
   }
 
   for (const [i, x] of b.agents.entries()) {
-    const old = before.get(x.id), more = { agent: x.id, task: x.task }, name = nameOf(is.project.runs[i]);
+    const old = before.get(x.id), more = { agent: x.id, task: x.task }, name = nameOf(runsOf(is.project)[i]);
     if (!old) add('agent-start', x.id, x.station, 'plain', `An agent starts: ${name}`, more);
     if (x.stopped && !old?.stopped) add('agent-stop', x.id, x.station, 'bad', x.words, more);
     else if (old && x.stepName && x.stepName !== old.stepName) add('agent-step', x.id, x.station, 'plain', `${name} goes on to ${x.stepName}`, { ...more, step: x.step });

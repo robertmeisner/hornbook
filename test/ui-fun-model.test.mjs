@@ -8,6 +8,7 @@ const { ONLY_HERE, SWITCHED_OFF, first, moments, sentence, stations } = await im
 const { draw } = await import('../src/ui-assets/fun/draw.mjs').catch(missing);
 const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
 const { worldFacts, worldMoments } = await import('../src/ui-assets/fun/world-facts.mjs').catch(missing);
+const { aboutThing } = await import('../src/ui-assets/fun/world-card.mjs').catch(missing);
 const { stateAt } = await import('../src/ui-assets/fun/past.mjs').catch(missing);
 const { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
 const made = (fn, what) => assert.equal(typeof fn, 'function', `the model of Fun mode says ${what}`);
@@ -64,10 +65,11 @@ test('a project in remote mode is named as such and never makes the sentence say
   ]) assert.equal(sentence(now(...state)), says, what);
 });
 
-test('in remote mode the agents and the landing keep their place as switched off, and nothing of this computer is drawn', () => {
+test('in remote mode the landing keeps its place as switched off, the agents are those the backlog names, and nothing of this computer is drawn', () => {
   const part = (html, name) => new RegExp(`<section class="fun-part part-${name}"[\\s\\S]*?</section>`).exec(html)?.[0].replace(/<[^>]*>/g, ' ') ?? '';
   const figures = { cpu: 37, places: { taken: 1, limit: 3 } }, alone = draw({ ...now(remote({ tasks: ready(1) })), computer: figures });
-  for (const name of ['agents', 'landing']) assert.ok(part(alone, name).includes(SWITCHED_OFF), name);
+  assert.ok(part(alone, 'landing').includes(SWITCHED_OFF));
+  assert.match(part(alone, 'agents'), /No build on another computer is on record\./);
   assert.match(alone, /The backlog was read 1 d 1 h ago\./);
   assert.doesNotMatch(alone, /37% busy|test places|No agent is at work|Nothing is landing/);
   assert.equal(stations(remote({ tasks: ready(1) })).find((s) => s.name === 'Landing').tasks, null, 'no zero over the landing');
@@ -77,6 +79,11 @@ test('in remote mode the agents and the landing keep their place as switched off
   assert.match(both, /37% busy/, 'the figures of this computer belong to the project here');
   assert.match(both, /data-key="project:shelf:remote"/);
   assert.doesNotMatch(both, /data-key="project:shelf:(running|paused)"/, 'no zero of runs beside its name');
+  // DH-3081: with a build on another computer that project has its number, and still no word of paused runs.
+  const elsewhere = [{ id: 'elsewhere-SH-1', task: 'SH-1', title: 'One', holder: 'codex:w1', at, minutes: 23 }], built = draw(now(project(), remote({ key: 'shelf', name: 'shelf', elsewhere })));
+  assert.match(built, /1 agent is at work; shelf is in remote mode\./);
+  assert.match(built, /data-key="project:shelf:running"[^>]*><b>1<\/b> run</);
+  assert.doesNotMatch(built, /data-key="project:shelf:paused"/);
   const world = facts(now(remote({ tasks: ready(1) })));
   assert.ok(world.state, 'a 3D world is told of it too');
 });
@@ -91,6 +98,9 @@ test('what failed comes first, then what stopped, then what waits for a person, 
   assert.match(seen[0].text, /test\/a\.test\.mjs/);
   assert.match(seen[3].text, /DH-7.*approve the design/);
   assert.deepEqual(first(now(project({ runs: [run('a')], lately: [{ kind: 'run', id: 'z', task: 'DH-1', name: 'Build', verdict: 'blocked', says: 'ended blocked', at }] }))), [], 'a task that is built again needs no look');
+  // DH-3081: a build on another computer answers a failure it began after, and none that came later.
+  const failed = { kind: 'run', id: 'z', task: 'DH-1', name: 'Build', verdict: 'blocked', says: 'ended blocked', at }, built = (minutes) => [{ id: 'elsewhere-DH-1', task: 'DH-1', title: null, holder: 'codex:w1', at: new Date(Date.parse(at) + minutes * 60000).toISOString(), minutes: 6 }];
+  assert.deepEqual([1, -1].map((minutes) => first(now(project({ lately: [failed], elsewhere: built(minutes) }))).length), [0, 1]);
 });
 
 test('every open task stands at one station, and a task of the open landing stands at Landing', () => {
@@ -181,6 +191,19 @@ test('a landing without tasks is told nowhere: not when it is open, not when it 
   // the replay: the record names a task that had not come to the landing yet
   const past = story({ landing: { id: 'lane-1', tasks: [], begun: '2026-12-20T09:50:00.000Z' } }), then = (minute) => facts(stateAt(quiet, past, Date.parse(`2026-12-20T09:${minute}:00.000Z`)), { past: true, history: past });
   assert.deepEqual(worldMoments(then(49), then(51)).map((m) => m.words), []);
+});
+
+test('DH-3081: a 3D world tells a build on another computer as an agent whose card opens the task, and an earlier time has none', () => {
+  const elsewhere = [{ id: 'elsewhere-DH-2', task: 'DH-2', title: 'Two', holder: 'codex:w1', at, minutes: 23 }], tasks = ['DH-1', 'DH-2'].map((id) => ({ id, title: id, stage: 'IMPLEMENTING', priority: null, holder: 'codex:w1' }));
+  const built = now(project({ runs: [run('a')], tasks, elsewhere })), was = facts(now(project({ runs: [run('a')], tasks }))), is = facts(later(built));
+  assert.deepEqual(is.state.agents.map((x) => [x.task, x.station, x.steps.length, x.step, x.life, x.stopped]), [['DH-1', 'build', 2, 0, 1, null], ['DH-2', 'build', 0, null, null, null]]);
+  assert.deepEqual(worldMoments(was, is).map((m) => m.words), ['An agent starts: Build of DH-2']);
+  for (const [key, id] of [['shop', 'elsewhere-DH-2'], [null, 'shop:elsewhere-DH-2']]) {
+    const card = aboutThing(`agent:${id}`, { ...facts(built, { key }), finished: finishedWork([]), project: key });
+    assert.deepEqual([card.href, card.status], ['/p/shop/task/DH-2', 'being built on another computer']);
+    assert.deepEqual(card.lines, [['At work', 'for 23 min'], ['Held by', 'codex:w1']]);
+  }
+  assert.equal(sentence(stateAt(built, story(), Date.parse(at))), 'No workflow is running.');
 });
 
 test('a landing with a task is still told when it begins and when it was given up', () => {

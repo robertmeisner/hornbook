@@ -6,10 +6,10 @@ One project opens at `/p/<project>/live`, also one [opened by its address](ui-re
 
 ## What it shows
 
-1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody talks to outside a workflow do not show here.
+1. The sentence: how many agents work, what is landing, what has failed and what waits for a person. When no workflow runs, it says so and how many tasks are ready to be built. Agents that somebody on this computer talks to outside a workflow do not show here.
 2. What needs a look first: failures, agents that stand still, how many failed runs of the last 24 hours are still open, and what waits for a person. Waiting work says what to do, such as Accept result, or which check after the landing it waits for, and shows a sign when it left pictures, sound or video.
 3. The stations of a task, from idea to done, with the tasks at each, and between them how many tasks went each way in the last hour and the last day. A click on a station's number opens its tasks.
-4. Each agent at its step, with its task, its time, and its model and effort. One that takes longer than its workflow usually does says by how much.
+4. Each agent at its step, with its task, its time, and its model and effort. One that takes longer than its workflow usually does says by how much. A task that [another computer builds](#what-another-computer-builds) has a card too.
 5. With all projects shown, the projects side by side.
 6. Every finished task, day by day since the first, and a search.
 7. The landing, with its progress and about how long it still takes.
@@ -17,13 +17,26 @@ One project opens at `/p/<project>/live`, also one [opened by its address](ui-re
 9. The versions of hb in use and how busy the computer is; for one project also whether its pump, which starts builds and landings by itself, runs.
 10. At the foot, a strip of the last 24 hours with its landings, new versions and failures.
 
-**Remote mode.** When a project is installed here and the work happens on another computer, Live says so in its first sentence, for example `Remote mode: Shop is worked on from another computer, and 3 tasks are ready to be built.` One line below tells how long ago the shared backlog was read. Runs and landings are switched off, because `hb ui` cannot watch another computer, and nothing of this one is shown in their place. Nobody sets this mode. A project has it when the newest record of its backlog came from elsewhere and is more than a day newer than the last run or backlog change made here. It ends when somebody starts a run, opens a landing or changes a task on this computer. When `hb ui` cannot tell, it claims no remote mode and says that it knows only the runs of this computer. A project [opened by its address](ui-remote.md) is always in remote mode. Live then counts the builds that its backlog recorded, and says that work under way and landings are known only on the computer that runs them.
+**Remote mode.** When a project is installed here and the work happens on another computer, Live says so in its first sentence, for example `Remote mode: Shop is worked on from another computer, and 3 tasks are ready to be built.` One line below tells how long ago the shared backlog was read. Landings and the steps of a run are switched off, because `hb ui` cannot watch another computer, and nothing of this one is shown in their place. What is [being built there](#what-another-computer-builds) shows. Nobody sets this mode. A project has it when the newest record of its backlog came from elsewhere and is more than a day newer than the last run or backlog change made here. It ends when somebody starts a run, opens a landing or changes a task on this computer. When `hb ui` cannot tell, it claims no remote mode and says that it knows only the runs of this computer. A project [opened by its address](ui-remote.md) is always in remote mode. Live then also counts the finished builds that its backlog recorded, and says that landings and the steps of a run are known only on the computer that runs them.
 
 Only work moves on the page: tasks on their way, the signs of agents and tests at work, and a replay; the rest stands still, so the background answers only your scrolling and the strip moves on at most once a minute.
 
 The [manual page](manual/fun-mode.md) explains each part.
 
 Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A delivered task that waits for a check after the landing says until when, or for which check, and names nobody as its holder. A click opens its page; on a touch screen the first touch explains and the second opens. A click on a way between two stations lists the tasks that went it. A day and a finished task say all they have, so the first touch opens them.
+
+## What another computer builds
+
+When somebody takes a task on another computer, **Agents at work** shows it as a card marked `being built on another computer`, with the task, who took it and how long ago. It stands there for every project you follow, whether it is installed here or [opened by its address](ui-remote.md), and also when Archon's list of runs cannot be read. A click opens the task. The sentence, the counter in the top bar, the row of the project and the 3D worlds count it with the agents of this computer. The mark beside Workflows in the menu keeps to the runs of this computer.
+
+hb reads this from the shared backlog alone, so the card names no step, model or sign of life. It says that a task is taken and in work, also while it is in review and when an agent builds it without a workflow. These limits follow from that:
+
+- **When it comes.** In an installed project a card comes five minutes after the task was taken, since your own work is on record that late. Work that this copy of the project took or started is not shown as somebody else's, on whichever of its worktrees. Another copy of the project on this computer counts as another computer until the same page shows it too. In a project opened by its address the card comes at once, also for a build that runs on your own computer, as nothing of this computer is read for it.
+- **When it goes.** The card goes once the backlog holds the end of the build, or when the task is paused, given back or moves on. A build that broke off without a record stays until somebody gives the task back. A second run after a recorded end shows only when the task is taken again.
+- **When it failed.** In a project opened by its address a failed build then stands under **Look here first** until the task is taken again. In an installed project the card only goes; the task's page tells how it stands.
+- **An earlier time.** The replay of the last day does not show these cards.
+
+The backlog of an installed project is read again each minute while you look at it, and at once when you come back after a rest, so news from another computer shows within about two minutes. After five minutes without a look the readings rest. When the remote does not answer, the last state stays and the top bar [says how old it is](silent-remote.md).
 
 ## Compare your projects
 
@@ -32,14 +45,14 @@ Point at anything with the mouse, touch it, or reach it with Tab to read what it
 - **piles up here** marks the stage where work gathers, with the reason, such as `8 waiting, about 12 days at this pace` or `4 waiting, none moved on in 3 days`. A stage is marked when at least three tasks wait there, paused tasks and parents left out, and they would take more than a day at the pace of the last three days. Only one stage is marked: VERIFY when landing is the bottleneck, else the one with the most days of waiting work. The mark follows a little after the page, since the history behind it is read in the background.
 - **Open failures:** a project with failed runs that nothing has settled says how many, and a click lists exactly these in [Workflows](ui-workflows.md#what-failed-in-the-last-24-hours).
 - **Other systems:** with the [reports of your other systems](ui-run-sources.md) connected, the row says what runs there and how old the report is. A connected project that this panel does not list has a row of its own. When the list of reports cannot be used, one line says so.
-- **Two checkouts of one backlog** each keep their runs, but the tasks are told once, in the row of the first. Checkouts whose remote addresses are spelled differently, such as SSH and HTTPS, count as two backlogs.
+- **Two checkouts of one backlog** each keep their runs, but the tasks and what another computer builds are told once, in the row of the first. Checkouts whose remote addresses are spelled differently, such as SSH and HTTPS, count as two backlogs.
 - **What cannot be read** says so and is never shown as 0.
 
 With one project shown, the same facts stand where they belong. Under the stations, a few sentences say how many tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and when landing is [the bottleneck](flow.md). What runs on its other systems stands under the agents.
 
 ## The counters in the top bar
 
-The top bar counts what waits for a person, the runs, the open landings and the paused runs, for the selected project or for all projects. The last two show only when there are any. The runs and landings of a project in remote mode are not known, so they are not counted, and the top bar says so. Each counter leads to its part of Live: `N need you` and `N paused` to what needs a look first, `N runs` to the agents, `N landings` to the landing. For example, three runs work on A, B and C, and one landing includes B, C, D and E: the top bar shows `3 runs · 1 landing`. How old the list of runs can be stands under [Workflows](ui-workflows.md#how-fresh-the-list-of-runs-is).
+The top bar counts what waits for a person, the runs, the open landings and the paused runs, for the selected project or for all projects. The last two show only when there are any. The runs include the builds on other computers. For a project in remote mode these are all that is known: without one the top bar says `runs off`, or `runs not known` for a project opened by its address, and with several projects the mark `partial` names it. Each counter leads to its part of Live: `N need you` and `N paused` to what needs a look first, `N runs` to the agents, `N landings` to the landing. For example, three runs work on A, B and C, and one landing includes B, C, D and E: the top bar shows `3 runs · 1 landing`. How old the list of runs can be stands under [Workflows](ui-workflows.md#how-fresh-the-list-of-runs-is).
 
 ## The flow and the last day
 

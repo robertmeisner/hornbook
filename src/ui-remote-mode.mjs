@@ -19,13 +19,13 @@ function lastOf(file, found) {
   const look = addedLines(file, { begin: () => { last = []; }, line: (text) => { last = found(text, last); } });
   return () => { look(); return last; };
 }
-// A run of a linked worktree stands in the main checkout's journal as well as in its own.
-const journalsOf = (dir, common) => [...new Set([dir, ...(path.basename(common) === '.git' ? [path.dirname(common)] : [])].map((d) => statePath(d, 'runs.jsonl')))];
+// The folders whose run journals tell of a checkout: a run of a linked worktree stands in the main checkout's as well.
+export const journalFolders = (dir, common) => [...new Set([dir, ...(path.basename(common) === '.git' ? [path.dirname(common)] : [])])];
 
 // The facts of one checkout: null for one that is worked on here, else { came } or { unclear }. git notes in the log of
 // the ref how each record came: a backlog write of this computer as `update by push`, a fetch otherwise.
 function factsReader({ dir }) {
-  const route = runRoute(dir), common = commonDir(dir), ref = route.ref(BRANCH), log = path.join(common, 'logs', ref), journals = journalsOf(dir, common);
+  const route = runRoute(dir), common = commonDir(dir), ref = route.ref(BRANCH), log = path.join(common, 'logs', ref), journals = journalFolders(dir, common).map((d) => statePath(d, 'runs.jsonl'));
   const moved = lastOf(log, (text, [, pushed = 0]) => {
     const [, sha, seconds, how] = /^\S+ (\S+) .*> (\d+) [+-]\d+(?:\t(.*))?$/.exec(text) ?? [], own = how === 'update by push';
     return [{ sha, own, at: seconds * 1000 }, own ? seconds * 1000 : pushed];

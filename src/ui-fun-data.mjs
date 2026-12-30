@@ -47,7 +47,7 @@ export function nowReader(state) {
   };
 
   // `alone` says that the page is about this project: only then it asks for the pump and tells the pace.
-  async function read(project, sources, alone) {
+  async function read(project, sources, alone, shown) {
     const own = readers(project), unknown = [], at = now(), recent = (time) => at - Date.parse(time) <= LATELY_MS;
     const tryTo = async (fn, or, sentence) => { try { return await fn(); } catch { unknown.push(sentence); return or; } };
     // DH-3004: the start report and the first task list share one limit, as this is the first page a person sees.
@@ -77,6 +77,8 @@ export function nowReader(state) {
     const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));
     // DH-2984: a delivered task that waits for a check says so, and nobody holds it: the agent that built it is done.
     const checks = new Map(waitingItems(project).filter((i) => i.check || i.until).map((i) => [i.id, cut(needsText(i))]));
+    // DH-3081: the backlog tells them, so they are known also in remote mode and where the run list is not.
+    const elsewhere = await tryTo(() => state.elsewhere(project, shown), [], 'what is built on another computer is not known');
     const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: actionOf(i) ?? 'look at it', media: facts.media(i.id), ...(i.check && { says: checks.get(i.id) }) }));
     return {
       key: project.key, name: project.name, release: away ? null : release ?? project.release ?? null, remote: away ? mode : null,
@@ -85,10 +87,11 @@ export function nowReader(state) {
       waiting: project.error || pending ? null : waits.length, waits,
       stages: tasks && Object.fromEntries(STATUSES.filter((s) => s !== 'DONE').map((s) => [s, tasks.filter((t) => t.stage === s).length])),
       tasks: tasks && tasks.map((t) => ({ id: t.id, title: t.title ?? null, stage: t.stage, priority: t.priority ?? null, holder: checks.has(t.id) ? null : t.claimant ?? null, ...(checks.has(t.id) && { wait: checks.get(t.id) }) })),
-      runs: runs?.map(({ begun, ...r }) => ({ ...r, title: titles.get(r.task) ?? null, over: facts.over({ ...r, begun }) })) ?? null, landing,
+      runs: runs?.map(({ begun, ...r }) => ({ ...r, title: titles.get(r.task) ?? null, over: facts.over({ ...r, begun }) })) ?? null,
+      elsewhere: elsewhere.map((b) => ({ ...b, title: titles.get(b.task) ?? null })), landing,
       facts: {
         done: project.error || pending ? null : (project.done ?? []).length, pile: facts.pile(ready), others: othersOf(project, sources),
-        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? []) : null, ...(alone && { flow: facts.flow(ready), pump: away ? null : facts.pump() }),
+        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? [], state.takenElsewhere(project)) : null, ...(alone && { flow: facts.flow(ready), pump: away ? null : facts.pump() }),
       },
       lately: [
         ...ended, ...landed, ...versions.map((v) => ({ kind: 'version', ...v })),
@@ -103,7 +106,7 @@ export function nowReader(state) {
   return async (projects, query) => {
     state.look(projects);
     const load = state.hostLoad?.latest(), sources = reports(), about = query?.get('about'), alone = (p) => (about ? p.key === about : projects.length === 1);
-    const told = await Promise.all(projects.map((p) => read(p, sources, alone(p)))), here = told.some((p) => !p.remote && (!about || p.key === about));
+    const told = await Promise.all(projects.map((p) => read(p, sources, alone(p), projects))), here = told.some((p) => !p.remote && (!about || p.key === about));
     return { at: state.now().toISOString(), computer: { cpu: here && Number.isFinite(load?.cpu) ? load.cpu : null, places: here ? placesNow() : null },
       // The other systems whose reports are connected, or null; the projects reported there that have no row of their own.
       systems: sources === undefined ? null : { usable: sources !== null, unlisted: projects === state.projects && !about ? unlisted(projects, sources) : [] },

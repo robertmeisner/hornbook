@@ -11,7 +11,7 @@ import { Duplex } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { beginTaskAttempt, spawnGated, spawnTaskArchon, startLowered } from '../src/task-launch.mjs';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-answer.mjs';
 
 const n = os.getPriority();
 const lowered = (from) => Math.min(from + 10, 19);

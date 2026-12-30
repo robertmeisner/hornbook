@@ -16,7 +16,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { placeFolder } from './place-folder.mjs';
-import { untilStarted } from '../src/archon.mjs';
+import { untilStarted } from '../src/run-answer.mjs';
 import { lineWait, waitRun } from '../src/run-wait.mjs';
 import { checkRun, withRecordLock } from '../src/verdict-recording.mjs';
 import { runArtifactsOf } from '../src/run-verify.mjs';

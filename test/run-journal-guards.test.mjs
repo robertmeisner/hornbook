@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { answerRun } from '../src/archon.mjs';
+import { answerRun } from '../src/run-answer.mjs';
 import { prepareRecovery } from '../src/run-resume.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
 import { removeMessageFile } from '../src/run-preflight.mjs';

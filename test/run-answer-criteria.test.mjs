@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { answerRun } from '../src/archon.mjs';
+import { answerRun } from '../src/run-answer.mjs';
 import { withArchonHome } from '../src/archon-home.mjs';
 import { treeHash } from '../src/util.mjs';
 import { setup, task as ledgerTask, taskPath } from './backlog-helpers.mjs';

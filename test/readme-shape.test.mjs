@@ -100,6 +100,8 @@ test('the promise, the value points and a short How it works picture come before
   const points = /^## Why a team uses it\n\n(?:[-*] .*\n)+/m.exec(README);
   assert.ok(points, 'README.md lists the value points under `## Why a team uses it`');
   const lead = Math.max(at('Hornbook lets a team'), at('docs/assets/readme-how-it-works.svg'), points.index + points[0].length);
+  assert.match(README, /^Hornbook lets a team .*\n\n▶ \*\*\[[^\]]+\]\(https:\/\/youtu\.be\/FYKSKWNPIpE\)\*\* \(5 minutes\)\n\n<picture>\n.*\n.*docs\/assets\/readme-how-it-works\.svg/m,
+    'the link to the film, with its length, stands between the first paragraph and the How it works picture');
   const live = at('site/img/live-dark.webp');
   assert.ok(live > lead && live < at('> [!NOTE]'), 'the picture of the app stands between the value points and the note for AI agents');
   for (const later of ['docs/assets/hero.png', '> [!NOTE]']) assert.ok(at(later) > lead, `${later} comes after the promise, the value points and the How it works picture`);

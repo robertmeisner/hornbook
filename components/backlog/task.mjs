@@ -12,7 +12,7 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, shellArg
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refinementLeft, refuse, runningGrooms, runningTasks } from './lib/groom.mjs';
-import { admissionSetting, asker, buildModel, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -265,7 +265,8 @@ export const otherCase = (model, id) => {
 };
 
 // Refuses a `dep` that is no dependency of the task, before anything is recorded, and names the ones there are (DH-3085).
-// `command` gives the typed command with another dependency in it; the only one there is, or the place to fill in.
+// `command` gives the typed command with another dependency in it; the only one there is, or the place to fill in. An
+// override gives none: pasted unread, it would lift the gate of a dependency nobody named (DH-3101).
 export function checkDependency(model, id, dep, command, done = 'recorded') {
   const deps = task(model, id).meta.dependencies ?? [];
   if (dep === undefined || deps.includes(dep)) return;
@@ -845,7 +846,7 @@ export function stepView(model, id, actor) {
     po: projection.po.holder, owner, coordinator: projection.coordinator.holder, appointmentOwner: actor && appointedFor(model, t, actor.id) ? owner : null, implementer: projection.implementer.holder, builderByHandover: !!projection.implementer.via[actor?.id], claimant: d.claim?.actor.id ?? null,
     // No role default and no task naming a po, owner or coordinator: the first setup has not happened (role-default's test).
     unroled: model.unroled ??= !Object.keys(model.defaults ?? {}).length && ![...model.tasks.values()].some((x) => x.meta.po || x.meta.owner || x.meta.coordinator),
-    waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
+    waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0, takeOver: confirmationDue(d),
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === NO_APPROVAL,
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, ...(['IDEA', 'REFINING'].includes(d.stage) && refiningFacts(model, t, d, gate('READY')?.reasons ?? [])), groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,

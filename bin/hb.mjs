@@ -420,9 +420,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   acceptance <id> [--json]              print one test command per file a delivered task's acceptance criteria name;
     exits 1 with the reason and no command when there is none; read only, takes no lock and runs no test
   slot [--short] -- <command> [args]
-    waits for a free check slot, runs the command there with exactly these arguments and ends with its exit code, so test
-    runs started by hand take turns with hb's checks; --short is for a few named test files: it takes a small place and
-    does not wait for long checks. Inside an hb check, or with the limit off, the command starts at once
+    waits its turn, then runs any heavy command (a test run, a compiler, a render, an export) with exactly these arguments
+    and ends with its exit code; at the default limit one runs at a time, in one line with hb's own long checks. --short is
+    for short work only, because all projects on the computer share its few places; it does not wait for long checks.
+    Start a tool without the helper program it would leave running: on Linux that keeps the place taken until hb ends it
+    for the next command. Inside an hb check, or with the limit off, the command starts at once
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;

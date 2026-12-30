@@ -42,14 +42,19 @@ function records(home) {
   return names.filter((name) => name.startsWith(own)).sort().map((name) => path.join(folder(), name));
 }
 
-// Called while the lock folder is absent: what ended commands left on record says nothing about the next lock.
-export const dropEnded = (home) => { for (const file of records(home)) if (ended(file)) dropRecord(file); };
+// Called while the lock folder is absent: what ended commands left on record says nothing about the next lock. A record of
+// another computer or container can never be proven ended and would make every later leftover be waited for, so without a
+// lock its age decides (DH-3101). An hour is far more than a registration takes: hb itself waits 15 minutes for one.
+const LONGEST_MS = 60 * 60 * 1000;
+const outlived = (file) => { try { return Date.now() - fs.statSync(file).mtimeMs > LONGEST_MS; } catch { return false; } };
+export const dropEnded = (home) => { for (const file of records(home)) if (ended(file) || outlived(file)) dropRecord(file); };
 
 // Removes the lock folder an ended registration left, and says whether it did. Every record of this home must be of an
 // ended process, since one that Archon refused stands beside the one at work. Of two commands that find the same
 // leftover only one can remove the last record, so the other never takes away the lock of the registration that follows.
-// shortcut: an `archon provider add` a person starts by hand has no record, so beside a leftover record its lock counts as
-// the leftover; record it too if Archon ever names the owner of its lock.
+// shortcut: an `archon provider add` a person starts by hand has no record, nor has a registration of an hb from before
+// DH-3100, so beside a leftover record its lock counts as the leftover; record it too if Archon ever names the owner of
+// its lock.
 export function clearLeftover(home, lock) {
   const all = records(home);
   try {

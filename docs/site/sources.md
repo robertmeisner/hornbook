@@ -163,7 +163,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 
 Counted on 29 December 2026 in Hornbook's own backlog: `hb task list --all --json` lists every task, and 2,463 of them stood at DONE. The README names this number.
 
-The share of the cache comes from the same tasks, with the figures of `docs/costs.md`, "Per task". 2,322 of the 2,463 have both figures, input tokens and cached input tokens: 25.3 billion input tokens together, 95.0 percent of them cached.
+The share of the cache comes from the same tasks, with the figures of `docs/costs.md`, "Per task", a file that is not in the public copy of this repository. 2,322 of the 2,463 have both figures, input tokens and cached input tokens: 25.3 billion input tokens together, 95.0 percent of them cached.
 
 ## Add your own rules, skills and workflows
 

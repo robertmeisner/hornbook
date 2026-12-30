@@ -350,19 +350,24 @@ test('evidence distinguishes agreement, no local backlog and equal VERIFY stages
   rule(nested);
   git(p, 'add', nested);
   const beside = folder + '/.gitattributes';
+  // The folder `deep` replaced by a link to one that holds only this attribute file.
+  const linked = file => {
+    const elsewhere = tmp(), real = path.join(p, 'deep');
+    fs.mkdirSync(path.join(elsewhere, path.dirname(file)), { recursive: true });
+    fs.writeFileSync(path.join(elsewhere, file), '* diff=astextplain\n');
+    fs.renameSync(real, real + '-kept');
+    fs.symlinkSync(elsewhere, real, 'junction');
+    return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
+  };
   for (const [name, prepare, counts] of [
     ['an ignored folder without a tracked or compared file', () => rule('downloads/pkg/.gitattributes'), false],
     ['ignored beside a tracked file', () => rule(beside), true],
     ['ignored in a folder that only holds folders of tracked files', () => rule('deep/.gitattributes'), true],
     ['another spelling', () => rule(folder + '/.GitAttributes'), true],
     ['only in the index', () => { const remove = rule(beside); git(p, 'add', '-f', beside); remove(); return () => git(p, 'rm', '-q', '--cached', beside); }, true],
-    ['a tracked folder that is now a link', () => {
-      const elsewhere = tmp(), real = path.join(p, 'deep');
-      fs.writeFileSync(path.join(elsewhere, '.gitattributes'), '* diff=astextplain\n');
-      fs.renameSync(real, real + '-kept');
-      fs.symlinkSync(elsewhere, real, 'junction');
-      return () => { fs.unlinkSync(real); fs.renameSync(real + '-kept', real); };
-    }, false],
+    ['a tracked folder that is now a link to one with a rule', () => linked('.gitattributes'), true],
+    ['such a link, with the rule in a folder of a tracked file behind it', () => linked('er/.gitattributes'), true],
+    ['such a link, with the rule where no tracked file is', () => linked('other/.gitattributes'), false],
     ['beside a compared file that was deleted since', () => { git(p, 'rm', '-q', compared); return rule(beside); }, true],
     ['a compared file deleted since, its folder too', () => { fs.rmdirSync(path.join(p, folder)); return () => {}; }, false],
     ['there, when the folder is a repository of its own now', () => {

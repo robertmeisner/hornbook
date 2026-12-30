@@ -88,7 +88,7 @@ export const takeoverLines = (as, t) => {
   const roleDefault = (by) => `    hb task role-default coordinator=${as} po=${as} owner=${as} ${wordsForm(t.person, by, t.form)}`;
   const file = JSON.stringify({ owner: t.person, delegate: as, roles: ['coordinator', 'po', 'owner'], tasks: ['*'], [t.form]: FORMS[t.form].text, source: FORMS[t.form].source });
   const may = ({ branch, landers, manifest, remote }) => {
-    if (!landers) return `${branch}: who may is unknown, because this checkout has not fetched it from ${remote}`;
+    if (!landers) return `${branch}: who may is unknown, because this checkout has no copy of it from ${remote}`;
     const others = landers.filter((id) => id !== as).join(', ');
     const who = landers.includes(as) ? `you may, as coordinator or product owner${others && `, and so may ${others}`}`
       : others ? `only ${others} may, so nobody of the new roles may` : 'nobody may, so nobody of the new roles may';

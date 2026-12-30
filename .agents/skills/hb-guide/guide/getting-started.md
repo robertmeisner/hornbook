@@ -305,7 +305,7 @@ Read `settings.integration` in `hb task list --json`. Check the [branch choice a
 - **Same branch.** If the target is `origin/main`, you are on `main`, and every outgoing commit is reviewed and authorized, run `git push origin main`. Use the selected branch name in place of `main`. For a private route use only the private alias below.
 - **Different branch.** Suppose `work` holds the setup, `main` is the remote default and the ledger selects `hb/integration`. Give the coordinator the setup commit IDs. An authorized maintainer can apply just those changes to a clean, current `hb/integration` through the team's review process and push that branch. Leave unrelated commits on `work`. Pushing `work` alone leaves integration unchanged.
 
-Refresh the target ref (`git fetch origin` on the default route, `hb task list` after the fetch reuse window on a private route). In `hb doctor --all` or `hb brief`, verify the [target tip and release](release-target.md) before launching tasks. Check the actual base separately for a task with an override.
+Refresh the target ref (`hb task list` after the fetch reuse window, or `git fetch origin` on the default route). In `hb doctor --all` or `hb brief`, verify the [target tip and release](release-target.md) before launching tasks. Check the actual base separately for a task with an override.
 
 ### A private workflow remote
 

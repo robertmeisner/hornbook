@@ -46,8 +46,9 @@ function changeBase(cwd, id, t) {
   return ownBase((...args) => run(cwd, 'git', args), shared, t.derived.startedOn?.commit);
 }
 
-// The task's integration branch as the remote holds it now. On a private route the ledger read has just fetched it; from
-// origin that read fetches only hb's own branches. FETCH_HEAD belongs to this worktree, so no other run's fetch is met.
+// The task's integration branch as the remote holds it now. On a private route the ledger read has just fetched it. From
+// origin that read brings it too, but keeps the old tip where the ref cannot move, so it is asked for by name here.
+// FETCH_HEAD belongs to this worktree, so no other run's fetch is met.
 function integrationTip(cwd, t) {
   const branch = t.liveIntegration || t.meta?.integration || 'main';
   if (process.env.HB_WORKFLOW_REFS) return `${process.env.HB_WORKFLOW_REFS}/${branch}`;

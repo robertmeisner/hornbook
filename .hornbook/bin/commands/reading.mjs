@@ -341,7 +341,7 @@ export function briefOf(base, { ended } = {}) {
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
   const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
-  // Integration branches none of whose open tasks' coordinators or POs may land there, and those not fetched here (DH-2564).
+  // Integration branches none of whose open tasks' coordinators or POs may land there, and those without a copy here (DH-2564).
   const { landingGap, landingUnknown } = landingGaps(model, openTasks(model));
   const landingLines = [...landingGap.map(gapText), ...landingUnknown.map(unknownText)];
   const stoppedCount = buildSplit.reduce((n, g) => n + g.tasks.length, 0);

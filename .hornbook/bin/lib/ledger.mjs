@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
+import { commonDir, forgetFetch, goneBranches, recordFetch, recordGone } from './cache.mjs';
 import { parseTask, parseYaml } from './format.mjs';
 import { identityGone, processStart } from './heavy-checks.mjs';
 import { joinEdit } from './merge-card.mjs';
@@ -110,7 +110,7 @@ const validBranch = (repo, name) => {
   return branchNames.get(name);
 };
 
-// The branches besides hb/* that hb reads on a private workflow route (DH-2250): the ledger settings' integration and
+// The branches besides hb/* that hb reads (DH-2250, on a plain origin DH-3116): the ledger settings' integration and
 // legacyIntegration (main when neither is set) and every task card's integration at ledger commit `commit`, and the
 // integration.allow targets of the primary checkout's manifest. Names stay literal; a name git rejects is left out.
 export function routeBranches(repo, route, commit) {
@@ -121,7 +121,7 @@ export function routeBranches(repo, route, commit) {
     try { if (shown.ok) settings = JSON.parse(shown.out) ?? {}; } catch {}
     // shortcut: a body line starting with "integration:" also counts; it costs at most one more fetch, upgrade if one shows.
     const cards = git(repo, ['grep', '-h', '-e', '^integration:', commit, '--', 'tasks/*.md'], { allowFail: true, raw: true });
-    for (const line of cards.out.split('\n')) {
+    for (const line of new Set(cards.out.split('\n'))) {
       try { names.push(parseYaml(line.replace(/\r$/, '')).integration); } catch {}
     }
   }
@@ -167,11 +167,47 @@ export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) 
   return upd.ok ? { ...res, names: kept } : { ...upd, err: `git update-ref --stdin: ${upd.err}`, names: kept };
 }
 
+// Fetches a plain origin's hb/* branches and the integration branches the backlog names into hb's private copy, and no
+// tag (DH-3116). The names come from the ledger here; one more fetch brings those the ledger that arrived names for the
+// first time. A name origin lacks is left out and remembered. Returns { ok, err, names } with the names fetched.
+// Each copy has one flat name, so `release` of an older ledger never stands in the way of `release/1`, and lies beside
+// `ns`/, not in it: an older release in this repository takes everything in there for a branch hb/*.
+const copies = (ns) => `${ns}-into/`;
+const branchCopy = (ns, name) => copies(ns) + encodeURIComponent(name);
+function fetchOrigin(repo, route, ns, before) {
+  const gone = goneBranches(commonDir(repo));
+  const names = [];
+  const fetch = (own, list) => netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--no-tags', '--no-recurse-submodules', '--refmap='],
+    [...own, ...list.map((n) => `+refs/heads/${n}:${branchCopy(ns, n)}`)])), starter.sleep);
+  const bring = (own, asked) => {
+    let list = asked.filter((n) => !gone.has(n));
+    if (!own.length && !list.length) return { ok: true };
+    let res = fetch(own, list);
+    if (!res.ok && list.length && /couldn't find remote ref/i.test(res.err)) {
+      const heads = runFetch(repo, route, ['ls-remote', '--heads'], list.map((n) => `refs/heads/${n}`), { raw: true });
+      if (!heads.ok) return heads;
+      const has = new Set(heads.out.split('\n').map((line) => line.slice(line.indexOf('\t') + 1)));
+      for (const n of list) if (!has.has(`refs/heads/${n}`)) gone.set(n, Date.now());
+      recordGone(commonDir(repo), gone);
+      list = list.filter((n) => !gone.has(n));
+      res = own.length || list.length ? fetch(own, list) : { ok: true };
+    }
+    names.push(...list);
+    return res;
+  };
+  const known = before ? routeBranches(repo, route, before) : [];
+  let res = bring([`+refs/heads/hb/*:${ns}/hb/*`], known);
+  const fetched = res.ok && git(repo, ['rev-parse', '-q', '--verify', `${ns}/${BRANCH}^{commit}`], { allowFail: true }).out;
+  if (fetched && fetched !== before) res = bring([], routeBranches(repo, route, fetched).filter((n) => !known.includes(n)));
+  return { ...res, names };
+}
+
 export function fetchLedger(repo, route = originRoute) {
-  // Split routes also track the integration branches hb reads, so reachability gates never fall back to public or local
-  // tips; no other branch of that remote is copied (DH-2250). A glob refspec with no matches succeeds, --prune drops
-  // stale refs and a named branch the remote lacks is dropped on retry, so any failure is a real one.
+  // Every route also tracks the integration branches hb reads, so a gate never answers from an old, public or local
+  // tip; no other branch of that remote is copied (DH-2250, DH-3116). A glob refspec with no matches succeeds, --prune
+  // drops stale refs and a named branch the remote lacks is dropped on retry, so any failure is a real one.
   staleRefs(repo);
+  const held = refs(repo, route);
   const before = tip(repo, route);
   const ns = fetchedPrefix(route);
   // DH-1864: a forced fetch straight into the tracking refs can move the ledger ref back over a write another process
@@ -185,27 +221,41 @@ export function fetchLedger(repo, route = originRoute) {
     const more = fetched && fetched !== before ? routeBranches(repo, route, fetched).filter((n) => !names.includes(n)) : [];
     if (more.length) res = fetchRouteBranches(repo, route, ns, [...res.names, ...more]);
   } else {
-    res = netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
+    res = fetchOrigin(repo, route, ns, before);
   }
   // A private route's message leaves out the text it is given, so the ending follows it.
   if (!res.ok) throw Object.assign(new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : '')), { signIn: signInWanted(res.err) });
   const tracked = route.ref(route.key ? '' : 'hb/');
   const copy = new Map();
+  const landed = new Map(route.key ? [] : res.names.map((n) => [branchCopy(ns, n), n]));
+  const batch = [];
+  const moves = [];
   // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.
-  for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', `${ns}/`], { raw: true }).out.split('\n').filter(Boolean)) {
+  for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', `${ns}/`, ...(route.key ? [] : [copies(ns)])], { raw: true }).out.split('\n').filter(Boolean)) {
     const [sha, ref] = line.split(' ');
-    copy.set(route.ref(ref.slice(ns.length + 1)), sha);
+    if (landed.has(ref)) moves.push([route.ref(landed.get(ref)), sha]);
+    else if (ref.startsWith(copies(ns))) batch.push(`delete ${ref}\n`);
+    else copy.set(route.ref(ref.slice(ns.length + 1)), sha);
   }
   // Every other branch is forced and pruned, as the fetch did before.
   staleRefs(repo);
   const ledgerRef = route.ref(BRANCH);
-  const batch = [...copy].filter(([ref, sha]) => ref !== ledgerRef && refs(repo, route).get(ref) !== sha).map(([ref, sha]) => `update ${ref} ${sha}\n`);
+  for (const [ref, sha] of copy) if (ref !== ledgerRef && refs(repo, route).get(ref) !== sha) batch.push(`update ${ref} ${sha}\n`);
   for (const ref of refs(repo, route).keys()) if (ref.startsWith(tracked) && ref !== ledgerRef && !copy.has(ref)) batch.push(`delete ${ref}\n`);
   if (batch.length) {
     const upd = lockRetry(() => git(repo, ['update-ref', '--stdin'], { input: batch.join(''), allowFail: true }));
     if (!upd.ok) throw new Error(`git update-ref --stdin: ${upd.err}`);
   }
-  moveLedgerRef(repo, route, before, copy.get(ledgerRef) ?? null);
+  // The integration branches first, so nobody reads a ledger that says a task landed beside a branch without it.
+  for (const [ref, sha] of moves) {
+    const err = moveRef(repo, route, ref, held.get(ref) ?? null, sha);
+    if (err === null) continue;
+    if (isLockRace(err)) throw new Error(`git update-ref ${ref}: ${err}`);
+    // Such as a leftover origin/release beside a new release/1: it must not end every backlog read.
+    refNotice(`note: ${ref} stays as it was: ${err.split('\n')[0]}`);
+  }
+  const err = moveRef(repo, route, ledgerRef, before, copy.get(ledgerRef) ?? null);
+  if (err !== null) throw new Error(`git update-ref ${ledgerRef}: ${err}`);
   staleRefs(repo);
   recordFetch(commonDir(repo), route.key);
   const after = tip(repo, route);
@@ -218,28 +268,27 @@ export function fetchLedger(repo, route = originRoute) {
   return after;
 }
 
-// Moves the ledger's tracking ref to origin's answer `fetched` (null: origin has no ledger) by compare-and-swap from
+// Moves the tracking ref `ref` to origin's answer `fetched` (null: origin has no such branch) by compare-and-swap from
 // `before`. A ref another process moved meanwhile is kept when `fetched` is its ancestor, and swapped from its new value
-// otherwise, so a fetch never moves a write back that origin had not yet shown it (DH-1864).
-function moveLedgerRef(repo, route, before, fetched) {
-  const ref = route.ref(BRANCH);
+// otherwise, so a fetch never moves a write back that origin had not yet shown it (DH-1864). Returns null, or git's error.
+function moveRef(repo, route, ref, before, fetched) {
   const zero = '0'.repeat((fetched ?? before ?? '').length || 40);
   let from = before;
   let res;
   for (let i = 0; i < LOCK_ATTEMPTS; i++) {
     if (i) starter.sleep(100 + Math.random() * 400);
     staleRefs(repo);
-    const now = tip(repo, route);
-    if (now === fetched) return;
+    const now = refs(repo, route).get(ref) ?? null;
+    if (now === fetched) return null;
     if (now !== from) {
-      if (fetched && now && git(repo, ['merge-base', '--is-ancestor', fetched, now], { allowFail: true }).ok) return;
+      if (fetched && now && git(repo, ['merge-base', '--is-ancestor', fetched, now], { allowFail: true }).ok) return null;
       from = now;
     }
     res = git(repo, fetched ? ['update-ref', ref, fetched, from ?? zero] : ['update-ref', '-d', ref, from], { allowFail: true });
-    if (res.ok) return;
+    if (res.ok) return null;
     if (!isLockRace(res.err)) break;
   }
-  throw new Error(`git update-ref ${ref}: ${res.err}`);
+  return res.err;
 }
 
 // The refs under refs/heads and refs/remotes/origin, read from the loose and packed ref files without starting git.

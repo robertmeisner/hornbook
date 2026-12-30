@@ -104,13 +104,13 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
 
 test('a command gets no variable of the run, and its output loses only the names of the hidden folders', async () => {
   const { dir, art } = project('First look: run: node print.mjs | who: a visitor');
-  fs.writeFileSync(path.join(dir, 'print.mjs'), `const dir = ${JSON.stringify(dir)}; console.log(\`[\${process.env.LOG_DIR} \${process.env.USER_MESSAGE} \${process.env.SHOP} \${process.env.KEPT}] https://docs.example\${dir}/a my\${dir} \${dir}er in \${dir}/b\`);\n`);
+  fs.writeFileSync(path.join(dir, 'print.mjs'), `const dir = ${JSON.stringify(dir)}; console.log(\`[\${process.env.LOG_DIR} \${process.env.USER_MESSAGE} \${process.env.SHOP} \${process.env.KEPT}] \${process.env.PYTHONUNBUFFERED} https://docs.example\${dir}/a my\${dir} \${dir}er in \${dir}/b\`);\n`);
   commit(dir, art);
   const agent = standIn({ answer: 'x' });
   const env = { LOG_DIR: 'the log', USER_MESSAGE: 'the task', SHOP: 'an input of the run', KEPT: 'kept', ARCHON_RUN_ENV_KEYS: JSON.stringify(['LOG_DIR', 'USER_MESSAGE', 'SHOP']) };
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent, env), ...quiet });
   const shown = /\[.*/.exec(claudeText(agent.calls()[0]))[0].replaceAll('\\', '/'), name = dir.replaceAll('\\', '/');
-  assert.equal(shown, `[undefined undefined undefined kept] https://docs.example${name}/a my${name} ${name}er in …/b`);
+  assert.equal(shown, `[undefined undefined undefined kept] 1 https://docs.example${name}/a my${name} ${name}er in …/b`);
 });
 
 test('what a command prints arrives as a terminal shows it: both outputs in their order, and a line that writes over itself once', async () => {
@@ -124,7 +124,7 @@ test('what a command prints arrives as a terminal shows it: both outputs in thei
   const agent = standIn({ answer: 'x' });
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), ...quiet });
   assert.equal(/={10}\n([^]*?)\n={10}/.exec(claudeText(agent.calls()[0]))[1].replaceAll('\r', ''), 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nloading 5000 of 5000\ndone');
-  assert.match(await read(art, 1), /^The command ended with exit code 3\.$/m);
+  assert.match(await read(art, 1), /^The command ended with exit code 3\. Nobody could type anything into it\.$/m);
 });
 
 test('the agent runs on the account of the review and keeps its switches, or it does not run', async () => {
@@ -223,7 +223,7 @@ test('a look that cannot happen ends its step with 0 and gives the review the re
   assert.match(step('First look: open: gone.txt | who: x', 'claude', nowhere), /missing: gone\.txt is not in the reviewed commit/);
   assert.match(step('First look: open: a.pdf | who: x', 'claude', nowhere, { 'a.pdf': '%PDF-1.7\n' }), /missing: a \.pdf file is a format a first look cannot show/);
   assert.match(step('First look: run: node -e 0 | who: x', 'claude', nowhere), /missing: the command printed nothing/);
-  assert.match(step('First look: run: node -e "process.exit(3)" | open: out.txt | who: x', 'claude', nowhere), /missing: out\.txt is not in the reviewed commit and the command did not make it\. The command ended with exit code 3\.$/m);
+  assert.match(step('First look: run: node -e "process.exit(3)" | open: out.txt | who: x', 'claude', nowhere), /missing: out\.txt is not in the reviewed commit and the command did not make it\. The command ended with exit code 3\. Nobody could type anything into it\.$/m);
 
   await t.test('no place in the agent pool', { skip: !POSIX && 'the agent pool is offered on Linux and macOS only' }, async () => {
     const { dir, art } = project(line);
@@ -454,17 +454,21 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   assert.match(await read(art, 1), /^The video has no subtitles that could be read\.$/m);
 });
 
-// A PNG file whose picture is `inner` with a frame of `outer` as wide as a quarter of it, both [red, green, blue, opacity].
-function png(width, height, inner, outer = inner) {
+// A PNG file whose picture is `inner` with a frame of `outer` as wide as a quarter of it, both [red, green, blue, opacity]. With
+// `moves` it changes for ever between that picture and itself.
+function png(width, height, inner, outer = inner, moves = false) {
   const chunk = (type, data) => { const all = Buffer.alloc(data.length + 12); all.writeUInt32BE(data.length); all.write(type, 4); data.copy(all, 8); all.writeUInt32BE(zlib.crc32(all.subarray(4, -4)), data.length + 8); return all; };
   const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0]);
   head.writeUInt32BE(width); head.writeUInt32BE(height, 4);
   const middle = (at, length) => at >= length / 4 && at < length * 3 / 4;
   const rows = Array.from({ length: height }, (_, y) => [0, ...Array.from({ length: width }, (_, x) => (middle(x, width) && middle(y, height) ? inner : outer)).flat()]);
-  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.from(rows.flat()))), chunk('IEND', Buffer.alloc(0))]);
+  const data = zlib.deflateSync(Buffer.from(rows.flat())), number = (...all) => Buffer.concat(all.map((n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; }));
+  const frame = (n) => chunk('fcTL', Buffer.concat([number(n, width, height, 0, 0), Buffer.from([0, 1, 0, 2, 0, 0])]));
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), ...(moves ? [chunk('acTL', number(2, 0)), frame(0)] : []), chunk('IDAT', data),
+    ...(moves ? [frame(1), chunk('fdAT', Buffer.concat([number(2), data]))] : []), chunk('IEND', Buffer.alloc(0))]);
 }
 
-test('a picture is shown once, in its own shape and on a ground it can be seen on, and what is too small to read is named', { skip: noBrowser }, async () => {
+test('a picture is shown in its own shape, a transparent one on a white and on a dark ground, and what is too small to read or moves is named', { skip: noBrowser }, async () => {
   const wide = await lookAt({ 'map.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="600"><rect width="3000" height="600" fill="white"/><rect width="300" height="300" fill="rgb(255,0,0)"/><rect x="2700" width="300" height="600" fill="rgb(0,0,255)"/></svg>' }, 'map.svg');
   assert.match(wide.text, /You see a picture for the first time/);
   assert.deepEqual(wide.seen.map(({ width, height, first, last }) => [Math.round(width / height), first, last]), [[5, 'red', 'blue']]);
@@ -476,11 +480,13 @@ test('a picture is shown once, in its own shape and on a ground it can be seen o
   const small = await lookAt({ 'photo.png': png(80, 60, [255, 0, 0, 255]) }, 'photo.png');
   assert.deepEqual(small.seen.map(({ width, height }) => [width, height]), [[80, 60]]);
   assert.doesNotMatch(small.answer, /^Not judged/m);
-  for (const [color, ground] of [[[255, 255, 255, 255], (c) => c < 120], [[0, 0, 0, 255], (c) => c > 200]]) {
-    const { seen, answer } = await lookAt({ 'logo.png': png(80, 60, color, [0, 0, 0, 0]) }, 'logo.png');
-    assert.ok(seen[0].corner.every(ground), `${color} on ${seen[0].corner}`);
-    assert.equal(/^The picture is transparent in places\b/m.test(answer), true, answer);
-  }
+  const moving = await lookAt({ 'photo.png': png(80, 60, [255, 0, 0, 255], undefined, true) }, 'photo.png');
+  assert.deepEqual(moving.seen.map(({ width, height }) => [width, height]), [[80, 60]]);
+  assert.match(moving.answer, /^Not judged: movement/m);
+  const chart = await lookAt({ 'chart.png': png(80, 60, [136, 136, 136, 255], [0, 0, 0, 0]) }, 'chart.png');
+  assert.deepEqual(chart.seen.map(({ corner }) => corner.map((c) => Math.round(c / 20) * 20)), [[260, 260, 260], [40, 40, 40]]);
+  assert.match(chart.text, /^1\. the picture, on a white ground\n2\. the same picture, on a dark ground$/m);
+  assert.match(chart.answer, /^The picture is transparent in places, so it was shown twice/m);
   const one = await lookAt({ 'logo.gif': Buffer.from('R0lGODdhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64') }, 'logo.gif');
   assert.match(one.text, /You see a picture for the first time/);
   assert.equal(one.seen.length, 1, 'a moving picture file with one picture');

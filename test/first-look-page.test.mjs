@@ -21,11 +21,12 @@ drawn('a page wider than the phone is shown in its whole width, and a box that s
     <pre style="position:absolute;top:300px;margin:0;width:300px;overflow-x:auto"><span style="display:block;width:5000px">npm run tickets</span></pre>
     <div style="position:fixed;bottom:0;width:100%;height:90px;background:black"></div>`) }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where, 70), ['blue', 'green', 'red', 'yellow'], where);
-  assert.match(answer, /^Left out: on a phone, the right part of a box that scrolls sideways, which begins with "npm run tickets"\.$/m);
+  assert.match(answer, /^Left out: on a phone, the rest of a box that scrolls sideways, which begins with "npm run tickets"\.$/m);
   // With this tag the phone shows the page in its full size, and the lower part of its window, with the bar, is out of sight.
   const full = await lookAt({ 'a.html': page(`<table style="width:520px;height:1500px"><tr><td>Prices</table>${strip('green', '860px')}${strip('red', '1055px', 'height:60px')}
+    <div style="position:absolute;left:400px;top:100px;width:110px;height:150px;overflow-y:auto"><div style="height:500px">Halls</div>${strip('blue', '380px')}</div>
     <div style="position:fixed;bottom:0;width:100%;height:60px;background:black;color:white">Take our cookies</div>`).replace('device-width', 'device-width, initial-scale=1') }, 'a.html');
-  for (const where of both) assert.deepEqual(full.whole(where, 55), ['green', 'red'], where);
+  for (const where of both) assert.deepEqual(full.whole(where, 55), ['blue', 'green', 'red'], where);
   assert.match(full.answer, /^Left out: on a phone, .*"Take our cookies"/m);
 });
 
@@ -39,14 +40,24 @@ drawn('a page whose body scrolls is shown to its end, and what the first picture
 });
 
 drawn('panes that scroll beside each other are shown to the end of each', async () => {
-  // The whole is a little higher than the window, so the document scrolls too.
+  // The whole is a little higher than the window, so the document scrolls too. The page counts how often it is asked for the
+  // places of a text with 300 lines, because a long one took all the time a look has.
   const { whole, answer } = await lookAt({ 'a.html': page(`<div style="display:flex;height:calc(100vh + 8px)">
-    <nav style="overflow-y:auto;width:40%;position:relative"><div style="height:200vh">Halls</div>${strip('green', 'calc(200vh - 100px)')}</nav>
+    <nav style="overflow-y:auto;width:40%;position:relative"><div style="height:200vh;white-space:pre;font-size:4px">${'Halls\n'.repeat(300)}</div>${strip('green', 'calc(200vh - 100px)')}</nav>
     <main style="overflow-y:auto;width:60%;position:relative"><div style="height:300vh">Tickets</div>${strip('red', '120vh')}${strip('blue', 'calc(300vh - 100px)')}</main></div>
-    <div style="position:fixed;top:20vh;left:20%;width:60%;height:100px;overflow:auto;background:black;color:white">House rules<div style="height:900px"></div></div>`) }, 'a.html');
+    <div style="position:fixed;top:20vh;left:20%;width:60%;height:100px;overflow:auto;background:black;color:white">House rules<div style="height:900px"></div></div>
+    <script>
+      const look = window[${JSON.stringify(KEY)}], { start, unseen } = look, { getClientRects } = Range.prototype;
+      let asked = 0, most = 0;
+      Range.prototype.getClientRects = function () { asked++; return getClientRects.call(this); };
+      look.start = () => { asked = 0; const y = start(); most = asked; return y; };
+      look.unseen = async (gaps) => { asked = 0; const names = await unseen(gaps); return [...names, \`asked \${Math.max(most, asked)} times\`]; };
+    </script>`) }, 'a.html');
   for (const where of both) {
     assert.deepEqual(whole(where), ['blue', 'green', 'red'], where);
     assert.match(answer, new RegExp(`^Left out: on a ${where}, the rest of a box that scrolls by itself, which begins with "House rules"`, 'm'));
+    const times = Number(new RegExp(`^Left out: on a ${where}, asked (\\d+) times`, 'm').exec(answer)[1]);
+    assert.ok(times < 30, `asked ${times} times for the places of few texts`);
   }
 });
 
@@ -110,20 +121,44 @@ drawn('a built site gets the address it was built for, also on a page below its 
 
 drawn('what is only there while a visitor is at it is in a picture', async () => {
   // One strip fades by a script and one by how far the page is, each in and out again. The ground of a band stays in place.
-  const { whole } = await lookAt({ 'a.html': page(`<div style="height:400vh"></div>${strip('red', '140vh', 'opacity:0')}${strip('blue', '230vh', 'animation:pass linear both;animation-timeline:view()')}
+  // The page is a few pixels longer than six pictures that overlap.
+  const { whole, answer } = await lookAt({ 'a.html': page(`<div style="height:calc(600vh - 290px)"></div>${strip('red', '140vh', 'opacity:0')}${strip('blue', '230vh', 'animation:pass linear both;animation-timeline:view()')}
     <div style="position:absolute;top:300vh;width:100%;height:100vh;background:linear-gradient(rgb(0,255,0),rgb(0,255,0)) fixed"></div>
     <script>new IntersectionObserver(([e]) => { e.target.style.opacity = e.isIntersecting ? 1 : 0; }).observe(document.body.children[1]);</script>`,
   '@keyframes pass { from { opacity: 0 } 15% { opacity: 1 } 85% { opacity: 1 } to { opacity: 0 } }') }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['blue', 'green', 'red'], where);
+  assert.doesNotMatch(answer, /^Left out/m);
 });
 
 drawn('the frame of an application is opened: a part that takes the space the others leave, also beside a side bar', async () => {
   const { whole, answer } = await lookAt({ 'a.html': page(`<header style="height:60px">Box office</header><div style="flex:1;min-height:0;display:flex">
-    <nav style="width:30%">Halls</nav><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="flex:1 1 0%;overflow-y:auto;position:relative"><div style="height:260vh">Orders</div>
+    <nav style="width:30%">Halls</nav><div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="flex:1 1 0%;overflow-y:auto;position:relative"><div style="height:260vh">Orders
+      <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Orders of tonight for screen readers</span>
+      <p style="width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">One line that is much longer than the place it has got here</p>
+      <p style="width:120px;height:2.4em;line-height:1.2;overflow:hidden">A text of which two lines are to be seen and all the others are not, because it is clamped</p>
+      <p style="height:0;overflow:hidden;margin:0">The answer is closed</p></div>
     ${strip('red', '110vh')}${strip('green', 'calc(260vh - 100px)')}</div><form style="height:100px;background:rgb(0,0,255)"></form></div></div>`,
   'body { height: 100vh; overflow: hidden; display: flex; flex-direction: column }') }, 'a.html');
   for (const where of both) assert.deepEqual(whole(where), ['blue', 'green', 'red'], where);
   assert.doesNotMatch(answer, /^Left out/m);
+});
+
+drawn('of two panes above each other, and in a grid whose rows keep their height, nothing is squeezed or covered', async () => {
+  const { whole, answer } = await lookAt({ 'a.html': page(`<div style="width:50%;display:flex;flex-direction:column">
+    ${['red', 'green'].map((color) => `<div style="flex:1;min-height:0;overflow-y:auto;position:relative"><div style="height:120vh">Prices</div>${strip(color, 'calc(120vh - 100px)')}</div>`).join('')}</div>
+    <div style="width:50%;display:grid;grid-template-rows:minmax(0,1fr) 200px"><div style="overflow-y:auto;position:relative"><div style="height:300vh">Halls</div>${strip('blue', 'calc(300vh - 100px)')}</div>
+    <div style="background:rgb(255,0,255);position:relative"></div></div>`, 'body { height: 100vh; overflow: hidden; display: flex }') }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['blue', 'green', 'magenta', 'red'], where);
+  assert.doesNotMatch(answer, /^Left out/m);
+});
+
+drawn('the page behind an open dialog is drawn from its top', async () => {
+  // The dialog scrolls by itself on a desktop only.
+  const { whole, answer } = await lookAt({ 'a.html': page(`<svg style="position:absolute;top:350px;left:0;width:100%;height:100px"><rect width="100%" height="100" fill="rgb(0,255,0)"/></svg>
+    <dialog style="position:fixed;inset:0;margin:0;border:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;background:black;color:white">We use cookies<div></div></dialog>
+    <script>document.querySelector('dialog').showModal();</script>`, '@media (min-width: 800px) { dialog div { height: 2000px } }') }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['green'], where);
+  assert.deepEqual(answer.match(/^Left out: .*/gm), ['Left out: on a desktop, the rest of a box that scrolls by itself, which begins with "We use cookies".']);
 });
 
 drawn('a box that grows upwards when it is opened loses nothing', async () => {
@@ -156,18 +191,26 @@ drawn('a part that sticks and covers nothing stays beside what goes with it', as
 });
 
 drawn('what no picture shows is named to the review and to the agent, and what only a click would show is not', async () => {
-  // The words of a step stand in the window only for a short way, and no piece begins there.
-  const steps = (way) => page(`<div style="height:300vh">The way to the hall</div><p id="step" style="position:fixed;top:40vh;opacity:0">Second step: show the code at the door</p>
-    <script>addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0; });</script>`);
+  // The words of a step stand in the window only for a short way, and no piece begins there; else they are faint. A line of the
+  // box is gone once the box is high.
+  const steps = (way) => page(`<div style="height:300vh">The way to the hall</div><p id="step" style="position:fixed;top:40vh;opacity:0.1;pointer-events:none">Second step: show the code at the door</p>
+    <div id="box" style="position:absolute;top:20px;width:200px;height:60px;overflow-y:auto"><div style="height:120px">Doors</div><p id="line">Seats are not numbered</p></div>
+    <iframe sandbox srcdoc="Map" style="position:absolute;top:100px;height:60px"></iframe><select size="3" style="position:absolute;top:200px">${Array.from({ length: 9 }, (_, i) => `<option>Row ${i + 1}`).join('')}</select>
+    <script>new ResizeObserver(() => { if (box.clientHeight > 100) line.remove(); }).observe(box); addEventListener('scroll', () => { const at = scrollY / innerHeight; document.getElementById('step').style.opacity = ${way} ? 1 : 0.1; });</script>`);
   const { labels, answer, text } = await lookAt({ 'a.html': steps('at > 0.7 && at < 0.86') }, 'a.html');
-  for (const where of both) assert.match(answer, new RegExp(`^Left out: on a ${where}, .*"Second step: show the code at the door"`, 'm'));
+  for (const where of both) for (const words of ['text that begins with "Second step: show the code at the door"', 'text that begins with "Seats are not numbered"', 'what a frame .* may hold beyond its edge', 'the rest of a list of choices, which begins with "Row 1'])
+    assert.match(answer, new RegExp(`^Left out: on a ${where}, ${words}`, 'm'));
   assert.match(text, /^Not in the pictures.*on a phone, .*"Second step: show the code at the door".*on a desktop/m);
   assert.doesNotMatch(labels.join('\n'), /whole page/);
   const quiet = await lookAt({ 'a.html': page(`<h1>Tickets</h1><nav style="position:absolute;top:0;left:-300px;width:250px">Closed drawer</nav><ul style="opacity:0;position:absolute;top:0">Closed menu</ul>
     <details><summary>Prices</summary>Children pay half</details><div style="overflow:hidden;width:300px"><div style="display:flex;width:900px"><p style="width:300px">First slide<p style="width:300px">Second slide</div></div>
-    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Skip to the content</span>`) }, 'a.html');
+    <span style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">Skip to the content</span>
+    ${['left:-300px', 'right:-300px'].map((place) => `<div style="position:fixed;top:0;${place};width:250px;height:100vh;overflow-y:auto;background:rgb(255,0,0)"><div style="height:130vh">Closed basket</div></div>`).join('')}
+    <p style="opacity:0.15">Founded in 1931</p><canvas width="300" height="100" style="background:#eee"></canvas><p style="position:absolute;bottom:20px;pointer-events:none">The hall from above</p>
+    <select><option>Row 1<option>Row 2</select><iframe srcdoc="Map" height="60"></iframe>`) }, 'a.html');
   assert.deepEqual(quiet.labels.map((label) => label.replace(/.*wide: /, '')), ['the whole page', 'the whole page']);
   assert.doesNotMatch(quiet.answer, /^Left out/m);
+  for (const where of both) assert.deepEqual(quiet.whole(where), [], where);
 });
 
 describe('a page in pictures', { concurrency: 2, skip: noBrowser }, () => { for (const [name, run] of cases) test(name, run); });

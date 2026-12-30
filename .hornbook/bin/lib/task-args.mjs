@@ -118,8 +118,8 @@ export function checkTaskArgs(opts) {
 // `undefined`. The words of the others may be free text, a file or nothing.
 const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
 
-// The option that names a dependency of the task.
-const DEPENDENCY = { claim: 'on', override: 'dependency' };
+// The option that names a task: a dependency of the first one, or the task a lesson is for.
+const TASK_OPTION = { claim: 'on', override: 'dependency', lesson: 'task' };
 
 // The command to type instead: `typed` with a new text for some words, by number, and option values, by key (PLACES).
 export const retypeTask = (opts, typed, change) => `hb task ${retype(typed, Object.fromEntries(Object.entries(change).map(([key, text]) => [opts[PLACES][key], text])))}`;
@@ -136,7 +136,7 @@ export function checkTaskId([cmd, id], opts, right, typed) {
   if (id === undefined && opts.batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
   const ids = {};
   if (Object.hasOwn(READS, cmd) && READS[cmd][0] === 1) ids[1] = right(id);
-  if (Object.hasOwn(DEPENDENCY, cmd)) ids[DEPENDENCY[cmd]] = right(opts[DEPENDENCY[cmd]]);
+  if (Object.hasOwn(TASK_OPTION, cmd)) ids[TASK_OPTION[cmd]] = right(opts[TASK_OPTION[cmd]]);
   const wrong = Object.entries(ids).filter(([, as]) => as);
   if (wrong.length) throw new Error(`${writesIds(wrong.map(([, as]) => as))}; run ${retypeTask(opts, typed, Object.fromEntries(wrong))}`);
 }

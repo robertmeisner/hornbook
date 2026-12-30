@@ -14,7 +14,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
+import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -155,6 +155,7 @@ function nextAction(model, t, d, wait) {
   if (d.stage === 'REVIEW') {
     // A claimed task owing only repair evidence for accepted findings gets its repair build (DH-1705).
     if (d.claim && repairDue(d)) return `repair: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`;
+    if (!d.claim && repairNext(d)) return `claim: hb task claim ${id} --as <you> (accepted findings to repair)`;
     // Findings kept over a change of hands were weighed already: they wait for the build and its review (DH-3060).
     if (d.open.code.length || d.open.owed.some((f) => !f.kept)) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
@@ -451,9 +452,11 @@ function startOf(loaded, actor, store) {
   const holders = pathHolders(model);
   const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
   // A READY task is yours only when a claim would pass now; another claim's paths can hold it. A held one asks for no claim.
-  // So is a released task that waits only for the confirmation of a kept defect, which hb task next offers too (DH-3087).
+  // So is released work that waits only for the confirmation of a kept defect (DH-3087) or for the repair of accepted
+  // findings (DH-3115), which hb task next offers too.
+  const released = (v) => v.takeOver || (v.repair && !v.claimant);
   const claimable = (v) => {
-    if (v.stage !== 'READY' && !v.takeOver) return true;
+    if (v.stage !== 'READY' && !released(v)) return true;
     try { claimChecks(model, model.tasks.get(v.id), actor, holders, settings.exclusive); return true; } catch (e) { if (e.refusal) return false; throw e; }
   };
   // A paused task is not open, but the person who may lift its pause is offered that first (DH-1021). A finished one is
@@ -467,8 +470,8 @@ function startOf(loaded, actor, store) {
   const roles = {
     coordinator: count('coordinator'), po: count('po'), owner: count('owner'), claims: views.filter((v) => v.roles.has('claimant')).map((v) => v.id),
     build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
-    // Released work it may take over for the confirmation of a kept defect (DH-3087).
-    takeOver: views.filter((v) => v.takeOver && claimable(v)).length,
+    // Released work it may take over: the confirmation of a kept defect (DH-3087) or a due repair (DH-3115).
+    takeOver: views.filter((v) => released(v) && claimable(v)).length,
     // The building role a handover gave, also while none of its tasks can be claimed (DH-2767).
     handedBuild: views.filter((v) => v.builderByHandover).length,
     // Only delegations that count on an open task: made by the role's human holder (delegated()).

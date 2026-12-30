@@ -1,9 +1,10 @@
 // The coordinator's confirmation of a hornbook-tryout list (DH-3070): it keeps the tried repairs as the task's protected
 // references, then records the faults on the ledger. In that order, so a confirmation that stopped halfway is finished
-// by giving it again. The ledger command decides everything about the task; its dry run answers before a file is kept.
+// by giving it again. When a fault is set aside only then, its repair, which the stopped one kept, is taken back first
+// (DH-3115). The ledger command decides everything about the task; its dry run answers before a file is kept or taken back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { protectReference } from './deliverables.mjs';
+import { protectReference, takeBackReferences } from './deliverables.mjs';
 import { exists, readJson, sha256 } from './util.mjs';
 
 // Of the exact bytes: hashFile takes a CRLF for a LF, and a repair is a patch whose every byte counts.
@@ -39,7 +40,8 @@ export function confirmTryout(project, record, { id, actor, digest, setAside, ta
       if (!holds(source, digest)) throw new Error(`the tried repair ${source} is gone or no longer has sha256 ${digest}; set its fault aside or start a new tryout; nothing recorded`);
     }
     const show = task(['show', id, '--json']);
-    for (const { source } of repairs) protectReference(project, source, { task: id, actor, show });
+    for (const { source } of repairs) protectReference(project, source, { task: id, actor, show, tryout: record.run });
+    takeBackReferences(project, { task: id, tryout: record.run, keep: repairs.map((r) => r.digest) });
   }
   const { receipt, setAside: left, unchanged } = task(args);
   return { task: id, receipt, setAside: left, unchanged, stage: task(['status', id, '--json']).stage };

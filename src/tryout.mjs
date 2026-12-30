@@ -58,7 +58,7 @@ export function tryoutLines(r) {
   if (r.recorded?.receipt) {
     const { receipt, stage, setAside, unchanged } = r.recorded;
     const aside = `${count(setAside, 'fault')} set aside`;
-    return [`Tryout of ${task}, ${flat(title)}: ${unchanged ? 'already recorded' : 'recorded'} in ${receipt}, ${count(faults.length - setAside, 'fault')} confirmed and ${aside}. ${task} is at ${stage}.${stage === 'REVIEW' ? ` Next: whoever holds its claim repairs it with hb run hornbook-task --task ${task} --as <you>, or with hb deliver ${task} --as <you> when that is also its coordinator or PO` : ''}`];
+    return [`Tryout of ${task}, ${flat(title)}: ${unchanged ? 'already recorded' : 'recorded'} in ${receipt}, ${count(faults.length - setAside, 'fault')} confirmed and ${aside}. ${task} is at ${stage}.`];
   }
   const lines = [`Tryout of ${task}, ${flat(title)}: ${count(counts.listed, 'fault')} held up, ${count(leftOut.length, 'finding')} left out. This is advice; only your confirmation records it.`];
   faults.forEach((f, i) => {
@@ -73,7 +73,8 @@ export function tryoutLines(r) {
   });
   if (leftOut.length) lines.push('', 'Left out:', ...leftOut.map((l) => `- ${flat(l.title)} (${l.id}): ${l.why === 'refuted' ? 'refuted, ' : ''}${flat(l.reason)}`));
   lines.push('', 'Points of view:', ...searchers.map((s) => `- ${flat(s.viewpoint)}: ${s.finished ? flat(s.used) || 'finished' : 'did not finish, so nothing is known from here'}`));
-  if (r.verdict !== 'passed') lines.push('', 'This run did not pass, so its list cannot be confirmed: put a fault that matters into a review of the task yourself, or start the tryout again.');
+  if (r.verdict !== 'passed') lines.push('', `This run did not pass, so its list cannot be confirmed. For a fault that matters there are two ways: start the tryout again with hb run ${TRYOUT} --task ${task} --as <you>; `
+    + `or its owner sends the task back with hb task reject ${task} --to REVIEW --reason "<the fault>" --channel "<the decision and where it was said>" --as <owner>, and then a reviewer who did not build the change records the fault with hb task record ${task} review --file <review.json> --as <reviewer>.`);
   else lines.push('', `${faults.length ? `To hand the faults and the tried repairs to the next build of ${task}` : `To keep on ${task} that this tryout found nothing`}: hb run --check ${r.run} --digest ${hash(fs.readFileSync(file))} --as <coordinator>`,
     ...(faults.length ? [`A fault you do not want repaired: add --set-aside "${faults[0].id}: <reason>", once for each`] : []));
   return lines;

@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { readActive } from './project.mjs';
-import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
+import { activeFacts, archonEnv, consoleChild, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs, taskTitles } from './ui-backlog.mjs';
 import { allArgs } from './ui-tasks.mjs';
@@ -34,6 +34,7 @@ import { FIRST_MS } from './ui-fun-data.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
 import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
+import { liveConsole } from './ui-console.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { arg, ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
@@ -71,25 +72,6 @@ function bindPage(server, port) {
     server.once('error', fail);
     server.listen(port, '127.0.0.1', () => { server.off('error', fail); resolve(); });
   });
-}
-
-// The first named project's recorded console for the requested engine home, else the one Archon's own server.json
-// names: a live pid that answers /api/health on 127.0.0.1. A reused console is never started and never stopped.
-async function liveConsole(project, { health, archonHome, legacyHome }) {
-  const seen = await observeUi(project, { health });
-  if (seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome)) return { port: seen.configured.port, observation: seen };
-  let server = null;
-  try { server = readJson(path.join(archonHome, 'server.json'), null); } catch { server = null; }
-  const pid = Number(server?.pid), port = Number(server?.port);
-  if (!(Number.isInteger(pid) && pid > 0 && Number.isInteger(port) && port > 0 && !gone(pid))) return null;
-  const answer = await health(port);
-  if (!answer?.version) return null;
-  const { pin } = activeFacts(project);
-  const state = !pin ? 'unknown' : answer.version === pin ? 'current' : 'restart-required';
-  const detail = !pin ? `running Archon ${answer.version}, but the first named project pins no Archon version`
-    : state === 'restart-required' ? `running Archon ${answer.version}, pinned ${pin}; restart required`
-      : `running Archon ${answer.version} matches pinned ${pin}`;
-  return { port, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
 }
 
 // DH-1696: the Archon home of a project's own console, { home, engine }, or null. A project whose run journal records a
@@ -419,7 +401,7 @@ const LATE = 'Its repository has not sent the backlog within a minute. hb ui is 
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), remotes = [], health = readUiHealth,
-    consoleSpawn, consoleEnv, endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
+    consoleSpawn, consoleEnv, consoleCheck, endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
@@ -730,14 +712,14 @@ export async function openUi(named = [], options = {}) {
     }
     if (local.length) {
       // The console follows the first local project's selected engine and home (DH-1152). One already running is found
-      // by a read-only probe and linked; none is started here: the sidebar link's open route starts it (DH-1335).
+      // and linked when it has the current guard (DH-3117); none is started here: the sidebar link's open route starts it (DH-1335).
       // DH-1696: a project whose runs use an Archon home of their own has its own console on that home; one per home.
       const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
       const pin = activeFacts(local[0].dir).pin;
       const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
       const at = (port) => `http://127.0.0.1:${port}/`;
       if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
-      const byHome = new Map();
+      const byHome = new Map(), told = new Set();
       const consoleFor = async (project) => {
         const own = ownHome(project.dir, base);
         const home = own?.home ?? consoleHome;
@@ -747,7 +729,7 @@ export async function openUi(named = [], options = {}) {
         // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
         const entry = { url: null, legacy: own ? isLegacyEngine(own.engine) : legacyConsole || isLegacyEngine(pin) };
         byHome.set(home, entry);
-        const probe = () => liveConsole(owner, { health, archonHome: home, legacyHome: base });
+        const probe = () => liveConsole(owner, { health, archonHome: home, legacyHome: base, note, told, check: consoleCheck });
         const reused = await probe();
         if (reused?.observation.restartRequired) note(uiLine(reused.observation));
         if (reused) entry.url = at(reused.port);

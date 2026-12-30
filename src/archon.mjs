@@ -57,7 +57,7 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, lockProcess, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { codexState } from './profile-status.mjs';
@@ -916,6 +916,13 @@ export function staleRuns(project, { timeout = 60000, env, bin = archonBin(proje
   if (!Array.isArray(runs)) return [];
   return runs.filter((r) => r?.status === 'running' && ownerGone(r))
     .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
+}
+
+// The running and paused runs of every project in one Archon home, read with that home's engine; undefined when they cannot
+// be read. shortcut: a synchronous read of a second or two, made only before hb ends a console it can prove to be its own.
+export function activeRuns(project, engine, home) {
+  const bin = engineBinFor(project, engine);
+  return bin ? archonTry(bin, project, ['workflow', 'status', '--all', '--json'], 20000, { ...archonEnv(), ARCHON_HOME: home })?.runs : undefined;
 }
 
 export { ACTIVE, RUN_ID };
@@ -6076,6 +6083,14 @@ function inspectedReceipt(project, record, proposal) {
   } catch { return null; }
 }
 
+// The receipt that holds the confirmation of a checked tryout, as adjudicationReceipt gives it, or null: none names the run,
+// a later reject or reopen set it aside, or it cannot be read. The list then names the command that confirms it.
+export function confirmedTryout(project, record) {
+  const proposal = currentWorkflow(record.workflow) === TRYOUT && !record.recorded?.receipt ? inspectProposal(record) : null;
+  const found = proposal && inspectedReceipt(project, record, proposal);
+  return found?.counted ? found : null;
+}
+
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');
   if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
@@ -7103,6 +7118,8 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
     pin: version,
     home: childEnv.ARCHON_HOME ?? null,
     startedAt: new Date().toISOString(),
+    // What proves later that a process with this number is still this one (DH-3117); left out where it cannot be read.
+    identity: lockProcess(child.pid, { timeout: 5000 }).identity ?? undefined,
   }));
   child.on('close', () => {
     const { record } = readUiMetadata(project);

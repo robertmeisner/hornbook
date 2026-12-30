@@ -146,7 +146,7 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
       assert.ok(text.stdout.includes(BLOCKER.title), 'the list itself stays');
       assert.doesNotMatch(text.stdout + text.stderr, /--digest|--set-aside|only your confirmation/);
       const answer = JSON.parse(json.stdout);
-      assert.deepEqual([answer.adjudicated, answer.recorded, answer.actionable.next_action], [{ task: 'DH-1', receipt: named, counted: true }, shownJson.recorded, null]);
+      assert.deepEqual([answer.adjudicated, answer.recorded, answer.actionable.next_action], [{ task: 'DH-1', receipt: named, counted: true }, gone ? null : shownJson.recorded, null]);
       assert.doesNotMatch(answer.tryout.join('\n'), /--digest/);
     }
     assert.equal(t.tip(), before);

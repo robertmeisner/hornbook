@@ -60,7 +60,7 @@ export function tryoutLines(r) {
     const aside = `${count(setAside, 'fault')} set aside`;
     return [`Tryout of ${task}, ${flat(title)}: ${unchanged ? 'already recorded' : 'recorded'} in ${receipt}, ${count(faults.length - setAside, 'fault')} confirmed and ${aside}. ${task} is at ${stage}.`];
   }
-  const lines = [`Tryout of ${task}, ${flat(title)}: ${count(counts.listed, 'fault')} held up, ${count(leftOut.length, 'finding')} left out. This is advice; only your confirmation records it.`];
+  const lines = [`Tryout of ${task}, ${flat(title)}: ${count(counts.listed, 'fault')} held up, ${count(leftOut.length, 'finding')} left out. ${r.adjudicated ? `Its confirmation is already recorded in ${r.adjudicated.receipt}, so there is nothing to confirm.` : 'This is advice; only your confirmation records it.'}`];
   faults.forEach((f, i) => {
     const { patch, sha256, note, none } = f.repair;
     const baseNote = flat(f.baseNote);
@@ -75,7 +75,7 @@ export function tryoutLines(r) {
   lines.push('', 'Points of view:', ...searchers.map((s) => `- ${flat(s.viewpoint)}: ${s.finished ? flat(s.used) || 'finished' : 'did not finish, so nothing is known from here'}`));
   if (r.verdict !== 'passed') lines.push('', `This run did not pass, so its list cannot be confirmed. For a fault that matters there are two ways: start the tryout again with hb run ${TRYOUT} --task ${task} --as <you>; `
     + `or its owner sends the task back with hb task reject ${task} --to REVIEW --reason "<the fault>" --channel "<the decision and where it was said>" --as <owner>, and then a reviewer who did not build the change records the fault with hb task record ${task} review --file <review.json> --as <reviewer>.`);
-  else lines.push('', `${faults.length ? `To hand the faults and the tried repairs to the next build of ${task}` : `To keep on ${task} that this tryout found nothing`}: hb run --check ${r.run} --digest ${hash(fs.readFileSync(file))} --as <coordinator>`,
+  else if (!r.adjudicated) lines.push('', `${faults.length ? `To hand the faults and the tried repairs to the next build of ${task}` : `To keep on ${task} that this tryout found nothing`}: hb run --check ${r.run} --digest ${hash(fs.readFileSync(file))} --as <coordinator>`,
     ...(faults.length ? [`A fault you do not want repaired: add --set-aside "${faults[0].id}: <reason>", once for each`] : []));
   return lines;
 }

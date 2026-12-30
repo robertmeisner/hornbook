@@ -119,9 +119,18 @@ export function adoptAside(project) {
   const old = project.worker;
   project.worker = project.aside ?? null;
   project.aside = null;
-  if (!old || old.dead || old === project.worker) return;
-  old.retired = true;
-  if (!old.pending.size) old.child.kill();
+  if (old !== project.worker) retire(old);
+}
+function retire(worker) {
+  if (!worker || worker.dead) return;
+  worker.retired = true;
+  if (!worker.pending.size) worker.child.kill();
+}
+
+// DH-3116: ends that second worker, so the next read through aside() starts a new one.
+export function dropAside(project) {
+  retire(project.aside);
+  project.aside = null;
 }
 
 // Ends each project's workers and waits for them to exit, so a stopped page leaves no reader running.

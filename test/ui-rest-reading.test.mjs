@@ -48,6 +48,7 @@ async function page(t, label, names, { tipOf = ledgerTip, make = fixture, prepar
     dirs, clock, reports, release,
     hold: () => { holding = true; },
     get: (address) => readAt(new URL(address, url).toString()),
+    json: async (address) => (await fetch(new URL(address, url))).json(),
     releaseRequest: async () => assert.equal((await fetch(new URL('/hb-ui/release', url))).status, 200),
     tick: () => t.mock.timers.tick(REFRESH_MS),
     minutes(n) { for (let i = 0; i < n; i++) { clock.now += MINUTE; this.tick(); } },
@@ -174,10 +175,13 @@ test('a landing that reaches this computer by the integration branch alone moves
   const p = await page(t, 'landed', ['shop'], { make: landed, ready: pageUrl, extra: { fetchNewest: async (project) => { await asked; const got = await fetchHere(project); fetched = true; return got; } } });
   const shown = revision(p.dirs.shop), at = (body) => /data-key="([A-Z]+):DH-1"/.exec(body)?.[1];
   assert.equal(at(await p.get('/p/shop/tasks?layout=board')), 'VERIFY');
+  const finished = async () => (await p.json('/hb-ui/fun/done.json')).projects[0].tasks.map((task) => task.id);
+  assert.deepEqual(await finished(), []);
   answer();
   await until(() => fetched, 'the fetch');
   p.minutes(1);
   assert.equal(await settles(p, '/p/shop/tasks?layout=board', (body) => at(body) === 'DONE' || at(body)), true);
+  assert.deepEqual(await finished(), ['DH-1'], 'and the list of finished tasks has it');
   assert.equal(revision(p.dirs.shop), shown, 'the backlog itself did not move');
   await p.stop();
 });

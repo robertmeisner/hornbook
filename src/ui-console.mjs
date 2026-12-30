@@ -32,8 +32,8 @@ async function* running(project, { health, archonHome, legacyHome }) {
 }
 
 // Whether the process with the recorded number is still the one hb started. A record without its identity, as hb wrote
-// them before, gives the time hb saw it start, which is a moment after the system's own time of it.
-const STARTED_WITHIN_MS = 5000;
+// them before, gives the time hb saw it start; the system's time of it moves by seconds where the clock was corrected since.
+const STARTED_WITHIN_MS = 10000;
 function isRecorded({ pid, identity, startedAt }, processOf) {
   const seen = processOf(pid);
   if (pid === process.pid || seen.state !== 'live' || /^[ZX]/.test(seen.status ?? '')) return false;

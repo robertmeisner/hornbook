@@ -79,7 +79,7 @@ function photoCredits() {
 const rank = (v) => (v.id === 'manual' ? NAV_ORDER.length + 1 : NAV_ORDER.includes(v.id) ? NAV_ORDER.indexOf(v.id) : NAV_ORDER.length);
 const cardOrder = (views) => views.filter((v) => v.id !== 'help').sort((a, b) => rank(a) - rank(b) || String(a.label).localeCompare(String(b.label)));
 
-const remoteGuide = `<p><code>hb ui --remote &lt;URL&gt;</code> opens a project by the Git address that holds its hb/backlog branch, with the same menu and pages as one on this computer. Only the shared backlog is read: the tasks first, then the runs it recorded, then the documents of the default branch.</p>
+const remoteGuide = `<p><code>hb ui --remote &lt;URL&gt;</code> opens a project by the Git address that holds its hb/backlog branch, with the same menu and pages as one on this computer. Only the shared backlog is read: the tasks first, then the runs it recorded, then the documents of the default branch. A task that somebody has taken shows in Live as being built, until the backlog holds the end of the build.</p>
 <p>What only the computer that runs the project knows, such as the step of a run, logs, landings and setup, is named as not known. Each page says how old its reading is. hb ui reads again about every minute while somebody looks; a reading that fails is named and the last state stays.</p>
 <p>If a reading keeps failing, check your Git access and the hb/backlog branch. Sign in through Git separately. The address is not kept, so replace each <code>&lt;URL&gt;</code> with it when you start hb ui again.</p>`;
 

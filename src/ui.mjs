@@ -233,7 +233,7 @@ async function answer(state, project, parts, query) {
   return null;
 }
 
-// The runs in progress for the top bar and the menu (runningCount). Those of a project in remote mode are not counted
+// The runs in progress for the top bar and the menu (runningCount). The runs of a project in remote mode are not known
 // (DH-3077): `off` says why where every project is in it, else `away` names the ones that are. DH-3081: `elsewhere` counts
 // the builds on other computers, which the backlog tells of every project; one with such a build is not named as uncounted.
 async function runsOf(state, projects) {

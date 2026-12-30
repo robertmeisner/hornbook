@@ -1,6 +1,6 @@
 # Live
 
-Live shows your work as it happens: what every agent is doing now, what needs you and how tasks move on. One project opens at `/p/<project>/live`, several open All projects at `/live`. A project opened by its address stands there too: its tasks and the builds its backlog recorded, as `hb ui` cannot watch the computer that works on it. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+Live shows your work as it happens: what every agent is doing now, what needs you and how tasks move on. One project opens at `/p/<project>/live`, several open All projects at `/live`. A project opened by its address stands there too: its tasks, what is being built and the builds its backlog recorded; `hb ui` cannot watch the computer that works on it. The page only reads: it starts, stops and changes nothing. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## The sentence and what to look at first
 
@@ -10,9 +10,9 @@ One sentence says how many agents are at work, whether something is landing, and
 
 ### The rule
 
-The number of tasks ready to be built is the number at the station Ready. Agents that somebody talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What cannot be read is named here, and nothing is guessed in its place.
+The number of tasks ready to be built is the number at the station Ready. Agents that somebody on this computer talks to outside a workflow do not show on this page. A run counts as failed for ten minutes after it ended without passing, unless its task was taken up again. It stays among the open ones for 24 hours, until its task passes later, runs again, is done or is closed; a run somebody cancelled is never one of them. What cannot be read is named here, and nothing is guessed in its place.
 
-A project that is worked on from another computer is in remote mode, and the sentence says so in place of telling that no workflow runs. A line below says how old the reading of its shared backlog is. The parts Agents at work and Landing stay in their place and say `Switched off in remote mode.`, since `hb ui` cannot watch another computer; the load of this one is left out. The mode begins by itself when the backlog has a record from elsewhere more than a day newer than the last work here, and ends with the next run, landing or change of a task on this computer. With all projects shown, such a project is named in the sentence and marked `remote mode` in its row. A project opened by its address is always in this mode. Its two parts say `Known only on the computer that runs it.`, and Live counts the builds that its backlog recorded.
+A project that is worked on from another computer is in remote mode, and the sentence says so in place of telling that no workflow runs. A line below says how old the reading of its shared backlog is. Agents at work shows the tasks that another computer builds, or says that no such build is on record. The part Landing stays in its place and says `Switched off in remote mode.`, since `hb ui` cannot watch another computer; the load of this one is left out. The mode begins by itself when the backlog has a record from elsewhere more than a day newer than the last work here, and ends with the next run, landing or change of a task on this computer. With all projects shown, such a project is named in the sentence and marked `remote mode` in its row. A project opened by its address is always in this mode. Its part Landing says `Known only on the computer that runs it.`, and Live also counts the finished builds that its backlog recorded.
 
 What waits for a person comes from the project's backlog. A finished or closed task never waits. An open task stands here once for each of these, when a person, or nobody yet, holds the role it waits on:
 
@@ -32,13 +32,17 @@ Start with the first item. A click opens the run, the landing or the task it is 
 
 One card for each run at work, with a small face. The ring around the face fills as the run goes through its steps. The card gives the task and its title, the present step, the time since the run began, and the model and effort. A run that has written nothing for ten minutes says so, and one that takes longer than usual says by how much, such as `over usual by 29 min`. With one project shown, a line below tells what runs on its other systems and how old that report is.
 
+A task that another computer builds has a card too, marked `being built on another computer`, with the task, who took it and how long ago. It names no step, model or sign of life, since only the other computer knows them.
+
 ### The rule
 
 The runs come from Archon's run list, and from hb's run journal for a run that has just started, stopped or ended. The step comes from the run's own log about two seconds after it is written. A model that no record names is left out. A run counts as standing still for a pause only when the run list says so or the pause is newer than the list. The usual time is that of its workflow, the one [Workflows](workflows.md) shows; a workflow without one, and a run that is paused, says nothing about it.
 
+A build on another computer comes from the shared backlog: the task is taken and in work, not paused, and neither taken nor started on this computer. In an installed project the card comes once the task is taken for five minutes, and in a project opened by its address at once. It goes when the backlog holds the end of the build, so a build that broke off without a record stays until the task is given back, and a second run after a recorded end shows only when the task is taken again. A failed one then stands at the top for a project opened by its address; for an installed project the page does not tell it.
+
 ### How to use it
 
-Point at a card to read which step comes next, and click it to open the run's page.
+Point at a card to read which step comes next, and click it to open the run's page. The card of a build on another computer opens the task.
 
 ## The way of a task
 
@@ -66,11 +70,11 @@ Many tasks at one station show where work piles up. Point at a task to read its 
 
 ### What it shows
 
-With all projects shown, one row for each project: the tasks that wait for a person, the runs and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
+With all projects shown, one row for each project: the tasks that wait for a person, the runs, with the builds on other computers, and the open landing, the paused runs, what was finished in the last 24 hours, and the tasks at each open stage with `piles up here` and its reason. The row also says what runs on the project's other systems with the age of that report, and how many failed runs are still open. A connected project that this panel does not list has a row with its report alone.
 
 ### The rule
 
-The tasks come from each project's backlog, the runs from Archon's run list, and the open landing from hb's own record of it. What was finished in the last 24 hours counts the tasks whose latest decision by their owner is an acceptance in that time. Two checkouts of one backlog each tell their runs, and the first one tells the tasks for both. What cannot be read reads `not known` or says so in words, never 0. A report that is missing or more than three minutes old gives no number. In a replay of the last day this part is one line, since no record keeps how the projects compared then.
+The tasks come from each project's backlog, the runs from Archon's run list, the builds on other computers from the backlog as well, and the open landing from hb's own record of it. What was finished in the last 24 hours counts the tasks whose latest decision by their owner is an acceptance in that time. Two checkouts of one backlog each tell their runs, and the first one tells the tasks and the builds on other computers for both. What cannot be read reads `not known` or says so in words, never 0. A report that is missing or more than three minutes old gives no number. In a replay of the last day this part is one line, since no record keeps how the projects compared then.
 
 ### How to use it
 

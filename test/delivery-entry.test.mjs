@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
+import { deliveryLines, writeDeliveryLine } from '../src/verdict-recording.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { lockProcess } from '../src/task-launch.mjs';

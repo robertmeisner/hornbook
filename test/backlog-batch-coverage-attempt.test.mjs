@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // DH-1630: an attempt-2 run (hb run --adopt) records a review round's attempt-less coverage of its own earlier round.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';

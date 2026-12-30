@@ -3,7 +3,7 @@
 // threshold by DH-1459's due rule; the manual says how to change it (DH-1846). It reads the project's settings file, run
 // journal and closed lanes, the run's proposals.json and one pinned `report` read; it writes nothing and runs nothing.
 // Text is escaped data.
-import { journalLines } from './archon.mjs';
+import { journalLines } from './verdict-recording.mjs';
 import { landedLaneTimes } from './lane.mjs';
 import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
 import { manifestName } from './names.mjs';

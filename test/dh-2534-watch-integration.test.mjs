@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { recordLockHolder } from '../src/archon.mjs';
+import { recordLockHolder } from '../src/verdict-recording.mjs';
 import { readInFlight, watchAll } from '../src/waiting.mjs';
 import { git, tmp } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';

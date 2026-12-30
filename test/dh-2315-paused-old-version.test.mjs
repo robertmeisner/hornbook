@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
-import { settledRunLine } from '../src/archon.mjs';
+import { settledRunLine } from '../src/verdict-recording.mjs';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { git, task } from './backlog-helpers.mjs';

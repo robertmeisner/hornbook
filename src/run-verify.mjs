@@ -22,7 +22,8 @@ import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT } from './names.mjs';
 import { committedState } from './committed-state.mjs';
 import { recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
-import { CONFLICT, STATUS_READ_MS, appendRunsLine, archonJson, billingFor, cancellationCaller, checksNotApplicable, claudeConfigOf, conflictAnchor, deliveryLaunchOf, isOperatorStop, journalLines, latestAttemptOf, liveLimits, messagePointer, operatorStopResult, operatorStops, profileOf, quotaStopsFor, readDir, recordOperatorStop, recordedStop, releaseFileRoute, runModes, runRelease, sha256 } from './archon.mjs';
+import { CONFLICT, STATUS_READ_MS, archonJson, cancellationCaller, checksNotApplicable, isOperatorStop, liveLimits, messagePointer, operatorStopResult, operatorStops, quotaStopsFor, readDir, recordOperatorStop, releaseFileRoute, runRelease, sha256 } from './archon.mjs';
+import { appendRunsLine, billingFor, claudeConfigOf, conflictAnchor, deliveryLaunchOf, journalLines, latestAttemptOf, profileOf, recordedStop, runModes } from './verdict-recording.mjs';
 
 // A hornbook-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
 // Archon recorded for the run: the agent cannot change Archon's record, and the commit checks count from the start commit.

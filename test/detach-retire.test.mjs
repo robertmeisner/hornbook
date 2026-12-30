@@ -44,10 +44,10 @@ fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(bin)}) {
 // Interpose after the supervisor's journal lookup, before its real check takes the lock.
 const driver = `
   import { mock } from 'node:test';
-  import * as engine from ${source('archon')};
+  import * as engine from ${source('verdict-recording')};
   import * as clean from ${source('clean')};
   const scenario = process.env.SCENARIO;
-  mock.module(${source('archon')}, { namedExports: { ...engine, async checkRun(...args) {
+  mock.module(${source('verdict-recording')}, { namedExports: { ...engine, async checkRun(...args) {
     if (scenario === 'other') console.log('other verdict', (await engine.checkRun(args[0], args[1], 'codex:other')).verdict);
     const result = await engine.checkRun(...args);
     if (scenario === 'pending') result.proposal = { digest: 'pending' };

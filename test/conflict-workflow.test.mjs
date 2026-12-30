@@ -740,7 +740,7 @@ test('a merge or commit git refuses with a very long line is explained in a shor
 // A passed run reaches hb/task/<id> only with the host launch proof `hb run` recorded for this task, run branch and route,
 // as a build's delivery does; a run started outside hb run has none, so nothing is pushed (DH-1360 review B1).
 test('delivery of a passed run refuses a missing, mismatched or rerouted host launch proof', async () => {
-  const { conflictDelivery } = await import('../src/archon.mjs');
+  const { conflictDelivery } = await import('../src/verdict-recording.mjs');
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-deliver-'));
   gitIn(project, 'init', '-q');
   fs.mkdirSync(path.join(project, '.hornbook'));
@@ -769,7 +769,7 @@ test('delivery of a passed run refuses a missing, mismatched or rerouted host la
 // DH-1789: a passed run that committed a repaired merge still failing a check is delivered as any passed run, and its
 // recorded result names the build that comes next. The task script is a fake answering the claim of hb/task/DH-1.
 test('delivery of a passed run that left conflict-build.json pushes the merge and names the build that comes next', async () => {
-  const { conflictDelivery } = await import('../src/archon.mjs');
+  const { conflictDelivery } = await import('../src/verdict-recording.mjs');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-build-'));
   const origin = path.join(dir, 'origin.git');
   const project = path.join(dir, 'project');

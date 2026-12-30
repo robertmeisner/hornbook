@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
 import { deliverProject, GATES, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
-import { buildBatch, checkRun } from '../src/archon.mjs';
+import { buildBatch, checkRun } from '../src/verdict-recording.mjs';
 import { sharedCopy } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');

@@ -10,7 +10,7 @@ import { git, makeReady, refine } from './backlog-helpers.mjs';
 import { useArchon } from './integrate-helpers.mjs';
 import { configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
 import { gateWorkflow } from './release-fixture.mjs';
-import { appendRunsLine, journalLines } from '../src/archon.mjs';
+import { appendRunsLine, journalLines } from '../src/verdict-recording.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { statePath, stateRel } from '../src/names.mjs';

@@ -13,7 +13,7 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { clearRecordLocks, gitStarts, untilGone } from './run-detach-helpers.mjs';
-import { withRecordLock } from '../src/archon.mjs';
+import { withRecordLock } from '../src/verdict-recording.mjs';
 
 const restoreKill = installDeadPid();
 after(restoreKill);

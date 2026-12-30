@@ -8,9 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import * as archon from '../src/archon.mjs';
+import * as archonCalls from '../src/archon.mjs';
+import * as verdictRecording from '../src/verdict-recording.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { treeHash } from '../src/util.mjs';
+
+const archon = { ...archonCalls, ...verdictRecording };
 
 const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-anchor-'));
 const git = (...args) => {

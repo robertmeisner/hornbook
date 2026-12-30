@@ -5,7 +5,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { appendRunsLine, checkRun, journalLines } from '../src/archon.mjs';
+import { appendRunsLine, checkRun, journalLines } from '../src/verdict-recording.mjs';
 import { calculateReport, formatReport, report } from '../src/runs.mjs';
 import { deliverProject } from './deliver-fixture.mjs';
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, hasFixedRoute, resolveWorkflowRoute, ROUTE_CHANGED, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { journalLines, settledRunLine } from './archon.mjs';
+import { journalLines, settledRunLine } from './verdict-recording.mjs';
 import { privatePump } from './brief-moves.mjs';
 import { statePath } from './names.mjs';
 import { monitorDir, monitorPath, primaryOf } from './pump-status.mjs';

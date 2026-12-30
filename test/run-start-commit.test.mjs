@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { verifyRun } from '../src/run-verify.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';

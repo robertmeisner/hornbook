@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './launch-fixture.mjs';
 import { freshRunStart, launchDetached } from '../src/detach.mjs';
-import { deliveryLinesOf, launchLine, resolveTaskLaunch } from '../src/archon.mjs';
+import { resolveTaskLaunch } from '../src/archon.mjs';
+import { deliveryLinesOf, launchLine } from '../src/verdict-recording.mjs';
 import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 
 // Gate both status replies on the supervisor processing the print, not on a delay.

@@ -8,7 +8,7 @@ import { readJson } from './util.mjs';
 import { currentWorkflow } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
-import { settledRunLine } from './archon.mjs';
+import { settledRunLine } from './verdict-recording.mjs';
 import { recordedVerdict, startProblems } from './run-verify.mjs';
 
 const GATE_LINE = /^gate \S+ is \S+$/;

@@ -433,9 +433,11 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const activation = { release: 'new', content: active.release.content, lockFingerprint: active.release.lockFingerprint };
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
     const historical = make('candidate', { ...tool, version: '0.20.2' });
-    const candidate = path.join(home, '.dev-harness/tools/archon/0.20.2', path.basename(bin));
-    fs.mkdirSync(path.dirname(candidate), { recursive: true });
-    placeStandIn(candidate);
+    const [candidate, pinned] = ['0.20.2', '0.21.2'].map((version) => path.join(home, '.dev-harness/tools/archon', version, path.basename(bin)));
+    for (const file of [candidate, pinned]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      placeStandIn(file);
+    }
     // Counts the readings of the engine file; a whole-file read and the opening inside it are one.
     let readings = 0, whole = false;
     fs.readFileSync = (file, ...rest) => {

@@ -12,11 +12,11 @@ import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
-const codexPin = { id: 'coleam00/Archon/plugins/provider-codex', plugin: 'archon-provider-codex', descriptor: 'codex', hash: '0419f5734f5dcd2c3275e66577db349c3c91a05f010efe64d560064cf0868124' };
+const codexPin = { id: 'coleam00/Archon/plugins/provider-codex', plugin: 'archon-provider-codex', descriptor: 'codex', hash: '6d0585f06f8271abda692dcb012390bea0eb18fdf716127d6ca6dee5842db2da' };
 const ROUTES = { codex: { ...codexPin, name: 'Codex' }, claude: { ...claudePin, name: 'Claude' } };
-const archonCommit = 'ab9e3062a45bc5dc77533fbad55538b1cc0ed251';
-const archonHash = '9e30715822c5368a8e4dd190d9521e39e66514ba8ae5d0c013bf5e9660cb6cee';
-const pin = '0.20.2';
+const archonCommit = '05950b0a5c40e67683e5a5b04683ba4daac3a98b';
+const archonHash = 'afb389b4b6544d1ee3e656a8b05d7327b44267012fa2164525c259b0121b2530';
+const pin = '0.21.2';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const cleanEnv = {

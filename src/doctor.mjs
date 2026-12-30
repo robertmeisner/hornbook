@@ -464,7 +464,7 @@ export function remoteKey(url) {
 }
 
 export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
-const movesById = version => version === '0.20.2';
+const movesById = version => ['0.20.2', '0.21.2'].includes(version);
 // The operator command takes an ID. Older engines take a name in a chat command.
 // shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces
 // needs PowerShell 7.3 or later there.

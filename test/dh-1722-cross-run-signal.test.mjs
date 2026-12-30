@@ -76,7 +76,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
   fs.mkdirSync(relDir, { recursive: true });
   spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
   const texts = {
-    'hornbook-selftest': `name: hornbook-selftest\ndescription: long probe\nnodes:\n  - id: x # hb:gate\n    bash: "python3 ${path.join(TEST_TMP, 'probe.py')} ${out} ${release}"\n    timeout: 600000\n`,
+    'hornbook-selftest': `name: hornbook-selftest\ndescription: long probe\nnodes:\n  - id: x # hb:gate\n    bash: "python3 '${path.join(TEST_TMP, 'probe.py')}' '${out}' '${release}'"\n    timeout: 600000\n`,
     'hornbook-groom': 'name: hornbook-groom\ndescription: short\nnodes:\n  - id: x # hb:gate\n    bash: "echo short done"\n',
   };
   const facts = writeWorkflows(relDir, { 'hornbook-selftest': ['x'], 'hornbook-groom': ['x'] }, texts);

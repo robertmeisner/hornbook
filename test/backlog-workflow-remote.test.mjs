@@ -795,7 +795,9 @@ test('a linked worktree with a symlinked Git directory still uses the primary ma
   fs.renameSync(pointer, path.join(linked, 'original-git-pointer'));
   // A Git that fails here names its cause at the end of the refusal, and one that was ended names the signal.
   fs.writeFileSync(pointer, 'gitdir: gone\n');
-  assert.match(run(linked, ['list']).stderr, /checkout root could not be identified: fatal: \S.*$/m);
+  const cause = ledgerGit(linked, ['rev-parse', '--show-toplevel', '--absolute-git-dir'], { allowFail: true }).err.trim().split(/\r?\n/).at(-1);
+  assert.match(cause, /^fatal: \S/);
+  assert.ok(run(linked, ['list']).stderr.trimEnd().endsWith(`checkout root could not be identified: ${cause}`), cause);
   const ended = () => ledgerGit(linked, ['rev-parse'], { allowFail: true, ended: true });
   setGitSpawn({ spawn: () => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }) });
   try { assert.throws(() => workflowConfig(linked, ledgerGit), { message: new RegExp(`checkout root could not be identified: ${ended().ended}$`) }); } finally { setGitSpawn(); }

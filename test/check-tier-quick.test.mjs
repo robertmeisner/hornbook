@@ -506,8 +506,8 @@ test('--changed selects the exact union for adds, deletes and both sides of a re
 
 test('--changed selects each reviewed reader from its input alone (DH-1070)', () => {
   const cases = [
-    ['components/workflows/hornbook-task/hornbook-task.yaml', 'check-tiers implement-complete run-suggestions'],
-    ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts hb-archon'],
+    ['components/workflows/hornbook-task/hornbook-task.yaml', 'check-tiers implement-complete run-suggestions ui-flow ui-flow-dense'],
+    ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts hb-archon ui-flow ui-flow-live'],
     ['components/policy/policy.md', 'dh-776-node-policy'],
     ...['bin/hb', 'bin/hb-main', 'bin/hb-project', 'bin/hb-gates', 'src/help-text', 'src/agent-session']
       .map(file => [`${file}.mjs`, `command-help dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),

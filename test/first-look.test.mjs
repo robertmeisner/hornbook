@@ -7,84 +7,21 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { withPage } from '../components/workflows/.shared/browser.mjs';
 import { LIMIT_MS, VIDEO_LIMIT_MS, askedLook, look, read } from '../components/workflows/.shared/first-look.mjs';
 import { processesNaming, windowsDescendants } from '../components/workflows/.shared/first-look-processes.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 import { builtNodes } from './built-nodes.mjs';
+import { CRITERION, DESCRIPTION, DIFF, POSIX, SHARED, TITLE, claudePictures, claudeText, commit, git, handClock, lookAt, noBrowser, noFfmpeg, programs, project, quiet, run, scratch, standIn, until } from './first-look-kit.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 
-const SHARED = path.resolve(import.meta.dirname, '../components/workflows/.shared');
-const POSIX = process.platform !== 'win32';
-const scratch = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
-const run = (cmd, args, options = {}) => {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', ...options, windowsHide: true });
-  assert.equal(r.status, 0, `${cmd} ${args.join(' ')}: ${r.error ?? r.stderr}`);
-  return r.stdout.trim();
-};
-const git = (cwd, ...args) => run('git', args, { cwd });
-const noFfmpeg = spawnSync('ffmpeg', ['-version'], { windowsHide: true }).error ? 'ffmpeg is not on PATH' : false;
-let lookup;
-try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
-const noBrowser = lookup.reason ?? false;
-
-// Words that only the task and the project know.
-const TITLE = 'Sell tickets without a queue', DESCRIPTION = 'Visitors order on the way to the hall', CRITERION = 'The order arrives at the box office', DIFF = 'const boxOffice';
-const SITE = { 'tickets.txt': 'Two tickets for tonight\n', 'office.mjs': `${DIFF} = 1;\n`, 'docs/guide/tickets.md': '# Tickets\n' };
-
-// A project with one commit holding `files`, and a run's folder whose task has `line` in its Scope.
-function project(line, files = {}) {
-  // The space is written as %20 in a file address.
-  const dir = scratch('box office');
-  for (const [name, content] of Object.entries({ ...SITE, ...files })) {
-    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-    fs.writeFileSync(path.join(dir, name), content);
-  }
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'add', '-A');
-  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', TITLE);
-  const art = scratch('run-folder');
-  fs.writeFileSync(path.join(art, 'message.md'), `Task: DH-1 ${TITLE}\n\nOutcome:\n${DESCRIPTION}\n\nScope:\nA page that sells tickets.\n${line}\n\nExcluded:\n- none\n\nAcceptance criteria:\n1. ${CRITERION}\n`);
-  reviewHead(art, dir, 1);
-  return { dir, art };
-}
-// Commits what the test changed in the project and makes that commit the one of the first review.
-function commit(dir, art) {
-  git(dir, 'add', '-A');
-  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'more');
-  reviewHead(art, dir, 1);
-}
-function reviewHead(art, dir, round) {
-  fs.mkdirSync(path.join(art, 'review-heads'), { recursive: true });
-  fs.writeFileSync(path.join(art, 'review-heads', `0${round}.json`), JSON.stringify({ n: round, head: git(dir, 'rev-parse', 'HEAD') }));
-}
-
-// The stand-in program with a folder of its own for what it records.
-function standIn(behaviour) {
-  const dir = scratch('program');
-  const file = path.join(dir, 'agent.mjs');
-  fs.copyFileSync(path.join(import.meta.dirname, 'fixtures/first-look/agent.mjs'), file);
-  fs.writeFileSync(path.join(dir, 'behaviour.json'), JSON.stringify(behaviour));
-  return { file, calls: () => fs.readdirSync(dir).filter((n) => n.startsWith('call-')).sort().map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'))) };
-}
-const programs = (agent, more = {}) => ({ ...process.env, CLAUDE_BIN_PATH: agent.file, CODEX_BIN_PATH: agent.file, ...more });
-const quiet = { log: () => {} };
-const claudeText = (call) => JSON.parse(call.input).message.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-const claudePictures = (call) => JSON.parse(call.input).message.content.filter((c) => c.type === 'image').map((c) => Buffer.from(c.source.data, 'base64'));
-const until = async (done, what) => {
-  for (const end = performance.now() + 30000; !done(); await new Promise((resolve) => setTimeout(resolve, 20))) assert.ok(performance.now() < end, `${what} did not happen`);
-};
-
-// A clock that stands still until a test moves it.
-function handClock() {
-  let now = 1000;
-  const waiting = new Set();
-  const after = (ms, fn) => { const entry = { at: now + ms, fn }; waiting.add(entry); return () => waiting.delete(entry); };
-  return {
-    now: () => now, after, sleep: (ms) => new Promise((resolve) => after(ms, resolve)),
-    move(ms) { now += ms; for (const entry of [...waiting]) if (entry.at <= now) { waiting.delete(entry); entry.fn(); } },
-  };
+// A PATH with git alone.
+function gitOnly() {
+  const name = POSIX ? 'git' : 'git.exe';
+  const real = process.env.PATH.split(path.delimiter).map((dir) => path.join(dir, name)).find((file) => fs.existsSync(file));
+  if (!POSIX) return path.dirname(real);
+  const bin = scratch('git-only');
+  fs.symlinkSync(real, path.join(bin, name));
+  return bin;
 }
 
 test('the line in the Scope: what it asks for, and what makes it unreadable', () => {
@@ -99,6 +36,14 @@ test('the line in the Scope: what it asks for, and what makes it unreadable', ()
   assert.deepEqual(asked('First look: open: `out/a.txt` | who: a clerk | run: `node a.mjs | sort`'), { open: 'out/a.txt', who: 'a clerk', run: 'node a.mjs | sort' });
   assert.equal(asked('First look: run: `cat a` | sort `cat b` | who: x').run, '`cat a` | sort `cat b`');
   assert.match(asked('First look: open: `` | who: x').problem, /open: is empty/);
+  assert.equal(asked('First look: who: x | run: `node a.mjs`.').run, 'node a.mjs', 'a full stop after the backticks ends the sentence');
+  assert.deepEqual(asked('- `First look : open: site/a.html | who: a visitor on a phone | goal: buy two tickets`.'), all);
+  // A line an editor wrapped keeps its parts, or is named; it never loses one in silence.
+  for (const wrapped of ['First look: open: site/a.html | who: a visitor on a phone |\ngoal: buy two tickets', 'First look: open: site/a.html | who: a visitor on a phone\n| goal: buy two tickets',
+    'First look: open: site/a.html | who: a visitor\non a phone | goal: buy two tickets', '- First look: open: site/a.html | who: a visitor on a phone\n  goal: buy two\n  tickets\n- The rest']) {
+    assert.deepEqual(asked(wrapped), all, wrapped);
+  }
+  assert.match(asked('First look: open: site/a.html | who: a visitor on a phone | goal: buy two\ntickets').problem, /goes on in the next line/);
   assert.deepEqual(asked('First look: run: node a.mjs | sort | who: a clerk'), { run: 'node a.mjs | sort', who: 'a clerk' });
   assert.equal(asked('A page. A task names it with `First look: open: a.html | who: x`.'), null, 'a sentence that mentions a look asks for none');
   for (const [line, why] of [['open: a.html', /who: is missing/], ['who: a clerk', /neither a file .* nor a command/], ['look: a.html | who: x', /none of open:/], ['open: a.html | who: x | gaol: y', /holds a bar/],
@@ -154,6 +99,52 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
     assert.match(answer, /^Not tried: the way to the goal \(collect the order\)/m);
     assert.match(answer, new RegExp(`^Cost: ${provider}, model model-x, low effort, \\d+ seconds; 1200 tokens in and 340 out; ${provider === 'claude' ? '0\\.0123 USD' : 'the program names no price'}.*spend limit does not count`, 'm'));
   }
+});
+
+test('a command gets no variable of the run, and its output loses only the names of the hidden folders', async () => {
+  const { dir, art } = project('First look: run: node print.mjs | who: a visitor');
+  fs.writeFileSync(path.join(dir, 'print.mjs'), `const dir = ${JSON.stringify(dir)}; console.log(\`[\${process.env.LOG_DIR} \${process.env.USER_MESSAGE} \${process.env.SHOP} \${process.env.KEPT}] https://docs.example\${dir}/a my\${dir} \${dir}er in \${dir}/b\`);\n`);
+  commit(dir, art);
+  const agent = standIn({ answer: 'x' });
+  const env = { LOG_DIR: 'the log', USER_MESSAGE: 'the task', SHOP: 'an input of the run', KEPT: 'kept', ARCHON_RUN_ENV_KEYS: JSON.stringify(['LOG_DIR', 'USER_MESSAGE', 'SHOP']) };
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent, env), ...quiet });
+  const shown = /\[.*/.exec(claudeText(agent.calls()[0]))[0].replaceAll('\\', '/'), name = dir.replaceAll('\\', '/');
+  assert.equal(shown, `[undefined undefined undefined kept] https://docs.example${name}/a my${name} ${name}er in …/b`);
+});
+
+test('the agent runs on the account of the review and keeps its switches, or it does not run', async () => {
+  const { dir, art } = project('First look: open: tickets.txt | who: a visitor');
+  const agent = standIn({ answer: 'x' });
+  const asked = async (source, provider, more) => {
+    const before = agent.calls().length;
+    await look(art, 1, provider, 'm', { source, env: programs(agent, more), ...quiet });
+    return { call: agent.calls()[before], answer: await read(art, 1) };
+  };
+  const gateway = `https://gateway.example${dir.replaceAll('\\', '/').replace(/^(?=\w)/, '/')}`;
+  const { call } = await asked(dir, 'claude', { ANTHROPIC_BASE_URL: gateway, ANTHROPIC_AUTH_TOKEN: 'token', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DO_NOT_TRACK: '1' });
+  assert.deepEqual(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'DISABLE_AUTOUPDATER', 'DISABLE_TELEMETRY', 'DO_NOT_TRACK'].map((name) => call.env[name]), [gateway, 'token', '1', '1', '1']);
+  assert.ok((await asked(dir, 'codex', {})).call.args.includes('analytics.enabled=false'));
+  for (const [provider, name, value] of [['claude', 'CLAUDE_CONFIG_DIR', path.join(dir, 'account')], ['codex', 'CODEX_HOME', path.join(dir, 'account')], ['claude', 'CLAUDE_CONFIG_DIR', 'account']]) {
+    const { call: started, answer } = await asked(dir, provider, { [name]: value });
+    assert.equal(started, undefined, `no agent on another account than ${name} names`);
+    assert.match(answer, new RegExp(`^The first look is missing: .*${name}`));
+  }
+  // The project is a worktree of a bare repository, and the account lies beside that.
+  const folder = scratch('bare');
+  git(dir, 'clone', '-q', '--bare', dir, path.join(folder, 'club.git'));
+  git(path.join(folder, 'club.git'), 'worktree', 'add', '-q', '--detach', path.join(folder, 'work'));
+  const beside = await asked(path.join(folder, 'work'), 'claude', { CLAUDE_CONFIG_DIR: path.join(folder, 'account') });
+  assert.equal(beside.call?.env.CLAUDE_CONFIG_DIR, path.join(folder, 'account'), beside.answer);
+});
+
+test('Claude Code is found where the review finds it', { skip: !POSIX && 'the stand-in for an installed program is a shell script' }, async () => {
+  const { dir, art } = project('First look: open: tickets.txt | who: a visitor');
+  const agent = standIn({ answer: 'Tickets.' }), home = scratch('home');
+  fs.mkdirSync(path.join(home, '.local/bin'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local/bin/claude'), `#!/bin/sh\nexec '${process.execPath}' '${agent.file}' "$@"\n`, { mode: 0o755 });
+  // Git alone is on PATH, so a program of the person is never started.
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent, { CLAUDE_BIN_PATH: undefined, HOME: home, PATH: gitOnly() }), ...quiet });
+  assert.match(await read(art, 1), /Tickets\./);
 });
 
 test('the built review reads the answer last, repeats the command while the look runs, and raises a gap by its own blocker rule', async () => {
@@ -356,51 +347,28 @@ test('after a repair somebody looks again only when it answered a blocker that c
   }
 });
 
-// The browser reads its own pictures back: `ask` gets the size of each and the name of the colour at a point.
-async function inPictures(pictures, ask) {
-  const browser = await openBrowser(lookup.binary);
-  try {
-    return await withPage(browser, 'about:blank', { width: 1440 }, ({ evaluate }) => evaluate(`Promise.all(${JSON.stringify(pictures.map((p) => p.toString('base64')))}.map(async (data) => {
-      const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode();
-      const { width, height } = image, canvas = Object.assign(document.createElement('canvas'), { width, height });
-      const c = canvas.getContext('2d'); c.drawImage(image, 0, 0);
-      const all = c.getImageData(0, 0, width, height).data;
-      const names = { '100': 'red', '010': 'green', '001': 'blue', '101': 'magenta' };
-      const name = (x, y) => names[[0, 1, 2].map((i) => Number(all[(y * width + x) * 4 + i] > 200)).join('')];
-      return (${ask})({ width, height, name });
-    }))`));
-  } finally { await browser.close(); }
-}
-
 test('a page is drawn from its top to its lower end at both widths; without a browser the read says so', { skip: noBrowser }, async () => {
-  if (lookup.error) throw lookup.error;
   const block = (color, height) => `<div style="background:${color};height:${height}px"></div>`;
-  const { dir, art } = project('First look: open: site/tickets.html | who: a visitor on a phone | goal: buy two tickets', {
+  const files = {
     // The style sheet is named from the root of the site, not of the project.
     'site/tickets.html': `<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/look.css">${block('rgb(255,0,0)', 1000)}${block('rgb(0,255,0)', 9000)}${block('rgb(0,0,255)', 1000)}`,
     'site/look.css': 'body { margin: 0 }',
-  });
-  const agent = standIn({ answer: 'A flag.' });
-  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => lookup, ...quiet });
-  const [call] = agent.calls();
-  const pictures = claudePictures(call);
-  assert.equal(pictures.length, 12, 'six windows at each width');
-  const labels = claudeText(call).match(/^\d+\. the page on a .*$/gm);
-  for (const [at, label] of [[0, /phone, 390 .*\(the top\)/], [5, /phone, 390 .*\(the lower end\)/], [6, /desktop, 1440 .*\(the top\)/], [11, /desktop, 1440 .*\(the lower end\)/]]) assert.match(labels[at], label);
-  const seen = await inPictures([0, 5, 6, 11].map((i) => pictures[i]), `({ width, height, name }) => [width, name(0, 0), name(width - 1, height - 1)]`);
-  assert.deepEqual(seen, [[585, 'red', 'red'], [585, 'blue', 'blue'], [1440, 'red', 'red'], [1440, 'blue', 'blue']]);
-  assert.match(await read(art, 1), /^Left out: on a phone, the windows 6 to 13 of 14\.$/m);
+  };
+  const { labels, seen, answer } = await lookAt(files, 'site/tickets.html');
+  assert.equal(seen.length, 12, 'six pictures at each width');
+  for (const [at, label] of [[0, /phone, 390 .*first window/], [5, /phone, 390 .*\(the lower end\)$/], [6, /desktop, 1440 .*first window/], [11, /desktop, 1440 .*\(the lower end\)$/]]) assert.match(labels[at], label);
+  assert.deepEqual([0, 5, 6, 11].map((i) => [seen[i].width, seen[i].first, seen[i].last]), [[585, 'red', 'red'], [585, 'blue', 'blue'], [1440, 'red', 'red'], [1440, 'blue', 'blue']]);
+  assert.match(answer, /^Left out: on a phone, the page from \d+ to \d+ of 11000 pixels below its top\.$/m);
 
-  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => ({ binary: null }), ...quiet });
+  const { dir, art } = project('First look: open: site/tickets.html | who: a visitor', files);
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(standIn({ answer: 'x' })), browserFor: () => ({ binary: null }), ...quiet });
   assert.match(await read(art, 1), /missing: no Chrome or Chromium was found on this machine/);
 });
 
-test('what bars cover, what fades in late and what the site\'s own folder holds is in a picture, and files not found are counted', { skip: noBrowser }, async () => {
-  if (lookup.error) throw lookup.error;
-  // A bar stays at the lower edge, and a second one sticks to the top once its place has scrolled away. Each strip is seen
-  // only by a window that starts less than one window further down, or, the last one, only at the lower end.
+test('what fades in late and what the site\'s own folder holds is in a picture, and files not found are counted', { skip: noBrowser }, async () => {
+  // A bar stays at the lower edge, and a second one sticks to the top once its place has scrolled away.
   const strip = (at, more) => `<div style="position:absolute;top:${at};height:100px;width:100%" ${more}></div>`;
-  const { dir, art } = project('First look: open: site/shop/tickets.html | who: a visitor on a phone', {
+  const { whole, answer } = await lookAt({
     'site/shop/tickets.html': `<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/look.css">
       <style>body { margin: 0; height: calc(200vh + 400px); position: relative } .bar { background: black; width: 100%; z-index: 1 }
         .red { background: rgb(255,0,0) } .green { background: rgb(0,255,0) } .blue { background: rgb(0,0,255); opacity: 0; transition: opacity .3s } .in { opacity: 1 }</style>
@@ -409,29 +377,16 @@ test('what bars cover, what fades in late and what the site\'s own folder holds 
       <img src="/gone.png"><img src="/private/">
       <script>new IntersectionObserver(([e]) => e.isIntersecting && setTimeout(() => e.target.classList.add('in'), 100), { threshold: 1, rootMargin: '0px 0px -200px 0px' }).observe(document.querySelector('.blue'));</script>`,
     'site/look.css': '#styled { background: rgb(255,0,255) }',
-  });
-  if (POSIX) {
+  }, 'site/shop/tickets.html', { prepareProject: (dir) => {
+    if (!POSIX) return;
     // A link out of the project is not found, also where it stands for a folder.
     const outside = path.join(scratch('outside'), 'private.html');
     fs.writeFileSync(outside, 'x');
     fs.mkdirSync(path.join(dir, 'site/private'));
     fs.symlinkSync(outside, path.join(dir, 'site/private/index.html'));
-    commit(dir, art);
-  }
-  const agent = standIn({ answer: 'Strips.' });
-  await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), browserFor: () => lookup, ...quiet });
-  const [call] = agent.calls();
-  const labels = claudeText(call).match(/^\d+\. the page on a .*$/gm);
-  // Per picture, the colours that are there over the whole height of their strip.
-  const seen = await inPictures(claudePictures(call), `({ width, height, name }) => {
-    const rows = {}; for (let y = 0; y < height; y++) { const n = name(width >> 1, y); if (n) rows[n] = (rows[n] ?? 0) + 1; }
-    return Object.keys(rows).filter((n) => rows[n] > 95 * (width === 585 ? 1.5 : 1));
-  }`);
-  for (const where of ['phone', 'desktop']) {
-    const colours = new Set(seen.filter((_, i) => labels[i].includes(where)).flat());
-    assert.deepEqual([...colours].sort(), ['blue', 'green', 'magenta', 'red'], `${where}: late, under the upper bar, styled from the site's folder, under the lower bar`);
-  }
-  assert.match(await read(art, 1), /^The page asked for 2 files that were not found\.$/m);
+  } });
+  for (const where of ['phone', 'desktop']) assert.deepEqual(whole(where), ['blue', 'green', 'magenta', 'red'], `${where}: late, under the upper bar, styled from the site's folder, under the lower bar`);
+  assert.match(answer, /^The page asked for 2 files that were not found\.$/m);
 });
 
 test('a video is shown from start to end with its subtitles, and sound and timing are named as not judged', { skip: noFfmpeg }, async () => {
@@ -444,13 +399,20 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), ...quiet });
   const [call] = agent.calls();
   assert.match(claudeText(call), /Welcome to the hall/);
-  const colours = claudePictures(call).map((jpeg, i) => {
+  const colours = (call) => claudePictures(call).map((jpeg, i) => {
     fs.writeFileSync(path.join(folder, `${i}.jpg`), jpeg);
     const { stdout } = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', `${i}.jpg`, '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { cwd: folder, windowsHide: true });
     return ['red', 'green', 'blue'][[...stdout].findIndex((v) => v > 200)];
   });
-  assert.deepEqual(colours, ['red', 'green', 'blue']);
+  assert.deepEqual(colours(call), ['red', 'green', 'blue']);
   assert.match(await read(art, 1), /^Not judged: the sound and the timing of the video/m);
+
+  // Two pictures that stand for three seconds each: at each time the one that is on the screen then is shown.
+  const still = (color) => ['-f', 'lavfi', '-i', `color=${color}:s=64x48:d=3:r=1/3`];
+  run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...still('red'), ...still('blue'), '-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]', 'slides.gif'], { cwd: folder });
+  const slides = project('First look: open: slides.gif | who: a visitor', { 'slides.gif': fs.readFileSync(path.join(folder, 'slides.gif')) });
+  await look(slides.art, 1, 'claude', 'm', { source: slides.dir, env: programs(agent), ...quiet });
+  assert.deepEqual(colours(agent.calls()[1]), ['red', 'red', 'red', 'blue', 'blue', 'blue']);
 
   if (!POSIX) return;
   // A subtitle file that is a link out of the project belongs to somebody else.
@@ -459,16 +421,18 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   fs.symlinkSync(path.join(folder, 's.srt'), path.join(dir, 'film.srt'));
   commit(dir, art);
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent), ...quiet });
-  assert.doesNotMatch(claudeText(agent.calls()[1]), /Welcome to the hall/);
+  assert.doesNotMatch(claudeText(agent.calls()[2]), /Welcome to the hall/);
   assert.match(await read(art, 1), /^The video has no subtitles that could be read\.$/m);
+});
+
+test('a moving picture file with one picture is shown as a picture', { skip: noBrowser }, async () => {
+  const { text, seen } = await lookAt({ 'logo.gif': Buffer.from('R0lGODdhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=', 'base64') }, 'logo.gif');
+  assert.match(text, /You see a picture for the first time/);
+  assert.equal(seen.length, 1);
 });
 
 test('without a video tool the answer says that', async () => {
   const { dir, art } = project('First look: open: film.mp4 | who: a visitor', { 'film.mp4': 'x' });
-  // A PATH with git alone.
-  const bin = scratch('git-only');
-  const real = run(process.execPath, ['-e', "const p=require('path'),f=require('fs');console.log(process.env.PATH.split(p.delimiter).map(d=>p.join(d,process.platform==='win32'?'git.exe':'git')).find(x=>f.existsSync(x)))"]);
-  if (POSIX) fs.symlinkSync(real, path.join(bin, 'git'));
-  await look(art, 1, 'claude', 'm', { source: dir, env: programs(standIn({ answer: 'x' }), { PATH: POSIX ? bin : path.dirname(real) }), ...quiet });
+  await look(art, 1, 'claude', 'm', { source: dir, env: programs(standIn({ answer: 'x' }), { PATH: gitOnly() }), ...quiet });
   assert.match(await read(art, 1), /missing: no ffmpeg was found on this machine/);
 });

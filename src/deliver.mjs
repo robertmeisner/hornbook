@@ -23,6 +23,7 @@ import { acceptanceFiles, reviewAnswers } from './acceptance-checks.mjs';
 import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { isFastLaneStop } from './runs.mjs';
+import { tryoutHint } from './tryout.mjs';
 import { buildCheckSays } from './check-fault.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -990,6 +991,9 @@ export async function deliver(project, id, actor, {
         nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}${over ? ', passing the overage with --reason "<why>"' : ''}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
       return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
     }
+    // Said before the landing starts, so a tryout can run beside it; an unfinished landing is past that.
+    const hint = openIntegrations().length ? null : tryoutHint(project, { status: state.status, show: { id, ...state.show }, journal: () => journal(project), ref: (branch) => runRoute(project).ref(branch), actor });
+    if (hint) saySource(hint);
     // Built: after the findings, owed-repair and attestation stops, before the integration's admission. A task already at
     // ACCEPTANCE is integrated, so a batch never takes it.
     if (buildOnly) return state.status.stage === 'VERIFY' ? { outcome: 'built', task: id, source, status: state.status }

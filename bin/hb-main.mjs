@@ -76,7 +76,7 @@ import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
-import { TRYOUT, tryoutLines } from '../src/tryout.mjs';
+import { TRYOUT, tryoutHint, tryoutLines } from '../src/tryout.mjs';
 import { exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -1319,6 +1319,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (refusal) throw new Error(refusal);
       }
       if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+      if (opts['set-aside'] && opts.digest === undefined) throw new Error('--set-aside goes with --check <run-id> --digest <sha256>: it is part of confirming a tryout');
       if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
       if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
       if (opts.reverify && !opts.check) throw new Error('--reverify goes with --check <run-id>');
@@ -1384,7 +1385,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // --wait waits for the workflow to finish: no read after it may come from before it (DH-2324).
       if (opts.wait !== undefined) closeCommittedMemo();
       const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
-        : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
+        : await checkRun(project, opts.check, actor, { digest: opts.digest, setAside: opts['set-aside'], reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
       if (checkTiming) checkTiming.record = performance.now() - recordStart;
       if (r.operatorStop) return showOperatorStop(r);
       // DH-1820: the page is built from every known home's list, as an ordinary check builds it, never from the run's own
@@ -1537,6 +1538,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       groomNext(r, actor);
       if (stopNext(r, actor)) console.error(stopNext(r, actor));
       if (r.recorded?.task && actor) {
+        if (r.verdict === 'passed' && currentWorkflow(r.workflow) === 'hornbook-task') {
+          try {
+            const read = (command) => taskScript(project, [command, r.recorded.task, '--no-fetch', '--json']);
+            const hint = tryoutHint(project, { status: read('status'), show: read('show'), journal: () => journalLines(project), ref: (branch) => runRoute(project).ref(branch), actor });
+            if (hint) console.error(hint);
+          } catch { /* advice only */ }
+        }
         try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
       }
     },

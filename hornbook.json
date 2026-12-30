@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.870",
+  "version": "0.12.871",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -30,6 +30,20 @@
     ]
   },
   "heavyChecks": 3,
+  "tryout": {
+    "paths": [
+      "bin/",
+      "components/backlog/lib/state.mjs",
+      "components/workflows/.shared/gate.mjs",
+      "src/integrate.mjs",
+      "src/apply.mjs",
+      "src/upgrade.mjs",
+      "src/setup-files.mjs",
+      "src/setup-supervisor.mjs",
+      "src/sign-in.mjs",
+      "src/uninstall-all.mjs"
+    ]
+  },
   "testBudget": {
     "suiteSeconds": 600,
     "fileSeconds": 180

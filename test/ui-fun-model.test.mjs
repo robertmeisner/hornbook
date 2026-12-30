@@ -48,7 +48,28 @@ test('without a run the sentence still names what failed, what waits for a perso
   const lately = [{ kind: 'run', id: 'z', task: 'DH-9', workflow: 'hornbook-task', name: 'Build', verdict: 'blocked', says: 'ended blocked', at }];
   assert.equal(sentence(now(project({ lately }))), 'No workflow is running, and 1 run has failed.');
   assert.equal(sentence(now(project({ lately, tasks: ready(3), waiting: 1 }))), 'No workflow is running, 3 tasks are ready to be built, 1 run has failed and 1 thing waits for a person.');
-  assert.equal(sentence(now(project({ tasks: ready(1) }), project({ key: 'b', name: 'Shop', runs: null, tasks: null }))), 'No workflow is running that hb ui knows of, and 1 task is ready to be built; the runs of Shop are not known.');
+  assert.equal(sentence(now(project({ tasks: ready(1) }), project({ key: 'b', name: 'Shop', runs: null, tasks: null }))), 'No workflow is running that hb ui knows of, and 1 task is ready to be built; 1 project is not fully known.');
+});
+
+// DH-3105: with several projects the sentence only counts; names stand under Not known and in the rows of the projects.
+test('with several projects the sentence names none of them, and what it leaves out stands under Not known and in the rows', () => {
+  const names = ['north', 'south', 'east', 'west', 'middle'], [north, south, east, west, middle] = names.map((name) => ({ key: name, name }));
+  const lost = { runs: [], tasks: null, waiting: null, waits: [], unknown: [UNREADABLE] };
+  const five = now(project({ ...north, runs: [run('a')], landing: landing({ failures: ['test/a.test.mjs'] }), waiting: 2 }), project({ ...south, ...lost }), project({ ...east, ...lost, runs: null, unknown: ['its runs are not known', UNREADABLE] }), remote(west), remote(middle));
+  assert.equal(sentence(five), '1 agent is at work and 1 landing is under way, 1 test file has failed and 2 things wait for a person; 2 projects are not fully known.');
+  const html = draw(five), text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(html, /<h1 class="fun-now long"/, 'a long sentence is set smaller');
+  assert.match(draw(now(project())), /<h1 class="fun-now"/);
+  for (const said of ['south: its backlog cannot be read', 'east: its runs are not known', 'east: its backlog cannot be read']) assert.ok(text.includes(said), said);
+  for (const { key } of [west, middle]) assert.match(html, new RegExp(`data-key="project:${key}:remote"`));
+  assert.ok(text.includes('Builds on another computer are not known until the backlogs of south and east are read.'), 'the line under the agents names them');
+  // A project's name is whatever its hornbook.json says, so it reaches the page as text: under the agents and in the panel of a chosen way.
+  const odd = { key: 'odd', name: 'Shop <img src=x onerror=alert(1)>', ...lost }, history = { at, projects: [{ key: 'odd', name: odd.name, events: [], tasks: {}, unknown: [] }] };
+  for (const state of [now(project(odd)), now(project(odd), project())]) {
+    const drawn = draw(state, { history, way: 'Ready:Build' });
+    assert.doesNotMatch(drawn, /<img/);
+    assert.ok(/data-key="went"[\s\S]*?<\/div>/.exec(drawn)[0].includes('the backlog of Shop &lt;img src=x onerror=alert(1)&gt; cannot be read'), 'escaped once');
+  }
 });
 
 // DH-3077: a project that is worked on from another computer, whose backlog was read a day before `now`.
@@ -58,9 +79,9 @@ test('a project in remote mode is named as such and never makes the sentence say
   for (const [what, state, says] of [
     ['one alone', [remote()], 'Remote mode: shop is worked on from another computer.'],
     ['one alone with ready tasks and a decision', [remote(waits)], 'Remote mode: shop is worked on from another computer, 2 tasks are ready to be built and 1 thing waits for a person.'],
-    ['two and no other', [remote(), remote(shelf)], 'Remote mode: shop and shelf are worked on from another computer.'],
-    ['beside one at work here', [project({ runs: [run('a')] }), remote(shelf)], '1 agent is at work; shelf is in remote mode.'],
-    ['beside a quiet one here', [project(), remote({ ...shelf, tasks: ready(1) })], 'No workflow is running on this computer, and 1 task is ready to be built; shelf is in remote mode.'],
+    ['two and no other', [remote(), remote(shelf)], 'Remote mode: all projects are worked on from another computer.'],
+    ['beside one at work here', [project({ runs: [run('a')] }), remote(shelf)], '1 agent is at work.'],
+    ['beside a quiet one here', [project(), remote({ ...shelf, tasks: ready(1) })], 'No workflow is running on this computer, and 1 task is ready to be built.'],
     ['one that cannot be told', [project({ unknown: [ONLY_HERE] })], 'No workflow is running that hb ui knows of.'],
   ]) assert.equal(sentence(now(...state)), says, what);
 });
@@ -81,7 +102,7 @@ test('in remote mode the landing keeps its place as switched off, the agents are
   assert.doesNotMatch(both, /data-key="project:shelf:(running|paused)"/, 'no zero of runs beside its name');
   // DH-3081: with a build on another computer that project has its number, and still no word of paused runs.
   const elsewhere = [{ id: 'elsewhere-SH-1', task: 'SH-1', title: 'One', holder: 'codex:w1', at, minutes: 23 }], built = draw(now(project(), remote({ key: 'shelf', name: 'shelf', elsewhere })));
-  assert.match(built, /1 agent is at work; shelf is in remote mode\./);
+  assert.match(built, /1 agent is at work\./);
   assert.match(built, /data-key="project:shelf:running"[^>]*><b>1<\/b> run</);
   assert.doesNotMatch(built, /data-key="project:shelf:paused"/);
   // DH-3104: with quiet ones alone nothing says that none is on record, and beside a card the unread backlog is still named.

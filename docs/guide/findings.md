@@ -114,6 +114,10 @@ An accepted code finding stays selectable until coverage is recorded, and a repa
 A resolved entry closes the finding like any repair, with the Git and the ledger alone agreeing and no commit added; an unresolved one leaves it owed. The recorder refuses the whole recheck and records nothing when the entry names no evidence, a sha256 that differs from the ledger's file, a receipt the ledger does not hold for the task, a receipt recorded before the accepting adjudication, or a finding with no accepting adjudication; the status derivation checks the stored evidence again from the receipts. An implementer's coverage is refused as always, and a repair at any other head still needs an independent recheck on a newer descendant of the source head, with no evidence standing in for it. A finding of a dropped lane candidate is never repaired from the record: its own head is on neither the task branch nor the integration branch, so coverage there is refused with `cannot prove newer descendant head` even with exact evidence, and the status derivation ignores such an entry; only the descendant of the reviewed head described above repairs it.
 
 
+### Confirming the faults of a tryout
+
+A [tryout](tryout.md) uses a reviewed change and lists the faults that held up. `hb run --check <run-id> --digest <sha256> --as <coordinator>` records them as one review with your decision on each fault, so you weigh nothing a second time: a fault counts as accepted unless you set it aside with `--set-aside "<fault>: <reason>"`. The task goes back to repair also from VERIFY or ACCEPTANCE, and the tried repairs reach the next build. See [hand the faults to the next repair](tryout.md#hand-the-faults-to-the-next-repair).
+
 ### Rechecking a repaired version
 
 To review a code contribution in confinement, select `--require-step-boundary` on a fresh recheck whose installed review step is Codex or Claude. The host resolves the same exact head and checks the authoritative selection before showing a digest and again when the coordinator confirms it. [Protected code rechecks](runs.md#protected-code-rechecks)

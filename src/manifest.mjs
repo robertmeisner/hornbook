@@ -597,6 +597,10 @@ export function validate(m, MANIFEST = 'the manifest') {
   if (m.designReferences !== undefined && !(Array.isArray(m.designReferences) && m.designReferences.every((p) => typeof p === 'string' && p.trim() && !/\$|\{\{|\}\}/.test(p)))) {
     fail('designReferences must be an array of nonempty folder paths with no $, {{ or }}');
   }
+  // DH-3070: a change to one of these paths makes hb name the tryout after its build.
+  if (m.tryout !== undefined && !(Array.isArray(m.tryout?.paths) && Object.keys(m.tryout).length === 1 && m.tryout.paths.every((p) => typeof p === 'string' && p.trim()))) {
+    fail('tryout must be { "paths": [...] } with nonempty file or folder paths');
+  }
   for (const [id, c] of Object.entries(m.components)) {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);

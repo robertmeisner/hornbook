@@ -686,7 +686,11 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1604: the counters count the page's project, or every named one on All projects, and their title says which.
   // DH-1653: on All projects a backlog two checkouts read counts once.
   const counted = all ? projects : [current];
-  const needYou = counted.filter(p => !repeatsBacklog(p, counted)).reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  const told = counted.filter(p => !repeatsBacklog(p, counted)), needYou = told.reduce((n, p) => n + (p.needsYou?.length ?? 0), 0);
+  // DH-3105: what waits is in the backlog, so without it no zero stands there, and beside others the number is a part.
+  const lost = told.filter(p => p.error).map(p => p.name), why = `What waits for a person is not known: the backlog of ${escape(lost.join(', '))} cannot be read`;
+  const needs = lost.length && lost.length === told.length && !needYou ? `<span class="counter unread" title="${why}">need you not known</span>`
+    : `<span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you${lost.length ? ` <span class="dash" title="${why}">partial</span>` : ''}</span>`;
   // DH-1737: each counter links the part of Live it counts; need you is amber only when something waits.
   const start = all ? '/live' : `/p/${key}/live`;
   const load = hostLoadHtml(hostLoad);
@@ -694,7 +698,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const upgrade = upgrading ? '<span class="counter upgrading">Upgrading</span>' : '';
   const aged = agedCounter(backlog);
   const scope = all ? 'across all projects' : `in ${escape(current.name)}`;
-  const counters = `<div class="counters" title="${scope}">${runningCounter(running, start, allRuns ? `${ALL_RUNS.href}#running-now` : undefined)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${start}#part-first"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
+  const counters = `<div class="counters" title="${scope}">${runningCounter(running, start, allRuns ? `${ALL_RUNS.href}#running-now` : undefined)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${start}#part-first">${needs}</a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';

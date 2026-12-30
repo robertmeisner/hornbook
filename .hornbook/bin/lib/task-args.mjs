@@ -61,6 +61,7 @@ const READS = {
   adjudicate: [1, 'run subject proposal digest artifacts'], 'fast-lane': [1, 'full attest'], 'fast-lane-diff': [1, 'attest digest reason'],
   interpret: [1, 'run question criterion answer done widenScope'], 'recheck-target': [1, 'subject head covered expectVersion'],
   'confirm-recheck': [1, 'run subject target proposal digest artifacts node nodeHost nodeModel'],
+  'confirm-tryout': [1, 'run proposal digest setAside nodeHost nodeModel'],
   ready: [1, `channel decline expectVersion unlessHeld ${DECIDED}`], 'scope-change': [1, 'reason regrill channel role'],
   'groom-hold': [1, 'reason clear'], override: [1, 'dependency reason channel role'], groom: [ANY, ''],
   // delivery
@@ -142,7 +143,7 @@ export function checkTaskId([cmd, id], opts, right, typed) {
 }
 
 const LEDGER_WRITES = new Set([
-  'accept', 'accept-upgrade', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
+  'accept', 'accept-upgrade', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck', 'confirm-tryout',
   'delegate', 'direct', 'edit', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',
   'land-yes', 'landed', 'lesson', 'migrate', 'new', 'override', 'paths', 'pause', 'ready', 'record-batch', 'reject',
   'release', 'reopen', 'resume', 'role-default', 'save', 'scope-change', 'set', 'split',

@@ -91,6 +91,9 @@ const TURNS = [
   [['task', 'claim', 'DH-2', '--on', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
   // A lesson names its task in an option, and its text can look like an id.
   [['task', 'lesson', 'dh-1', '--task', 'dh-1', '--as', 'claude:coord'], /run (hb task lesson dh-1 --task DH-1 --as claude:coord)$/, project, /DH-1/],
+  // DH-3105: without a task a lesson is a new idea, and an empty --task, as from an unset variable, does not ask for one.
+  [['task', 'lesson', 'Names stay short', '--task', '', '--as', 'claude:coord'], /--task is empty, and nothing was written.*run hb task lesson <text> --task <id>.*without --task/],
+  [['task', 'lesson', 'Names stay short', '--task=', '--as', 'claude:coord'], /--task is empty, and nothing was written/],
   // The id as a plain word.
   [['run', 'hornbook-groom', 'dh-1'], /run (hb run hornbook-groom DH-1 --as <host>:<name>)$/, project, GATED],
   [['run', 'hornbook-groom', '--task', 'dh-1'], /run (hb run hornbook-groom --task DH-1 --as <host>:<name>)$/, project, GATED],

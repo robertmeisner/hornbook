@@ -231,13 +231,16 @@ for (const [name, prepare] of [
 });
 
 // Such a record can never be proven ended here, so one that is old goes with the first registration that finds no lock folder.
-test('an old record of another computer makes no later setup wait, and a new one stays', async () => {
+// DH-3105: that of a process still at work here stays however old it is, or its lock would count as a leftover.
+test('an old record of another computer makes no later setup wait, and a new one or one of a process at work stays', async () => {
   const s = setup();
   const host = (record) => ({ ...record, host: `${os.hostname()}-2` });
   const old = await leftover(s, host), hours = new Date(Date.now() - 3 * 60 * 60 * 1000);
-  fs.utimesSync(old, hours, hours);
-  const recent = await leftover(s, host);
-  s.register({ before: () => assert.deepEqual([old, recent].map((file) => fs.existsSync(file)), [false, true]) });
+  const recent = await leftover(s, host), working = newRecord(s.home);
+  recordEngine(working, process.pid);
+  for (const file of [old, working]) fs.utimesSync(file, hours, hours);
+  s.register({ before: () => assert.deepEqual([old, recent, working].map((file) => fs.existsSync(file)), [false, true, true]) });
+  fs.unlinkSync(working);
   // The next command that is cut off is gone on with at once.
   fs.unlinkSync(recent);
   s.hold();

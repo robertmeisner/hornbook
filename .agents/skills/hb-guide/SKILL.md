@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.870`.
-- Lock fingerprint: `b6177bfb5c60382da472ef3d42bcb29e1a8f30a5dc0d69241dd3cfe9a1a409f2`.
-- Builder version: `0.12.870`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.871`.
+- Lock fingerprint: `ff2c700b0a6a3b4ce49fa3da26fc748aa2336ed0c55b223cbe5d2b1f23fe5349`.
+- Builder version: `0.12.871`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -91,9 +91,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `fun-worlds`: worlds, version local-0183e238e0c0, enabled.
 - `policy`: policy, version local-9d0d383582a0, enabled.
-- `backlog`: backlog, version local-176afd460cf7, enabled.
-- `delivery`: plugin, version local-ca1609f4bac7, enabled.
-- `workflows`: workflows, version local-5c007f989d35, enabled.
+- `backlog`: backlog, version local-8da948f50922, enabled.
+- `delivery`: plugin, version local-18addce34015, enabled.
+- `workflows`: workflows, version local-f6824dbc6ea2, enabled.
 - `authoring`: skills, version local-90a572c85815, enabled.
 
 ### Workflows
@@ -118,7 +118,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run hornbook-selftest`.
 - `hornbook-task`: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
   Gates: `provenance`, `verify`, `final-gate`. Run: `hb run hornbook-task`.
-- `hornbook-tryout`: Try out one task's reviewed change from two or three points of view. Searchers use the result in throwaway copies, one refuter repeats every finding, and only confirmed faults are listed, with steps, severity and a tried repair. It is advice, records no receipt and changes nothing in the project. Start with --task <task id> --as <you>.
+- `hornbook-tryout`: Try out one task's reviewed change from two or three points of view. Searchers use the result in throwaway copies, one refuter repeats every finding, and only confirmed faults are listed, with steps, severity and a tried repair. It is advice, records no receipt until the coordinator confirms its list and changes nothing in the project. Start with --task <task id> --as <you>.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-tryout`.
 
 ### Project checks

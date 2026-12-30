@@ -214,7 +214,7 @@ export function workflowConfig(project, run) {
     checkout = real(top);
     const gitDir = real(admin);
     if (!paths.ok || !checkout || !gitDir || end !== '' || extra.length) {
-      const said = paths.ok ? '' : paths.err?.split(/\r?\n/).at(-1) || paths.ended;
+      const said = paths.ok ? '' : paths.err || paths.ended; // all of it: Git names the cause first and the way out last
       throw refuse(`the checkout root could not be identified${said ? `: ${said}` : ''}`);
     }
     worktree = sameDirectory(real(path.join(nearestGit, '.git')), gitDir) ? nearestGit

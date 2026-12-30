@@ -1,8 +1,8 @@
 // Every finished task of each project, as Fun mode shows them (DH-2890): GET /hb-ui/fun/done.json. Which tasks are
 // finished comes from the kept list of all tasks, when from the name of a task's last `owner-decision` record; no record
 // is opened, and nothing is read again before the project moves to a newer revision of its backlog or of a branch its
-// tasks land on (DH-3116). `since`, the mark of
-// an earlier answer of this start, asks only for what changed after it; a task opened again is then answered as `gone`.
+// tasks land on (DH-3116). `since`, the mark of an earlier answer of this start, asks only for what changed after it; a
+// task opened again is then answered as `gone`.
 import { repeatsBacklog } from './ui-components.mjs';
 import { within } from './ui-fun-data.mjs';
 import { recordNames } from './ui-fun-watch.mjs';

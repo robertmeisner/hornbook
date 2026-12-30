@@ -91,7 +91,7 @@ test('a task elsewhere of which nothing was heard for hours is in no number and 
   for (const [key, hours] of [['shelf', 7], ['idle', 8]]) {
     const { href, says } = thingIn(folds[0], `quiet:${key}:DH-1`);
     assert.equal(href, `/p/${key}/task/DH-1`);
-    assert.match(says, new RegExp(`^DH-1 A basket .* ${key} taken by codex:w1, nothing heard for ${hours} h 0 min$`));
+    assert.match(says, new RegExp(`^DH-1 A basket .* ${key}: taken by codex:w1, nothing heard for ${hours} h 0 min$`));
   }
   assert.doesNotMatch(said(folds[0]), /ended|stopped|failed|given up/, 'it claims no more than that nothing was heard');
 

@@ -86,7 +86,7 @@ const built = (run, project, state) => thing('fun-agent', `elsewhere:${project.k
 // The tasks elsewhere of which nothing was heard for hours (DH-3104), in one line that opens. Whether the work goes on nobody here knows.
 function left(state) {
   const rows = state.projects.flatMap((project) => quiet(project).map((b) => `<li data-key="${escape(`quiet:${project.key}:${b.task}`)}">${thing('fun-event', `quiet:${project.key}:${b.task}`, taskPage(project.key, b.task), `${b.task} of ${project.name} was taken on another computer, and the backlog holds no newer record of who took it. Whether the work goes on is not known here. With a new record its card comes back.`,
-    `<b>${unbroken(escape(b.task))}</b> ${escape(b.title ?? '')} <span class="fun-quiet">${several(state) ? `${escape(project.name)} ` : ''}taken by ${escape(b.holder)}, nothing heard for ${minutes(b.quiet)}</span>`)}</li>`));
+    `<b>${unbroken(escape(b.task))}</b> ${escape(b.title ?? '')} <span class="fun-quiet">${several(state) ? `${escape(project.name)}: ` : ''}taken by ${escape(b.holder)}, nothing heard for ${minutes(b.quiet)}</span>`)}</li>`));
   return rows.length ? `<details class="fun-more" data-key="more:quiet"><summary>${rows.length} ${rows.length === 1 ? 'task' : 'tasks'} taken on another computer, nothing heard lately</summary><ul class="fun-events">${rows.join('')}</ul></details>` : '';
 }
 

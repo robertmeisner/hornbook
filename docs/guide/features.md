@@ -13,7 +13,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - `hb ui` opens one read-only page for local projects and projects opened by their address (each view has its own guide page, linked below; the page as a whole: [Seeing what is going on](runs.md#seeing-what-is-going-on)):
   - [open a project by its address](ui-remote.md) with `--remote <URL>`, with the same menu and pages; what only the computer that runs it knows is named so
   - see such a project without a copy of its code when its Git server offers partial downloads, as GitHub does
-  - see in Live [what is being built on another computer](ui-fun-mode.md#what-another-computer-builds), for every project you follow: the task, who took it and how long ago
+  - see in Live [what is being built on another computer](ui-fun-mode.md#what-another-computer-builds), for every project you follow: the task, who took it and how long ago, and in one line the tasks of which nothing was heard for hours
   - land on Live, the [first page](ui-fun-mode.md) (`/p/<project>/live`; `/live` is All projects side by side): what needs you, each agent at its step, where work piles up, the pace, the landing, the pump, every finished task, and a replay of the last day
   - see every task as a card in its stage column on the Tasks Board at `/p/<project>/tasks?layout=board`, after Needs you and With agents; stage chips reach a column, headers stay in view; Done shows its newest 8; live runs ([Tasks guide page](ui-tasks.md))
   - open a task's detail from a card or its stable link `/p/<project>/task/<id>` in a compact panel floating over the full-width board or Links (above them at 1100 pixels or less), closed by Close or Esc; it leads with chips and facts and folds long text

@@ -151,16 +151,24 @@ For a changed release, `hb upgrade` and `hb upgrade --no-activate` share the fir
 
 hb now runs on Archon 0.21.2, where it ran on 0.20.2 before. Most projects only have to install it with `hb tools`. Runs started on 0.20.2 stay readable and can be stopped; to resume one, first activate the release it started on, which the refusal names.
 
-Two things can need your hand:
+Three things can need your hand:
 
 - **Claude Code.** Archon 0.21 starts no Claude step on Claude Code older than 2.1.327. `hb doctor` asks for 2.1.334 or newer; when it does, run `claude update`.
-- **Workflows of your own.** The workflows hb ships need no change. Archon 0.21 refuses or fails these in yours:
-  - an effort that the step's model does not offer. Choose one the model offers, or leave the effort out.
+- **An effort the model does not offer.** Archon 0.21 refuses to start such a run. This also meets the workflows hb ships, because hb writes an effort on every AI step. The refusal names the levels on offer. Choose one of them where the effort comes from, or map the step to another model:
+  - the mapping: `workflow-models.yaml`, or the model set your project names;
+  - the `mapping` or model set of the provider profile the run uses;
+  - `archon.effort` in `hornbook.json`, for steps to which neither the mapping nor a hint in the workflow gives an effort;
+  - `effort` on the task card, for that task's build.
+
+  Leaving the effort out of a mapping does not remove it: the step then takes the workflow's hint or `archon.effort`. A change in the mapping, the profile or `archon.effort` takes effect with the next release you build and activate; a task card needs no new release. [Choosing the model for each step](models.md#choosing-the-model-for-each-step) explains the values.
+- **Workflows of your own.** Beyond the effort, the workflows hb ships need no change. Archon 0.21 refuses, fails or treats these differently in yours:
   - a script step that relies on Archon to download a missing package. Install the package in the project's `node_modules`.
   - an `include` whose `id` is also the `id` of a node inside an included block. Rename the include.
   - a shell or script step that reads an input or the run message from its environment when that value is over 128 KiB. Read it from the file that `ARCHON_ENV_FILES` lists, or in a script with `input()`.
+  - a program that a shell step leaves in the background. Later steps can still use it, but Archon now ends it when the run ends or pauses. Start a program that has to live longer outside the workflow.
+  - a `bun` script step that starts another program through `process.execPath`. That path may now be Archon itself. Start the child as `bun`, which must then be installed.
 
-`hb validate <release-dir>` shows the include before you activate; the other three show when a run starts or reaches the step. Archon's own page has the details: [Upgrading to 0.21](https://archon.diy/upgrading/0-21/).
+`hb validate <release-dir>` shows the include before you activate; the others show only when a run starts or reaches the step. Archon's own page has the details: [Upgrading to 0.21](https://archon.diy/upgrading/0-21/).
 
 #### When the new release reads a task at another stage
 

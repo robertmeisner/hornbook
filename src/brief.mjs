@@ -570,6 +570,8 @@ function rulesOf(project, backlog) {
 // review (DH-1300) is the last goal review's age in days and its partly or no answers, { days: null } before any; it is
 // absent without goal questions or with a task script older than them.
 const GOALS_FILE = 'docs/goals.md';
+// An idea with this many dated notes may hold more than one job.
+const MANY_NOTES = 5;
 const GOALS_READ = ['goals', 'show', '--json', '--no-fetch'];
 // Whether the brief reads the last goal review: docs/goals.md holds goal questions, or cannot be parsed (which says why).
 const reviewsGoals = (file) => exists(file) && !!part(() => parseQuestions(fs.readFileSync(file, 'utf8')).length);
@@ -585,9 +587,11 @@ function goalsOf(project, tasks, now, read) {
     return { days: Math.max(0, Math.floor((Date.parse(now) - Date.parse(last.time)) / 86400000)), weak: g.questions.filter((q) => q.review === last.id && q.answer !== 'yes').length };
   }) : null;
   // DH-2316: an IDEA moves on to grooming only once its goal fit is recorded; a groom hold or a pause keeps it out on purpose.
-  const ideas = known ? tasks.filter((t) => t.stage === 'IDEA' && !t.goalFit && !t.groomHold && t.condition !== 'PAUSED').sort((a, b) => (b.ordinal ?? 0) - (a.ordinal ?? 0)) : null;
+  // Ideas with many notes come first, then the newest; a task script older than the notes field marks none.
+  const ideas = known ? tasks.filter((t) => t.stage === 'IDEA' && !t.goalFit && !t.groomHold && t.condition !== 'PAUSED')
+    .sort((a, b) => (b.notes >= MANY_NOTES) - (a.notes >= MANY_NOTES) || (b.ordinal ?? 0) - (a.ordinal ?? 0)) : null;
   return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null,
-    ideasWithoutFit: ideas && { count: ideas.length, newest: ideas.slice(0, 5).map(({ id, title }) => ({ id, title })) }, ...(review && { review }) };
+    ideasWithoutFit: ideas && { count: ideas.length, newest: ideas.slice(0, 5).map(({ id, title, notes }) => ({ id, title, ...(notes >= MANY_NOTES && { notes }) })) }, ...(review && { review }) };
 }
 
 // The optimisation log (DH-1496): its active entries and those whose weight is below the flag, overdue for a re-test or
@@ -1004,8 +1008,9 @@ function ideaRows(ideas) {
   if (!ideas?.count) return [];
   const more = ideas.count - ideas.newest.length;
   return [`  ideas no groom picks up until their goal fit is recorded: ${ideas.count}`,
-    ...ideas.newest.map((t) => `    ${t.id} ${t.title}: hb task goal-fit ${t.id} yes|partly|no "<reason>" --as <coordinator>`),
+    ...ideas.newest.map((t) => `    ${t.id} ${t.title}${t.notes ? ` (${t.notes} notes)` : ''}: hb task goal-fit ${t.id} yes|partly|no "<reason>" --as <coordinator>`),
     ...(more > 0 ? [`    and ${more} more: hb task list`] : []),
+    ...(ideas.newest.some((t) => t.notes) ? ['    an idea with many notes may hold more than one job: keep collecting, or write one outcome into it and record its goal fit, or file each further outcome as a task of its own: hb task new "<title>" --as <host>:<name>'] : []),
     '    or close one not worth doing: hb task close <id> --kind not-a-fit|obsolete --reason "<one sentence>" --as <po>'];
 }
 

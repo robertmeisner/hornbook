@@ -84,7 +84,7 @@ test('a list, a backlog and a report that cannot be read are named, and never a 
   lost.error = 'the list is locked';
   fs.writeFileSync(path.join(lost.dir, '.git/refs/remotes/origin/hb/backlog'), `${'d'.repeat(40)}\n`);
   const system = connect(t, time, { dark: 1, mill: 2 }, { seconds: 400 });
-  const page = await serve(t, time, [dark, torn, lost]), html = (await page.get('/live')).body;
+  const page = await serve(t, time, [dark, torn, lost], { reportRead: async (p) => { if (p.dir === lost.dir) throw new Error('no such object'); return { ledger: p.ledger, claims: [] }; } }), html = (await page.get('/live')).body;
   for (const name of ['running', 'paused']) assert.match(of(html, 'dark', name).says ?? '', /not known$/, name);
   assert.equal(number(of(html, 'dark', 'stage:READY')), '4', 'what can be read stands there');
   assert.match(said(rowOf(html, 'torn')), /its tasks cannot be read/);
@@ -94,7 +94,7 @@ test('a list, a backlog and a report that cannot be read are named, and never a 
   const lines = (of) => [...partOf(html, 'first').matchAll(/<li[^>]*>((?:(?!<li).)*?)<\/li>/gs)].map(([, line]) => line).filter((line) => said(line).startsWith(`${of}:`));
   assert.deepEqual(lines('lost').map(said), ['lost: its runs are not known, as the run list cannot be read', 'lost: its backlog cannot be read'], 'what follows from the backlog has no line of its own');
   assert.match(lines('lost')[1], /<a href="\/p\/lost\/tasks">/);
-  assert.deepEqual(JSON.parse((await page.get('/hb-ui/fun/history.json')).body).projects.find((p) => p.key === 'lost').unknown, []);
+  assert.deepEqual(JSON.parse((await page.get('/hb-ui/fun/history.json')).body).projects.find((p) => p.key === 'lost').unknown, ['its backlog cannot be read'], 'the history says the same, so the page asks for all of it again once it can be read');
   assert.match(of(html, 'torn', 'running').says, /not known$/);
   for (const at of ['/live', '/p/torn/live', '/p/lost/live']) {
     const { body } = await page.get(at);

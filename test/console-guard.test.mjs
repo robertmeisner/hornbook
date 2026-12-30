@@ -1,0 +1,110 @@
+// DH-3110: the console hb starts refuses what another website sends it, before Archon sees the request.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { removeFolder } from './remove-folder.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { consoleChild } from '../src/archon.mjs';
+import { statePath } from '../src/names.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+process.env.HB_HOME = path.join(TEST_TMP, 'home');
+const archon = { version: '0.13.2', bin: { [`${process.platform}-${process.arch}`]: 'archon' } };
+const dir = fs.mkdtempSync(path.join(TEST_TMP, 'dh3110-'));
+writeJson(path.join(statePath(dir, 'releases', 'fixture-1.0.0'), 'release.json'), { id: 'fixture-1.0.0', tools: { archon } });
+writeJson(statePath(dir, 'active.json'), { release: 'fixture-1.0.0', content: 'fixture-1.0.0-content', history: [] });
+writeFile(toolPath('archon', archon), 'fake archon');
+test.after(() => removeFolder(dir));
+
+// The environment consoleChild hands the console it starts.
+function consoleEnv(port, env) {
+  let seen;
+  consoleChild(dir, port, { env: { HOST: '127.0.0.1', ...env }, spawnImpl: (_bin, _args, opts) => { seen = opts.env; return Object.assign(new EventEmitter(), { pid: 4242 }); } });
+  return seen;
+}
+
+// Starts a stand-in for Archon's server in `env` as Bun does: the modules BUN_OPTIONS names load first, then the program
+// calls Bun.serve. `ask` sends one request and gives its status and whether Archon saw it.
+let loads = 0;
+async function startServer(env, times = 1) {
+  const names = ['BUN_OPTIONS', 'WEB_UI_ORIGIN'];
+  const saved = names.map((name) => process.env[name]);
+  const bun = (globalThis.Bun ??= {});
+  const realServe = bun.serve;
+  const put = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+  const seen = [];
+  let options;
+  bun.serve = (given) => { options = given; return { port: given.port }; };
+  try {
+    for (const name of names) put(name, env[name]);
+    for (const [, url] of (env.BUN_OPTIONS ?? '').matchAll(/--preload=(data:\S+)/g)) await import(`${url}#${loads += 1}`);
+    const loaded = process.env.BUN_OPTIONS;
+    let server;
+    for (let i = 0; i < times; i += 1) server = bun.serve({ hostname: env.HOST, port: 3099, idleTimeout: 255, fetch: (request) => { seen.push(request); return new Response('archon'); } });
+    return {
+      server, options, loaded, left: process.env.BUN_OPTIONS,
+      ask: async (method, headers) => {
+        const before = seen.length;
+        const { status } = await options.fetch(new Request('http://127.0.0.1:3099/api/conversations', { method, headers }), server);
+        return { status, arrived: seen.length > before };
+      },
+    };
+  } finally {
+    bun.serve = realServe;
+    names.forEach((name, i) => put(name, saved[i]));
+  }
+}
+
+const OWN = '127.0.0.1:3099', LOCAL = 'localhost:3099', FOREIGN = 'http://127.0.0.1:8000';
+const site = (value, mode, dest) => ({ 'sec-fetch-site': value, 'sec-fetch-mode': mode, 'sec-fetch-dest': dest });
+const answered = { status: 200, arrived: true }, refused = { status: 403, arrived: false };
+const PROXIED = { WEB_UI_ORIGIN: 'https://console.example.org' };
+const OPEN = { HOST: '0.0.0.0' };
+
+for (const [name, expected, method, headers, env] of [
+  ['a read by another website', refused, 'GET', { host: OWN, origin: 'https://example.com', ...site('cross-site', 'cors', 'empty') }],
+  ['a read without an origin, as an image makes it', refused, 'GET', { host: OWN, ...site('cross-site', 'no-cors', 'image') }],
+  ['a form of another website', refused, 'POST', { host: OWN, origin: 'https://example.com', 'content-type': 'application/x-www-form-urlencoded', ...site('cross-site', 'navigate', 'document') }],
+  ['a form of a page that hides its origin', refused, 'POST', { host: OWN, origin: 'null' }],
+  ['plain text from a page on another port', refused, 'POST', { host: OWN, origin: FOREIGN, 'content-type': 'text/plain', ...site('same-site', 'no-cors', 'empty') }],
+  ['a POST without data that names only its origin', refused, 'POST', { host: LOCAL, origin: 'http://localhost:8000' }],
+  ['a POST without data that names only its site', refused, 'POST', { host: OWN, ...site('same-site', 'no-cors', 'empty') }],
+  ['the console in a frame of another website', refused, 'GET', { host: OWN, ...site('cross-site', 'navigate', 'iframe') }],
+  ['a website that points its own name at this computer', refused, 'GET', { host: 'evil.example:3099', ...site('same-origin', 'cors', 'empty') }],
+  ['a name that only begins like an address', refused, 'GET', { host: '127.0.0.1.evil.example:3099' }],
+  ['the console page at 127.0.0.1', answered, 'POST', { host: OWN, origin: `http://${OWN}`, ...site('same-origin', 'cors', 'empty') }],
+  ['the console page at localhost', answered, 'POST', { host: LOCAL, origin: `http://${LOCAL}`, ...site('same-origin', 'cors', 'empty') }],
+  ['an address typed into the browser', answered, 'GET', { host: LOCAL, ...site('none', 'navigate', 'document') }],
+  ['a link that opens the console in a tab', answered, 'GET', { host: OWN, ...site('same-site', 'navigate', 'document') }],
+  ['a read by hb, whose Node names only a mode', answered, 'GET', { host: OWN, 'sec-fetch-mode': 'cors' }],
+  ['a command line tool', answered, 'POST', { host: LOCAL, 'content-type': 'application/json' }],
+  ['a tool that asks for the IPv6 address', answered, 'GET', { host: '[::1]:3099' }],
+  ['a request without a host', answered, 'GET', {}],
+  ['the page at the address the person set', answered, 'POST', { host: 'console.example.org', origin: PROXIED.WEB_UI_ORIGIN, ...site('same-origin', 'cors', 'empty') }, PROXIED],
+  ['that page through a proxy that names this computer', answered, 'POST', { host: OWN, origin: PROXIED.WEB_UI_ORIGIN, ...site('same-origin', 'cors', 'empty') }, PROXIED],
+  ['another website where the person set an address', refused, 'POST', { host: 'console.example.org', origin: 'https://example.com' }, PROXIED],
+  ['another host name where the set address cannot be read', refused, 'GET', { host: 'evil.example' }, { WEB_UI_ORIGIN: 'console' }],
+  ['the computer name where the console listens on the network', answered, 'POST', { host: 'desk.lan:3099', origin: 'http://desk.lan:3099' }, OPEN],
+  ['another website where the console listens on the network', refused, 'POST', { host: 'desk.lan:3099', origin: 'https://example.com' }, OPEN],
+]) {
+  test(`the console ${expected.arrived ? 'answers' : 'refuses'} ${name}`, async () => {
+    const { ask } = await startServer(consoleEnv(3099, env));
+    assert.deepEqual(await ask(method, headers), expected);
+  });
+}
+
+const set = '--smol --preload=data:text/javascript;base64,Ly8gbWluZQ==';
+for (const [name, port, own] of [['a given port', 3099], ['the default port', null], ['a BUN_OPTIONS the person set', 3099, set]]) {
+  test(`the console has the guard with ${name}, and only the guard goes once it listens`, async () => {
+    const env = consoleEnv(port, own && { BUN_OPTIONS: own });
+    // Archon opens a second server of its own for a GitHub App, so the guard's part is taken out twice.
+    const { server, options, loaded, left, ask } = await startServer(env, 2);
+    assert.deepEqual(await ask('POST', { host: OWN, origin: FOREIGN }), refused);
+    assert.equal(loaded, env.BUN_OPTIONS, 'archon serve must still hand the guard to the server it starts');
+    assert.equal(left, own);
+    assert.deepEqual([server.port, options.hostname, options.idleTimeout], [3099, '127.0.0.1', 255]);
+  });
+}

@@ -180,7 +180,7 @@ test('a file URL with a trailing space refuses before pushing to the repository 
   const spaced = `${privateRepo} `;
   fs.renameSync(publicRepo, spaced);
   git(spaced, 'update-ref', 'refs/heads/origin-probe', 'main');
-  git(project, 'remote', 'set-url', 'origin', `${pathToFileURL(privateRepo).href} `);
+  git(project, 'remote', 'set-url', 'origin', `${decodeURI(pathToFileURL(privateRepo).href)} `);
   git(project, 'remote', 'set-url', REMOTE, spaced);
   assert.match(git(project, 'ls-remote', '--heads', 'origin'), /refs\/heads\/origin-probe/);
 

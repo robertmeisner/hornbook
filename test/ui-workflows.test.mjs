@@ -1617,7 +1617,7 @@ test('DH-3077: the Workflows page of a project worked on from another computer s
   bare.elsewhere();
   fs.rmSync(statePath(bare.dir, 'runs.jsonl'));
   const { get } = await serve(t, time, [shop, bare], { fetchNewest: async () => { throw new Error('offline'); } });
-  const OFF = /^Workflows \? The backlog was read 1 d 0 h ago\. Runs and landings are switched off in remote mode/, content = (body) => said(/<main[\s\S]*<\/main>/.exec(body)[0]);
+  const OFF = /^Workflows \? The backlog was read 1 d 0 h ago\. Landings and the steps of a run are switched off in remote mode/, content = (body) => said(/<main[\s\S]*<\/main>/.exec(body)[0]);
   const links = (body) => [...body.matchAll(/<a href="([^"]*)">(\d+ runs? of this computer[^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
   const { body } = await get('/p/shop/workflows');
   assert.match(content(body), OFF);
@@ -1630,7 +1630,7 @@ test('DH-3077: the Workflows page of a project worked on from another computer s
   assert.ok(list.includes(`/p/shop/workflows/run/${ID(90)}`), 'the link opens the list as it was');
   assert.match(said(list), /The list below holds the runs of this computer\./);
   const board = said((await get('/p/shop/tasks?layout=board')).body);
-  assert.match(board, /Runs and landings are switched off in remote mode/, 'the board names no run as if it were the state of the project');
+  assert.match(board, /Landings and the steps of a run are switched off in remote mode/, 'the board names no run as if it were the state of the project');
   const card = (ctx) => runsCard({ key: 'shop', dir: shop.dir }, 'DH-90', [], ctx);
   assert.ok(card({}).includes(ID(90)), 'a task page here lists its run');
   assert.match(said(card({ remote: 'Runs are off.' })), /^Workflow runs Runs are off\.$/, 'and in remote mode the reason in its place');

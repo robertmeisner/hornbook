@@ -43,7 +43,7 @@ export function project(name, time, { tasks = [], needsYou = [], waiting, done =
     fs.utimesSync(file, time.now(), time.now());
   };
   const p = {
-    name, dir, tasks, needsYou, waiting, done, history, runs: [], error: null,
+    name, dir, tasks, needsYou, waiting, done, history, claims: [], runs: [], error: null,
     log: (n, ...lines) => write(path.join(root, 'logs', `${ID(n)}.jsonl`), lines.map((l) => `${JSON.stringify({ workflow_id: ID(n), ts: time.iso(), ...l })}\n`).join(''), true),
     journal: (...rows) => write(statePath(dir, 'runs.jsonl'), rows.map((r) => `${typeof r === 'string' ? r : JSON.stringify(r)}\n`).join(''), true),
     // A run at work: its launch in the journal, its row in the run list and the steps of its log.
@@ -94,6 +94,8 @@ export function project(name, time, { tasks = [], needsYou = [], waiting, done =
     },
     // A receipt on the backlog's branch, as another hb command records one: only its file name may be read.
     receipt: (task, kind) => importCommits(dir, 'refs/remotes/origin/hb/backlog', [{ files: { [`receipts/${task}/${time.iso().replace(/[-:.]/g, '')}-${kind}-37b9ad13.json`]: 'this text is never read' } }]),
+    // Another computer took `task`, as the backlog's report names it.
+    taken: (task, { by = 'codex:w1', minutes = 23 } = {}) => p.claims.push({ id: task, actor: by, at: time.iso(minutes) }),
     // The work goes on at another computer: the journal here ends `worked` days ago, and the newest record of the backlog
     // came by a fetch `fetched` days ago.
     elsewhere: ({ worked = 13, fetched = 1 } = {}) => {
@@ -167,7 +169,7 @@ export async function serve(t, time, projects, extra = {}) {
       runList: async (dir) => { counts.runList += 1; const p = own(dir); if (p.error) throw new Error(p.error); return { runs: structuredClone(p.runs) }; },
       runRead: async () => { counts.runRead += 1; throw new Error('no run state in this test'); },
       taskRead: async ({ dir }, args) => { counts.taskRead += 1; const p = own(dir); if (args[0] === 'history' && p.history.length) return { history: p.history }; if (args[0] !== 'list' || !p.tasks) throw new Error(args[0] === 'show' ? `no task ${args[1]}` : 'not read in this test'); return { tasks: p.tasks }; },
-      reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, waiting: own(p.dir).waiting, done: own(p.dir).done, history: own(p.dir).history }),
+      reportRead: async (p) => ({ ledger: p.ledger, needsYou: own(p.dir).needsYou, waiting: own(p.dir).waiting, done: own(p.dir).done, history: own(p.dir).history, claims: own(p.dir).claims }),
       ...extra,
     },
   });

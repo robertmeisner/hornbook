@@ -14,7 +14,7 @@ import { addressOf, onMain, openPages, recordRun, shared } from './ui-remote-fix
 import { loadDocuments } from '../src/ui-documents.mjs';
 import { flow } from '../src/ui-assets/fun/flow.mjs';
 import { storeOf } from '../src/ui-remote-git.mjs';
-import { call } from '../src/ui-reads.mjs';
+import { call, runScript } from '../src/ui-reads.mjs';
 
 const REMOTE_WORDS = /Landings and the steps of a run are known only on the computer that runs them/;
 const menu = (html) => [.../<nav class="sections"[\s\S]*?<\/nav>/.exec(html)[0].matchAll(/href="\/p\/[^/"]+\/([^"]+)"[\s\S]*?<\/svg>([^<]*)/g)].map(([, at, name]) => [at, name.trim()]);
@@ -152,6 +152,35 @@ test('a task taken on another computer shows as being built, and once the backlo
   assert.doesNotMatch(said(partOf(again, 'first')), /open failed attempt|DH-3/, 'the attempt before it is settled');
   assert.match(said(await page.main(list)), /1 failed, all settled.*No failed run of the last 24 hours is still open/, 'in the list too');
   assert.match(await page.main(`/p/${key}/workflows?ended=failed`), new RegExp(`href="/p/${key}/task/DH-3">Being built on another computer<`));
+});
+
+// DH-3122: the title comes with the claim, in the report the page has read before, so a slow task list takes it from no card.
+test('while the task list is still being read a build has its title and Live says so, and only once a reading has failed does it say that the backlog cannot be read', async (t) => {
+  const { remote, project } = shared();
+  makeReady(project, 'DH-3');
+  task(project, ['claim', 'DH-3'], { as: 'codex:w1' });
+  let held = null; // what a reading of the list waits for, from the moment the start is done
+  t.after(() => held?.resolve());
+  const taskRead = async (of, args, options) => { if (args[0] === 'list') await held?.promise; return runScript(of, args, options); };
+  const page = await openPages(t, { remotes: [addressOf(remote)], startWaitMs: 50, taskRead }), [key] = page.keys, live = `/p/${key}/live`;
+  const card = (html) => thingIn(partOf(html, 'agents'), `elsewhere:${key}:DH-3`).says;
+  await page.started();
+  const first = held = Promise.withResolvers(), late = (await page.get(live)).html;
+  assert.match(card(late), /DH-3 Order form being built on another computer taken by codex:w1/);
+  assert.match(said(late), /its backlog is still being read/);
+  assert.doesNotMatch(said(late), /its backlog cannot be read|are not known until/);
+
+  held = Promise.withResolvers();
+  first.reject(new Error('the list is broken'));
+  const failed = (await page.get(live)).html;
+  assert.match(said(failed), /its backlog cannot be read/, 'also while the next try is under way');
+  assert.doesNotMatch(said(failed), /still being read/);
+
+  held.resolve();
+  await page.sees('/hb-ui/fun/now.json', (answer) => JSON.parse(answer).projects[0].tasks, 'the task list');
+  const there = (await page.get(live)).html;
+  assert.match(card(there), /DH-3 Order form being built/);
+  assert.doesNotMatch(said(there), /its backlog/);
 });
 
 test('a repository without code shows the same stages, and Documents says where its pages come from', async (t) => {

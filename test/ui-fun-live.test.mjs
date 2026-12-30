@@ -54,6 +54,28 @@ test('a task taken on another computer is a card in Agents at work, also in remo
   assert.match((await page.get('/p/dark/live')).body, /<span class="dash" title="[^"]*the list is locked[^"]*">partial</);
 });
 
+// DH-3122: an older release tells no title with a claim.
+test('while the task list is late a run here has the title its claim tells, and a claim without one gives a card that gets its title with the list', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS() }), list = Promise.withResolvers();
+  shop.taken('DH-1');
+  shop.claims[0].title = shop.tasks[0].title;
+  shop.work(1, 'DH-1');
+  shop.taken('DH-4');
+  let started = false; // the start waits for its own reading of the list, which fails, so the first look asks for it again
+  t.after(() => list.resolve());
+  const taskRead = async (_, [what]) => { if (what !== 'list' || !started) throw new Error('not read in this test'); await list.promise; return { tasks: shop.tasks }; };
+  const page = await serve(t, time, [shop], { startWaitMs: 50, taskRead });
+  started = true;
+  const cards = async () => { const agents = partOf((await page.get('/p/shop/live')).body, 'agents'); return [agents.match(/data-key="run:[^"]*"/)[0].slice(10, -1), 'elsewhere:shop:DH-4'].map((key) => thingIn(agents, key).says); };
+  const [run, bare] = await cards();
+  assert.match(bare, /^Build of DH-4 being built on another computer/);
+  assert.match(run, /DH-1 A basket that remembers what a person put in it/);
+  list.resolve();
+  const [after, named] = await cards();
+  assert.match(after, /DH-1 A basket that remembers what a person put in it/);
+  assert.match(named, /^Build of DH-4 Night colours being built on another computer/);
+});
+
 test('the sentence, the counter and the 3D worlds count a build elsewhere with the agents here, and none names a stopped one', async (t) => {
   const time = clock(), shop = project('shop', time, { tasks: TASKS() }), shelf = project('shelf', time, { tasks: TASKS() });
   shop.work(1, 'DH-1');

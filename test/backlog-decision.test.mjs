@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
-import { resumeDecision } from '../src/archon.mjs';
+import { resumeDecision } from '../src/run-resume.mjs';
 import { buildBatch } from '../src/verdict-recording.mjs';
 import { fixtures, git, importCommits, run, task, tmp, writeJsonFile, commitOnTaskBranch, refine } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';

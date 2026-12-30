@@ -35,7 +35,8 @@ import { fetchBranch, filer, ledgerTip, onRoute, routeId, runRoute, taskScript }
 import { briefPointer, checkRunMessage, preflightRun, prepareMessage, refuseUnsaved, removeMessageFile, removeTempDir, requireRunActor, runMessageRoute, verifyLaunchSource } from './run-preflight.mjs';
 import { effortLines, modelFree, profileSteps, runEffort, taskEffort, withEffort, workflowSteps, writeWorkflowSource } from './run-effort.mjs';
 import { launchEstimateLines } from './run-preflight-report.mjs';
-import { ADJUDICATE, CONFLICT, JUDGE, RECHECK, abandonAdvice, activeRelease, appendAdvice, archonBinFor, archonEnv, archonJson, archonTry, homeDay, launchEnv, noCheckWarnings, poolArtifacts, releaseCommand, resumeFirst, runChargeMode, staleRuns, taskFastLane, todaySpend, withProtectedSpend } from './archon.mjs';
+import { ADJUDICATE, CONFLICT, JUDGE, RECHECK, abandonAdvice, activeRelease, appendAdvice, archonBinFor, archonEnv, archonJson, archonTry, homeDay, launchEnv, noCheckWarnings, releaseCommand, resumeFirst, runChargeMode, staleRuns, todaySpend, withProtectedSpend } from './archon.mjs';
+import { poolArtifacts, taskFastLane } from './run-resume.mjs';
 import { settleFailedLaunch } from './run-start.mjs';
 
 // The environment of the Archon process a run starts. HB_CLI is the absolute entry point of the CLI that started the

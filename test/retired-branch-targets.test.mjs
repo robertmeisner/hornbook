@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, refine, run, setup, snapshot, task } from './backlog-helpers.mjs';
-import { prepareRecovery } from '../src/archon.mjs';
+import { prepareRecovery } from '../src/run-resume.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightRun } from '../src/run-preflight.mjs';
 import { builderIdentity } from '../src/build.mjs';

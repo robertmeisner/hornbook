@@ -14,7 +14,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { prepareRecovery } from '../src/archon.mjs';
+import { prepareRecovery } from '../src/run-resume.mjs';
 import { runRoute } from '../src/task-branch.mjs';
 import { checkRun, journalLines, lastAttemptOf } from '../src/verdict-recording.mjs';
 import { recoverRun } from '../src/detach.mjs';

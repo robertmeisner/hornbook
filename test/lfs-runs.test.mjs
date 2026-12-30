@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { prepareRecovery } from '../src/archon.mjs';
+import { prepareRecovery } from '../src/run-resume.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
 import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';

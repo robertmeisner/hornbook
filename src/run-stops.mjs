@@ -15,7 +15,8 @@ import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, set
 import { withRunHome } from './run-listings.mjs';
 import { runArtifactsOf, startProblems } from './run-verify.mjs';
 import { adoptionOf, appendRunsLine, conflictAnchor, deliveryLaunchOf, handoffBase, journalLines, profileOf, withRecordLock, writeDeliveryLine } from './verdict-recording.mjs';
-import { RUN_UUID, STATUS_READ_MS, activeRelease, archonBinFor, archonJson, runRelease } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBinFor, archonJson, runRelease } from './archon.mjs';
+import { RUN_UUID } from './run-resume.mjs';
 
 export const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
 export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.metadata?.stop_reason?.reason === 'outcome_unknown'

@@ -104,8 +104,13 @@ export function pruneEmptyDirs(root, rel) {
 const DEFAULTS = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 };
 
 export function run(cmd, args, opts = {}) {
-  const { allowFail, ...spawnOpts } = opts;
+  const { allowFail, through, ...spawnOpts } = opts;
   let start = { command: cmd, args };
+  // `through` names the program that starts this one, with its environment; a failure still names the command itself.
+  if (through) {
+    start = through(cmd, args, spawnOpts.env);
+    spawnOpts.env = start.env;
+  }
   if (cmd === 'git') {
     const remote = remoteGit(args, spawnOpts.env, spawnOpts.cwd);
     // A call with a time limit of its own needs no watch beside it.

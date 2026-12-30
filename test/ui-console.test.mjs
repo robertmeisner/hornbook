@@ -125,7 +125,7 @@ async function served(t, preload) {
   globalThis.Bun = { serve: (options) => options };
   let answer;
   try {
-    if (preload) await import(preload);
+    if (preload) await import(`${preload}#served`);
     answer = globalThis.Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ version: PIN }) }).fetch;
   } finally { globalThis.Bun = before; }
   const server = http.createServer(async (req, res) => {

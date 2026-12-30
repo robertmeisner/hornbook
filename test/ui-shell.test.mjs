@@ -46,6 +46,12 @@ test('the top bar running counter shows the dot while something runs and not whe
   // DH-3081: with a build on another computer there is a number, whatever is not known of the runs here.
   for (const running of [{ off: 'Runs are off', elsewhere: 2 }, { count: 1, elsewhere: 1 }]) assert.equal(counter(running), '<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>');
   assert.match(page({ error: 'locked', elsewhere: 1 }), /1 run <span class="dash" title="[^"]*\(locked\)[^"]*">partial<\/span>/);
+  // DH-3104: without the backlog of a project nobody knows whether another computer builds there, so no zero stands for it.
+  const unread = page({ count: 0, unreadBacklogs: ['Shop <a>'] });
+  assert.match(unread, /<span class="counter running unread" title="Builds on another computer are not counted: the backlog of Shop &lt;a&gt; cannot be read">runs not known<\/span>/);
+  assert.doesNotMatch(unread, /0 runs/);
+  assert.match(page({ count: 0, paused: 1, unreadBacklogs: ['Shop'] }), /runs not known[\s\S]*1 paused/);
+  assert.match(page({ count: 2, unreadBacklogs: ['Shop'] }), /2 runs <span class="dash" title="Builds on another computer are not counted: the backlog of Shop cannot be read">partial<\/span>/);
 });
 
 test('the menu marks Workflows as off for a project in remote mode, with the reason as its title', () => {

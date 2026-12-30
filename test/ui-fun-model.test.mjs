@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
-const { ONLY_HERE, SWITCHED_OFF, first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
+const { ONLY_HERE, SWITCHED_OFF, UNREADABLE, first, moments, sentence, stations } = await import('../src/ui-assets/fun/now.mjs').catch(missing);
 const { draw } = await import('../src/ui-assets/fun/draw.mjs').catch(missing);
 const { asker } = await import('../src/ui-assets/fun/ask.mjs').catch(missing);
 const { worldFacts, worldMoments } = await import('../src/ui-assets/fun/world-facts.mjs').catch(missing);
@@ -84,6 +84,11 @@ test('in remote mode the landing keeps its place as switched off, the agents are
   assert.match(built, /1 agent is at work; shelf is in remote mode\./);
   assert.match(built, /data-key="project:shelf:running"[^>]*><b>1<\/b> run</);
   assert.doesNotMatch(built, /data-key="project:shelf:paused"/);
+  // DH-3104: with quiet ones alone nothing says that none is on record, and beside a card the unread backlog is still named.
+  const lying = part(draw(now(remote({ elsewhere: [{ ...elsewhere[0], quiet: 400 }] }))), 'agents');
+  assert.match(lying, /No agent is known to be at work\./);
+  assert.doesNotMatch(lying, /No build on another computer is on record/);
+  assert.match(part(draw(now(project({ runs: [run('a')], tasks: null, unknown: [UNREADABLE] }))), 'agents'), /Builds on another computer are not known until the backlog is read\./);
   const world = facts(now(remote({ tasks: ready(1) })));
   assert.ok(world.state, 'a 3D world is told of it too');
 });

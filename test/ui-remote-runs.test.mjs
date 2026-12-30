@@ -35,12 +35,12 @@ test('recorded runs show their end, result, tokens and cost, and a start only wh
   assert.match(metrics, /Build 3 runs 67% passed .* 100\.0k tokens from 1 of 3 runs \$2\.50 cost from 1 of 3 runs/);
   assert.match(said(await page.main(at('metrics?days=14'))), /Runs of the last 14 days/);
 
-  // Live counts the builds that began in the last day: of the three only one did and says so.
+  // Live counts the builds that began in the last day: of the three runs only one did and says so, and DH-1 was taken today (DH-3104).
   const history = JSON.parse((await page.get(`/hb-ui/fun/history.json?project=${key}`)).html);
   const [own] = history.projects, runs = own.events.filter((e) => e.kind.startsWith('run-'));
   assert.deepEqual(runs.map((e) => [e.id, e.kind]), [[OLD, 'run-started'], [OLD, 'run-ended'], [BLOCKED, 'run-ended'], [PASSED, 'run-started'], [PASSED, 'run-ended']]);
   const begun = ways(history, Date.parse(history.at)).filter((w) => w.to === 'Build').flatMap((w) => w.day);
-  assert.equal(begun.length, 1);
+  assert.deepEqual(begun.map((m) => [m.task, m.at]).sort(), [['DH-1', own.events.find((e) => e.step === 'claim').at], ['DH-3', runs[3].at]]);
 });
 
 test('a backlog that recorded no run says so in words of the backlog, and a damaged record leaves the others', async (t) => {

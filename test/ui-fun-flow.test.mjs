@@ -44,6 +44,26 @@ test('a refined task, a small repair, a landing given up and a build sent back g
   assert.deepEqual(told(past(refined, { 'DH-1': task('DONE', 300) }), T - 460 * MIN, T - 390 * MIN), ['DH-1 Build > Waiting to land 450', 'DH-1 Waiting to land > Landing 400'], 'only the moves of the span asked for');
 });
 
+// DH-3104: the backlog alone tells that another computer took a task or gave it back.
+test('a task that somebody took goes from Ready to Build once, with and without a run here, and back when it is given back', () => {
+  made(moves, 'which tasks went from one station to another');
+  const one = (events, stage, since) => told(past(events, { 'DH-1': task(stage, since) })), approved = step(100, 'DH-1', 'po-decision'), claim = step(90, 'DH-1', 'claim'), READY = 'DH-1 Refinement > Ready 100', TAKEN = 'DH-1 Ready > Build 90', BACK = 'DH-1 Build > Ready 50';
+  for (const [what, events, stage, expected] of [
+    ['a claim alone', [claim], 'IMPLEMENTING', [TAKEN]],
+    ['a claim after the approval', [approved, claim], 'IMPLEMENTING', [READY, TAKEN]],
+    ['a claim and a later run', [claim, start(60, 'b1', 'DH-1')], 'IMPLEMENTING', [TAKEN]],
+    ['a run that ended after a claim', [claim, start(60, 'b1', 'DH-1'), end(50, 'b1', 'DH-1')], 'VERIFY', [TAKEN, 'DH-1 Build > Waiting to land 50']],
+    ['a claim that a run made', [start(90, 'b1', 'DH-1'), step(89, 'DH-1', 'claim')], 'IMPLEMENTING', [TAKEN]],
+    ['a claim given back', [claim, step(50, 'DH-1', 'release')], 'REFINING', [TAKEN, BACK]],
+    ['a run that failed, then given back', [claim, start(60, 'b1', 'DH-1'), end(50, 'b1', 'DH-1', 'blocked'), step(40, 'DH-1', 'release')], 'REFINING', [TAKEN, BACK]],
+    ['taken again', [claim, step(50, 'DH-1', 'release'), step(45, 'DH-1', 'po-decision'), step(40, 'DH-1', 'claim')], 'IMPLEMENTING', [TAKEN, BACK, 'DH-1 Ready > Build 40']],
+    ['taken again before the late end of the first run', [claim, start(60, 'b1', 'DH-1'), step(50, 'DH-1', 'release'), step(40, 'DH-1', 'claim'), end(30, 'b1', 'DH-1', 'cancelled')], 'IMPLEMENTING', [TAKEN, BACK, 'DH-1 Ready > Build 40']],
+    ['an older claim given back', [step(50, 'DH-1', 'release')], 'READY', [BACK]],
+    ['a claim that ended with the work done', [claim, step(60, 'DH-1', 'verify'), step(50, 'DH-1', 'release')], 'ACCEPTANCE', [TAKEN, 'DH-1 Build > To accept 60']],
+  ]) assert.deepEqual(one(events, stage, stage === 'IMPLEMENTING' ? 90 : null), expected, what);
+  assert.deepEqual(one([claim, step(50, 'DH-1', 'release')], 'VERIFY', 55), [TAKEN, 'DH-1 Build > Waiting to land 55'], 'built elsewhere: the stage tells what no run here does, and the claim that ends then gives nothing back');
+});
+
 test('a step that does not tell where the task went is decided by what follows, and is no move where nothing decides it', () => {
   made(moves, 'which tasks went from one station to another');
   const one = (events, stage, since) => told(past(events, { 'DH-1': task(stage, since) }));

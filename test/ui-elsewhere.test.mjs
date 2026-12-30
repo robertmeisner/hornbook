@@ -43,7 +43,7 @@ function looks(...projects) {
     const told = task(projects[0].dir, ['report', '--no-fetch', '--json']);
     ms = (claimed ?? Date.parse(told.claims.find((c) => c.id === id)?.at)) + minutes * MIN;
     for (const p of projects) Object.assign(p, { ledger: told.ledger, claims: told.claims });
-    const says = projects.map((p) => read(p, projects).filter((b) => b.task === id).map((b) => `${b.holder} ${b.minutes}`));
+    const says = projects.map((p) => read(p, projects).filter((b) => b.task === id).map((b) => `${b.holder} ${b.minutes}${b.quiet === undefined ? '' : `, nothing heard for ${b.quiet}`}`));
     return says.length > 1 ? says : says[0];
   };
 }
@@ -60,6 +60,14 @@ test('two computers of one project', async (t) => {
   const claimed = at(there, 'DH-1');
   await row('a claim of four minutes waits', () => assert.deepEqual(seen('DH-1', 4), NONE));
   await row('a claim of six minutes shows', () => assert.deepEqual(seen('DH-1', 6), SHOWN(6)));
+  // DH-3104: the heartbeat is written now, so its time is the last moment at which the claim alone would be too old.
+  await row('a claim of seven hours is quiet, and one that its holder renewed is not', () => {
+    assert.deepEqual(seen('DH-1', 420), ['codex:w1 420, nothing heard for 420']);
+    task(there, ['heartbeat', 'DH-1'], { as: 'codex:w1', ...fresh });
+    const renewed = Date.parse(task(there, ['report', '--json'], fresh).claims.find((c) => c.id === 'DH-1').seen);
+    assert.ok(renewed > claimed, 'the report gives the time of the last record');
+    assert.deepEqual([seen('DH-1', 360, renewed), seen('DH-1', 361, renewed)], [SHOWN(360), ['codex:w1 361, nothing heard for 361']]);
+  });
   await row('a claim newer than the last run here shows', () => { ran(here, 'DH-1', claimed - MIN); assert.deepEqual(seen('DH-1', 6), SHOWN(6)); });
   await row('two checkouts of one backlog show it once', () => assert.deepEqual(looks(page(here), page(clone(root, remote, 'second')))('DH-1', 6), [SHOWN(6), NONE]));
   await row('a claim written in another checkout on the page is own work', () => assert.deepEqual(looks(page(here), page(there))('DH-1', 6), [NONE, NONE]));
@@ -128,6 +136,11 @@ test('other ways to stand on the project', async (t) => {
     const claimed = at(there, 'DH-1');
     task(there, ['pause', 'DH-1', '--reason', 'waits for a word'], { as: 'codex:w1', ...fresh });
     assert.deepEqual(looks(page(early))('DH-1', 6, claimed), NONE);
+  });
+  await row('of a report of an older task script, which names no last record, the time of the claim counts', () => {
+    const { ledger, claims: [{ id, actor, at }] } = task(there, ['report', '--json'], fresh), project = page(early, { remote: true, ledger, claims: [{ id, actor, at }] });
+    const quiet = (hours) => elsewhereReader({ projects: [project], now: () => new Date(Date.parse(at) + hours * 60 * MIN) })(project, [project]).map((b) => b.quiet ?? null);
+    assert.deepEqual([quiet(6), quiet(7)], [[null], [420]]);
   });
   await row('a report of an older task script, which names no claims, gives no build', () => {
     const project = page(early);

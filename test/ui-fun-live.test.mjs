@@ -71,6 +71,44 @@ test('the sentence, the counter and the 3D worlds count a build elsewhere with t
   }
 });
 
+// DH-3104: a task that was left lying stays with its holder in the backlog, and nobody hears of it.
+test('a task elsewhere of which nothing was heard for hours is in no number and stands in one fold, until its holder writes again', async (t) => {
+  const time = clock(), [shop, shelf, idle] = ['shop', 'shelf', 'idle'].map((name) => project(name, time, { tasks: TASKS() }));
+  const took = (p, id, seen) => p.claims.push({ id, actor: 'codex:w1', at: time.iso(9 * 60), seen: time.iso(seen) });
+  shop.work(1, 'DH-1');
+  took(shelf, 'DH-1', 7 * 60);
+  took(shelf, 'DH-4', 5);
+  took(idle, 'DH-1', 8 * 60);
+  const page = await serve(t, time, [shop, shelf, idle]), { body } = await page.get('/live'), agents = partOf(body, 'agents'), running = (key) => thingIn(partOf(body, 'projects'), `project:${key}:running`).says;
+  assert.match(said(body), /2 agents are at work/);
+  assert.match(barOf(body), /2 runs/);
+  assert.deepEqual(['shop', 'shelf', 'idle'].map(running), ['1 run', '1 run', '0 runs']);
+  assert.match(thingIn(agents, 'elsewhere:shelf:DH-4').says, /taken by codex:w1 9 h 0 min ago$/, 'an old claim with a new record keeps its card');
+  assert.equal(thingIn(agents, 'elsewhere:shelf:DH-1').says, undefined);
+  const folds = agents.match(/<details[\s\S]*?<\/details>/g) ?? [];
+  assert.equal(folds.length, 1);
+  assert.match(said(folds[0]), /^2 tasks taken on another computer, nothing heard lately/);
+  for (const [key, hours] of [['shelf', 7], ['idle', 8]]) {
+    const { href, says } = thingIn(folds[0], `quiet:${key}:DH-1`);
+    assert.equal(href, `/p/${key}/task/DH-1`);
+    assert.match(says, new RegExp(`^DH-1 A basket .* ${key}: taken by codex:w1, nothing heard for ${hours} h 0 min$`));
+  }
+  assert.doesNotMatch(said(folds[0]), /ended|stopped|failed|given up/, 'it claims no more than that nothing was heard');
+
+  const now = await page.now(), history = JSON.parse((await page.get('/hb-ui/fun/history.json')).body), told = (key) => worldFacts({ now, history, finished: finishedWork([]), key }).state;
+  assert.equal(told(null).agents.length, 2);
+  assert.deepEqual([told('shelf').agents.map((a) => a.task), told('shelf').tasks.find((x) => x.key === 'DH-1').agent], [['DH-4'], null]);
+  assert.deepEqual(told('shop').others.map((o) => [o.key, o.agents]), [['shelf', 1], ['idle', 0]]);
+  const moving = [...partOf(body, 'way').matchAll(/<a class="fun-token busy" data-key="([^"]*)"/g)].map(([, key]) => key).sort();
+  assert.deepEqual(moving, ['task:shelf:DH-4', 'task:shop:DH-1'], 'only what is worked on moves at its station');
+
+  const alone = (await page.get('/p/idle/live')).body;
+  assert.match(said(alone), /No workflow is running\./);
+  assert.match(barOf(alone), /0 runs/);
+  assert.match(said(partOf(alone, 'agents')), /No agent is at work\..* 1 task taken on another computer, nothing heard lately DH-1 /);
+  assert.match(said(partOf(alone, 'way')), /1 Build/, 'the task still stands at its station');
+});
+
 test('with every project in remote mode the counter names those whose runs are not known beside a build of another one', async (t) => {
   const time = clock(), [far, shelf] = ['far', 'shelf'].map((name) => project(name, time, { tasks: TASKS() }));
   for (const p of [far, shelf]) p.elsewhere();

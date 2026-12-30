@@ -32,17 +32,19 @@ Start with the first item. A click opens the run, the landing or the task it is 
 
 One card for each run at work, with a small face. The ring around the face fills as the run goes through its steps. The card gives the task and its title, the present step, the time since the run began, and the model and effort. A run that has written nothing for ten minutes says so, and one that takes longer than usual says by how much, such as `over usual by 29 min`. With one project shown, a line below tells what runs on its other systems and how old that report is.
 
-A task that another computer builds has a card too, marked `being built on another computer`, with the task, who took it and how long ago. It names no step, model or sign of life, since only the other computer knows them.
+A task that another computer builds has a card too, marked `being built on another computer`, with the task, who took it and how long ago. It names no step, model or sign of life, since only the other computer knows them. Below the cards, one line such as `1 task taken on another computer, nothing heard lately` holds the tasks whose holder has written nothing for more than six hours; opened, it names each task, who took it and how long nothing was heard.
 
 ### The rule
 
 The runs come from Archon's run list, and from hb's run journal for a run that has just started, stopped or ended. The step comes from the run's own log about two seconds after it is written. A model that no record names is left out. A run counts as standing still for a pause only when the run list says so or the pause is newer than the list. The usual time is that of its workflow, the one [Workflows](workflows.md) shows; a workflow without one, and a run that is paused, says nothing about it.
 
-A build on another computer comes from the shared backlog: the task is taken and in work, not paused, and neither taken nor started in this copy of the project. Another copy on this computer counts as another computer until the same page shows it too. In an installed project the card comes once the task is taken for five minutes, and in a project opened by its address at once. It goes when the backlog holds the end of the build, so a build that broke off without a record stays until the task is given back, and a second run after a recorded end shows only when the task is taken again. A failed one then stands at the top for a project opened by its address; for an installed project the page does not tell it.
+A build on another computer comes from the shared backlog: the task is taken and in work, not paused, and neither taken nor started in this copy of the project. Another copy on this computer counts as another computer until the same page shows it too. In an installed project the card comes once the task is taken for five minutes, and in a project opened by its address at once. It goes when the backlog holds the end of the build or the task is given back, and a second run after a recorded end shows only when the task is taken again. A failed one then stands at the top for a project opened by its address; for an installed project the page does not tell it.
+
+When the holder of such a task has written no record on it for more than six hours, its card goes into the line below the cards and no number counts it as an agent at work. That says only that nothing was heard, not that the work has ended. The next record of the holder brings the card back. When the backlog of a project cannot be read, this part says that builds on another computer are not known.
 
 ### How to use it
 
-Point at a card to read which step comes next, and click it to open the run's page. The card of a build on another computer opens the task.
+Point at a card to read which step comes next, and click it to open the run's page. The card of a build on another computer opens the task, and so does each task in the line below the cards. When nothing was heard for long, ask who took the task whether the work goes on.
 
 ## The way of a task
 
@@ -50,7 +52,7 @@ Point at a card to read which step comes next, and click it to open the run's pa
 
 The stations of a task's life in order: Idea, Refinement, Ready, Build, Waiting to land, Landing, To accept and Done. Each has its number of tasks and the tasks themselves; a pulsing dot marks a task an agent is working on. The station fills the more tasks stand there. `+4` says that four more stand there than an hour ago. Done counts what was accepted in the last day.
 
-The arrows between the stations are the ways tasks go. The bold number on each is how many tasks went it in the last hour, the other one how many in the last day. The arrow is wider the more went in the last day; its dots run closer together and faster the more went in the last hour, and there are none when nothing went. Arrows that point back show work that was sent back: a build that did not pass, or a landing that was given up. An arc passes the stations a task did not need. When every project shown is in remote mode, the arrows into and out of Landing show a dash, as its landings are not known here.
+The arrows between the stations are the ways tasks go. The bold number on each is how many tasks went it in the last hour, the other one how many in the last day. The arrow is wider the more went in the last day; its dots run closer together and faster the more went in the last hour, and there are none when nothing went. Arrows that point back show work that was sent back: a build that did not pass, a task that was given back, or a landing that was given up. An arc passes the stations a task did not need. When every project shown is in remote mode, the arrows into and out of Landing show a dash, as its landings are not known here.
 
 With one project shown, a station where work piles up says `piles up here`, and the reason stands under the stations. There also stand the tasks started and landed on a day of the last three, how long the work from READY to VERIFY takes at that pace, and landing as the bottleneck when it is one.
 
@@ -58,7 +60,7 @@ With one project shown, a station where work piles up says `piles up here`, and 
 
 The numbers follow the backlog, which the panel reads again about once a minute while a page is open. A task of the open landing stands at Landing. A step that is recorded in between shows as an event at once, and the task moves with the next reading.
 
-A move is counted when a record says where the task went. Where the name of a step does not say it, the later steps and the present stage of the task decide. Where these do not say it either, no move is counted.
+A move is counted when a record says where the task went. Where the name of a step does not say it, the later steps and the present stage of the task decide. Where these do not say it either, no move is counted. A task goes from Ready to Build at the time somebody takes it, on whichever computer; a run that starts within five minutes gives the time of its start instead, and a later one is no second move.
 
 Work piles up at a stage that holds at least three waiting tasks, not paused and not parents, which would take more than a day at the pace tasks left it in the last three days. Only one stage is marked.
 

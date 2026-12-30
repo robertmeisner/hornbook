@@ -2,7 +2,7 @@
 // the tasks at each stage with the one where work piles up, and what runs on its other systems. A figure leads to the view
 // of its project that lists it. Of an earlier time none of it is on record.
 import { ABOUT_OPEN, escape, openFailures, page, part, past, several, thing } from './draw.mjs';
-import { landingNow, remoteWords, stopped, working } from './now.mjs';
+import { elsewhere, landingNow, remoteWords, stopped, unread, working } from './now.mjs';
 
 const ALL_RUNS = '<a data-key="all-systems" href="/combined-runs">Runs on all systems</a>';
 const UNUSABLE = '<p class="fun-quiet" data-key="reports">Connected reports unavailable. Check HB_UI_SOURCES.</p>';
@@ -22,7 +22,7 @@ export function beside({ systems, projects: [project] }) {
 }
 
 function figures(p) {
-  const facts = factsOf(p), away = Boolean(p.elsewhere?.length), runs = p.runs || away ? working(p).length : null, figure = (id, rest, about, value, words) => thing('fun-figure', `project:${p.key}:${id}`, page(p.key, rest), about, value === null ? `${words} <b>not known</b>` : `<b>${value}</b> ${words}`);
+  const facts = factsOf(p), away = elsewhere(p).length > 0, runs = p.runs || away ? working(p).length || (unread(p) ? null : 0) : null, figure = (id, rest, about, value, words) => thing('fun-figure', `project:${p.key}:${id}`, page(p.key, rest), about, value === null ? `${words} <b>not known</b>` : `<b>${value}</b> ${words}`);
   return [
     p.sameAs ? '' : figure('waiting', 'tasks', `The tasks of ${p.name} that wait for a person.`, p.waiting === null ? null : new Set(p.waits.map((w) => w.task)).size, 'waiting'),
     // Workflows lists the runs of this computer, so with a build on another one the figure leads to the cards.

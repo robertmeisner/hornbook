@@ -16,7 +16,7 @@ export const nowOf = ({ history }) => Date.parse(history.at);
 const MEANS = {
   'Idea:Refinement': 'Somebody began to work out their goal, limits and checks.', 'Refinement:Ready': 'They were approved.', 'Ready:Build': 'An agent began to build them.', 'Build:Waiting to land': 'Their build passed.',
   'Waiting to land:Landing': 'A landing took them in.', 'Landing:To accept': 'They are in the project.', 'To accept:Done': 'Their result was accepted.', 'Idea:Ready': 'Small repairs that needed no refinement.',
-  'Build:Ready': 'Their build ended without passing, so they wait for another one.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
+  'Build:Ready': 'Their build ended without passing or was given back, so they wait for another one.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
 };
 
 // The ways that pass stations by run as bridges, those forward above the stations and those back below, each in the

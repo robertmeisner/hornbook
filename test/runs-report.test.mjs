@@ -434,6 +434,28 @@ test('a failed-state stop and a run without stops keep their full wall time', as
   assert.deepEqual((await quotaRow(none)).wallMs, { value: 259320000, count: 1 });
 });
 
+// DH-3102: 605 minutes from start to end, 536 of them with the computer asleep.
+const SLEEP_RUN = { workflow: 'hornbook-task', startedAt: '2026-11-07T11:30:00Z', completedAt: '2026-11-07T21:35:00Z',
+  sleeps: [{ start: '2026-11-07T11:58:00Z', end: '2026-11-07T20:54:00Z' }] };
+
+test('hb runs report leaves recorded sleep out of wall time, each hour once beside a usage-limit wait', async () => {
+  assert.deepEqual((await quotaRow(SLEEP_RUN)).wallMs, { value: 4140000, count: 1 });
+  const waited = { ...SLEEP_RUN, quotaStops: [{ state: 'paused', pause: { waitingSince: '2026-11-07T12:58:00Z', resumeAt: '2026-11-07T21:04:00Z' } }] };
+  assert.deepEqual((await quotaRow(waited)).wallMs, { value: 3540000, count: 1 });
+});
+
+test('hb runs report keeps the wall time of a run whose sleep is not known, and says for how many runs that is', async () => {
+  const { calculateReport, formatReport } = await import('../src/runs.mjs');
+  const { sleeps, ...unknown } = SLEEP_RUN;
+  const report = (record) => calculateReport(JSON.stringify({ run: 'q', workflow: 'hornbook-task', verdict: 'passed' }), new Map([['q', record]]), { days: '1', end: '2026-11-07' });
+  for (const [record, count] of [[unknown, 1], [{ ...unknown, sleeps: [] }, 0]]) {
+    const data = report(record);
+    assert.deepEqual(data.rows[0].wallMs, { value: 36300000, count: 1 });
+    assert.equal(data.sleepUnknown, count);
+    assert.equal(/^Sleep not known for 1 of 1 runs/m.test(formatReport(data)), count === 1);
+  }
+});
+
 // DH-2897: a run record keeps 1,000 characters of a step's error, enough for the cause at its end (the record hb writes is
 // checked in test/run-settled-check.test.mjs), and the report reads such a record as it reads an older one.
 test('a new run record keeps 1,000 characters of an error of 1,200, and hb runs report reads it as before', async () => {

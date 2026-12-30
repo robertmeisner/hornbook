@@ -14,7 +14,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   const firstDate = new Date(+last - (Number(days) - 1) * 86400000);
   if (!Number.isFinite(+firstDate)) throw new Error(`invalid days: ${days}`);
   const first = firstDate.toISOString().slice(0, 10);
-  let notReported = 0;
+  let notReported = 0, sleepUnknown = 0;
   const recorded = new Set();
   const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map(), byProfile = new Map(), conflicts = new Map();
   const launched = launchProfiles(content);
@@ -26,6 +26,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     recorded.add(entry.run);
     const day = dayOf(record.startedAt);
     if (!day || day < first || day > end) continue;
+    if (!Array.isArray(record.sleeps)) sleepUnknown++;
     const workflow = currentWorkflow(typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)');
     const key = JSON.stringify([day, workflow]);
     const rows = groups.get(key) ?? []; rows.push({ record, verdict: entry.verdict }); groups.set(key, rows);
@@ -116,7 +117,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   const byName = (a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true });
   const releases = [...byRelease.values()].sort(byName);
   const conflictsByRelease = [...conflicts].map(([release, runs]) => ({ release, runs })).sort(byName);
-  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, conflictsByRelease, profiles,
+  return { first, last: end, missing: content === null, notReported, unreadableLines, sleepUnknown, rows, steps, caching, releases, conflictsByRelease, profiles,
     ...(ledger && { receipts: { builds: fromReceipts, ...(ledger.unavailable && { unavailable: ledger.unavailable }) } }) };
 }
 
@@ -394,6 +395,8 @@ export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
   const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}${receiptsText(r.receipts)}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Fast-lane stops | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
   for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, x.probeBlocks, x.fastLaneStops, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
+  // DH-3102: said only where it matters, so a report without such runs stays as it was.
+  if (r.sleepUnknown) lines.push(`Sleep not known for ${r.sleepUnknown} of ${r.rows.reduce((n, x) => n + x.runs, 0)} runs: any time the computer slept is still in their wall time`);
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
   lines.push('', 'Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts');

@@ -230,6 +230,23 @@ for (const [name, prepare] of [
   assert.deepEqual(records(s), before);
 });
 
+// Such a record can never be proven ended here, so one that is old goes with the first registration that finds no lock folder.
+test('an old record of another computer makes no later setup wait, and a new one stays', async () => {
+  const s = setup();
+  const host = (record) => ({ ...record, host: `${os.hostname()}-2` });
+  const old = await leftover(s, host), hours = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  fs.utimesSync(old, hours, hours);
+  const recent = await leftover(s, host);
+  s.register({ before: () => assert.deepEqual([old, recent].map((file) => fs.existsSync(file)), [false, true]) });
+  // The next command that is cut off is gone on with at once.
+  fs.unlinkSync(recent);
+  s.hold();
+  const file = await leftover(s);
+  fs.rmSync(path.join(s.home, 'plugins/installed'), { recursive: true });
+  s.register({ asleep: () => assert.fail('waits for a command that has ended') });
+  assert.ok(!fs.existsSync(file));
+});
+
 test('a registration that ends while another waits for it is gone on with', async () => {
   const s = setup();
   s.hold();

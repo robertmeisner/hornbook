@@ -83,12 +83,14 @@ const TURNS = [
   // `core` is two letters from `nope`: hb names no component to switch off or remove, only the ones there are.
   [['component', 'disable', 'nope'], /'nope'.*its components: core, mine; run hb component disable <id>$/],
   [['component', 'remove', 'nope'], /'nope'.*its components: core, mine; run hb component remove <id>$/],
-  // A mistyped dependency is recorded nowhere.
+  // A mistyped dependency is recorded nowhere. An override lifts a gate, so hb names the only other one but prints no command for it.
   [['task', 'override', 'DH-2', '--dependency', 'dh-1', '--reason', 'r', '--as', 'claude:coord'], /run (hb task override DH-2 --dependency DH-1 --reason r --as claude:coord)$/, project, /^recorded dependency-override for DH-2$/],
-  [['task', 'override', 'DH-2', '--dependency=DH-9', '--reason', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task override DH-2 --dependency=DH-1 --reason DH-9 --as claude:coord)$/, project, /^recorded dependency-override for DH-2$/],
+  [['task', 'override', 'DH-2', '--dependency=DH-9', '--reason', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2, and nothing was recorded; DH-2 depends on DH-1$/],
   [['task', 'override', 'DH-1', '--dependency', 'DH-2', '--reason', 'r', '--as', 'claude:coord'], /DH-2 is no dependency of DH-1.*DH-1 has none/],
   [['task', 'claim', 'dh-2', '--on', 'dh-1', '--as', 'claude:coord'], /run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
   [['task', 'claim', 'DH-2', '--on', 'DH-9', '--as', 'claude:coord'], /DH-9 is no dependency of DH-2.*run (hb task claim DH-2 --on DH-1 --as claude:coord)$/, project, /DH-1 is at REFINING, and a task starts only on a reviewed one/],
+  // A lesson names its task in an option, and its text can look like an id.
+  [['task', 'lesson', 'dh-1', '--task', 'dh-1', '--as', 'claude:coord'], /run (hb task lesson dh-1 --task DH-1 --as claude:coord)$/, project, /DH-1/],
   // The id as a plain word.
   [['run', 'hornbook-groom', 'dh-1'], /run (hb run hornbook-groom DH-1 --as <host>:<name>)$/, project, GATED],
   [['run', 'hornbook-groom', '--task', 'dh-1'], /run (hb run hornbook-groom --task DH-1 --as <host>:<name>)$/, project, GATED],
@@ -106,9 +108,9 @@ const TURNS = [
   // A digest confirms one weighing, and hb does not choose the task.
   [['deliver', 'dh-1', 'DH-2', '--digest', 'abc'], /a digest confirms the weighing of one task.*DH-1 and DH-2.*run (hb deliver <id> --digest <digest> --as <host>:<name>)$/, project, GATED_DOCUMENT],
   [['deliver', 'DH-1', 'DH-2', '--digest=abc', '--as', 'claude:me', '--json'], /run (hb deliver <id> --digest=<digest> --as claude:me --json)$/, project, GATED_DOCUMENT],
-  // A build of nothing costs money; one from a message alone starts as before.
-  [['run', 'hornbook-task'], /run (hb run hornbook-task --task <id> --as <host>:<name>).*run (hb run hornbook-task "<what to build>")$/s, project, GATED],
-  [['run', 'hornbook-task', '--task', '', '--as', 'claude:me', '--branch', 'work'], /run (hb run hornbook-task --as claude:me --branch work --task <id>).*run (hb run hornbook-task --as claude:me --branch work "<what to build>")$/s, project, GATED],
+  // A build of nothing costs money, and one from a message alone always ends at its first gate, so only the form with a task is offered.
+  [['run', 'hornbook-task'], /needs a task, and nothing was started; run (hb run hornbook-task --task <id> --as <host>:<name>)$/, project, GATED],
+  [['run', 'hornbook-task', '--task', '', '--as', 'claude:me', '--branch', 'work'], /needs a task, and nothing was started; run (hb run hornbook-task --as claude:me --branch work --task <id>)$/, project, GATED],
   [['run', 'hornbook-task', 'fix the page'], GATED],
   [['run', 'hornbook-task', '--message-file', 'none.txt'], /cannot read --message-file none\.txt/],
   [['run', 'hornbook-task', '--preflight'], /no active harness in this project/],
@@ -118,7 +120,7 @@ const TURNS = [
   [['run', 'hornbook-tryout', '--task', 'DH-1', '--as', 'claude:me'], GATED],
 ];
 // The words of a printed command, each <...> filled in.
-const FILL = { '<id>': 'DH-1', '<host>:<name>': 'claude:coord', '<digest>': 'a'.repeat(64), '<what to build>': 'a page' };
+const FILL = { '<id>': 'DH-1', '<host>:<name>': 'claude:coord', '<digest>': 'a'.repeat(64) };
 const pasted = (command) => command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g).slice(1)
   .map((word) => Object.entries(FILL).reduce((w, [blank, value]) => w.replace(blank, value), word.replace(/["']/g, '')));
 

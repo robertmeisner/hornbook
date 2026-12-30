@@ -130,7 +130,7 @@ test('each start that is not allowed is refused with its own cause and leaves no
       ready(p, 'DH-4', { dependencies: '[DH-3]' });
       return ['DH-4', NEXT];
     }, /DH-3 was itself started on DH-1, which has not landed/],
-    ['a task that is no dependency', () => [NEXT, 'DH-2'], /DH-2 is no dependency of DH-3/],
+    ['a task that is no dependency', () => [NEXT, 'DH-2'], /DH-2 is no dependency of DH-3.*DH-3 depends on DH-1; run hb task claim DH-3 --on DH-1/],
     ['another harness release', (p) => { commitFiles(p, FIRST, { '.harness/ledger.json': '{"release":"rel-0","files":{}}\n' }); review(p, FIRST, W1); }, /harness release rel-0.*main/, (p, refused) => {
       // The commands it names, for the first task's coordinator and then for the claimant, work as printed (DH-3087).
       const printed = (command) => new RegExp(`^ *hb ${command}$`, 'm').exec(refused)?.[1] ?? assert.fail(`no line hb ${command} in: ${refused}`);

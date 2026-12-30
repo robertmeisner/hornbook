@@ -217,6 +217,6 @@ test('help prints the usage and an example', async (t) => {
     const result = await hb(t, f, ...args).end();
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, USAGE);
-    assert.match(result.stdout, /^example: hb slot --short -- /m);
+    assert.match(result.stdout, /^example: hb slot --short -- .*any heavy command.*compiler.*render.*export/m);
   }
 });

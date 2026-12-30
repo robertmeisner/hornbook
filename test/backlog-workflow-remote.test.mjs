@@ -793,6 +793,13 @@ test('a linked worktree with a symlinked Git directory still uses the primary ma
   const pointer = path.join(linked, '.git');
   const admin = git(linked, 'rev-parse', '--absolute-git-dir');
   fs.renameSync(pointer, path.join(linked, 'original-git-pointer'));
+  // A Git that fails here names its cause at the end of the refusal, and one that was ended names the signal.
+  fs.writeFileSync(pointer, 'gitdir: gone\n');
+  assert.match(run(linked, ['list']).stderr, /checkout root could not be identified: fatal: not a git repository: \S*gone$/m);
+  const ended = () => ledgerGit(linked, ['rev-parse'], { allowFail: true, ended: true });
+  setGitSpawn({ spawn: () => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }) });
+  try { assert.throws(() => workflowConfig(linked, ledgerGit), { message: new RegExp(`checkout root could not be identified: ${ended().ended}$`) }); } finally { setGitSpawn(); }
+  fs.unlinkSync(pointer);
   fs.symlinkSync(admin, pointer, 'junction');
   writeJsonFile(linked, 'hornbook.json', { ...manifest, workflowRemote: 'origin' });
   // Some Git for Windows versions reject a junction in place of a gitfile.

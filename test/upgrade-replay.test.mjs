@@ -321,7 +321,10 @@ test('DH-3084: with the remote out of reach an accepted upgrade says nothing was
   const offline = sh(accept);
   assert.equal(offline.status, 1, offline.text);
   assert.match(offline.text, new RegExp(`nothing was activated, ${first.release} stays active`));
-  assert.match(offline.text, /--accept needs the workflow remote.* run the same command again/);
+  // The remote may well have answered, so the refusal names only what is certain and ends with Git's own words.
+  assert.match(offline.text, /--accept needs the shared backlog, and the backlog could not be fetched; run the same command again/);
+  assert.doesNotMatch(offline.text, /could not be reached/);
+  assert.match(offline.text, /\ncannot fetch hb\/backlog from origin: [^]*repository exists\.\n$/);
   assert.match(offline.text, /a changed replay alone can be accepted offline with --accept-replay/);
   assert.equal(readActive(dir).release, first.release);
   const replay = command(offline.text, 'accept-replay');

@@ -28,7 +28,8 @@ const reasonCell = ({ sentence, full }) => `<td class="ov-reason">${saysMore(ful
 
 function attemptState(p, a) {
   if (a.later?.cancelled) return esc(a.later.cancelled.by ?? 'no name recorded');
-  if (a.later?.done || a.later?.closed) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">Task ${a.later.closed ? 'closed' : 'done'}</a>`;
+  const settled = a.later?.elsewhere ? 'Being built on another computer' : a.later?.closed ? 'Task closed' : a.later?.done ? 'Task done' : null;
+  if (settled) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">${settled}</a>`;
   if (a.later) return `<a href="${runHref(p, a.later.run)}">${a.later.label}</a>`;
   return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
 }
@@ -49,10 +50,11 @@ export const ENDED = {
   failed: { name: 'Failed or cancelled', none: 'No run failed or was cancelled in the last 24 hours.' },
   open: { name: 'Still open', none: 'No failed run of the last 24 hours is still open.' },
 };
-// The rows of one choice under their counts; `open` leaves out what passed later, runs again, is done, closed or cancelled.
+// The rows of one choice under their counts; `open` leaves out what passed later, runs again, here or on
+// another computer, is done, closed or cancelled.
 export async function endedList(p, ctx, choice, read) {
   const now = await running(p, ctx), all = failedAttempts(p, now, ctx.now), list = await tasksOf(p, read, all);
-  settle(all, list.tasks);
+  settle(all, list.tasks, ctx.takenElsewhere?.(p) ?? []);
   const open = all.filter((a) => !a.later), stopped = all.filter((a) => a.later?.cancelled).length;
   const shown = choice === 'open' ? open : all, titles = new Map(list.tasks.map((t) => [t.id, t.title]));
   const unread = [...now.notes, now.journal.error && `The run journal cannot be read: ${now.journal.error}`, ...journalNotes(p.dir, now.journal).map((n) => n.text),

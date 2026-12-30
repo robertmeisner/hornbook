@@ -7,11 +7,15 @@ import { ledgerTip } from '../src/ui-project.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { git } from './backlog-helpers.mjs';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
-import { clock, connect, partOf, project, row, said, serve } from './ui-fun-fixture.mjs';
+import { clock, connect, partOf, project, row, said, serve, thingIn } from './ui-fun-fixture.mjs';
+import { finishedWork } from '../components/fun-worlds/stage/finished.js';
+import { worldFacts } from '../src/ui-assets/fun/world-facts.mjs';
 
 const TASKS = () => [row('DH-1', 'A basket that remembers what a person put in it', 'IMPLEMENTING'), row('DH-2', 'Clear prices', 'VERIFY'), row('DH-3', 'Gift cards', 'DONE'), row('DH-4', 'Night colours', 'REFINING')];
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+
+const barOf = (html) => said(/<header[\s\S]*?<\/header>/.exec(html)[0]);
 
 // DH-3077: the journal of this computer ended 13 days ago, and its backlog was fetched yesterday with newer records.
 test('Live of a project that is worked on from another computer says so, how old its reading is and what is switched off', async (t) => {
@@ -24,9 +28,94 @@ test('Live of a project that is worked on from another computer says so, how old
   const { body } = await page.get('/p/shop/live'), words = said(body);
   assert.doesNotMatch(words, /No workflow is running|No agent is at work|Nothing is landing/);
   assert.match(words, /Remote mode: shop is worked on from another computer, 2 tasks are ready to be built and 1 thing waits for a person\./);
-  assert.match(words, /The backlog was read 1 d 0 h ago\. Runs and landings are switched off/);
-  for (const part of ['agents', 'landing']) assert.match(said(partOf(body, part)), /Switched off in remote mode\.$/, part);
+  assert.match(words, /The backlog was read 1 d 0 h ago\. Landings and the steps of a run are switched off/);
+  assert.match(said(partOf(body, 'agents')), /No build on another computer is on record\.$/);
+  assert.match(said(partOf(body, 'landing')), /Switched off in remote mode\.$/);
+  assert.match(barOf(body), /runs off/);
   assert.doesNotMatch(words, /Pump:|test places|% busy|CPU|\b\d+ runs?\b/);
+});
+
+// DH-3081: what the backlog says is being built, and nothing of this computer accounts for.
+test('a task taken on another computer is a card in Agents at work, also in remote mode and while Archon’s run list cannot be read', async (t) => {
+  const time = clock(), [shop, far, dark] = ['shop', 'far', 'dark'].map((name) => project(name, time, { tasks: TASKS() }));
+  far.elsewhere();
+  dark.error = 'the list is locked';
+  for (const p of [shop, far, dark]) p.taken('DH-1');
+  const page = await serve(t, time, [shop, far, dark], { fetchNewest: async () => { throw new Error('offline'); } });
+  for (const name of ['shop', 'far', 'dark']) {
+    const { body } = await page.get(`/p/${name}/live`), { href, says } = thingIn(partOf(body, 'agents'), `elsewhere:${name}:DH-1`);
+    assert.equal(href, `/p/${name}/task/DH-1`, `${name}: the card leads to the task`);
+    assert.match(says, /DH-1 A basket that remembers what a person put in it being built on another computer taken by codex:w1 23 min ago$/, name);
+    assert.doesNotMatch(says, /step|sign of life|in all|usual/, `${name}: it claims nothing more`);
+    assert.match(said(body), /1 agent is at work/, name);
+    assert.match(barOf(body), /1 run\b/, name);
+  }
+  assert.match(said((await page.get('/p/dark/live')).body), /the runs of dark are not known.*its runs are not known, as the run list cannot be read/, 'the runs of this computer are still named as not known');
+  assert.match((await page.get('/p/dark/live')).body, /<span class="dash" title="[^"]*the list is locked[^"]*">partial</);
+});
+
+test('the sentence, the counter and the 3D worlds count a build elsewhere with the agents here, and none names a stopped one', async (t) => {
+  const time = clock(), shop = project('shop', time, { tasks: TASKS() }), shelf = project('shelf', time, { tasks: TASKS() });
+  shop.work(1, 'DH-1');
+  shelf.taken('DH-1');
+  const page = await serve(t, time, [shop, shelf]), { body } = await page.get('/live');
+  assert.match(said(body), /2 agents are at work/);
+  assert.match(barOf(body), /2 runs/);
+  const now = await page.now(), history = JSON.parse((await page.get('/hb-ui/fun/history.json')).body), told = (key) => worldFacts({ now, history, finished: finishedWork([]), key }).state;
+  assert.equal(told(null).agents.length, 2);
+  for (const [key, other] of [['shop', 'shelf'], ['shelf', 'shop']]) {
+    assert.deepEqual(told(key).others.map((o) => [o.key, o.agents, o.stopped]), [[other, 1, 0]], `the world of ${key}`);
+    assert.equal(told(key).agents.length, 1);
+    const figure = (name) => thingIn(partOf(body, 'projects'), `project:${key}:${name}`).says;
+    assert.deepEqual([figure('running'), figure('paused')], ['1 run', '0 paused'], `the figures of ${key}`);
+  }
+});
+
+// DH-3104: a task that was left lying stays with its holder in the backlog, and nobody hears of it.
+test('a task elsewhere of which nothing was heard for hours is in no number and stands in one fold, until its holder writes again', async (t) => {
+  const time = clock(), [shop, shelf, idle] = ['shop', 'shelf', 'idle'].map((name) => project(name, time, { tasks: TASKS() }));
+  const took = (p, id, seen) => p.claims.push({ id, actor: 'codex:w1', at: time.iso(9 * 60), seen: time.iso(seen) });
+  shop.work(1, 'DH-1');
+  took(shelf, 'DH-1', 7 * 60);
+  took(shelf, 'DH-4', 5);
+  took(idle, 'DH-1', 8 * 60);
+  const page = await serve(t, time, [shop, shelf, idle]), { body } = await page.get('/live'), agents = partOf(body, 'agents'), running = (key) => thingIn(partOf(body, 'projects'), `project:${key}:running`).says;
+  assert.match(said(body), /2 agents are at work/);
+  assert.match(barOf(body), /2 runs/);
+  assert.deepEqual(['shop', 'shelf', 'idle'].map(running), ['1 run', '1 run', '0 runs']);
+  assert.match(thingIn(agents, 'elsewhere:shelf:DH-4').says, /taken by codex:w1 9 h 0 min ago$/, 'an old claim with a new record keeps its card');
+  assert.equal(thingIn(agents, 'elsewhere:shelf:DH-1').says, undefined);
+  const folds = agents.match(/<details[\s\S]*?<\/details>/g) ?? [];
+  assert.equal(folds.length, 1);
+  assert.match(said(folds[0]), /^2 tasks taken on another computer, nothing heard lately/);
+  for (const [key, hours] of [['shelf', 7], ['idle', 8]]) {
+    const { href, says } = thingIn(folds[0], `quiet:${key}:DH-1`);
+    assert.equal(href, `/p/${key}/task/DH-1`);
+    assert.match(says, new RegExp(`^DH-1 A basket .* ${key}: taken by codex:w1, nothing heard for ${hours} h 0 min$`));
+  }
+  assert.doesNotMatch(said(folds[0]), /ended|stopped|failed|given up/, 'it claims no more than that nothing was heard');
+
+  const now = await page.now(), history = JSON.parse((await page.get('/hb-ui/fun/history.json')).body), told = (key) => worldFacts({ now, history, finished: finishedWork([]), key }).state;
+  assert.equal(told(null).agents.length, 2);
+  assert.deepEqual([told('shelf').agents.map((a) => a.task), told('shelf').tasks.find((x) => x.key === 'DH-1').agent], [['DH-4'], null]);
+  assert.deepEqual(told('shop').others.map((o) => [o.key, o.agents]), [['shelf', 1], ['idle', 0]]);
+  const moving = [...partOf(body, 'way').matchAll(/<a class="fun-token busy" data-key="([^"]*)"/g)].map(([, key]) => key).sort();
+  assert.deepEqual(moving, ['task:shelf:DH-4', 'task:shop:DH-1'], 'only what is worked on moves at its station');
+
+  const alone = (await page.get('/p/idle/live')).body;
+  assert.match(said(alone), /No workflow is running\./);
+  assert.match(barOf(alone), /0 runs/);
+  assert.match(said(partOf(alone, 'agents')), /No agent is at work\..* 1 task taken on another computer, nothing heard lately DH-1 /);
+  assert.match(said(partOf(alone, 'way')), /1 Build/, 'the task still stands at its station');
+});
+
+test('with every project in remote mode the counter names those whose runs are not known beside a build of another one', async (t) => {
+  const time = clock(), [far, shelf] = ['far', 'shelf'].map((name) => project(name, time, { tasks: TASKS() }));
+  for (const p of [far, shelf]) p.elsewhere();
+  far.taken('DH-1');
+  const page = await serve(t, time, [far, shelf], { fetchNewest: async () => { throw new Error('offline'); } }), { body } = await page.get('/live');
+  assert.match(barOf(body), /1 run partial/);
+  assert.match(body, /<span class="dash" title="Not counted, in remote mode: shelf">partial</);
 });
 
 describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false }, () => {

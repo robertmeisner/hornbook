@@ -22,7 +22,7 @@ The Workflows view shows one table of the selected project's active runs and its
 
 ## What failed in the last 24 hours
 
-Under **Last 24 hours**, beside the filters, choose **Failed or cancelled** to learn why runs did not pass without opening each one. Every row gives the reason in one sentence, the same one the run's own page opens with; press it for the whole message. The row also says what became of the task: whether it passed later, runs again, is done or closed, or is still open and with whom it waits. A cancelled run says who cancelled it and is counted apart from the failed ones.
+Under **Last 24 hours**, beside the filters, choose **Failed or cancelled** to learn why runs did not pass without opening each one. Every row gives the reason in one sentence, the same one the run's own page opens with; press it for the whole message. The row also says what became of the task: whether it passed later, runs again, is being built on another computer, is done or closed, or is still open and with whom it waits. A cancelled run says who cancelled it and is counted apart from the failed ones.
 
 **Still open** leaves only the runs that nothing has settled. [Live](ui-fun-mode.md) gives their number and links here. **All runs** leads back.
 

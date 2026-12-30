@@ -217,6 +217,9 @@ test('help prints the usage and an example', async (t) => {
     const result = await hb(t, f, ...args).end();
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, USAGE);
+    const help = result.stdout.replace(/\s+/g, ' ');
+    assert.match(help, /any heavy command \(a test run, a compiler, a render, an export\).*one runs at a time.*--short is for short work only, because all projects.*without the helper program/);
+    assert.doesNotMatch(help, /so test runs started by hand|--short is for a few named test files/);
     assert.match(result.stdout, /^example: hb slot --short -- /m);
   }
 });

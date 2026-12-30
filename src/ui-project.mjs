@@ -192,8 +192,9 @@ export function splitWaiting(items) {
   return { needsYou: items.filter((i) => i.person !== false), agentQueue: items.filter((i) => i.person === false) };
 }
 // DH-2984: the same with `waiting`, the delivered tasks whose check after the landing waits for its time (none from an
-// older task script): they wait on nobody, so no list and no count of what waits on somebody holds them.
-const waitsOf = (report) => ({ ...splitWaiting(report.needsYou ?? []), waiting: report.waiting ?? [] });
+// older task script): they wait on nobody, so no list and no count of what waits on somebody holds them. DH-3081: and
+// `claims`, the tasks in work with who holds each and since when.
+const waitsOf = (report) => ({ ...splitWaiting(report.needsYou ?? []), waiting: report.waiting ?? [], claims: report.claims ?? [] });
 
 // DH-1399: the project's local ledger tip, with no fetch. The ref listing is read afresh, because refs() keeps one
 // listing per process and other hb commands move the ref while the page runs.
@@ -231,7 +232,7 @@ async function moveTo(project, report, { warm, idle }) {
   await warm(next);
   await idle();
   const old = project.ledger;
-  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, waiting: next.waiting, done: next.done, decisionData: null });
+  Object.assign(project, { ledger: next.ledger, needsYou: next.needsYou, agentQueue: next.agentQueue, waiting: next.waiting, claims: next.claims, done: next.done, decisionData: null });
   adoptAside(project);
   dropReads(project, old);
   dropLessons(project, old);

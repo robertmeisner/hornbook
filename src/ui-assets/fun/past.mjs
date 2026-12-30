@@ -5,7 +5,7 @@
 import { STATIONS, worthTelling } from './now.mjs';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
-const KEPT = 3 * DAY, LATELY = 600000;
+const KEPT = 3 * DAY, LATELY = 600000, OWN_RUN = 300000;
 export const PLACES = [...STATIONS.map((s) => s.name), 'Done'];
 const [IDEA, REFINEMENT, READY, BUILD, WAITING, LANDING, ACCEPT, DONE] = PLACES;
 const placeOf = (stage) => (stage === 'DONE' ? DONE : STATIONS.find((s) => s.stages.includes(stage))?.name ?? null);
@@ -28,7 +28,7 @@ export function merged(old, next) {
   return { at: next.at, projects: old && projects.every((p, i) => p === old.projects[i]) ? old.projects : projects };
 }
 
-const STEP = { draft: REFINEMENT, grill: REFINEMENT, 'po-decision': READY, verify: ACCEPT, direct: ACCEPT };
+const STEP = { draft: REFINEMENT, grill: REFINEMENT, 'po-decision': READY, claim: BUILD, verify: ACCEPT, direct: ACCEPT };
 const RUN = { 'hornbook-groom': REFINEMENT, 'hornbook-task': BUILD };
 // The station an event speaks of, for the steps before it that do not tell enough.
 const speaksOf = (e) => (e.kind === 'step' ? STEP[e.step] : e.kind.startsWith('run-') ? RUN[e.workflow] : LANDING) ?? null;
@@ -36,6 +36,7 @@ const speaksOf = (e) => (e.kind === 'step' ? STEP[e.step] : e.kind.startsWith('r
 function track(id, events, info) {
   const moves = [], decisions = events.filter((e) => e.step === 'owner-decision'), dated = (e) => time(e.at) === time(info?.since);
   const accepted = info?.stage === 'DONE' ? decisions.find(dated) ?? decisions.at(-1) : null;
+  const begun = new Set();
   let place = null, run = null, landing = null;
   const go = (to, { at }, from = PLACES[PLACES.indexOf(to) - 1]) => {
     const was = place ?? from;
@@ -55,16 +56,22 @@ function track(id, events, info) {
       const back = dated(e) && placeOf(info.stage);
       if (back && back !== ACCEPT) go(back, e, ACCEPT);
     } else if (e.step === 'po-decision') { if (approved(i)) go(READY, e); }
+    // DH-3104: a task is built from the time somebody took it, on whichever computer. Where its run begins at once, the run tells it.
+    else if (e.step === 'claim') { if (place !== BUILD && !events.some((o) => o.kind === 'run-started' && speaksOf(o) === BUILD && time(o.at) >= time(e.at) && time(o.at) - time(e.at) <= OWN_RUN)) { run = null; go(BUILD, e); } }
+    // A claim also ends with the work done; the task was given back only where it stands no further than Build afterwards.
+    else if (e.step === 'release') { const { at } = follows(i); if ([null, BUILD].includes(place) && at >= 0 && at <= PLACES.indexOf(BUILD)) go(READY, e, BUILD); }
     else if (e.kind === 'run-ended') {
-      if (to === BUILD && [null, e.id].includes(run) && [null, BUILD].includes(place)) go(e.verdict === 'passed' ? WAITING : READY, e, BUILD);
+      if (to === BUILD && (run === e.id || (run === null && !begun.has(e.id))) && [null, BUILD].includes(place)) go(e.verdict === 'passed' ? WAITING : READY, e, BUILD);
     } else if (e.kind === 'landing-started') { landing = e.id; go(LANDING, e); }
     else if (e.kind === 'landing-ended') {
       if (![null, e.id].includes(landing) || ![null, LANDING].includes(place)) continue;
       go(e.brought.includes(id) ? ACCEPT : WAITING, e, LANDING);
     } else if (e.kind === 'run-stopped') continue;
     else if (to === REFINEMENT) { if (place === null ? refining(i) : place === IDEA) go(to, e); }
-    else if (to) { if (to === BUILD) run = e.id; go(to, e); }
+    else if (to) { if (to === BUILD) begun.add(run = e.id); go(to, e); }
   }
+  // The end of a build elsewhere is no event here, and the stage of its task tells it.
+  if (place === BUILD && placeOf(info?.stage) === WAITING && time(info.since) > time(moves.at(-1).at)) go(WAITING, { at: info.since });
   return { moves, gone: null };
 }
 
@@ -136,7 +143,7 @@ function placeAt(id, project, stage, t) {
 }
 
 // What was going on at `t`, in the shape of the state of now (src/ui-fun-data.mjs), so the same drawing shows it. What is
-// known for now only (what waits for a person, the step of a run, the computer) is left out.
+// known for now only (what waits for a person, the step of a run, the computer, a build on another one) is left out.
 export function stateAt(now, history, t) {
   return { at: new Date(t).toISOString(), computer: { cpu: null, places: null }, projects: now.projects.map((p) => {
     const past = history.projects.find((h) => h.key === p.key) ?? { events: [], tasks: {}, unknown: [] };
@@ -147,7 +154,7 @@ export function stateAt(now, history, t) {
     const lately = [...events, ...moves(past).filter((m) => m.to === DONE).map(({ task, at }) => ({ kind: 'accepted', task, at }))].filter((e) => time(e.at) <= t && t - time(e.at) <= LATELY);
     const versions = events.filter((e) => e.kind === 'version'), before = versions.findLast((e) => time(e.at) <= t);
     return {
-      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, facts: null, unknown: past.unknown,
+      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, facts: null, elsewhere: [], unknown: past.unknown,
       tasks: places.map(({ id, title, place }) => ({ id, title, stage: stageOf(place), priority: null, holder: null })),
       runs: runs.map((own) => ({ id: own[0].id, workflow: own[0].workflow, kind: own[0].name, task: own[0].task, title: seen.get(own[0].task)?.title ?? null, steps: [], step: null, stepMinutes: null,
         minutes: own[0].kind === 'run-started' ? minutes(own[0].at) : null, quietMinutes: null, model: null, effort: null, stopped: last(own, t).kind === 'run-stopped' ? 'It waited.' : null })),

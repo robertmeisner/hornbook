@@ -34,6 +34,20 @@ test('a run whose task runs again or is done is settled, one older than a day is
   for (const { href } of chips(all, 'Status')) assert.doesNotMatch(href, /ended=/);
 });
 
+// DH-3081: the number Live gives and the list it leads to agree, also in a second checkout of the same backlog.
+test('a run whose task was taken on another computer after it failed is settled, and one that failed since stays open', async (t) => {
+  const time = clock(), [after, before, again] = ['after', 'before', 'again'].map((name) => project(name, time, { tasks: TASKS }));
+  again.sameBacklog(after);
+  for (const p of [after, before, again]) p.ran(1, 'DH-1', { verdict: 'failed', why: 'The price check broke.', from: 90, ago: 40 });
+  for (const p of [after, again]) p.taken('DH-1', { minutes: 30 });
+  before.taken('DH-1', { minutes: 50 });
+  const page = await serve(t, time, [after, before, again]), told = (await page.now()).projects;
+  assert.deepEqual(told.map((p) => [p.key, p.facts.open]), [['after', 0], ['before', 1], ['again', 0]]);
+  const list = async (name) => said((await page.get(`/p/${name}/workflows?ended=failed`)).body);
+  for (const name of ['after', 'again']) assert.match(await list(name), /1 failed, all settled.*Being built on another computer/);
+  assert.match(await list('before'), /1 open · 1 failed.*Open/);
+});
+
 test('with nothing failed the list is one line, and a choice nobody knows is the list of all runs', async (t) => {
   const time = clock(), shop = project('shop', time, { tasks: TASKS });
   shop.ran(1, 'DH-1');

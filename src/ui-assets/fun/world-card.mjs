@@ -36,9 +36,11 @@ const ABOUT = {
   },
   agent(id, { state, project }) {
     const a = state.agents.find((x) => x.run === id);
+    // A build on another computer (DH-3081) has no page of a run here, so its task tells who holds it.
+    const elsewhere = /^(?:[^:]*:)?elsewhere-/.test(id);
     return a && {
-      name: a.task ? `Agent on ${a.task}` : 'Agent without a task', title: a.title, href: runPage(...own(project, id)), status: a.stopped ? 'Stopped' : a.doing, tone: a.stopped ? 'bad' : '',
-      lines: [['Stopped', a.stopped], ['Step', a.step === null ? a.stepName : `${a.stepName}, ${a.step + 1} of ${a.steps.length}`], ['At this step', forLong(a.stepMinutes)], ['At work', forLong(a.minutes)],
+      name: a.task ? `Agent on ${a.task}` : 'Agent without a task', title: a.title, href: elsewhere ? taskPage(...own(project, a.task)) : runPage(...own(project, id)), status: a.stopped ? 'Stopped' : a.doing, tone: a.stopped ? 'bad' : '',
+      lines: [['Stopped', a.stopped], ['Step', a.step === null ? a.stepName : `${a.stepName}, ${a.step + 1} of ${a.steps.length}`], ['At this step', forLong(a.stepMinutes)], ['At work', forLong(a.minutes)], ['Held by', elsewhere && state.tasks.find((t) => t.key === a.task)?.holder],
         ['Last sign of life', a.quietMinutes === null ? null : a.quietMinutes < 1 ? 'just now' : `${minutes(a.quietMinutes)} ago`], ['Model', [a.model, a.effort].filter(Boolean).join(' ')]],
       links: a.task ? taskLinks([a.task]) : [],
     };

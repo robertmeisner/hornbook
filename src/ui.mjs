@@ -26,6 +26,7 @@ import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
+import { elsewhereReader } from './ui-elsewhere.mjs';
 import { isAway, remoteLine, remoteWords } from './ui-assets/fun/now.mjs';
 import { addressOf } from './ui-assets/fun/world-draw.mjs';
 import { funAnswers } from './ui-fun-page.mjs';
@@ -224,7 +225,7 @@ function unread({ name, remote, ledger, error }) {
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
   const own = state.consoleOf?.(project), mode = await state.remoteMode(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: isAway(mode) ? remoteLine(mode, state.now()) : null };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, takenElsewhere: state.takenElsewhere, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: isAway(mode) ? remoteLine(mode, state.now()) : null };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
@@ -232,12 +233,16 @@ async function answer(state, project, parts, query) {
   return null;
 }
 
-// The runs in progress for the top bar and the menu (runningCount). Those of a project in remote mode are not counted
-// (DH-3077): `off` says why where every project is in it, else `away` names the ones that are.
+// The runs in progress for the top bar and the menu (runningCount). The runs of a project in remote mode are not known
+// (DH-3077): `away` names the projects that are in it, and `off` says why where every one is. DH-3081: `elsewhere` counts
+// the builds on other computers, which the backlog tells of every project; one with such a build is not named as uncounted.
+// DH-3104: a build of which nothing was heard for hours is not counted, and `unreadBacklogs` names the projects where none is known.
 async function runsOf(state, projects) {
-  const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !isAway(modes[i])), away = projects.filter((p) => !here.includes(p));
-  if (away.length && !here.length) return { off: away.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded) };
-  return { ...await runningCount(here, state.ownRuns), ...(away.length && { away: away.map((p) => p.name) }) };
+  const builds = projects.map((p) => { try { return state.elsewhere(p, projects).filter((b) => b.quiet === undefined).length; } catch { return 0; } }), elsewhere = builds.reduce((n, x) => n + x, 0);
+  const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !isAway(modes[i])), away = projects.filter((p, i) => !here.includes(p) && !builds[i]);
+  const lost = projects.filter((p) => p.error), uncounted = { ...(away.length && { away: away.map((p) => p.name) }), ...(lost.length && { unreadBacklogs: lost.map((p) => p.name) }) };
+  if (projects.length && !here.length) return { elsewhere, off: projects.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded), ...uncounted };
+  return { elsewhere, ...await runningCount(here, state.ownRuns), ...uncounted };
 }
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
@@ -443,7 +448,7 @@ export async function openUi(named = [], options = {}) {
   const read = pageReader(tracked, reads.signal);
   // DH-2876: All projects' pile-up marks read each history in a process of its own, so a task opened meanwhile never waits.
   const readAside = pageReader((project, args, opts) => track(reportRead(project, args, opts)), reads.signal);
-  // DH-2982: the projects shown from an earlier fetch, with its time, until the remote has answered once.
+  // DH-2982: the projects shown from an earlier fetch, with its time, until the remote answers.
   const unfetched = new Map();
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
@@ -469,6 +474,9 @@ export async function openUi(named = [], options = {}) {
   const runLog = runLogs();
   const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, local, choices, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   state.remoteMode = remoteModeReader(state);
+  state.elsewhere = elsewhereReader(state);
+  // What settles a failed attempt: asked of the project alone, so a second checkout of one backlog counts as its list does.
+  state.takenElsewhere = (project) => { try { return state.elsewhere(project, [project]); } catch { return []; } };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = local.length && hostLoad ? hostLoadReader({ read: ({ signal }) => hostLoad({ dir: local[0].dir, signal }), now: () => now().getTime(), signal: reads.signal }) : null;
@@ -529,7 +537,9 @@ export async function openUi(named = [], options = {}) {
     for (const project of list) {
       const rested = !inView(project);
       watch.get(project).looked = now().getTime();
-      if (rested) (project.remote ? fetchLate : state.refresh)(project);
+      if (!rested) continue;
+      if (!project.remote) state.refresh(project);
+      fetchLate(project);
     }
   };
   // The oldest shown backlog a newer one is known for, or whose remote has not answered yet: { ms, revision }, or null.
@@ -569,9 +579,10 @@ export async function openUi(named = [], options = {}) {
     state.starting.set(project, run);
     return run;
   };
-  // DH-2982: asks the remote of a project shown from an earlier fetch, one fetch at a time; the ticker asks again while
-  // somebody looks at the project, until one succeeded, here or in another hb command. The first failure is named once in
-  // the terminal. The fetch has no terminal, so a remote that wants a sign-in is left to the command that line names.
+  // DH-2982: asks the remote of a project for its newest backlog, one fetch at a time; DH-3081: the ticker asks at every
+  // tick somebody looks at the project, as another computer writes there too. After a failure the page shows the last state
+  // with its age, and the first one of a row is named in the terminal. The fetch has no terminal, so a remote that wants a
+  // sign-in is left to the command that line names, and is asked again once another hb command has read it.
   const fetching = new Map();
   const fetchFailed = new Set();
   const signIn = new Set();
@@ -599,27 +610,30 @@ export async function openUi(named = [], options = {}) {
     if (!ended) DOCUMENTS_VIEW.load(project);
   };
   const newest = async (project) => {
-    unfetched.delete(project);
+    for (const kept of [unfetched, signIn, fetchFailed]) kept.delete(project);
     await state.starting.get(project);
     await state.refresh(project);
   };
-  const fetchElsewhere = (project) => { try { return fetchedAt(project) > unfetched.get(project); } catch { return false; } };
+  const lastFetched = (project) => { try { return fetchedAt(project); } catch { return 0; } };
   const fetchLate = (project) => {
-    if (ended || !(project.remote || unfetched.has(project))) return null;
+    if (ended || !(project.remote || project.ledger)) return null;
     if (fetching.has(project)) return fetching.get(project);
     if (project.remote) {
       const reading = readStore(project).finally(() => fetching.delete(project));
       fetching.set(project, reading);
       return reading;
     }
-    if (fetchElsewhere(project)) return newest(project);
+    const last = lastFetched(project), missed = () => { if (!unfetched.has(project)) unfetched.set(project, last); };
+    if (last > unfetched.get(project)) return newest(project);
     if (signIn.has(project)) return null;
     const run = track(fetchNewest(project, { signal: reads.signal })).then((got) => {
       if (!got?.signIn) return newest(project);
+      missed();
       signIn.add(project);
       if (!ended) note(`hb: ui: ${project.key} shows the backlog fetched last, because its remote asks for a sign-in; run hb --project ${arg(project.dir)} task list in another terminal and answer it there, then this page shows the newest`);
       return undefined;
     }, (e) => {
+      missed();
       if (ended || fetchFailed.has(project)) return;
       fetchFailed.add(project);
       note(`hb: ui: ${project.key} shows the backlog fetched last and asks again by itself: ${e.message.replace(AGAIN, '')}`);
@@ -660,7 +674,7 @@ export async function openUi(named = [], options = {}) {
     state.pagePort = page.address().port;
     state.command = restartCommand({ named, remotes, port: state.pagePort, legacyConsole });
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
-    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([p.ledger && warmViews(state, p), state.starting.get(p), fetchLate(p)])));
+    const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([p.ledger && warmViews(state, p), state.starting.get(p), (p.remote || unfetched.has(p)) && fetchLate(p)])));
     ticker = setInterval(() => {
       for (const project of projects) {
         // A first reading that does not come is named, and goes on until its own limit.

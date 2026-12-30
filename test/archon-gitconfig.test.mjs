@@ -79,7 +79,7 @@ describe('the harness file', () => {
     assert.equal(git(repo, env, 'log', '-1', '--format=%an|%ae'), 'Person Name|person@example.invalid');
   });
 
-  test('a name, an address or a hooks folder that one run sets does not reach the next run', () => {
+  test('a name or an address that a step sets does not sign its run\'s commits, and with a hooks folder is gone at the next start', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = Person Name\n\temail = person@example.invalid\n' });
     const personal = hash(c.gitconfig);
     const first = withHarness(c.env);
@@ -91,12 +91,23 @@ describe('the harness file', () => {
     set('safe.bareRepository', 'explicit');
     set('--add', 'safe.directory', 'C:/entry/after');
 
-    const next = withHarness(c.env);
     const repo = path.join(c.dir, 'repo');
     fs.mkdirSync(repo);
-    git(repo, next, 'init', '-q');
-    git(repo, next, 'commit', '-q', '--allow-empty', '-m', 'probe');
-    assert.equal(git(repo, next, 'log', '-1', '--format=%an|%ae|%cn|%ce'), 'Person Name|person@example.invalid|Person Name|person@example.invalid');
+    git(repo, first, 'init', '-q');
+    const signedByPerson = (env, when) => {
+      git(repo, env, 'commit', '-q', '--allow-empty', '-m', 'probe');
+      assert.equal(git(repo, env, 'log', '-1', '--format=%an|%ae|%cn|%ce'), 'Person Name|person@example.invalid|Person Name|person@example.invalid', when);
+    };
+    signedByPerson(first, 'after a step set a name');
+    // Git removes a section it empties, so the third name shows whether the section outlives the unset.
+    set('--unset', 'user.name');
+    set('--unset', 'user.email');
+    set('user.name', 'Third Name');
+    set('user.email', 'third@example.invalid');
+    signedByPerson(first, 'after a step unset that name and set a third one');
+
+    const next = withHarness(c.env);
+    signedByPerson(next, 'at the next start');
     for (const key of ['core.hooksPath', 'safe.bareRepository']) assert.equal(git(repo, next, 'config', '--default', 'unset', '--get', key), 'unset', key);
     assert.deepEqual(harnessValues(next.GIT_CONFIG_GLOBAL), ['C:/entry/before', 'C:/entry/after']);
     assert.ok(fs.readFileSync(next.GIT_CONFIG_GLOBAL, 'utf8').endsWith('\n'));

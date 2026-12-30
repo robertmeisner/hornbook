@@ -43,15 +43,25 @@ test('the top bar running counter shows the dot while something runs and not whe
   assert.equal(counter({ off: 'Runs are off <here>' }), undefined);
   assert.match(page({ off: 'Runs are off <here>' }), /<span class="counter running unread" title="Runs are off &lt;here&gt;">runs off<\/span>/);
   assert.match(page({ count: 1, away: ['Shelf'] }), /1 run <span class="dash" title="Not counted, in remote mode: Shelf">partial<\/span>/);
+  // DH-3081: with a build on another computer there is a number, whatever is not known of the runs here.
+  for (const running of [{ off: 'Runs are off', elsewhere: 2 }, { count: 1, elsewhere: 1 }]) assert.equal(counter(running), '<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>');
+  assert.match(page({ error: 'locked', elsewhere: 1 }), /1 run <span class="dash" title="[^"]*\(locked\)[^"]*">partial<\/span>/);
+  // DH-3104: without the backlog of a project nobody knows whether another computer builds there, so no zero stands for it.
+  const unread = page({ count: 0, unreadBacklogs: ['Shop <a>'] });
+  assert.match(unread, /<span class="counter running unread" title="Builds on another computer are not counted: the backlog of Shop &lt;a&gt; cannot be read">runs not known<\/span>/);
+  assert.doesNotMatch(unread, /0 runs/);
+  assert.match(page({ count: 0, paused: 1, unreadBacklogs: ['Shop'] }), /runs not known[\s\S]*1 paused/);
+  assert.match(page({ count: 2, unreadBacklogs: ['Shop'] }), /2 runs <span class="dash" title="Builds on another computer are not counted: the backlog of Shop cannot be read">partial<\/span>/);
 });
 
 test('the menu marks Workflows as off for a project in remote mode, with the reason as its title', () => {
-  const off = { off: 'Runs and landings are switched off' };
+  const off = { off: 'Landings are switched off' };
   const mark = navCues(project, off).workflows;
   assert.match(mark, /class="nav-cue off"/);
-  assert.match(mark, /title="Runs and landings are switched off"/);
+  assert.match(mark, /title="Landings are switched off"/);
   assert.match(mark.replace(/<[^>]*>/g, ' '), /\boff\b/);
-  assert.equal(navCues(project, { count: 0 }).workflows, undefined, 'a quiet project here has no mark');
+  assert.equal(navCues(project, { count: 0, elsewhere: 1 }).workflows, undefined, 'a quiet project here has no mark, also with a build on another computer');
+  assert.match(navCues(project, { count: 1, elsewhere: 1 }).workflows, /title="1 run in progress"/, 'the mark keeps to the runs of this computer');
   assert.match(rule('.nav-cue.off'), /color:var\(--muted\)/, 'the mark is quiet');
 });
 

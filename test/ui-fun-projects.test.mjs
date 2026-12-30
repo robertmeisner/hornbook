@@ -1,6 +1,7 @@
 // DH-2959: Live of all projects compares them in the part Projects: each row says what waits,
 // runs, is done and stands at each stage of that project, each value leads to the page that lists it, and what cannot be read is named.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runSources } from '../src/ui-run-sources.mjs';
@@ -78,14 +79,29 @@ test('two checkouts of one backlog keep a row each with their own runs, and what
 test('a list, a backlog and a report that cannot be read are named, and never a zero', async (t) => {
   const time = clock(), dark = project('dark', time, { tasks: TASKS }), torn = project('torn', time, { tasks: null });
   dark.error = 'the list is broken';
+  // DH-3104: the backlog of this one is gone and its run list is locked.
+  const lost = project('lost', time, { tasks: TASKS });
+  lost.error = 'the list is locked';
+  fs.writeFileSync(path.join(lost.dir, '.git/refs/remotes/origin/hb/backlog'), `${'d'.repeat(40)}\n`);
   const system = connect(t, time, { dark: 1, mill: 2 }, { seconds: 400 });
-  const page = await serve(t, time, [dark, torn]), html = (await page.get('/live')).body;
+  const page = await serve(t, time, [dark, torn, lost], { reportRead: async (p) => { if (p.dir === lost.dir) throw new Error('no such object'); return { ledger: p.ledger, claims: [] }; } }), html = (await page.get('/live')).body;
   for (const name of ['running', 'paused']) assert.match(of(html, 'dark', name).says ?? '', /not known$/, name);
   assert.equal(number(of(html, 'dark', 'stage:READY')), '4', 'what can be read stands there');
   assert.match(said(rowOf(html, 'torn')), /its tasks cannot be read/);
   assert.deepEqual(of(html, 'torn', 'stage:READY'), {});
   assert.match(said(rowOf(html, 'dark')), new RegExp(`${system} report outdated`));
   assert.match(said(partOf(html, 'projects')), /mill .* Report outdated/);
+  const lines = (of) => [...partOf(html, 'first').matchAll(/<li[^>]*>((?:(?!<li).)*?)<\/li>/gs)].map(([, line]) => line).filter((line) => said(line).startsWith(`${of}:`));
+  assert.deepEqual(lines('lost').map(said), ['lost: its runs are not known, as the run list cannot be read', 'lost: its backlog cannot be read'], 'what follows from the backlog has no line of its own');
+  assert.match(lines('lost')[1], /<a href="\/p\/lost\/tasks">/);
+  assert.deepEqual(JSON.parse((await page.get('/hb-ui/fun/history.json')).body).projects.find((p) => p.key === 'lost').unknown, ['its backlog cannot be read'], 'the history says the same, so the page asks for all of it again once it can be read');
+  assert.match(of(html, 'torn', 'running').says, /not known$/);
+  for (const at of ['/live', '/p/torn/live', '/p/lost/live']) {
+    const { body } = await page.get(at);
+    assert.match(said(body), /No workflow is running that hb ui knows of[^.]*; builds of (torn|lost|torn and lost) on another computer are not known/, at);
+    assert.match(said(partOf(body, 'agents')), /No agent is at work that hb ui knows of\. Builds on another computer are not known until (the|every) backlog is read\./, at);
+  }
+  assert.match(said(/<header[\s\S]*?<\/header>/.exec((await page.get('/p/lost/live')).body)[0]), /^(?!.*\b0 runs).*runs/, 'nor does the counter say zero');
 });
 
 test('a list of reports that cannot be used is named, and without one nothing speaks of other systems', async (t) => {

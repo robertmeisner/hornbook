@@ -65,7 +65,7 @@ export function projectFacts(state, project, now) {
       const read = journal();
       return endedAttempts(project, { journal: read, listed: runs.map((r) => ({ run: r.id, task: r.task, workflow: read.launches.get(r.id)?.workflow ?? r.workflow, verdict: r.stopped ? 'paused' : 'running', started: Date.parse(r.begun) })) }, now(), records);
     },
-    open: (attempts, tasks) => settle(attempts, tasks).filter((a) => !a.later).length,
+    open: (attempts, tasks, away) => settle(attempts, tasks, away).filter((a) => !a.later).length,
     // Where work piles up, null while the history of the project is still being read.
     pile(tasks) { const rows = tasks && !project.remote && state.history(project); return rows ? keptPile(rows, tasks, now()) : null; },
     // The sentences on the pace; none while the history is not read. The days they count move with the time, so a minute is new.

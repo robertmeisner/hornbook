@@ -115,6 +115,25 @@ export function groupable(repo, env) {
   return !res.error && (res.status === 1 || (res.status === 0 && res.stdout.split('\0').every((name) => !name || SAME_DIFF.test(name))));
 }
 
+// For each of `ranges` the ranges among them that make the same change to the same files, by 'base:head': the same paths,
+// modes and contents outside backlog/ on both sides, so the same text and the same id. One diff-tree lists them without
+// reading a file. A map without entries when git cannot: each range then stands for itself.
+export function sameChanges(repo, ranges, env) {
+  const distinct = [...new Map(ranges.map((r) => [r.join(':'), r])).values()];
+  if (distinct.length < 2) return new Map();
+  const lines = many(repo, ['diff-tree', '--stdin', '--always', '-r', '--raw', '--no-abbrev', '--no-renames', '--no-color', '--', '.', ':(exclude)backlog'], env,
+    { encoding: 'latin1', input: distinct.map(([a, b]) => `${b} ${a}\n`).join('') })?.split('\n').slice(0, -1) ?? [];
+  const changes = [];
+  for (const line of lines) {
+    if (line.startsWith(':') && changes.length) changes.at(-1).push(line);
+    else if (line === distinct[changes.length]?.[1]) changes.push([]);
+    else return new Map();
+  }
+  if (changes.length !== distinct.length) return new Map();
+  const byChange = Map.groupBy(distinct, (_, i) => changes[i].join('\n'));
+  return new Map([...byChange.values()].flatMap((same) => same.map((r) => [r.join(':'), same])));
+}
+
 // The ids patchId gives for `ranges` ([base, head] pairs), from one diff-tree for each part of the text and one patch-id.
 // A range without a sure id is undefined there; null when the group failed. The text stays bytes: it can be in any encoding.
 export function patchGroup(repo, ranges, env, context) {

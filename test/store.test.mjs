@@ -28,9 +28,9 @@ git(main, 'worktree', 'add', '-q', '-b', 'second', linked);
 const store = path.join(git(main, 'rev-parse', '--path-format=absolute', '--git-common-dir').trim(), 'hb-store', 'sha256');
 
 // Puts `bytes` from the main worktree (the file sits outside both worktrees) and returns the hex hash and object path.
-function put(name, bytes) {
+function put(name, bytes, mode = 0o644) {
   const file = path.join(TEST_TMP, name);
-  fs.writeFileSync(file, bytes);
+  fs.writeFileSync(file, bytes, { mode });
   const res = hb(main, 'put', file);
   assert.equal(res.status, 0, res.stderr);
   const hex = sha(bytes);
@@ -87,6 +87,16 @@ test('verify passes intact objects and names a changed one; get refuses it, a ma
   }
   // The refused gets left no temporary file beside the destination.
   assert.deepEqual(fs.readdirSync(linked).filter((n) => n.startsWith('refused') || n.includes('tmp')), []);
+});
+
+// DH-3121: the stored copy inherits the read-only mark of its original, and Windows refuses a rename onto a read-only file.
+test('a put of the good file replaces a damaged copy, also a read-only one', () => {
+  const { object } = put('clip-e.bin', 'clip e\n', 0o444);
+  fs.chmodSync(object, 0o644);
+  fs.writeFileSync(object, 'clip E\n');
+  fs.chmodSync(object, 0o444);
+  put('clip-e-again.bin', 'clip e\n', 0o444);
+  assert.equal(fs.readFileSync(object, 'utf8'), 'clip e\n', 'a put of the good file replaces the damaged copy');
 });
 
 test('a run outside a Git repository is refused with that reason', () => {

@@ -1,13 +1,17 @@
 // DH-2798: hb ui reads a project's backlog only while somebody looks at it, and says how old the shown backlog is to
 // whoever comes back. Fixtures are real ledger projects; the timer is a mocked interval, the page's `now` is the test's
 // clock, and an injected `taskRead` notes each background `report` and can hold it. No network, browser or real wait.
+// DH-3116: and what the regular reading brings to an open page: a landing that moved only the integration branch, and a
+// project that could not be read when the page started.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import test from 'node:test';
-import { git, setup, snapshot, task } from './backlog-helpers.mjs';
-import { boxFor, install, optionsFor, output, readAt, readyUrl, startUi, until } from './ui-page-helpers.mjs';
+import { advance, fixtures, git, setup, snapshot, task } from './backlog-helpers.mjs';
+import { boxFor, fetchHere, install, optionsFor, output, pageUrl, readAt, readyUrl, startUi, until } from './ui-page-helpers.mjs';
 import { ledgerTip } from '../src/ui-project.mjs';
 import { runScript } from '../src/ui-reads.mjs';
+import { statePath } from '../src/names.mjs';
 
 const fixture = () => snapshot('ui-rest-reading', () => setup(1));
 const REFRESH_MS = 50;
@@ -18,9 +22,10 @@ const revision = (dir) => git(dir, 'rev-parse', 'refs/remotes/origin/hb/backlog'
 const counters = (body) => /<div class="counters"[\s\S]*?<\/div>/.exec(body)?.[0] ?? assert.fail('the page has no counters');
 const age = (body) => /Backlog [^<]* old/.exec(counters(body)?.replace(/<[^>]+>/g, ''))?.[0] ?? null;
 
-async function page(t, label, names, { tipOf = ledgerTip } = {}) {
+async function page(t, label, names, { tipOf = ledgerTip, make = fixture, prepare = () => {}, ready = readyUrl, extra = {} } = {}) {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const dirs = Object.fromEntries(names.map((name) => [name, install(fixture(), { name })]));
+  const dirs = Object.fromEntries(names.map((name) => [name, install(make(), { name })]));
+  prepare(dirs);
   const clock = { now: Date.parse('2026-12-23T08:00:00Z') };
   const reports = [];
   const held = [];
@@ -37,8 +42,8 @@ async function page(t, label, names, { tipOf = ledgerTip } = {}) {
   t.after(release);
   const out = output();
   const signals = new EventEmitter();
-  const run = startUi(t, Object.values(dirs), optionsFor(boxFor(label), out, { signals, extra: { taskRead, refreshMs: REFRESH_MS, ledgerTip: tipOf, now: () => new Date(clock.now) } }));
-  const url = await readyUrl(out);
+  const run = startUi(t, Object.values(dirs), optionsFor(boxFor(label), out, { signals, extra: { taskRead, refreshMs: REFRESH_MS, ledgerTip: tipOf, now: () => new Date(clock.now), ...extra } }));
+  const url = await ready(out);
   return {
     dirs, clock, reports, release,
     hold: () => { holding = true; },
@@ -140,5 +145,90 @@ test('a Git error while the page rests does not end it, and a clock set back doe
   p.minutes(3);
   assert.equal(age(await p.get('/p/shop/decisions')), 'Backlog 4 min old');
   assert.deepEqual(p.reports, ['shop']);
+  await p.stop();
+});
+
+// Asks for `address` until `shown` of its page is true, and returns that; a page that never gets there answers its last.
+async function settles(p, address, shown) {
+  const end = performance.now() + 20000;
+  for (;;) {
+    const body = await p.get(address), seen = shown(body);
+    if (seen === true || performance.now() > end) return seen;
+    await new Promise((r) => { setTimeout(r, 20); });
+  }
+}
+
+test('a landing that reaches this computer by the integration branch alone moves its task on the open board', async (t) => {
+  let answer;
+  const asked = new Promise((r) => { answer = r; });
+  t.after(() => answer());
+  const landed = () => snapshot('ui-rest-landed', () => {
+    const p = fixtures.at('VERIFY');
+    const old = git(p.project, 'rev-parse', 'origin/main');
+    advance(p.project, 'DH-1', 'DONE');
+    // The backlog is the newest here and origin/main is not: another computer landed the task.
+    git(p.project, 'update-ref', 'refs/remotes/origin/main', old);
+    return p;
+  });
+  let fetched = false;
+  const p = await page(t, 'landed', ['shop'], { make: landed, ready: pageUrl, extra: { fetchNewest: async (project) => { await asked; const got = await fetchHere(project); fetched = true; return got; } } });
+  const shown = revision(p.dirs.shop), at = (body) => /data-key="([A-Z]+):DH-1"/.exec(body)?.[1];
+  assert.equal(at(await p.get('/p/shop/tasks?layout=board')), 'VERIFY');
+  answer();
+  await until(() => fetched, 'the fetch');
+  p.minutes(1);
+  assert.equal(await settles(p, '/p/shop/tasks?layout=board', (body) => at(body) === 'DONE' || at(body)), true);
+  assert.equal(revision(p.dirs.shop), shown, 'the backlog itself did not move');
+  await p.stop();
+});
+
+// The task script of `dir`, changed so that it leaves a note when it runs.
+function change(dir) {
+  const script = statePath(dir, 'bin/task.mjs'), text = fs.readFileSync(script, 'utf8'), ran = `${dir}-ran.txt`;
+  fs.writeFileSync(script, `${text}\n(await import('node:fs')).writeFileSync(${JSON.stringify(ran)}, 'ran');\n`);
+  return { ran: () => fs.existsSync(ran), restore: () => fs.writeFileSync(script, text) };
+}
+
+test('a project that could not be read at the start is read again, and none of its changed task script runs before', async (t) => {
+  let script;
+  const p = await page(t, 'refused', ['shop', 'lab'], { prepare: ({ lab }) => { script = change(lab); } });
+  const told = (body) => body.includes('its backlog cannot be read');
+  const tasks = (body) => body.includes('/p/lab/tasks?task=DH-1') || /This project cannot be read right now/.exec(body)?.[0];
+  assert.ok(told(await p.get('/live')));
+  p.minutes(2);
+  assert.equal(tasks(await p.get('/p/lab/tasks')), 'This project cannot be read right now');
+  assert.equal(script.ran(), false);
+  script.restore();
+  p.minutes(1);
+  assert.equal(await settles(p, '/p/lab/tasks', tasks), true);
+  assert.equal(await settles(p, '/live', (body) => !told(body)), true);
+  assert.equal(script.ran(), false);
+  await p.stop();
+});
+
+test('a project without a fetched backlog, whose remote never answers, keeps no page waiting', async (t) => {
+  let remote, asked = 0, answer = null;
+  const p = await page(t, 'silent', ['shop', 'lab'], {
+    prepare: ({ lab }) => {
+      remote = git(lab, 'remote', 'get-url', 'origin');
+      git(lab, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+      // The first fetch, at the start, fails at once.
+      git(lab, 'remote', 'set-url', 'origin', `${lab}-nowhere`);
+    },
+    extra: { fetchNewest: (project, { signal }) => {
+      if (project.key !== 'lab') return fetchHere(project);
+      asked += 1;
+      return new Promise((resolve, reject) => { answer = () => resolve(fetchHere(project)); signal.addEventListener('abort', () => reject(signal.reason), { once: true }); });
+    } },
+  });
+  p.minutes(3);
+  assert.equal(asked, 1, 'the refresh asks the remote, and once while it does not answer');
+  const tasks = (key) => (body) => body.includes(`/p/${key}/tasks?task=DH-1`);
+  assert.ok(tasks('shop')(await p.get('/p/shop/tasks')));
+  assert.ok((await p.get('/live')).includes('its backlog cannot be read'));
+  assert.ok((await p.get('/p/lab/tasks')).includes('This project cannot be read right now'));
+  git(p.dirs.lab, 'remote', 'set-url', 'origin', remote);
+  answer();
+  assert.equal(await settles(p, '/p/lab/tasks', tasks('lab')), true, 'once it answers, its tasks stand there');
   await p.stop();
 });

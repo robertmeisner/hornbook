@@ -183,7 +183,8 @@ export const stageOf = (project, id) => task(project, ['status', id, '--json']).
 
 // Moves a claimed task forward one stage at a time until it reaches `to`, the way the flow test does.
 // Each commit gets a run receipt from the claimant, as hb run records it; `runs: false` follows the manual flow.
-export function advance(project, id, to, { runs = true } = {}) {
+// `into` is the integration branch the task lands on.
+export function advance(project, id, to, { runs = true, into = 'main' } = {}) {
   const t = tmp();
   const steps = {
     IMPLEMENTING: (s) => {
@@ -200,14 +201,14 @@ export function advance(project, id, to, { runs = true } = {}) {
     },
     VERIFY: () => {
       const reviewedHead = git(project, 'rev-parse', `origin/hb/task/${id}`);
-      git(project, 'checkout', '-q', 'main');
-      git(project, 'pull', '-q', 'origin', 'main');
+      git(project, 'checkout', '-q', into);
+      git(project, 'pull', '-q', 'origin', into);
       const before = git(project, 'rev-parse', 'HEAD');
       git(project, 'merge', '-q', '--squash', `origin/hb/task/${id}`);
       git(project, 'commit', '-qm', `integrate ${id}`);
-      git(project, 'push', '-q', 'origin', 'main');
+      git(project, 'push', '-q', 'origin', into);
       const integrated = git(project, 'rev-parse', 'HEAD');
-      task(project, ['record', id, 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+      task(project, ['record', id, 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: into, range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
     },
     ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
   };

@@ -11,6 +11,7 @@ import { currentWorkflow } from './names.mjs';
 import { ACTIVE } from './task-launch.mjs';
 import { lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
+import { sleepsOf } from './run-sleep.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { runArtifactsOf, startProblems } from './run-verify.mjs';
@@ -59,10 +60,10 @@ export function recordInterrupted(project, runId, detail, actor, { cause, signal
   if (file && !prior?.verdict) {
     try {
       fs.mkdirSync(artifacts, { recursive: true });
-      const quotaStops = quotaStopsFor(project, runId);
+      const quotaStops = quotaStopsFor(project, runId), sleeps = sleepsFor(project, runId);
       writeJsonAtomic(file, { ...prior, run: runId, workflow, status: detail.status, verdict: 'interrupted', cause, ...(signal && { signal }),
         startedAt: detail.started_at ?? detail.completed_at ?? new Date().toISOString(), completedAt: detail.completed_at ?? null, provenance,
-        ...(quotaStops.length && { quotaStops }) });
+        ...(quotaStops.length && { quotaStops }), ...(sleeps && { sleeps }) });
     } catch { /* the journal line still records the interrupted verdict */ }
   }
   const rows = journalLines(project).filter(row => row.run === runId);
@@ -134,8 +135,8 @@ export function recordOperatorStop(project, runId, detail, read, started, known)
   const file = path.join(artifacts, 'run-record.json');
   const saved = repeated ? readJson(file, null)?.operatorStop : null;
   if (saved?.occurrence !== occurrence || saved?.eventId !== row.operatorStop.eventId) {
-    const quotaStops = quotaStopsFor(project, runId);
-    writeJsonAtomic(file, { ...row, provenance, ...(quotaStops.length && { quotaStops }) });
+    const quotaStops = quotaStopsFor(project, runId), sleeps = sleepsFor(project, runId);
+    writeJsonAtomic(file, { ...row, provenance, ...(quotaStops.length && { quotaStops }), ...(sleeps && { sleeps }) });
   }
   return row;
 }
@@ -278,6 +279,18 @@ export async function checkOperatorStop(project, runId, actor, { read = archonJs
 
 // The quota stops (DH-1172) a run's journal rows recorded, each occurrence once; the run record carries the same history.
 export const quotaStopsFor = (project, runId) => quotaStopsOf(journalLines(project), runId);
+
+// The recorded sleep of the computer during a run (DH-3102): a list, empty when it did not sleep, or null when not known.
+export const sleepsFor = (project, runId) => sleepsOf(journalLines(project), runId);
+
+// Another process can record a run as soon as Archon reports it ended, before the run's watcher has written its last row.
+// The watcher then adds what the journal says to that record; a run with no record is left to the check that writes one.
+export const projectSleeps = (project, runId, artifacts) => withRecordLock(project, runId, () => {
+  const file = path.join(artifacts, 'run-record.json');
+  const record = readJson(file, null), sleeps = sleepsFor(project, runId);
+  if (record?.run !== runId || !sleeps || JSON.stringify(record.sleeps) === JSON.stringify(sleeps)) return;
+  writeJsonAtomic(file, { ...record, sleeps });
+});
 
 // Whether the active release's roster opts in to quota failover (DH-1173): true or false from a verified roster, undefined
 // for a release with none, and true (hold, never guess) when the roster is there but cannot be verified now.

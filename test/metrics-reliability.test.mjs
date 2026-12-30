@@ -190,6 +190,38 @@ test('durations fixture sums clipped elapsed time per run and reports missing en
   assert.match(text, /\| reliability 1 undated incidents$/m);
 });
 
+// DH-3102: a failed run of 605 minutes, 536 of them with the computer asleep, as its watching process wrote them.
+test('sleep fixture leaves recorded sleep out of time lost and counts the runs whose sleep is not known', () => {
+  const watched = (run, attempt, sleeps, [from, to], day) => [
+    { run, ...(attempt && { attempt }), sleepWatch: 'started', sleeps: [], at: at(from, day) },
+    ...sleeps.map(([start, end]) => ({ run, ...(attempt && { attempt }), sleepWatch: 'slept', sleeps: [{ start: at(start), end: at(end) }], at: at(end) })),
+    { run, ...(attempt && { attempt }), sleepWatch: 'ended', sleeps: [], at: at(to) }];
+  const night = [['11:58', '20:54']], span = ['11:30', '21:35'];
+  const failed = (f, sleepRows, after = [], record = {}) => {
+    const artifacts = f.record('F', { startedAt: at('11:30'), completedAt: at('21:35'), status: 'failed', verdict: 'blocked', ...record });
+    f.append({ launch: 'f', run: 'F', at: at('11:30') }, ...sleepRows, { run: 'F', verdict: 'blocked', artifacts, at: at('21:35') }, ...after);
+  };
+  // A continuation overwrites the run's record, so the sleep of the attempt that failed stands only in the journal.
+  const continued = [{ run: 'F', recovery: 'resume', attempt: 1, state: 'started', at: at('22:00') }];
+  const overwritten = { attempt: 1, startedAt: at('22:00'), completedAt: at('23:00'), status: 'completed', verdict: 'passed', sleeps: [] };
+  const cases = {
+    slept: [4140000, 0, f => failed(f, watched('F', 0, night, span))],
+    continued: [4140000, 0, f => failed(f, watched('F', 0, night, span), continued, overwritten)],
+    awake: [36300000, 0, f => failed(f, watched('F', 0, [], span))],
+    'no-field': [36300000, 1, f => failed(f, [])],
+    // The process that watched the run ended before the run did.
+    'half-watched': [4140000, 1, f => failed(f, watched('F', 0, night, span).slice(0, -1))],
+  };
+  for (const [name, [lost, unknown, fill]] of Object.entries(cases)) {
+    const f = fixture(`sleep-${name}`);
+    fill(f);
+    const [p] = report(f.project).projects;
+    assert.deepEqual([row(p.current, 'reliability.timeLost').value, row(p.current, 'reliability.timeLost').sampleSize], [lost, 1], name);
+    assert.deepEqual([row(p.current, 'reliability.sleepUnknown')?.value, row(p.previous, 'reliability.sleepUnknown')?.value], [unknown, 0], name);
+    assert.equal(p.coverage.journal.invalid, 0, name);
+  }
+});
+
 // DH-1916: a selftest run blocked as designed is no interruption; one blocked any other way still is.
 test('selftest fixture leaves a probe block out of incidents and time lost and keeps another selftest block', () => {
   const f = fixture('selftest');
@@ -216,16 +248,16 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
   const [gone, none] = json.projects;
-  assert.equal(reliability(gone).length, 16);
+  assert.equal(reliability(gone).length, 17);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  assert.equal(reliability(none).length, 16);
+  assert.equal(reliability(none).length, 17);
   const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
   assert.deepEqual(sections.map(lines => lines[0]),
     [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
   const [unavailable, zero] = sections;
   for (const lines of sections) {
-    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 32); // 16 per period
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 34); // 17 per period
   }
   assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
   assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));

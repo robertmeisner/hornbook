@@ -26,7 +26,7 @@ import { STATUS_READ_MS, archonJson, checksNotApplicable, runRelease } from './a
 import { CONFLICT, readDir, sha256 } from './run-proposal.mjs';
 import { liveLimits } from './run-costs.mjs';
 import { messagePointer, releaseFileRoute } from './run-preflight.mjs';
-import { cancellationCaller, isOperatorStop, operatorStopResult, operatorStops, quotaStopsFor, recordOperatorStop } from './run-stops.mjs';
+import { cancellationCaller, isOperatorStop, operatorStopResult, operatorStops, quotaStopsFor, recordOperatorStop, sleepsFor } from './run-stops.mjs';
 import { appendRunsLine, billingFor, claudeConfigOf, conflictAnchor, deliveryLaunchOf, journalLines, latestAttemptOf, profileOf, recordedStop, runModes } from './verdict-recording.mjs';
 
 // A hornbook-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
@@ -573,7 +573,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const notApplicable = release && started.problems.length === 0 ? checksNotApplicable(project, started.id) : null;
   const priorOperatorStop = recordStops ? operatorStops(project).get(runId) : null;
   // The quota stops observed so far stay in the record this check replaces; the journal holds them (DH-1172).
-  const quotaStops = quotaStopsFor(project, runId);
+  const quotaStops = quotaStopsFor(project, runId), sleeps = sleepsFor(project, runId);
   const quotaDomain = recordedQuotaDomain(project, runId, detail);
   const record = {
     run: runId, workflow, status: repaired ? 'completed' : detail.status,
@@ -607,6 +607,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     tokens, costUsd: tokens.run.costUsd, ...(tokens.run.cliEstimateUsd !== undefined && { cliEstimateUsd: tokens.run.cliEstimateUsd }),
     ...(deepseek && { deepseek: true }),
     ...(quotaStops.length && { quotaStops }),
+    ...(sleeps && { sleeps }),
     ...(pausedOnQuota(detail) && { quotaPaused: true }),
     ...(quotaDomain && { quotaDomain }),
     startedAt: detail.started_at, completedAt: detail.completed_at,

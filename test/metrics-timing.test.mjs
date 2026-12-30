@@ -204,3 +204,18 @@ test('a build that waited for a usage limit to reset reports its working time', 
   } });
   assert.equal(readMetricSources(f.project).runs.find((r) => r.run === 'quota-1').wallMs, 420000);
 });
+
+// DH-3102: a step of 578 minutes in which the computer slept for 536, in a run of 605.
+test('a step leaves out the time in which the computer slept, so its share of the run stays within the run', () => {
+  const f = fixture('step-sleep');
+  const record = { completedAt: '2026-11-02T21:35:00Z', stepTimings: [{ node: 'implement', startedAt: '2026-11-02T11:40:00Z', durationMs: 34680000, state: 'completed' }] };
+  const step = () => window(f.project).timing.steps.find((s) => s.node === 'implement' && !s.dimensions.since);
+  f.run('unknown', '2026-11-02T11:30:00Z', { record });
+  assert.equal(step().medianMs, 34680000);
+  const g = fixture('step-slept');
+  g.run('slept', '2026-11-02T11:30:00Z', { record: { ...record, sleeps: [{ start: '2026-11-02T11:58:00Z', end: '2026-11-02T20:54:00Z' }] } });
+  const w = window(g.project);
+  assert.equal(rows(w, 'timing.step.ms')[0].value, 2520000);
+  const { medianSharePercent } = w.timing.steps.find((s) => s.node === 'implement' && !s.dimensions.since);
+  assert.ok(medianSharePercent <= 100, `${medianSharePercent} percent of the run`);
+});

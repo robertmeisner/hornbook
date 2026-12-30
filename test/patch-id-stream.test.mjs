@@ -164,6 +164,61 @@ test('patches computed in a group have the ids each has alone', () => {
   assert.ok(ids[0].includes('empty'));
 });
 
+// DH-3124: ranges with the same paths, modes and contents on both sides have one text, so git computes it once.
+// `a`: a base with two files; `same`: the change a..b also made on another base; the others differ from it in one thing.
+function sameAndUnlike() {
+  const { dir, commit } = repo();
+  const put = (file, text) => fs.writeFileSync(path.join(dir, file), text);
+  // Each commit has a branch of its own: a group takes only commits that a ref reaches.
+  const branch = (from, name, fn) => { sh(dir, 'checkout', '-q', '-b', name.replaceAll(' ', '-'), from); fn(); return commit(name); };
+  const a = commit('a');
+  const b = branch(a, 'b', () => put('a.txt', 'two\n'));
+  const other = branch(a, 'another file', () => put('other.txt', 'other\n'));
+  const same = [other, branch(other, 'the same change', () => put('a.txt', 'two\n'))];
+  const content = [a, branch(a, 'other content', () => put('a.txt', 'three\n'))];
+  const mode = [a, branch(a, 'another mode', () => { put('a.txt', 'two\n'); sh(dir, 'update-index', '--chmod=+x', 'a.txt'); fs.chmodSync(path.join(dir, 'a.txt'), 0o755); })];
+  const before = branch(a, 'another text before', () => put('a.txt', 'one\nmore\n'));
+  return { dir, first: [a, b], same, unlike: [content, mode, [before, branch(before, 'the same text after', () => put('a.txt', 'two\n'))]] };
+}
+// The ids of a reader past its single questions that knows all `ranges`, and the ranges whose patch text it asked for.
+function askTogether(dir, ranges, hurt = (res) => res) {
+  const texts = new Set();
+  setGitSpawn({ spawn: (cmd, args, options) => {
+    const res = spawnSync(cmd, args, { ...options, windowsHide: true });
+    if (args[0] !== 'diff-tree') return res;
+    if (!args.includes('-p')) return hurt(res);
+    for (const line of String(options.input).split('\n').filter(Boolean)) texts.add(line);
+    return res;
+  } });
+  const ask = asker(dir);
+  for (let i = 0; i < 60; i++) ask.hasCommit('HEAD');
+  ask.expect(() => ranges.map(([base, head]) => ({ reviewedHead: head, range: { base, head } })));
+  const ids = ranges.map(([x, y]) => ask.patchId(x, y));
+  setGitSpawn();
+  return { ids, texts: texts.size };
+}
+
+test('two ranges that make the same change are computed once, and each gets the id', () => {
+  const { dir, first, same } = sameAndUnlike();
+  const alone = patchId(dir, ...first, gitEnv()).value;
+  assert.match(alone, /^[0-9a-f]{40}$/);
+  assert.deepEqual(askTogether(dir, [first, same]), { ids: [alone, alone], texts: 1 });
+});
+
+test('a range with the same path but another mode or content has its own id, also when git cannot list the changes', () => {
+  const { dir, first, same, unlike } = sameAndUnlike();
+  const ranges = [first, same, ...unlike];
+  const alone = ranges.map(([a, b]) => patchId(dir, a, b, gitEnv()).value);
+  assert.equal(new Set(alone).size, 4);
+  assert.deepEqual(askTogether(dir, ranges), { ids: alone, texts: 4 });
+  const damage = {
+    'exit status': (res) => ({ ...res, status: 128 }),
+    'one range short': (res) => ({ ...res, stdout: res.stdout.slice(0, res.stdout.lastIndexOf(`${ranges.at(-1)[1]}\n`)) }),
+    'another line': (res) => ({ ...res, stdout: `warning\n${res.stdout}` }),
+  };
+  for (const [name, hurt] of Object.entries(damage)) assert.deepEqual(askTogether(dir, ranges, hurt), { ids: alone, texts: 5 }, name);
+});
+
 test('the text driver of Git for Windows counts in a group too', () => {
   const r = oddChanges();
   const plain = idsAlone(r);

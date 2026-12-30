@@ -8,7 +8,7 @@ import path from 'node:path';
 import { deserialize, serialize } from 'node:v8';
 import { fileURLToPath } from 'node:url';
 import { syncBuiltins } from './runtime-fakes.cjs';
-import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { commonDir, readAnswers } from '../components/backlog/lib/cache.mjs';
 import * as taskScript from '../components/backlog/task.mjs';
 import { advance, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
 
@@ -16,11 +16,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, '../components/backlog');
 const READ_FILE = 'read-code';
 const ARGS = ['list', '--json', '--no-fetch'];
+// Only a command that shows the delivered diff works it out (DH-3124); the list leaves it out.
+const STATUS = ['status', 'DH-1', '--json', '--no-fetch'];
 const READS = ['ls-tree', 'log', 'cat-file'];
 // A `d` answer no git read gives, so finding it in the new folder shows it was taken from the sibling.
 const PLANTED = { [`d:${'3'.repeat(40)}:${'4'.repeat(40)}`]: { stats: 'planted\0', digest: '5'.repeat(64) } };
 
-// A fast-lane task delivered to DONE, so a list works out its delivered diff (state.mjs, fastLaneDiff).
+// A fast-lane task delivered to DONE, so its status shows its delivered diff (state.mjs, fastLaneDiff).
 const delivered = () => snapshot('diff-list-lend', () => {
   const p = setup(1);
   const coord = { as: 'claude:coord' };
@@ -53,20 +55,24 @@ function counted(project, args) {
   assert.equal(res.status, 0, res.stderr);
   return { out: res.stdout, cmds };
 }
+// A status names the moment it was read; the rest is what two of them share.
+const shown = ({ out }) => ({ ...JSON.parse(out), now: null });
 const count = (cmds, name) => cmds.filter((c) => c === name).length;
 
-// The project after a first list with a cold cache: its own version folder, answers, file lists and printed output.
+// The project after a first list and a first status of its task with a cold cache: its own version folder, answers, file
+// lists and what both printed.
 function warmed() {
   const { project } = delivered();
   fs.rmSync(cacheRoot(project), { recursive: true, force: true });
   const first = counted(project, ARGS);
+  const status = counted(project, STATUS);
   const own = versionDir(project);
   const answers = answersOf(own);
   assert.ok(Object.keys(answers).some((k) => k.startsWith('d:')), 'the fixture asks delivered-diff answers');
-  assert.ok(count(first.cmds, 'diff') > 0, 'the cold list diffs with git');
+  assert.ok(count(status.cmds, 'diff') > 0, 'the cold status diffs with git');
   assert.ok(lists(own).length > 0, 'the cold list stores a file list');
   assert.ok(READS.some((c) => first.cmds.includes(c)), 'the cold list reads the ledger with git');
-  return { project, own, answers, lists: lists(own), want: first.out };
+  return { project, own, answers, lists: lists(own), want: first.out, status: shown(status) };
 }
 
 // Moves the version folder aside as another script version's, with `mark` as its read-code file (none when null).
@@ -85,8 +91,8 @@ describe('delivered-diff answers and file lists lent between script versions (DH
   test('a new version whose sibling has an equal read mark takes its d answers and starts no git diff for them', () => {
     const state = warmed();
     asSibling(state, ownMark());
-    const next = counted(state.project, ARGS);
-    assert.equal(next.out, state.want);
+    const next = counted(state.project, STATUS);
+    assert.deepEqual(shown(next), state.status);
     assert.equal(count(next.cmds, 'diff'), 0);
     const kept = answersOf(versionDir(state.project));
     for (const [k, v] of Object.entries({ ...state.answers, ...PLANTED })) if (k.startsWith('d:')) assert.deepEqual(kept[k], v, k);
@@ -107,8 +113,8 @@ describe('delivered-diff answers and file lists lent between script versions (DH
     for (const [name, mark] of [['another read mark', `${'f'.repeat(64)}\n`], ['no read-code file', null]]) {
       const state = warmed();
       asSibling(state, mark);
-      const next = counted(state.project, ARGS);
-      assert.equal(next.out, state.want, name);
+      const next = counted(state.project, STATUS);
+      assert.deepEqual(shown(next), state.status, name);
       assert.ok(count(next.cmds, 'diff') > 0, `${name}: diffs are worked out with git again`);
       assert.ok(READS.some((c) => next.cmds.includes(c)), `${name}: the ledger is read with git again`);
       const kept = answersOf(versionDir(state.project));
@@ -131,8 +137,11 @@ describe('delivered-diff answers and file lists lent between script versions (DH
     for (const [mark, lends] of [[ownMark(), true], [`${'f'.repeat(64)}\n`, false]]) {
       const state = warmed();
       const other = asSibling(state, mark);
+      // The report shows no delivered diff, so the lending is asked of the reader of answers that it loads with (DH-3124).
       const report = counted(state.project, ['report', '--json']);
-      assert.equal(count(report.cmds, 'diff') === 0, lends, `${count(report.cmds, 'diff')} diffs, ${lends ? 'an equal' : 'another'} read mark`);
+      assert.equal(count(report.cmds, 'diff'), 0);
+      const answers = readAnswers(commonDir(state.project), path.basename(state.own), undefined, undefined, ownMark().trim());
+      for (const [k, v] of Object.entries(PLANTED)) assert.deepEqual(answers.answer(k), lends ? v : undefined, `${lends ? 'an equal' : 'another'} read mark`);
       assert.deepEqual(fs.readdirSync(cacheRoot(state.project)), [path.basename(other)]);
     }
   });

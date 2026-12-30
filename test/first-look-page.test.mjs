@@ -163,6 +163,29 @@ drawn('of panes above each other and in grids nothing is squeezed, covered or dr
   assert.doesNotMatch(answer, /^Left out/m);
 });
 
+drawn('in a grid only what is opened grows, and what comes late pushes the rows below it down', async () => {
+  // Two grids, each with a box that scrolls, stand above each other: one as high as its content, one of a fixed height. The
+  // second also holds a photo of 3000 pixels, a panel closed by its column and a wrapper that has no box of its own. The late
+  // parts come right after the boxes were opened.
+  const block = (color) => `<div style="height:100px;background:rgb(${RGB[color]})"></div>`;
+  const { whole, labels, answer } = await lookAt({ 'a.html': page(`<div style="display:grid;grid-template-columns:1fr 1fr"><div style="height:200px;overflow-y:auto"><div style="height:400px">Halls</div></div>
+    <div id="comments">Loading</div><div style="grid-column:1/3">${block('green')}</div></div>
+    <div style="display:grid;height:600px;grid-template:minmax(0,1fr) auto 100px / 1fr 1fr 0px">
+    <div style="display:contents;overflow:hidden"><div style="overflow-y:auto"><div style="height:800px">Prices</div>${block('blue')}</div></div>
+    <img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="3000"><rect width="300" height="3000" fill="rgb(${RGB.magenta})"/></svg>`)}" style="width:100%;height:100%;object-fit:cover">
+    <div style="overflow:hidden">${'Help on this page '.repeat(40)}</div><div id="offline" style="grid-column:1/4"></div><div style="grid-column:1/4">${block('yellow')}</div></div>
+    <script>
+      const look = window[${JSON.stringify(KEY)}], { walk } = look;
+      look.walk = () => { comments.innerHTML = \`<div style="height:900px">Comments</div>${block('red')}\`; offline.innerHTML = \`${block('cyan')}\`; return walk(); };
+    </script>`) }, 'a.html');
+  for (const where of both) {
+    assert.deepEqual(whole(where), ['blue', 'cyan', 'green', 'magenta', 'red', 'yellow'], where);
+    // The late comments and the row below them; the opened box, the late line and the last row.
+    assert.match(labels.findLast((label) => label.includes(where)), / of 2200 from the top \(the lower end\)$/);
+  }
+  assert.doesNotMatch(answer, /^Left out/m);
+});
+
 drawn('the page behind an open dialog is drawn from its top', async () => {
   // The dialog scrolls by itself on a desktop only.
   const { whole, answer } = await lookAt({ 'a.html': page(`<svg style="position:absolute;top:350px;left:0;width:100%;height:100px"><rect width="100%" height="100" fill="rgb(0,255,0)"/></svg>

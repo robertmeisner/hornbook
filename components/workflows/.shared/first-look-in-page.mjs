@@ -17,7 +17,7 @@ export function inPage(key) {
   const seenFirst = new WeakSet(), stays = new Set(), hidden = new Set(), opened = new Set(), grown = new Set(), late = new Map(), cut = new Map();
   // What a visitor can reach and what a picture showed, as the parts (lines of a text, slices of a picture) of each text or element.
   const met = new Map(), pictured = new Map(), ids = new WeakMap();
-  let source, locked = { x: false, y: false }, below = false, scrolled = false, count = 0;
+  let before = new Map(), source, locked = { x: false, y: false }, below = false, scrolled = false, count = 0;
 
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
@@ -104,7 +104,13 @@ export function inPage(key) {
   }
   // A text that changed is another one, unless only its numbers did, as while they count up.
   const id = (key) => { if (!ids.has(key)) ids.set(key, ++count); return `${ids.get(key)} ${wordsOf(key)}`; };
-  const wordsOf = (key) => (key.nodeType === 3 ? plain(key.data).replace(/\d[\d.,]*/g, '0') : '');
+  // Asked for each line of a text, and a text may be long.
+  const read = new WeakMap();
+  function wordsOf(key) {
+    if (key.nodeType !== 3) return '';
+    if (read.get(key)?.data !== key.data) read.set(key, { data: key.data, words: plain(key.data).replace(/\d[\d.,]*/g, '0') });
+    return read.get(key).words;
+  }
   function keep(map, { e, key, i }) {
     const at = id(key);
     if (!map.has(at)) map.set(at, { e, key, words: wordsOf(key), text: key.nodeType === 3 ? plain(key.data) : '', parts: new Set() });
@@ -114,14 +120,24 @@ export function inPage(key) {
   // Keeps in mind what a visitor meets where the page stands now, also behind a bar, which the page moves out from under.
   // A menu that is closed has no opacity at all; what fades in has a little.
   function meet() { for (const part of parts(0, innerHeight)) if (on(part.e, ...middle(part.r), true) === null && opacity(part.e) > 0.02) keep(met, part); }
-  // Keeps in mind what a picture shows that ends `right` and reaches from `top` to `bottom` in the window. No point beyond the
-  // window can be asked for what lies there; a wide page is only checked for what cuts it off.
-  function picture(top, bottom, right, first) {
+  // The parts a picture shows that ends `right` and reaches from `top` to `bottom` in the window. No point beyond the window can
+  // be asked for what lies there; a wide page is only checked for what cuts it off.
+  function* visible(top, bottom, right) {
     for (const part of parts(top, bottom)) {
       const [x, y] = middle(part.r);
-      if (x < 0 || x > right || !(x < innerWidth && y < innerHeight ? on(part.e, x, y) === null : uncut(part.e, x, y)) || opacity(part.e) < 0.3) continue;
-      keep(pictured, part);
-      if (first) for (let e = part.e; e; e = up(e)) seenFirst.add(e);
+      if (x >= 0 && x <= right && (x < innerWidth && y < innerHeight ? on(part.e, x, y) === null : uncut(part.e, x, y)) && opacity(part.e) >= 0.3) yield part;
+    }
+  }
+  // Keeps in mind what a picture showed: what was there before it was taken and is there still. What came or went meanwhile may
+  // not be in it.
+  function picture(top, bottom, right, first) {
+    const now = new Map();
+    for (const { key, i } of visible(top, bottom, right)) now.set(key, (now.get(key) ?? new Set()).add(i));
+    for (const [at, entry] of before) {
+      const both = [...entry.parts].filter((i) => now.get(entry.key)?.has(i));
+      if (!both.length) continue;
+      pictured.set(at, { ...entry, parts: new Set([...pictured.get(at)?.parts ?? [], ...both]) });
+      if (first) for (let e = entry.e; e; e = up(e)) seenFirst.add(e);
     }
   }
   // Whether no box between `e` and `outer` cuts off that point.
@@ -169,6 +185,11 @@ export function inPage(key) {
     size,
     // Goes to a height of the page and returns how far down the window came.
     async go(y) { await go(y); return scrollY; },
+    // Comes before every picture; the one it was taken for is then kept in mind by picture(), the first window by open().
+    before(from = scrollY, to = from + visualViewport.height, right = visualViewport.width) {
+      before = new Map();
+      for (const part of visible(from - scrollY, to - scrollY, right)) keep(before, part);
+    },
     picture: (from, to, right) => picture(from - scrollY, to - scrollY, right),
     // Whether something still moves towards an end or a picture in the window is not there yet.
     moving: () => document.getAnimations().some((a) => a.playState === 'running' && a.timeline === document.timeline && Number.isFinite(a.effect?.getComputedTiming().endTime))
@@ -254,7 +275,7 @@ export function inPage(key) {
     // Once down the page, so that what comes late is there. Finds what stays in the window meanwhile, whatever keeps it there.
     async walk() {
       const places = () => new Map([...all()].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => inWindow(r) && r.height < innerHeight * 3));
-      let before = places();
+      let last = places();
       for (let stop = 0; stop < 40; stop++) {
         const from = scrollY;
         meet();
@@ -262,12 +283,12 @@ export function inPage(key) {
         await wait(100);
         const after = places();
         if (scrollY - from > 50) for (const [e, r] of after) {
-          if (e === document.body || e === html() || !before.has(e) || Math.abs(before.get(e).top - r.top) > 2) continue;
+          if (e === document.body || e === html() || !last.has(e) || Math.abs(last.get(e).top - r.top) > 2) continue;
           let outer = up(e);
           while (outer && !stays.has(outer)) outer = up(outer);
           if (!outer) stays.add(e);
         }
-        before = after;
+        last = after;
         if (scrollY + innerHeight < size().height - 1 && scrollY > from) continue;
         // The end may be the moment to load more.
         await wait(400);

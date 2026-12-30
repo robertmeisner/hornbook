@@ -128,7 +128,7 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
     return data;
   };
   // A page often begins its movements a moment after it has loaded.
-  const first = await stand(() => shot(), 3);
+  const first = await stand(async () => { await ask('before'); return shot(); }, 3);
   await ask('stay');
   await ask('open');
   await ask('walk');
@@ -161,7 +161,10 @@ async function piecesOf({ browser, tab: { sessionId, evaluate }, width, scale, s
     const end = Math.min(height, y + window);
     // A picture of more than the window changes the page while it is taken: what fades in with the window goes out again, and a
     // background that stays in place is not there. So only a page that is wider than the window is shown that way.
-    const take = () => shot({ captureBeyondViewport: wide || end > at + window + 1, clip: { x: 0, y, width: across, height: end - y, scale: factor } });
+    const take = async () => {
+      await ask('before', y, end, across);
+      return shot({ captureBeyondViewport: wide || end > at + window + 1, clip: { x: 0, y, width: across, height: end - y, scale: factor } });
+    };
     let data;
     // What stays in place may come only while the page stands here.
     for (let again = 0; again < 3; again++) { await uncover(); data = await stand(take); if (!(await uncover())) break; }

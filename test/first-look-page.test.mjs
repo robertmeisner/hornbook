@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, test } from 'node:test';
+import { KEY } from '../components/workflows/.shared/first-look-in-page.mjs';
 import { lookAt, noBrowser } from './first-look-kit.mjs';
 
 const RGB = { red: '255,0,0', green: '0,255,0', blue: '0,0,255', magenta: '255,0,255', yellow: '255,255,0', cyan: '0,255,255' };
@@ -135,8 +136,16 @@ drawn('a box that grows upwards when it is opened loses nothing', async () => {
 });
 
 drawn('what comes into the first window after its picture was taken is in the next', async () => {
-  const { whole, labels } = await lookAt({ 'a.html': page(`<p>Loading…</p><script>setTimeout(() => { document.body.innerHTML = \`${strip('green', '80px')}<p>Tonight in the great hall</p>\`; }, 1500);</script>`) }, 'a.html');
-  for (const where of both) assert.deepEqual(whole(where), ['green'], where);
+  // The look says "stay" to the page once it has that picture. Then one text comes at once, the other within the two seconds a
+  // page gets for it, both also on a slow machine.
+  const { whole, labels } = await lookAt({ 'a.html': page(`<p id="now">Loading…</p><p id="soon" style="position:absolute;top:400px;width:100%"></p><script>
+    const look = window[${JSON.stringify(KEY)}], { stay } = look;
+    look.stay = () => {
+      stay();
+      now.innerHTML = \`${strip('green', '80px')}Tonight in the great hall\`;
+      setTimeout(() => { soon.innerHTML = \`${strip('blue', '40px')}Doors open at seven\`; }, Math.max(0, 1800 - performance.now()));
+    };</script>`) }, 'a.html');
+  for (const where of both) assert.deepEqual(whole(where), ['blue', 'green'], where);
   assert.doesNotMatch(labels.join('\n'), /whole page/);
 });
 

@@ -23,7 +23,7 @@ import { profileRecord, resolveRunProfile, variantFile } from '../src/provider-p
 import { hashFile, sha256 } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
-import { alive, clearRecordLocks, recordHolders } from './run-detach-helpers.mjs';
+import { alive, clearRecordLocks, recordHolders, removeLeftLockFiles } from './run-detach-helpers.mjs';
 import { gateWorkflow, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -78,6 +78,8 @@ importHost(ROOT, builder, { HB_HOME: home });
 const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
+// One case cleans up its own temporary project, which hb refuses inside a workflow run, so the file must not inherit that.
+delete process.env.HB_READONLY;
 const env = { HB_HOME: home, ARCHON_HOME: path.join(root, 'arch'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
 const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
 Object.assign(process.env, env);
@@ -119,6 +121,7 @@ async function fresh({ waitMs = 60000 } = {}) {
   const again = stuck && recordHolders(p).find((h) => mine(h) && stuck.pids.includes(h.holder.pid));
   if (again) throw new Error(`${again.ref} is still held by process ${again.holder.pid}; an earlier fresh() already waited for it and failed: ${stuck.message}`);
   stuck = null;
+  removeLeftLockFiles(p);
   try { await clearRecordLocks(p, { waitMs }); } catch (err) {
     stuck = { pids: recordHolders(p).filter(mine).map((h) => h.holder.pid), message: err.message };
     throw err;
@@ -788,13 +791,16 @@ setInterval(() => {}, 60000);`, ...(file ? [file] : [])], { stdio: 'ignore', win
     await exited;
   };
 
-  test('a lock whose holder has ended is cleared at once', async () => {
+  test('a lock whose holder has ended is cleared at once, with the git lock files it left', async () => {
     await fresh();
+    const locks = [`${RECORD}.lock`, 'packed-refs.lock'].map((f) => path.join(p, '.git', f));
     try {
       plant(DEAD_PID);
+      for (const f of locks) fs.writeFileSync(f, '');
       await fresh({ waitMs: 0 });
       assert.equal(held(), '');
-    } finally { drop(); }
+      assert.deepEqual(locks.filter((f) => fs.existsSync(f)), []);
+    } finally { for (const f of locks) fs.rmSync(f, { force: true }); drop(); }
   });
 
   test('a lock held by a process an earlier case recorded is cleared once fresh() has ended that process', async () => {

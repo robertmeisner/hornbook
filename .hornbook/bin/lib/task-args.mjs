@@ -1,4 +1,5 @@
-import { shellArg, STATUSES } from './format.mjs';
+import { STATUSES } from './format.mjs';
+import { retype, writesIds } from './nearest.mjs';
 
 export function parseTaskArgs(argv, older) {
   const opts = parse(argv, {}, older);
@@ -12,14 +13,18 @@ const SWITCHES = new Set(['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dry
 
 // The options as they were typed, for checkTaskArgs; a symbol, so code that lists the keys of opts does not meet it.
 const TYPED = Symbol('typed');
+// Where the words and the option values stand among the typed ones, for retypeTask: a word under its number, 0 for the
+// command, and a value under the key of its option.
+const PLACES = Symbol('places');
 
 // `older` reads the words as a task script from before DH-2700 does: no equals sign and no double dash.
 function parse(argv, lists, older = false) {
-  const opts = { _: [], stage: [], claim: [], image: [], ...lists, [TYPED]: [] };
+  const opts = { _: [], stage: [], claim: [], image: [], ...lists, [TYPED]: [], [PLACES]: {} };
+  const word = (i) => { opts[PLACES][opts._.length] = i; opts._.push(argv[i]); };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--' && !older) { opts._.push(...argv.slice(i + 1)); break; }
-    if (!a.startsWith('--')) { opts._.push(a); continue; }
+    if (a === '--' && !older) { while (++i < argv.length) word(i); break; }
+    if (!a.startsWith('--')) { word(i); continue; }
     const eq = older ? -1 : a.indexOf('=');
     const name = eq < 0 ? a : a.slice(0, eq);
     const key = name.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
@@ -30,6 +35,7 @@ function parse(argv, lists, older = false) {
     if (key === 'confirm' && opts._[0] === 'handover' && (!value || value.startsWith('--'))) throw new Error('handover open needs a token after --confirm. Preview again with --dry-run');
     if (value === undefined) { checkTaskArgs(opts); throw new Error(`${name} needs a value`); }
     if (eq < 0 && typeof value === 'string' && value.startsWith('--')) opts[TYPED].at(-1).missingValue = true;
+    opts[PLACES][key] = i;
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
   }
   return opts;
@@ -112,13 +118,27 @@ export function checkTaskArgs(opts) {
 // `undefined`. The words of the others may be free text, a file or nothing.
 const FIRST_ID = new Set(['save', 'findings', 'fast-lane', 'fast-lane-diff', 'claim', 'heartbeat', 'pause', 'resume', 'accept', 'scope-change', 'delegate', 'override', 'show', 'status']);
 
+// The option that names a dependency of the task.
+const DEPENDENCY = { claim: 'on', override: 'dependency' };
+
+// The command to type instead: `typed` with a new text for some words, by number, and option values, by key (PLACES).
+export const retypeTask = (opts, typed, change) => `hb task ${retype(typed, Object.fromEntries(Object.entries(change).map(([key, text]) => [opts[PLACES][key], text])))}`;
+
+// Whether these words only ask for the help; a --help that is the value of another option does not.
+export function asksHelp(args) {
+  try { const opts = parseTaskArgs(args); return Boolean(opts.help) || opts._[0] === 'help'; } catch { return false; }
+}
+
 // Refuses a missing task id, and one in the wrong case with the command that works, before a task is read (DH-3065). A
 // batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null;
 // `typed` are all words after hb task, so that the corrected command keeps every option (DH-3072).
-export function checkTaskId([cmd, id], { batch } = {}, right = () => null, typed = [cmd, id]) {
-  if (id === undefined && batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
-  const as = Object.hasOwn(READS, cmd) && READS[cmd][0] === 1 && right(id);
-  if (as) throw new Error(`this project writes the task id ${as}; run hb task ${typed.map((word) => shellArg(word === id ? as : word)).join(' ')}`);
+export function checkTaskId([cmd, id], opts, right, typed) {
+  if (id === undefined && opts.batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
+  const ids = {};
+  if (Object.hasOwn(READS, cmd) && READS[cmd][0] === 1) ids[1] = right(id);
+  if (Object.hasOwn(DEPENDENCY, cmd)) ids[DEPENDENCY[cmd]] = right(opts[DEPENDENCY[cmd]]);
+  const wrong = Object.entries(ids).filter(([, as]) => as);
+  if (wrong.length) throw new Error(`${writesIds(wrong.map(([, as]) => as))}; run ${retypeTask(opts, typed, Object.fromEntries(wrong))}`);
 }
 
 const LEDGER_WRITES = new Set([

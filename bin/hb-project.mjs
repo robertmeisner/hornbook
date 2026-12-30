@@ -13,7 +13,8 @@ import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs'
 import { exists } from '../src/util.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+import { asksHelp, taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+import { projectAbove } from '../src/wrong-turns.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
 // On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
@@ -123,7 +124,9 @@ export async function forwardTask(taskAt) {
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
-  const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  let projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  // Help names no file, so in a subfolder the project's own script answers it (DH-3085).
+  if (flag < 0 && noHarnessProject(projectDir) && asksHelp(process.argv.slice(taskAt + 1))) projectDir = projectAbove(projectDir) ?? projectDir;
   if (flag > taskAt) process.argv.splice(flag, 2);
   guardProject(projectDir);
   const staged = !['help', '--help'].includes(process.argv[taskAt + 1]);

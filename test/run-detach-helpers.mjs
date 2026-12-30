@@ -18,6 +18,14 @@ const lockFiles = (project, ref) => {
   const dir = path.resolve(project, git(project, 'rev-parse', '--git-common-dir'));
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
 };
+// Removes at any age the git lock files of every run's record lock and packed-refs.lock (DH-3096): only for a clean-up that
+// has just ended the processes which could still hold one.
+export function removeLeftLockFiles(project) {
+  const dir = path.resolve(project, git(project, 'rev-parse', '--git-common-dir'));
+  const records = path.join(dir, 'refs/hb/record');
+  const left = fs.existsSync(records) ? fs.readdirSync(records).filter((f) => f.endsWith('.lock')).map((f) => path.join(records, f)) : [];
+  for (const f of [...left, path.join(dir, 'packed-refs.lock')]) fs.rmSync(f, { force: true });
+}
 const STALE_MS = 60000;
 // Removes the lock files older than 60 seconds (STALE_LOCK_MS in src/archon.mjs): a killed process left them. True when
 // one was removed.

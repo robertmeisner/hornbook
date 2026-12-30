@@ -14,7 +14,8 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
+import { retypeTask } from '../lib/task-args.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -192,7 +193,7 @@ function proposeParallel(opts) {
 // Why `id` may not start on the reviewed branch of `on` (hb task claim --on, DH-2850), or null.
 function earlyStartFault(model, id, on) {
   const t = task(model, id), first = model.tasks.get(on);
-  if (!(t.meta.dependencies ?? []).includes(on) || !first) return `${on} is no dependency of ${id}, and a task starts only on one of its dependencies`;
+  if (!first) return `the backlog has no task ${on}`;
   if (model.children.has(on)) return `${on} is a parent task and has no branch of its own`;
   const d = model.derived(on);
   if (landed(d.stage)) return `${on} is at ${d.stage} and has landed: claim ${id} without --on`;
@@ -348,7 +349,9 @@ export default {
     let shared = [], restart, mismatches = [], note, receipt;
     const res = write(opts, actor, (model) => {
       // Read first, so an invalid setting fails on any ledger.
-      const plan = claimPlan(model, id, actor, parallelSettings(model.hb), { on: opts.on, hint: true });
+      const settings = parallelSettings(model.hb);
+      checkDependency(model, id, opts.on, (on) => retypeTask(opts, call.typed, { on }), 'claimed');
+      const plan = claimPlan(model, id, actor, settings, { on: opts.on, hint: true });
       ({ shared, restart, note } = plan);
       [[receipt]] = plan.changes;
       mismatches = branchMismatches(model, task(model, id));

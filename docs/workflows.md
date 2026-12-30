@@ -938,6 +938,7 @@ hb run --check <run-id> --as claude:me
 
 ### Checks before it starts
 
+- The project's release has the workflow; otherwise hb names `hb upgrade`, where an upgrade brings it.
 - `--task` is given (`hornbook-tryout needs --task`).
 - The task is at VERIFY or ACCEPTANCE. Before that `hb run` refuses with `<task> has no reviewed change yet`, and for a DONE or CLOSED task with `<task> is finished`; both say what to do.
 - The general ones: an active release, Archon installed, and a sign-in or key for the model steps.
@@ -1027,7 +1028,7 @@ hb run --adopt <run-id> --as codex:worker-1
 - `--resume <run-id>` and `--adopt <run-id>` continue an eligible stopped run on the worktree it already has, as [Continuing a stopped `hornbook-task` run](#continuing-a-stopped-hornbook-task-run) describes. `--resume` continues a failed run, one paused on a provider usage limit, or one still shown as running whose process on this computer is gone, in place; `--adopt` starts a new run on the same worktree. Both take only a run id and `--as <the active claimant>`, keep the original release, claim and provenance authoritative, and refuse before writing or launching anything when a fact has moved.
 - `--as <host>:<name>` must be the actor that holds the claim.
 - `--branch <name>` names the run's branch. `--no-worktree` runs in your current checkout and branch instead of a new worktree, and skips the stale-branch check. It still refreshes `origin/<integration>` and is still refused when origin has no such branch.
-- Without `--task`, the free-text message is the whole instruction, the run starts from your current branch, and the supervisor still writes the run's verdict line and run record when it ends; no task receipt is recorded and nothing is published. Such a run names no task integration branch, so its commit checks pass only when `HB_INTEGRATION_BRANCH` is set; otherwise re-run with `--task`. A run started without `--task` is never published: its commits stay on the branch it ran on. Its `hb run --check` never delivers it: a passed run is refused because Archon's run message names no backlog task. A blocked, failed or paused run is not delivered at all, so it never gets that refusal. `hb run` also refuses a run without `--task` whose message begins `Backlog task`, because that prefix names the task a run delivers.
+- Without `--task` and without a message, hb starts nothing and names both forms. Without `--task`, the free-text message is the whole instruction, the run starts from your current branch, and the supervisor still writes the run's verdict line and run record when it ends; no task receipt is recorded and nothing is published. Such a run names no task integration branch, so its commit checks pass only when `HB_INTEGRATION_BRANCH` is set; otherwise re-run with `--task`. A run started without `--task` is never published: its commits stay on the branch it ran on. Its `hb run --check` never delivers it: a passed run is refused because Archon's run message names no backlog task. A blocked, failed or paused run is not delivered at all, so it never gets that refusal. `hb run` also refuses a run without `--task` whose message begins `Backlog task`, because that prefix names the task a run delivers.
 
 ### Checks before it starts
 

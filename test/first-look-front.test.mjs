@@ -31,7 +31,7 @@ const long = {
   'an overlay over a page it locked': page(`<div style="height:380vh">The shop</div>${strip('green', '200vh')}${strip('blue', 'calc(380vh - 100px)')}${overlay(cookies)}`, 'body { overflow: hidden }'),
 };
 
-describe('what lies in front of a page', { concurrency: 2, skip: noBrowser }, () => {
+describe('what lies in front of a page', { concurrency: 3, skip: noBrowser }, () => {
   for (const [name, body] of Object.entries(fronts)) test(`${name} that scrolls is shown to its end`, async () => {
     const { whole, answer } = await lookAt({ 'a.html': page(body) }, 'a.html');
     for (const where of both) assert.deepEqual(whole(where), ['blue', 'green'], where);

@@ -64,20 +64,20 @@ hb run --check <run-id> --digest <sha256> --as <coordinator> --set-aside "2-1: t
 ```
 
 - Every fault is recorded on the task as found by the run and accepted by you. Leave out `--set-aside`, or give it once for each fault you do not want repaired, with the fault's number and your reason. The reason is kept with the decision, and the fault does not reach the build.
-- The task goes back to repair (REVIEW), from VERIFY and from ACCEPTANCE. Whoever holds its claim starts the next build with `hb run hornbook-task --task <id> --as <you>`, or with `hb deliver <id> --as <you>` when that is also its coordinator or PO. The build gets each fault with its steps and each tried repair as a [protected reference](runs.md#protected-references), and decides itself how much of a repair to use.
+- The task goes back to repair (REVIEW), from VERIFY and from ACCEPTANCE. The agent that holds its claim starts the next build with `hb run hornbook-task --task <id> --as <you>`, or with `hb deliver <id> --as <you>` when that is also its coordinator or PO. When nobody holds the claim, an agent who may build claims the task first with `hb task claim <id> --as <you>` and then starts the same build. The confirmation, `hb task next-step <id>`, `hb start` and `hb brief` name that step, and `hb task next` offers a task nobody holds. The build gets each fault with its steps and each tried repair as a [protected reference](runs.md#protected-references), and decides itself how much of a repair to use.
 - When you set every fault aside, or the list is empty, the task stays where it is, and the ledger keeps that somebody tried it out.
 
-Giving the command again adds nothing, and finishes one that stopped halfway. hb records nothing, and says why, in these cases:
+Giving the command again adds nothing, and finishes one that stopped halfway. When you set a fault aside only in the repeat, its tried repair, which the stopped try had already kept, does not reach the build either; it stays only when somebody protected the same file by hand. hb records nothing, and says why, in these cases:
 
 | Refusal | What to do |
 |---|---|
 | the list no longer has this sha256 | look at the list again and use the command it prints |
-| the run did not pass, for example because a searcher did not finish | record a fault that matters with a review of your own, or start the tryout again |
+| the run did not pass, for example because a searcher did not finish | start the tryout again with `hb run hornbook-tryout --task <id> --as <you>`. Or let the task's owner send it back with `hb task reject <id> --to REVIEW`, and then a reviewer who did not build the change records the fault with `hb task record <id> review`; the list prints both commands in full |
 | you are not the task's coordinator | let the coordinator confirm it, or a delegate |
 | a tried repair is gone or was changed | set its fault aside, or start a new tryout |
 | `--set-aside` has no reason, names a fault the list does not have or names one twice | correct it and give the whole command again |
 | the task is paused | only a person resumes it; the message names who may and the command that records their decision. Then confirm the list again |
-| the task is finished | put the faults that matter into a new task with `hb task new`; the message names the file that holds the list |
+| the task is finished | when the list is empty, nothing: there is nothing to hand on. Otherwise put the faults that matter into a new task with `hb task new`; the message names the file that holds the list |
 | the task was reviewed again since | when the change as it is now passed its review, try that one out; the message names the file that holds the old list |
 | the task has no reviewed change now, because it was sent back or its scope changed | when its next build passed its review, try that one out; the message names the file that holds the old list |
 

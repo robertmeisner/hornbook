@@ -1020,7 +1020,7 @@ export async function supervise() {
       const named = idInLog(log);
       if (named) { try { nameRun(named); } catch { /* the launcher still has the log and the run list */ } }
     }
-    sleepWatcher.end();
+    sleepWatcher.look();
     // The launcher or recovery may wait on Archon's end; it never has to wait for the recording that follows.
     out(`archon exited ${code ?? 'none'}\n`);
     clearTimeout(namingTimer);
@@ -1066,6 +1066,7 @@ export async function supervise() {
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
     // The status the recording below reads; the diagnostic uses it too.
     const detail = !boundary && runId ? await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs) : null;
+    if (detail?.status && !ACTIVE.includes(detail.status)) sleepWatcher.end();
     // A cancel request is taken only while Archon runs, so a run that then ends `process_terminated` was stopped by it.
     const stoppedByCancel = !boundary && clients.length > 0 && status === 'failed' && interruptedOf(detail) !== null;
     if (!boundary && !limited && !clients.length && runId) {

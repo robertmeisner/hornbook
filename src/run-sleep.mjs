@@ -43,7 +43,8 @@ export function sleepWatch({ append, attempt = 0, now = Date.now, clock = () => 
       run = id;
       flush();
     },
-    // Called when Archon has exited: a sleep since the last look still counts.
+    // Called when Archon has exited and reports the attempt ended or paused; a sleep since the last look still counts. A run
+    // whose end is not seen, or that goes on without this process, gets no end mark, and its sleep stays not known.
     end() {
       if (ended) return;
       look();
@@ -55,32 +56,23 @@ export function sleepWatch({ append, attempt = 0, now = Date.now, clock = () => 
   };
 }
 
-// What the journal rows of one run say: the recorded sleeps, and whether an attempt was watched from its start to its end.
-// An answered decision wait goes on in an Archon process that hb does not watch, so its attempt was not.
+// What the journal rows of one run say: the recorded sleeps, and whether an attempt was watched to its end. Each try has a
+// number of its own, so its end mark is enough; a refused continuation never ran and needs none. An answered decision wait
+// goes on in an Archon process that hb does not watch, so its attempt was not.
 export function sleepHistory(rows) {
-  const attempts = new Map();
-  const of = (row) => {
-    const n = Number(row.attempt) || 0;
-    if (!attempts.has(n)) attempts.set(n, { started: 0, ended: 0, unwatched: false });
-    return attempts.get(n);
-  };
-  const sleeps = [];
-  let current = {};
-  // An adopted run begins with the attempt that adopted it; every other run with its launch, attempt 0.
-  if (!rows.some((row) => row.recovery === 'adopt' && row.sourceRun)) of(current);
+  const number = (row) => Number(row.attempt) || 0;
+  const ran = new Set(), ended = new Set(), unwatched = new Set(), sleeps = [];
+  let current = 0;
+  // An adopting run begins with the attempt that adopted; every other run with its launch, attempt 0.
+  if (!rows.some((row) => row.recovery === 'adopt' && row.sourceRun)) ran.add(0);
   for (const row of rows) {
-    if (row.sleepWatch) {
-      if (row.sleepWatch in { started: 1, ended: 1 }) of(row)[row.sleepWatch]++;
-      if (Array.isArray(row.sleeps)) sleeps.push(...row.sleeps);
-    }
-    if (row.recovery && !row.continuedBy && (row.launch || row.state === 'started')) { current = row; of(row); }
-    else if (row.decisionWait) of(current).unwatched = true;
+    if (row.sleepWatch === 'ended') ended.add(number(row));
+    if (row.sleepWatch && Array.isArray(row.sleeps)) sleeps.push(...row.sleeps);
+    if (row.recovery && !row.continuedBy && (row.launch || row.state === 'started')) ran.add(current = number(row));
+    else if (row.decisionWait) unwatched.add(current);
   }
-  const watched = (attempt) => {
-    const a = attempts.get(Number(attempt) || 0);
-    return !!a && a.started > 0 && a.started === a.ended && !a.unwatched;
-  };
-  return { sleeps, watched, known: [...attempts.keys()].every(watched) };
+  const watched = (attempt) => { const n = number({ attempt }); return ended.has(n) && !unwatched.has(n); };
+  return { sleeps, watched, known: [...ran].every((n) => watched(n)) };
 }
 
 // The list a run record carries: [] is measured and none, null is not known.

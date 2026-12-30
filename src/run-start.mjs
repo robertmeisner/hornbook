@@ -89,7 +89,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const handlers = {};
   let code;
   const quota = quotaWatcher(project);
-  const sleep = sleepWatch({ append: (row) => appendRunsLine(project, row), say: (m) => console.error(m) });
+  // Every line of a foreground run names its Claude config folder.
+  const sleep = sleepWatch({ append: (row) => appendRunsLine(project, { ...row, ...(prep.claudeConfig && { claudeConfig: prep.claudeConfig }) }), say: (m) => console.error(m) });
   // A launch that ended before Archon recorded its run leaves no branch hb named for it (DH-1754).
   const dropBranch = () => {
     const line = !branch && where[0] === '--branch' ? dropUnrunBranch(project, where[1]) : null;
@@ -250,8 +251,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       child.on('close', (code) => { if (stop || limited) end(); else resolve(code); });
     });
   } finally {
-    // Archon has exited here on every route, so the run was watched to its end.
-    sleep.end();
+    sleep.look();
     clearInterval(poller);
     clearInterval(visibilityTimer);
     clearInterval(viewTimer);
@@ -282,7 +282,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     dropBranch();
     throw new Error(appendAdvice(`cannot tell which run this was (${candidates.length} new runs); see ${log}`, splitStorage && STORAGE_HINT));
   }
-  await settle(project, id);
+  if (!ACTIVE.includes(await settle(project, id))) sleep.end();
   await quota.done();
   if (launch) {
     const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);

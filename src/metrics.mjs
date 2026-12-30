@@ -156,6 +156,8 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (!(row.deliveryLaunch || row.launchPending) || row.verdict !== undefined) journal.invalid++;
       continue;
     }
+    // A row that only tells of sleep is no launch, though it can name the run's Claude config folder.
+    if (row.sleepWatch && !row.workflow) continue;
     if (row.profile != null || row.deliveryLaunch?.profile != null) {
       profiles.set(row.run, recordedProfile(profiles.get(row.run), row.profile, row.deliveryLaunch?.profile));
     }

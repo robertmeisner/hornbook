@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { sleepWatch, sleepsOf } from '../src/run-sleep.mjs';
+import { readMetricSources } from '../src/metrics.mjs';
 import { projectSleeps, recordInterrupted } from '../src/run-stops.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -87,7 +88,7 @@ test('sleep is known only when every attempt of the run was watched to its end',
     ['watched continuation', [launch, ...span(0), resumed(1), ...span(1)], []],
     ['continuation nobody watched', [launch, ...span(0), resumed(1)], null],
     ['first attempt nobody watched', [launch, resumed(1), ...span(1)], null],
-    ['refused continuation', [launch, ...span(0), resumed(1, 'starting'), resumed(1, 'failed')], []],
+    ['refused continuation', [launch, ...span(0), resumed(1, 'starting'), span(1)[0], resumed(1, 'failed')], []],
     ['adopting run', [{ run: RUN, launch: 'l', recovery: 'adopt', attempt: 1, sourceRun: 's' }, ...span(1)], []],
     ['adopted run', [launch, ...span(0), { run: RUN, recovery: 'adopt', attempt: 1, state: 'started', continuedBy: 'n' }], []],
     // The answered run goes on in an Archon process of its own.
@@ -125,4 +126,17 @@ test('a record another process wrote first gets the sleep, and one written as in
   recordInterrupted(project, RUN, { workflow_name: 'hornbook-task', status: 'failed', started_at: '2026-11-07T11:30:00Z', completed_at: '2026-11-07T12:01:00Z',
     transcript_path: path.join(project, 'arch', 'logs', `${RUN}.jsonl`) }, 'claude:test', { cause: 'signal' });
   assert.deepEqual([read().verdict, read().sleeps], ['interrupted', sleeps]);
+});
+
+test('the rows of the sleep watch add no launch to hb metrics', () => {
+  const project = path.join(TEST_TMP, 'sleep-launches');
+  fs.mkdirSync(path.join(project, '.hornbook'), { recursive: true });
+  const claudeConfig = { dir: '/work', source: 'HB_CLAUDE_CONFIG_DIR' };
+  const w = watched();
+  const rows = [{ run: RUN, workflow: 'hornbook-selftest', claudeConfig, ...w.watch.begun(RUN), at: '2026-11-07T11:30:00Z' }];
+  w.asleep(30); w.watch.end();
+  rows.push(...w.rows.map((row) => ({ ...row, claudeConfig })));
+  fs.writeFileSync(path.join(project, '.hornbook', 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.equal(rows.length, 3);
+  assert.equal(readMetricSources(project).launches.length, 1);
 });

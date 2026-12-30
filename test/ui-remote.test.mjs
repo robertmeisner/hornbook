@@ -129,7 +129,8 @@ test('a task taken on another computer shows as being built, and once the backlo
   assert.match(says, /DH-3 Order form being built on another computer taken by codex:w1 (under 1 min|\d+ min) ago$/);
   assert.match(bar(html), /1 run\b/);
   assert.match(said(html), /1 agent is at work/);
-  assert.equal(partOf(html, 'first'), '');
+  const read = await page.sees(live, (seen) => !/its backlog is still being read/.test(said(seen)), 'the task list'); // a late list is rightly named there
+  assert.equal(partOf(read, 'first'), '');
 
   recordRun(project, 'DH-3', { run: 'cccccccc-1', at: new Date().toISOString(), startedAt: new Date(Date.now() - 60000).toISOString(), verdict: 'blocked' });
   page.forward(61);
@@ -174,7 +175,7 @@ test('while the task list is still being read a build has its title and Live say
   first.reject(new Error('the list is broken'));
   const failed = (await page.get(live)).html;
   assert.match(said(failed), /its backlog cannot be read/, 'also while the next try is under way');
-  assert.doesNotMatch(said(failed), /still being read/);
+  assert.doesNotMatch(said(failed), /its backlog is still being read/);
 
   held.resolve();
   await page.sees('/hb-ui/fun/now.json', (answer) => JSON.parse(answer).projects[0].tasks, 'the task list');

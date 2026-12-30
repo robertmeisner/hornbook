@@ -34,7 +34,7 @@ export function nowReader(state) {
   const readers = (project) => {
     if (!kept.has(project)) {
       const { dir } = project;
-      kept.set(project, { runs: runsReader(project, { ownRuns: state.ownRuns, now }), landing: landingReader(project, { now }), steps: stepsReader(dir, now), release: releaseReader(dir, now), facts: projectFacts(state, project, now), list: null, tasks: null, whole: false });
+      kept.set(project, { runs: runsReader(project, { ownRuns: state.ownRuns, now }), landing: landingReader(project, { now }), steps: stepsReader(dir, now), release: releaseReader(dir, now), facts: projectFacts(state, project, now), list: null, tasks: null, whole: false, failed: false });
     }
     return kept.get(project);
   };
@@ -68,14 +68,17 @@ export function nowReader(state) {
     // A failed attempt is settled once its task is done or closed, which only the list of all tasks says.
     const whole = Boolean(attempts?.some((a) => a.task));
     if (!project.error) {
-      const list = await within(state.read(project, whole ? allArgs(project) : listArgs(project)).then((r) => r.tasks, () => null), own.tasks ? Math.min(PATIENCE_MS, left()) : left());
+      // DH-3122: a late list is no failed one. A reading that fails after this look is remembered for the next.
+      const reading = state.read(project, whole ? allArgs(project) : listArgs(project)).then((r) => { own.failed = false; return r.tasks; }, () => { own.failed = true; return null; });
+      const list = await within(reading, own.tasks ? Math.min(PATIENCE_MS, left()) : left());
       if (list && list !== own.list) Object.assign(own, { list, whole, tasks: list.filter((t) => t.stage !== 'DONE' && t.stage !== 'CLOSED') });
     }
     const tasks = project.error ? null : own.tasks;
-    if (!tasks) unknown.push(pending && !project.error ? 'its backlog is still being read' : UNREADABLE);
+    if (!tasks) unknown.push(!project.error && (pending || !own.failed) ? 'its backlog is still being read' : UNREADABLE);
     else if (pending) unknown.push('what waits for a person there is still being read');
     const ready = pending ? null : tasks; // the history of a project that is still being read is not asked for
-    const titles = new Map((tasks ? own.list : []).map((t) => [t.id, t.title]));
+    // DH-3122: a claim tells the title of its task before the list is there; one of an older task script tells none.
+    const titles = new Map([...(project.claims ?? []), ...(tasks ? own.list : [])].map((t) => [t.id, t.title]));
     // DH-2984: a delivered task that waits for a check says so, and nobody holds it: the agent that built it is done.
     const checks = new Map(waitingItems(project).filter((i) => i.check || i.until).map((i) => [i.id, cut(needsText(i))]));
     // DH-3081: the backlog tells them, so they are known also in remote mode and where the run list is not.

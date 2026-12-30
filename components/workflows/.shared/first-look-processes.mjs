@@ -1,5 +1,6 @@
 // The programs one first look starts (git, ffmpeg, the task's command, the agent) and their end. Every one of them gets the
-// look's own temporary folder in its environment, so whatever they left running can still be found by that folder's name.
+// look's own temporary folder in its environment and most work inside the look's folder, so whatever they left running can
+// still be found by that folder's name.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { DETACHED, endTree, readPs } from './process-tree.mjs';
@@ -65,13 +66,17 @@ export function programs(root) {
   return { start, end };
 }
 
-// The processes of this account that hold `text`, the look's folder, in their environment or command line. It finds a
-// server the command started detached, whose parent has ended. Empty on Windows, which keeps the parent's number instead.
+// The processes of this account that hold `text`, the look's folder, in their environment or command line, or on Linux work
+// inside it. It finds a server the command started detached, whose parent has ended, also one that was given an empty
+// environment. Empty on Windows, which keeps the parent's number instead.
+// shortcut: a process without the folder in its environment is not found when it also left the folder, and on macOS not at
+// all; read the working folders there with lsof if one is seen.
 export function processesNaming(text) {
   if (WINDOWS) return [];
   if (process.platform === 'linux') {
     return fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid).map(Number).filter((pid) => {
-      // Neither file of an ended process that nobody has collected holds anything.
+      // An ended process that nobody has collected holds nothing of these.
+      try { if (fs.readlinkSync(`/proc/${pid}/cwd`).startsWith(text)) return true; } catch { /* it ended, or belongs to another account */ }
       return ['environ', 'cmdline'].some((name) => { try { return fs.readFileSync(`/proc/${pid}/${name}`, 'utf8').includes(text); } catch { return false; } });
     });
   }

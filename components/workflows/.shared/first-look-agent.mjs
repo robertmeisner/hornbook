@@ -19,6 +19,18 @@ const POOL_LAUNCHER = /^hb-agent-(?:claude|codex)-/;
 
 const inside = (folder, file) => { const to = path.relative(folder, file); return !to || (!to.startsWith('..') && !path.isAbsolute(to)); };
 
+// A pattern for `folder` in each way a program may print it: with either slash, and with its characters percent-encoded, as a
+// file address has them.
+export const spellings = (folder) => [...folder].map((c) => {
+  if (/[\\/]/.test(c)) return '(?:\\\\{1,2}|/|%2F|%5C)';
+  if (/[a-z0-9]/i.test(c)) return c;
+  return `(?:${c.replace(/[!-~ ]/, '\\$&')}|${[...Buffer.from(c)].map((b) => `%${b.toString(16).padStart(2, '0')}`).join('')})`;
+}).join('');
+
+// Whether a setting names `folder` or something inside it. A folder beside it can begin with the same name (site, site-account):
+// one that is there counts by its place, else by what follows the name.
+const names = (value, folder) => (path.isAbsolute(value) && fs.existsSync(value) ? inside(folder, value) : new RegExp(`${spellings(folder)}(?!\\.*[\\w~+@-])`, 'i').test(value));
+
 // `env` for the agent's program `file`. `hidden` are the folders no value may name, `tmp` its own temporary folder.
 function agentEnv(provider, file, env, hidden, tmp) {
   const pooled = POOL_LAUNCHER.test(path.basename(file));
@@ -26,7 +38,7 @@ function agentEnv(provider, file, env, hidden, tmp) {
   for (const [name, value] of Object.entries(env)) {
     if (/^PATH$/i.test(name)) out[name] = value.split(path.delimiter).filter((dir) => dir && !hidden.some((folder) => inside(folder, dir))).join(path.delimiter);
     else if (pooled && POOL.test(name)) out[name] = value;
-    else if ((MACHINE.test(name) || ACCOUNT[provider].test(name)) && !hidden.some((folder) => value.includes(folder))) out[name] = value;
+    else if ((MACHINE.test(name) || ACCOUNT[provider].test(name)) && !hidden.some((folder) => names(value, folder))) out[name] = value;
   }
   return { ...out, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
 }

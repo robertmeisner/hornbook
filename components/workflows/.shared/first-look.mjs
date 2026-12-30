@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { askAgent } from './first-look-agent.mjs';
+import { askAgent, spellings } from './first-look-agent.mjs';
 import { programs } from './first-look-processes.mjs';
 import { Missing, VIDEO, prepare } from './first-look-shown.mjs';
 import { STOP_SIGNALS } from './process-tree.mjs';
@@ -22,18 +22,23 @@ const READ_MS = 45 * 1000, POLL_MS = 500;
 const LATE_MS = 10 * 1000;
 
 const KEYS = ['open', 'run', 'who', 'goal'];
+// The line, also as a list item, as a box to tick, bold or in backticks: the marks before the words, those at the colon, the rest.
+const LINE = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ x]\][ \t]+)?)?([`*_]*)First look([`*_]*:[`*_]*)[ \t]*(.*)$/gmi;
 
 // The look a task asks for: { open, run, who, goal }, { problem } for a line that cannot be read, or null without a line.
 // Only a line of its own in the Scope counts, so a sentence that mentions a first look asks for none.
 export function askedLook(message) {
   const [, scope = ''] = /^Scope:[ \t]*\n?([\s\S]*?)(?=^Excluded:|(?![\s\S]))/m.exec(message.replace(/\r\n/g, '\n')) ?? [];
-  const lines = [...scope.matchAll(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[`*_]*First look:[`*_]*[ \t]*(.*)$/gmi)].map((m) => m[1].trim().replace(/`$/, '').trim());
+  // A backtick opened before the words and not closed at the colon ends the line.
+  const lines = [...scope.matchAll(LINE)].map(([, before, colon, rest]) => (before.includes('`') && !colon.includes('`') ? rest.trim().replace(/`$/, '') : rest).trim());
   if (!lines.length) return null;
   if (lines.length > 1) return { problem: `the Scope holds ${lines.length} lines that begin with "First look:", and one look is possible` };
   const look = {};
   // A bar parts two fields only before a field's name, so a command may hold one.
   for (const part of lines[0].split(/\|(?=\s*(?:open|run|who|goal)\s*:)/i)) {
-    const [, name, value] = /^\s*(\w+)\s*:\s*(.*?)\s*$/.exec(part) ?? [];
+    const [, name, written] = /^\s*(\w+)\s*:\s*(.*?)\s*$/.exec(part) ?? [];
+    // Backticks around a whole value are the task's way to write it, and a shell would run what stands between them.
+    const value = written?.replace(/^`([^`]*)`$/, '$1').trim();
     const key = name?.toLowerCase();
     if (!KEYS.includes(key)) return { problem: `"${part.trim()}" is none of open:, run:, who: and goal:` };
     if (key in look) return { problem: `${key}: is there twice` };
@@ -114,7 +119,18 @@ function report({ look, round, head, seen, got, provider, model, seconds }) {
 
 const realClock = {
   now: () => Date.now(),
-  after: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
+  // The read, another process, goes by the wall clock, which can run ahead of the timers (Linux under Windows), so the limit
+  // goes by it too. A wall clock that is set back makes no look longer.
+  after(ms, fn) {
+    const wall = Date.now() + ms, timers = performance.now() + ms;
+    let timer;
+    const check = () => {
+      const left = Math.min(wall - Date.now(), timers - performance.now());
+      if (left > 0) timer = setTimeout(check, Math.min(left, POLL_MS)); else fn();
+    };
+    check();
+    return () => clearTimeout(timer);
+  },
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
@@ -152,7 +168,7 @@ export async function look(art, round, provider, model, { source = process.cwd()
     for (const name of ['agent', 'seen', 'tmp']) fs.mkdirSync(path.join(root, name));
     const head = readJson(path.join(art, 'review-heads', `${two(round)}.json`))?.head;
     const hidden = hiddenFolders(source, art, env.HOME || env.USERPROFILE);
-    const clean = (text) => [...hidden, root].reduce((t, folder) => t.replaceAll(folder, '…').replaceAll(folder.replaceAll('\\', '/'), '…'), text);
+    const clean = (text) => [...hidden, root].reduce((t, folder) => t.replace(new RegExp(spellings(folder), 'gi'), '…'), text);
     work = (async () => {
       if (!head) throw new Missing('the commit of this review round is not recorded');
       const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: at, open: (start) => {

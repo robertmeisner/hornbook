@@ -26,6 +26,11 @@ export class Missing extends Error {}
 
 const inside = (folder, file) => { const to = path.relative(folder, file); return !to || (!to.startsWith('..') && !path.isAbsolute(to)); };
 const real = (file) => { try { return fs.realpathSync.native(file); } catch { return null; } };
+// The real path of a file of the copy, or null: not there, a link that leads out of the copy, a file of git, or no file.
+const own = (copy, file) => {
+  const found = real(file);
+  return found && inside(copy, found) && !inside(path.join(copy, '.git'), found) && fs.statSync(found).isFile() ? found : null;
+};
 const lastLine = (text) => text.trim().split('\n').at(-1).trim();
 
 // The environment of git, ffmpeg and the task's command: this step's own without the variables that name the project, the run
@@ -53,29 +58,29 @@ export async function copyCommit({ source, head, copy, start, env }) {
     '-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', head], copy);
 }
 
-// Serves the copy to the browser on this machine only. An address that starts at the root is also looked up from the page's
-// own folder, as a site built into a folder expects.
+// Serves the copy to the browser on this machine only. An address that starts at the root is also looked up in each folder
+// from the page's own up to the copy, because a site built into a folder means that folder. `gone` holds the addresses not found.
 async function serve(copy, page) {
-  const file = (from, url) => {
-    const found = real(path.join(from, url));
-    if (!found || !inside(copy, found) || inside(path.join(copy, '.git'), found)) return null;
-    const at = fs.statSync(found).isDirectory() ? path.join(found, 'index.html') : found;
-    return fs.statSync(at, { throwIfNoEntry: false })?.isFile() ? at : null;
-  };
+  const folders = [copy], gone = new Set();
+  for (let folder = path.dirname(page); folder !== copy; folder = path.dirname(folder)) folders.push(folder);
   const server = http.createServer((request, response) => {
     let found = null;
     try {
       const url = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-      found = file(copy, url) ?? file(path.dirname(page), url);
+      for (const folder of folders) found ??= own(copy, path.join(folder, url)) ?? own(copy, path.join(folder, url, 'index.html'));
     } catch { /* an address that cannot be read is not found */ }
-    if (!found) return response.writeHead(404).end();
+    if (!found) {
+      // A browser asks for this one by itself.
+      if (request.url !== '/favicon.ico') gone.add(request.url);
+      return response.writeHead(404).end();
+    }
     const type = TYPES[path.extname(found).toLowerCase()] ?? 'application/octet-stream';
     response.writeHead(200, { 'content-type': /^text\/|javascript|json|xml/.test(type) ? `${type}; charset=utf-8` : type });
     fs.createReadStream(found).on('error', () => response.destroy()).pipe(response);
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = path.relative(copy, page).split(path.sep).map(encodeURIComponent).join('/');
-  return { url: `http://127.0.0.1:${server.address().port}/${address}`, close: () => { server.close(); server.closeAllConnections(); } };
+  return { url: `http://127.0.0.1:${server.address().port}/${address}`, gone, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
 // Runs in the page. What scrolls: the document, or else the largest scrolling box that fills at least half of the window.
@@ -87,10 +92,34 @@ const SCROLLER = `const scroller = (() => {
   const boxes = [...document.querySelectorAll('body *')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY) && area(e) >= innerWidth * innerHeight / 2);
   return boxes.sort((a, b) => area(b) - area(a))[0] ?? own;
 })();`;
-const measure = `(() => { ${SCROLLER} const own = scroller === (document.scrollingElement ?? document.documentElement); return { total: scroller.scrollHeight, window: own ? innerHeight : scroller.clientHeight }; })()`;
-// Scrolls and waits, at most a second, for the pictures in the window and for animations that end.
+// Where it stands (`top`), how high it and its window are, and how much of the window's top and lower end is covered by what
+// stays there while the rest scrolls: a fixed element, or a sticky one at least half as wide as the window that sticks now.
+// shortcut: one that reaches over the middle of the window counts as no bar; the pictures show it, not what lies below it.
+const measure = `(() => { ${SCROLLER}
+  const own = scroller === (document.scrollingElement ?? document.documentElement), place = getComputedStyle(scroller);
+  const start = own ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop, window = own ? innerHeight : scroller.clientHeight, end = start + window;
+  const pad = (side) => (own ? 1 : 1 + parseFloat(place[side]));
+  let above = 0, below = 0;
+  for (const e of document.querySelectorAll('body *')) {
+    const style = getComputedStyle(e);
+    if (!/fixed|sticky/.test(style.position) || style.visibility !== 'visible' || style.opacity === '0') continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height || r.right <= 0 || r.left >= innerWidth || r.bottom <= start || r.top >= end) continue;
+    const sticks = style.position === 'fixed' || (r.width >= innerWidth / 2
+      && (r.top - start <= parseFloat(style.top) + pad('paddingTop') || end - r.bottom <= parseFloat(style.bottom) + pad('paddingBottom')));
+    if (!sticks) continue;
+    if (r.bottom <= start + window / 2) above = Math.max(above, r.bottom - start);
+    else if (r.top >= start + window / 2) below = Math.max(below, end - r.top);
+  }
+  return { top: scroller.scrollTop, total: scroller.scrollHeight, window, above, below };
+})()`;
+// Scrolls and waits, at most a second, for the pictures in the window and for animations that end. A busy machine tells the
+// page late what came into view, so the page gets a moment to begin its animations.
 const scrollTo = (top) => `(async () => { ${SCROLLER}
+  scroller.style.scrollSnapType = 'none';
   scroller.scrollTo({ top: ${top}, behavior: 'instant' });
+  await ${FRAMES};
+  await new Promise((done) => setTimeout(done, 150));
   await ${FRAMES};
   const seen = [...document.images].filter((i) => { const r = i.getBoundingClientRect(); return !i.complete && r.bottom > 0 && r.top < innerHeight; }).map((i) => new Promise((done) => { i.onload = i.onerror = done; }));
   const moving = document.getAnimations().filter((a) => a.effect && Number.isFinite(a.effect.getComputedTiming().endTime)).map((a) => a.finished.catch(() => {}));
@@ -109,30 +138,44 @@ async function drawPage({ page, copy, root, seen, open, browserFor, widths = WID
     browser.on((m) => { if (m.method === 'Page.javascriptDialogOpening') browser.send('Page.handleJavaScriptDialog', { accept: true }, m.sessionId).catch(() => {}); });
     for (const [width, where] of widths) {
       await withPage(browser, server.url, { width, scale: width <= 480 ? 1.5 : 1 }, async ({ sessionId, evaluate }) => {
-        const { total, window } = await evaluate(measure);
-        const count = Math.max(1, Math.ceil((total - 1) / window));
-        // The top windows in order, then the lower end.
-        const shown = Array.from({ length: Math.min(count, MAX_WINDOWS) }, (_, i) => (i === MAX_WINDOWS - 1 ? count - 1 : i));
-        for (const n of shown) {
-          await evaluate(scrollTo(n * window));
+        const go = async (top) => { await evaluate(scrollTo(top)); return evaluate(measure); };
+        const files = [];
+        let at = await go(0), skipped = 0;
+        for (;;) {
           const { data } = await browser.send('Page.captureScreenshot', { format: 'jpeg', quality: 80 }, sessionId);
-          const file = path.join(seen, `${pictures.length + 1}.jpg`);
+          const file = path.join(seen, `${pictures.length + files.length + 1}.jpg`);
           fs.writeFileSync(file, Buffer.from(data, 'base64'));
-          pictures.push({ file, type: 'image/jpeg', label: `the page ${where}, ${width} pixels wide, window ${n + 1} of ${count}${count === 1 ? '' : n === 0 ? ' (the top)' : n === count - 1 ? ' (the lower end)' : ''}` });
+          files.push(file);
+          if (files.length === MAX_WINDOWS || at.total - at.window - at.top <= 1) break;
+          // The next window begins where this one was last seen; bars never slow it below a quarter of a window.
+          const { top, window } = at, unseen = top + window - at.below, step = Math.max(window - at.above - at.below, window / 4);
+          const last = files.length === MAX_WINDOWS - 1;
+          at = await go(last ? at.total : top + step);
+          const missed = at.top + at.above - unseen;
+          if (last) skipped = missed > 1 ? Math.ceil(missed / step) : 0;
+          // A bar that came with this scroll hides what would be seen next, so it goes back by that much.
+          else if (missed > 1) at = await go(Math.max(unseen - at.above, top + window / 4));
         }
-        if (count > MAX_WINDOWS) leftOut.push(`${where}, the windows ${MAX_WINDOWS} to ${count - 1} of ${count}`);
+        // The top windows in order, then the lower end.
+        const count = files.length + skipped;
+        for (const [i, file] of files.entries()) {
+          const n = i === files.length - 1 ? count : i + 1;
+          pictures.push({ file, type: 'image/jpeg', label: `the page ${where}, ${width} pixels wide, window ${n} of ${count}${count === 1 ? '' : n === 1 ? ' (the top)' : n === count ? ' (the lower end)' : ''}` });
+        }
+        if (skipped) leftOut.push(`${where}, the windows ${MAX_WINDOWS} to ${count - 1} of ${count}`);
       });
     }
   } catch (e) {
     if (e instanceof Missing) throw e;
     throw new Missing(`the page could not be drawn: ${e.message.split('\n')[0]}`);
   } finally { server.close(); }
-  return { pictures, leftOut };
+  const { size } = server.gone;
+  return { pictures, leftOut, notes: size ? [`The page asked for ${size} ${size === 1 ? 'file that was' : 'files that were'} not found.`] : [] };
 }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-async function framesOf({ file, seen, start, env }) {
+async function framesOf({ file, copy, seen, start, env }) {
   const ffmpeg = (args) => start('ffmpeg', ['-hide_banner', '-nostdin', '-y', ...args], { env, cwd: seen });
   const probe = await ffmpeg(['-i', file]);
   if (probe.error) throw new Missing('no ffmpeg was found on this machine to take pictures from a video');
@@ -154,12 +197,13 @@ async function framesOf({ file, seen, start, env }) {
   add('last.jpg', length, `the video at its end, ${clock(length)}`);
   if (!pictures.length) throw new Missing('ffmpeg could take no picture from the video');
 
-  // Subtitles inside the video, else a file beside it with the same name, such as film.srt or film.en.vtt.
+  // Subtitles inside the video, else a file of the copy beside it with the same name, such as film.srt or film.en.vtt.
   let subtitles = (await ffmpeg(['-i', file, '-map', '0:s:0', '-f', 'srt', '-'])).stdout;
   if (!subtitles.trim()) {
     const stem = path.parse(file).name.toLowerCase();
-    const beside = fs.readdirSync(path.dirname(file)).sort().find((name) => /\.(?:srt|vtt)$/i.test(name) && (path.parse(name).name.toLowerCase() === stem || path.parse(name).name.toLowerCase().startsWith(`${stem}.`)));
-    subtitles = beside ? fs.readFileSync(path.join(path.dirname(file), beside), 'utf8') : '';
+    const beside = fs.readdirSync(path.dirname(file)).sort().filter((name) => /\.(?:srt|vtt)$/i.test(name) && (path.parse(name).name.toLowerCase() === stem || path.parse(name).name.toLowerCase().startsWith(`${stem}.`)))
+      .map((name) => own(copy, path.join(path.dirname(file), name))).find(Boolean);
+    subtitles = beside ? fs.readFileSync(beside, 'utf8') : '';
   }
   return { pictures, subtitles: subtitles.trim() };
 }
@@ -200,41 +244,51 @@ export async function prepare({ look, source, head, root, env, start, onStage, o
   const quiet = commandEnv(env, tmp);
   onStage('the reviewed commit was copied');
   await copyCommit({ source, head, copy, start, env: quiet });
-  const notes = [];
-  let printed = null;
+  let printed = null, failed = null;
   if (look.run) {
     onStage('the command ran');
     const { code, signal, error, stdout } = await start(look.run, [], { shell: true, cwd: copy, env: quiet, merge: true, first: TEXT_START, last: TEXT_END });
     if (error) throw new Missing(`the command could not be started: ${error.message}`);
-    if (code !== 0) notes.push(`The command ended with ${signal ? `the signal ${signal}` : `exit code ${code}`}.`);
+    if (code !== 0) failed = `The command ended with ${signal ? `the signal ${signal}` : `exit code ${code}`}.`;
     printed = clean(stripVTControlCharacters(stdout)).trim();
   }
+  try {
+    const shown = await show({ look, printed, copy, root, seen, env: quiet, start, onStage, open, clean, browserFor });
+    return { ...shown, notes: [...(failed ? [failed] : []), ...shown.notes] };
+  } catch (e) {
+    // A command that failed is often why there is nothing to show.
+    if (failed && e instanceof Missing) e.message += `. ${failed}`;
+    throw e;
+  }
+}
+
+async function show({ look, printed, copy, root, seen, env, start, onStage, open, clean, browserFor }) {
   if (!look.open) {
-    if (!printed) throw new Missing(`the command printed nothing${notes.length ? `. ${notes[0]}` : ''}`);
+    if (!printed) throw new Missing('the command printed nothing');
     return { what: 'what a program printed in a terminal', pictures: [], texts: [{ label: 'What the program printed', text: printed }], notJudged: [],
-      leftOut: /^\[\d+ characters left out here\]$/m.test(printed) ? ['the middle of a long output'] : [], notes };
+      leftOut: /^\[\d+ characters left out here\]$/m.test(printed) ? ['the middle of a long output'] : [], notes: [] };
   }
   const file = fileIn(copy, look.open, look.run ? ' and the command did not make it' : '');
   if (VIDEO.test(file)) {
     onStage('pictures were taken from the video');
-    const { pictures, subtitles } = await framesOf({ file, seen, start, env: quiet });
+    const { pictures, subtitles } = await framesOf({ file, copy, seen, start, env });
     const short = shorten(clean(subtitles));
     return { what: 'a video, as single pictures from its start to its end', pictures, texts: subtitles ? [{ label: 'Its subtitles', text: short.text }] : [],
       notJudged: ['the sound and the timing of the video, because only single pictures and the subtitles were shown'],
-      leftOut: [...(short.cut ? ['the middle of the subtitles'] : [])], notes: [...notes, ...(subtitles ? [] : ['The video has no subtitles that could be read.'])] };
+      leftOut: [...(short.cut ? ['the middle of the subtitles'] : [])], notes: subtitles ? [] : ['The video has no subtitles that could be read.'] };
   }
   if (PAGE.test(file)) {
     onStage('the page was drawn');
-    return { what: 'a page, window by window from its top to its lower end, on a phone and on a desktop', texts: [], notes, notJudged: [],
+    return { what: 'a page, window by window from its top to its lower end, on a phone and on a desktop', texts: [], notJudged: [],
       ...await drawPage({ page: file, copy, root, seen, open, browserFor }) };
   }
   if (DRAWN_PICTURE.test(file)) {
     const type = PICTURE[path.extname(file).toLowerCase()];
-    if (type && fs.statSync(file).size <= PICTURE_BYTES) return { what: 'a picture', pictures: [{ file, type, label: 'the picture' }], texts: [], notes, notJudged: [], leftOut: [] };
+    if (type && fs.statSync(file).size <= PICTURE_BYTES) return { what: 'a picture', pictures: [{ file, type, label: 'the picture' }], texts: [], notes: [], notJudged: [], leftOut: [] };
     onStage('the picture was drawn');
     const { pictures } = await drawPage({ page: file, copy, root, seen, open, browserFor, widths: WIDTHS.slice(1) });
-    return { what: 'a picture', pictures: pictures.map((p) => ({ ...p, label: 'the picture, fitted into a desktop window' })), texts: [], notes, notJudged: ['fine detail, because the picture was shown smaller than it is'], leftOut: [] };
+    return { what: 'a picture', pictures: pictures.map((p) => ({ ...p, label: 'the picture, fitted into a desktop window' })), texts: [], notes: [], notJudged: ['fine detail, because the picture was shown smaller than it is'], leftOut: [] };
   }
   const short = shorten(clean(readText(file)));
-  return { what: 'a text', pictures: [], texts: [{ label: 'The text', text: short.text }], notes, notJudged: [], leftOut: short.cut ? ['the middle of a long text'] : [] };
+  return { what: 'a text', pictures: [], texts: [{ label: 'The text', text: short.text }], notes: [], notJudged: [], leftOut: short.cut ? ['the middle of a long text'] : [] };
 }

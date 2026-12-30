@@ -435,7 +435,7 @@ test('plan order', () => {
   const { definition, html } = planOf('hornbook-task');
   const list = cards(html);
   assert.deepEqual(list.map((c) => c.id), ['provenance', 'implement', 'implement-decision', 'implement-decision-wait', 'implement-continue',
-    'implement-continue-check', 'implement-result', 'verify', 'review-head', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check',
+    'implement-continue-check', 'implement-result', 'verify', 'review-head', 'first-look', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check',
     'review-cycle', 'final-gate'], 'one card per step, a round step once, in the order the steps run');
   const first = new Map();
   for (const n of definition.nodes) if (!first.has(base(n.id))) first.set(base(n.id), n);
@@ -472,7 +472,7 @@ test('plan cycles', () => {
   assert.match(labelOf(fix), /^fix\b.*up to 3\b/, 'and so has the fix cycle');
   assert.equal(review.match(/class="label"/g).length, 2, 'two label elements, never one over the other');
   assert.deepEqual(cards(fix).map((c) => c.id), ['fix', 'fix-check']);
-  assert.deepEqual(cards(review).map((c) => c.id), ['review-head', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check']);
+  assert.deepEqual(cards(review).map((c) => c.id), ['review-head', 'first-look', 'review', 'save-review', 'fix', 'fix-check', 'review-cycle-check']);
   // A plain round with no round check is one `rounds` frame; a step only later rounds hold runs only in some cases.
   const plain = renderPlan({ nodes: [step('a'), step('fix-r1', ['a']), step('fix-r2', ['fix-r1']), step('resume-r2', ['fix-r2'], { kind: 'exec' }), step('z', ['resume-r2'])] });
   assert.match(labelOf(frameOf(plain, 'rounds')), /^rounds\b.*up to 2\b/);

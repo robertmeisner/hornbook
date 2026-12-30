@@ -72,7 +72,7 @@ test('the first GET copies the ledger into a scratch folder and starts the pinne
   assert.match(first.body, /Starting the Backlog board/);
   assert.equal(s.board.calls.length, 1, 'the first GET starts one board');
   const { args, opts } = s.board.calls[0];
-  for (const word of ['backlog.md@2.0.6', 'browser', '--no-open']) assert.ok(args.includes(word), `${word} in ${args.join(' ')}`);
+  for (const word of ['backlog.md@2.1.1', 'browser', '--no-open']) assert.ok(args.includes(word), `${word} in ${args.join(' ')}`);
   const port = Number(args[args.indexOf('--port') + 1]);
   assert.ok(Number.isInteger(port) && port > 0, args.join(' '));
   assert.ok(path.basename(opts.cwd).startsWith('hb-backlog-board-'), opts.cwd);

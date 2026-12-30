@@ -81,6 +81,7 @@ import { groomUnwanted } from './groom-wanted.mjs';
 import { lessThinking } from './economy-savings.mjs';
 import { checkTryoutStart, TRYOUT } from './tryout.mjs';
 import { confirmTryout } from './tryout-confirm.mjs';
+import { withConsoleGuard } from './console-guard.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -7089,6 +7090,7 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   const childEnv = { ...(env ?? archonEnv(release)) };
   // Archon answers every website open in the browser when this is unset, empty or *, so the console names its own address (DH-3106).
   if (['', '*'].includes(childEnv.WEB_UI_ORIGIN ?? '')) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
+  childEnv.BUN_OPTIONS = withConsoleGuard(childEnv.BUN_OPTIONS, childEnv.HOST);
   const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
   // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this
   // host. Older records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.

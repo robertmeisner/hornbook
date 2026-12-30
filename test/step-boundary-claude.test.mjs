@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { checkRun, protectedControl } from '../src/verdict-recording.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';

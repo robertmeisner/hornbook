@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { checkRun } from '../src/verdict-recording.mjs';
 import { buildRelease, builderIdentity, recoverRelease } from '../src/build.mjs';

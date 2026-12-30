@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { launchEstimateLines } from '../src/run-preflight-report.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';

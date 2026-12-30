@@ -6,7 +6,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { doctorPiCatalog } from '../src/doctor.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 
 // Simulate direct node --test startup before installing the fixture override.

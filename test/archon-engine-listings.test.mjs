@@ -11,7 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { otherEngineTaskRows } from '../src/archon.mjs';
+import { otherEngineTaskRows } from '../src/run-prepare.mjs';
 import { allRunsListing, engineListings, forgetSavedListing, runMarks, startRunsListing } from '../src/run-listings.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';

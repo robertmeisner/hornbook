@@ -23,7 +23,8 @@ import { setupStep } from './setup-saved.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { CLAIMED_LINE, repairBuildOwed } from './verdict-recording.mjs';
 import { ancestor, checkTaskBranch, checkTaskBranchForRun, fetchBranch, onRoute, refused, runRoute, taskScript } from './task-branch.mjs';
-import { ADJUDICATE, CONFLICT, RECHECK, activeRelease, crossRunResume, groomRunTarget, resumeDecision, unsavedSetup } from './archon.mjs';
+import { ADJUDICATE, CONFLICT, RECHECK, activeRelease, crossRunResume, resumeDecision } from './archon.mjs';
+import { groomRunTarget, unsavedSetup } from './run-prepare.mjs';
 import { cardEffort, profileSteps, workflowSteps } from './run-effort.mjs';
 
 // A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache

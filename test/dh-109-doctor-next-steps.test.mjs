@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { doctor, doctorNext, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { shortDoctorLines } from '../src/doctor-short.mjs';
 import { clone, git, setup } from './backlog-helpers.mjs';
-import { unsavedSetup } from '../src/archon.mjs';
+import { unsavedSetup } from '../src/run-prepare.mjs';
 import { routeOf } from '../src/release-target.mjs';
 import { setupStep } from '../src/setup-saved.mjs';
 import { toolPath } from '../src/tools.mjs';

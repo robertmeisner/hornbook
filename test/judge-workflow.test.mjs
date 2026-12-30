@@ -11,7 +11,7 @@ import { advance, git, makeProject, makeReady, refine, sharedSnapshot, task, tas
 import { criterionTests } from '../components/workflows/.shared/criterion-tests.mjs';
 import { check } from '../components/workflows/.shared/judge-evidence.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { landedRange, readCandidates } from '../src/judge.mjs';
 import { parseNodes } from '../src/models.mjs';
 

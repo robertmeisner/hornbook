@@ -12,7 +12,8 @@ import { exists } from './util.mjs';
 import { currentWorkflow, workflowFile, workflowLayout } from './names.mjs';
 import { lessThinking } from './economy-savings.mjs';
 import { removeTempDir } from './run-preflight.mjs';
-import { activeRelease, sha256, workflowEstimate } from './archon.mjs';
+import { activeRelease, sha256 } from './archon.mjs';
+import { workflowEstimate } from './run-prepare.mjs';
 
 const minutesText = (seconds) => {
   const total = Math.round(Number(seconds) / 60);

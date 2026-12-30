@@ -8,7 +8,7 @@ import test, { afterEach } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';

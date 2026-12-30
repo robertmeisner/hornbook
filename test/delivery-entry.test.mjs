@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/verdict-recording.mjs';
-import * as sourceApi from '../src/archon.mjs';
+import * as archonCalls from '../src/archon.mjs';
+import * as runPrepare from '../src/run-prepare.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { lockProcess } from '../src/task-launch.mjs';
 import { processStart } from '../src/retrospect.mjs';
@@ -28,6 +29,8 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import { aiPrograms } from './ai-programs.mjs';
 import { project as profileProject } from './profile-run-fixture.mjs';
 import { restoreEnv } from './restore-env.mjs';
+
+const sourceApi = { ...archonCalls, ...runPrepare };
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 

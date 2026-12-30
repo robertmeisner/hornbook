@@ -2,11 +2,11 @@
 // with the rest of the message as its notes: same base, run message, actor rule and claim check.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as archonCalls from '../src/archon.mjs';
 import * as runPreflight from '../src/run-preflight.mjs';
+import * as runPrepare from '../src/run-prepare.mjs';
 import { fixtures, git, setup } from './backlog-helpers.mjs';
 
-const archon = { ...archonCalls, ...runPreflight };
+const archon = { ...runPreflight, ...runPrepare };
 
 // One project, its bare origin holding main and hb/backlog, and a checkout on a private branch origin lacks.
 const { project } = setup(1);

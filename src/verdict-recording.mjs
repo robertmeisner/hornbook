@@ -27,7 +27,8 @@ import { TRYOUT } from './tryout.mjs';
 import { confirmTryout } from './tryout-confirm.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { GRILLS, ROUND, hash32, jsonOrNull, readReview, roundGrills, roundProblems, runArtifacts, verifyRun } from './run-verify.mjs';
-import { ADJUDICATE, CONFLICT, RECHECK, STATUS_READ_MS, actorOf, archonJson, confirmAdjudication, confirmRecheck, gone, goneAnswer, inspectProposal, inspectedReceipt, leadingTaskId, managedBuildBranch, nodeActor, ownerGone, protectedSelection, readDir, recordedHome, recoverSourceIntent } from './archon.mjs';
+import { ADJUDICATE, CONFLICT, RECHECK, STATUS_READ_MS, actorOf, archonJson, confirmAdjudication, confirmRecheck, gone, goneAnswer, inspectProposal, inspectedReceipt, nodeActor, ownerGone, readDir, recordedHome, recoverSourceIntent } from './archon.mjs';
+import { leadingTaskId, managedBuildBranch, protectedSelection } from './run-prepare.mjs';
 import { ancestor, deliver, filer, ledgerTip, routeChange, runRoute, taskScript } from './task-branch.mjs';
 import { OPERATOR_STOP_WORKFLOWS, checkOperatorStop, observeQuotaStopLocked, operatorStopResult, operatorStops, quotaCustodyRefusal, recordInterrupted } from './run-stops.mjs';
 

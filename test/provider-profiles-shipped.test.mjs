@@ -10,7 +10,7 @@ import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { prepareRun } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
 import { modelClassOf } from '../src/model-classes.mjs';
 import { loadManifest } from '../src/manifest.mjs';

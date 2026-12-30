@@ -279,4 +279,11 @@ test('every model step starts fresh and may not change the checkout; a failed se
   assert.equal(search(1), search(2));
   assert.equal(search(1), search(3));
   for (const id of ['choose', 'search-1', 'refute']) assert.match(body(id), /readers, viewers or listeners/, id);
+  // DH-3070: a program started under the run's own id reads it as part of this run, and a test helper that is told no
+  // folder writes into the person's cache.
+  for (const { id } of ai) {
+    const line = body(id).split('\n').find((l) => /unset/.test(l) && /HB_, ARCHON_/.test(l)) ?? '';
+    assert.match(line, /WORKFLOW_ID/, id);
+    assert.match(body(id), /HB_TEST_TMP and HB_TEST_FIXTURES [^.]*inside your (own )?folder/, id);
+  }
 });

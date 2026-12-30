@@ -2,11 +2,10 @@
 // returns them. No server, console or browser.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import fs from 'node:fs';
 import { escapeHtml as esc } from '../src/ui-components.mjs';
 import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderPlan, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
 import { buildGraph } from '../src/ui-workflows.mjs';
-import { parseDefinition } from '../src/workflow-definitions.mjs';
+import { shippedPlan } from './shipped-plan.mjs';
 
 const MIN = 60_000;
 // One step of the model; its round comes from a `-r<N>` suffix, as buildGraph reads it.
@@ -408,10 +407,10 @@ test('long run', () => {
 });
 
 // DH-1688: a plan page is one top-to-bottom column of step cards, the repeating steps framed under their cycle.
-// A plan's graph as the definition page builds it: the installed definition read by buildGraph, each step with its model
+// A plan's graph as the definition page builds it: the shipped definition read by buildGraph, each step with its model
 // and effort.
 const planOf = (name) => {
-  const definition = parseDefinition(fs.readFileSync(new URL(`../.archon/workflows/hornbook/${name}/${name}.yaml`, import.meta.url), 'utf8'), name);
+  const definition = shippedPlan(name);
   const byId = new Map(definition.nodes.map((n) => [n.id, n]));
   const graph = buildGraph({ definition, events: [], run: null, record: null, now: 0 });
   return { definition, html: renderPlan({ nodes: graph.nodes.map((n) => ({ ...n, model: byId.get(n.id).model, effort: byId.get(n.id).effort })) }) };
@@ -579,7 +578,7 @@ test('unreached sources stay dashed through folded steps and reached joins', () 
 });
 
 function runningGroom() {
-  const definition = parseDefinition(fs.readFileSync(new URL('../.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', import.meta.url), 'utf8'), 'hornbook-groom');
+  const definition = shippedPlan('hornbook-groom');
   const graph = buildGraph({ definition, events: [], now: 0, run: { id: 'groom', status: 'running' },
     record: { nodes: { provenance: 'completed', load: 'completed', 'baseline-check': 'completed', 'split-state': 'completed',
       'context-pack': 'completed', 'draft-r1': 'running' }, gates: { provenance: 'completed', 'baseline-check': 'completed', 'split-state': 'completed' } } });

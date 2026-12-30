@@ -2,13 +2,12 @@
 // which has started is folded into a disclosure. Drawn in-process from the real hornbook-groom definition (three rounds,
 // parallel reviewers) through buildGraph, as the run page does. No server or browser.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { renderFlow } from '../src/ui-flow.mjs';
 import { buildGraph } from '../src/ui-workflows.mjs';
-import { parseDefinition } from '../src/workflow-definitions.mjs';
+import { shippedPlan } from './shipped-plan.mjs';
 
-const definition = parseDefinition(fs.readFileSync(new URL('../.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', import.meta.url), 'utf8'), 'hornbook-groom');
+const definition = shippedPlan('hornbook-groom');
 const ids = definition.nodes.map((n) => n.id);
 const inRound = (r) => ids.filter((id) => id.endsWith(`-r${r}`));
 // A run whose steps are in `states` (a step not named is pending); `status` is Archon's run status.

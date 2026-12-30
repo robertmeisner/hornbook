@@ -1,13 +1,12 @@
-// DH-1584: the run chart of the dense, round-expanded hornbook-task workflow (the tracked installed copy, read-only), drawn
+// DH-1584: the run chart of the dense, round-expanded hornbook-task workflow (its source, test/shipped-plan.mjs), drawn
 // in-process from step models as buildGraph returns them, with durations unrecorded and recorded. No server or browser.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import test from 'node:test';
 import { FLOW_STYLE, renderFlow } from '../src/ui-flow.mjs';
 import { buildGraph } from '../src/ui-workflows.mjs';
-import { parseDefinition } from '../src/workflow-definitions.mjs';
+import { shippedPlan } from './shipped-plan.mjs';
 
-const definition = parseDefinition(fs.readFileSync(new URL('../.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml', import.meta.url), 'utf8'), 'hornbook-task');
+const definition = shippedPlan('hornbook-task');
 // Every step completed, `verify` and `final-gate` recorded as gates, no step timing recorded.
 const graph = buildGraph({
   definition, events: [], run: { id: 'dense', status: 'completed' }, now: 0,

@@ -16,7 +16,7 @@ import { validHead } from '../components/backlog/lib/format.mjs';
 import { openTarget } from './ui-open.mjs';
 
 const NAME = 'Backlog board';
-const PACKAGE = 'backlog.md@2.0.6';
+const PACKAGE = 'backlog.md@2.1.1';
 const WINDOWS = process.platform === 'win32';
 
 // The reason a child failed ('' when it closed with code 0), from its last stderr line.

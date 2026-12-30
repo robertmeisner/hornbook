@@ -26,7 +26,7 @@ If you come from a version before 0.12.864, read "Before you update" of 0.12.864
 ### Get the command that works
 
 - A corrected command now keeps every option you typed, and hb changes only the task ID in it. A task ID in small letters is corrected in more places: for a refinement, for a landing, for `hb task override --dependency` and for `hb task claim --on`. Before, `hb task claim --on` refused such an ID without naming the right one.
-- `hb task override --dependency` now refuses a task that yours does not depend on, records nothing and names the tasks it does depend on. Before, it reported success and changed nothing, so a script that calls it can now stop there.
+- `hb task override --dependency` now refuses a task that yours does not depend on, records nothing and names the tasks it does depend on. Before, it reported success although it lifted nothing that the task waits for, so a script that calls it can now stop there.
 - `hb task note`, `comment`, `log` and `remark` are answered with the command that adds a line to a task.
 - `hb run hornbook-task` with neither a task nor a message starts nothing and names the command that builds a task. Before, it started a run without a task, which stopped at its first check.
 - `hb task --help` works in a subfolder too.

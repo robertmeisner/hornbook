@@ -31,7 +31,7 @@ The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-tas
 
 - **A page** is drawn by the Chrome or Chromium on your machine, at the width of a phone and of a desktop; the next section says how.
 - **A video** (also a `.gif` that moves) becomes up to eight single pictures from its start to its end, with its subtitles when it has them. This needs `ffmpeg`.
-- **A picture**, also an `.svg`, is shown once and in its own shape. A very large, long or wide one is made smaller, and the answer then says that fine detail was not judged. One that is transparent gets a white, dark or grey ground on which its content can be seen, and the answer names it. Without a Chrome or Chromium hb cannot check this, and the answer says so.
+- **A picture**, also an `.svg`, is shown in its own shape. A very large, long or wide one is made smaller, and the answer then says that fine detail was not judged. One that is transparent in places is shown twice, on a white and on a dark ground, and the answer says so: words that are lost on one ground can be read on the other. Without a Chrome or Chromium hb cannot check this, and the answer says so. A moving `.webp` or `.png` is shown as one still picture, and the answer says that its movement was not judged.
 - **A text or what a command printed** is shown as it is; the middle of a very long one is left out.
 
 ### How a page is shown
@@ -43,7 +43,7 @@ At each width the agent gets up to six pictures:
 
 hb goes down the page once before, so that what loads or fades in late is there, and waits up to three seconds for each picture until nothing moves. A page wider than the phone is shown in its whole width. 3D is drawn too. A page that sends its visitors on to another one is followed, and the answer names where it led.
 
-What a visitor could reach but no picture shows is named in the answer under "Left out": the middle of a very long page, the right part of a box that scrolls sideways, or a text by its first words. hb compares the two for this, and the agent is told the same, so that it takes none of it for a fault. What only a click would show is not named. The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
+What a visitor could reach but no picture shows is named in the answer under "Left out": the middle of a very long page, the rest of a box that scrolls sideways or of a long list of choices, what a frame that hb cannot look into may hold beyond its edge, or a text by its first words. hb compares the two for this, and the agent is told the same, so that it takes none of it for a fault. What only a click would show is not named. Only missing words are named, not a missing picture or photo. hb also does not notice what a page puts in place of its first words later than about two seconds, or what appears only while someone scrolls a box inside the page. The answer also counts the files the page asked for that were not found or did not load, such as a style sheet, and says when something never stood still.
 
 ### What the command and the agent can reach
 
@@ -67,7 +67,7 @@ A look never fails a run and never holds the review longer than its limit: three
 
 - no Chrome, Chromium or `ffmpeg` on this machine;
 - a format it cannot show, such as a PDF;
-- a command that failed and so made no file; the reason names its exit code;
+- a command that failed and so made no file; the reason names its exit code and says that nobody could type anything into it;
 - a line in the Scope that cannot be read;
 - an account of the review whose folder lies inside the project, for example through `CLAUDE_CONFIG_DIR`: hb names the variable and starts no agent, because the agent would learn the folder's name or quietly take another account;
 - no free place in the [agent pool](agent-pool.md), where the look counts under the role `other`;

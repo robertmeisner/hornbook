@@ -165,17 +165,17 @@ drawn('of panes above each other and in grids nothing is squeezed, covered or dr
 
 drawn('in a grid only what is opened grows, and what comes late pushes the rows below it down', async () => {
   // Two grids, each with a box that scrolls, stand above each other: one as high as its content, one of a fixed height. The
-  // second also holds a photo of 3000 pixels, two menus closed by their columns and a wrapper that has no box of its own. The
-  // late parts come right after the boxes were opened.
+  // second also holds a photo of 3000 pixels beside a text its row would grow with, two menus closed by their columns and a
+  // wrapper that has no box of its own. The late parts come right after the boxes were opened.
   const block = (color) => `<div style="height:100px;background:rgb(${RGB[color]})"></div>`;
   const photo = (color, high) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="${high}"><rect width="150" height="${high}" fill="rgb(${RGB[color]})"/></svg>`)}`;
   const { whole, labels, answer } = await lookAt({ 'a.html': page(`<div style="display:grid;grid-template-columns:1fr 1fr"><div style="height:200px;overflow-y:auto"><div style="height:400px">Halls</div></div>
     <div id="comments">Loading</div><img id="late" style="display:block"></div>
-    <div style="display:grid;height:600px;grid-template:minmax(0,1fr) auto 100px / 1fr 0px 0px 1fr">
+    <div style="display:grid;height:600px;grid-template:1fr auto 100px / 1fr 0px 0px 1fr 1fr">
     <div style="display:contents;overflow:hidden"><div style="overflow-y:auto"><div style="height:800px">Prices</div>${block('blue')}</div></div>
     <div style="overflow:hidden">Help on this page<div style="width:250px;height:100%;overflow-y:auto">${'<p>Help</p>'.repeat(40)}</div></div><nav style="overflow-y:auto">${'Folders of this account '.repeat(40)}</nav>
-    <img src="${photo('magenta', 3000)}" style="width:100%;height:100%;object-fit:cover">
-    <div id="offline" style="grid-column:1/5"></div><div style="grid-column:1/5">${block('yellow')}</div></div>
+    <img src="${photo('magenta', 3000)}" style="width:100%;height:100%;min-height:0;object-fit:cover"><div>Open daily</div>
+    <div id="offline" style="grid-column:1/6"></div><div style="grid-column:1/6">${block('yellow')}</div></div>
     <script>
       const look = window[${JSON.stringify(KEY)}], { walk } = look;
       look.walk = () => { comments.innerHTML = \`<div style="height:900px">Comments</div>${block('red')}\`; offline.innerHTML = \`${block('cyan')}\`; late.src = '${photo('green', 100)}'; return walk(); };

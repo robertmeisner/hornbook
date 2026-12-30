@@ -606,7 +606,8 @@ export async function openUi(named = [], options = {}) {
       }
       if (ended) return;
       pin(project, { fetch: false });
-      unpinned.delete(project);
+      // The backlog arrived, so a sign-in its remote asked for was given.
+      for (const kept of [unpinned, signIn]) kept.delete(project);
       start(project);
     } catch (e) { if (!ended) project.error = e.message; }
   };

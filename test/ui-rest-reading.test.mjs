@@ -211,15 +211,19 @@ test('a project that could not be read at the start is read again, and none of i
 });
 
 test('a project without a fetched backlog, whose remote never answers, keeps no page waiting', async (t) => {
-  let remote, asked = 0, answer = null;
-  const p = await page(t, 'silent', ['shop', 'lab'], {
-    prepare: ({ lab }) => {
-      remote = git(lab, 'remote', 'get-url', 'origin');
-      git(lab, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
-      // The first fetch, at the start, fails at once.
-      git(lab, 'remote', 'set-url', 'origin', `${lab}-nowhere`);
+  const remote = {};
+  let asked = 0, answer = null, wanted = 0, signedIn = false;
+  const p = await page(t, 'silent', ['shop', 'lab', 'den'], {
+    prepare: ({ lab, den }) => {
+      for (const dir of [lab, den]) {
+        remote[dir] = git(dir, 'remote', 'get-url', 'origin');
+        git(dir, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+        // The first fetch, at the start, fails at once.
+        git(dir, 'remote', 'set-url', 'origin', `${dir}-nowhere`);
+      }
     },
-    extra: { fetchNewest: (project, { signal }) => {
+    extra: { fetchNewest: async (project, { signal }) => {
+      if (project.key === 'den') { wanted += 1; return signedIn ? fetchHere(project) : { signIn: true }; }
       if (project.key !== 'lab') return fetchHere(project);
       asked += 1;
       return new Promise((resolve, reject) => { answer = () => resolve(fetchHere(project)); signal.addEventListener('abort', () => reject(signal.reason), { once: true }); });
@@ -231,8 +235,17 @@ test('a project without a fetched backlog, whose remote never answers, keeps no 
   assert.ok(tasks('shop')(await p.get('/p/shop/tasks')));
   assert.ok((await p.get('/live')).includes('its backlog cannot be read'));
   assert.ok((await p.get('/p/lab/tasks')).includes('This project cannot be read right now'));
-  git(p.dirs.lab, 'remote', 'set-url', 'origin', remote);
+  git(p.dirs.lab, 'remote', 'set-url', 'origin', remote[p.dirs.lab]);
   answer();
   assert.equal(await settles(p, '/p/lab/tasks', tasks('lab')), true, 'once it answers, its tasks stand there');
+  // The third project's remote wants a sign-in, which the person gives to another hb command.
+  assert.equal(wanted, 1, 'a remote that wants a sign-in is asked once');
+  git(p.dirs.den, 'remote', 'set-url', 'origin', remote[p.dirs.den]);
+  signedIn = true;
+  task(p.dirs.den, ['list']);
+  p.minutes(1);
+  assert.equal(await settles(p, '/p/den/tasks', tasks('den')), true, 'after the sign-in its tasks stand there');
+  p.minutes(1);
+  await until(() => wanted > 1, 'the page to ask that remote by itself again');
   await p.stop();
 });

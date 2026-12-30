@@ -1,8 +1,10 @@
 // DH-2316: hb brief names the ideas that wait for a goal-fit record, since no groom picks an IDEA up before one exists.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { brief, briefText } from '../src/brief.mjs';
-import { fixtures, snapshot, task } from './backlog-helpers.mjs';
+import { appendNote } from '../components/backlog/lib/format.mjs';
+import { fixtures, ledgerTip, refine, snapshot, task, taskPath } from './backlog-helpers.mjs';
 
 const NOW = '2026-12-17T12:00:00.000Z';
 const CO = 'claude:coord';
@@ -49,4 +51,38 @@ test('an idea under a groom hold is left out, and with no idea waiting the goals
   const none = read(project);
   assert.deepEqual(none.goals.ideasWithoutFit, { count: 0, newest: [] });
   assert.equal(goalsText(none).some((l) => /ideas no groom|goal-fit DH-|hb task close/.test(l)), false);
+});
+
+// Issue 469: an idea that only collects notes may hold more than one job, so it stands first and the ways on are named.
+test('an old idea with five dated notes stands first with their number and the three ways on; with four nothing changes', () => {
+  const { project, remote } = ideas(7);
+  const write = (id, lines) => {
+    fs.writeFileSync(taskPath(project, id), lines.reduce(appendNote, fs.readFileSync(taskPath(project, id), 'utf8')));
+    task(project, ['save', id], { as: CO });
+  };
+  const four = [1, 2, 3, 4].map((n) => `- 2026-12-1${n}: Secret note ${n}`);
+  // Only the dated lines count, not a line that goes on below one.
+  write('DH-1', [...four, '  goes on 2026-12-14: here', '- no date']);
+  write('DH-4', four);
+  const newest = (...ids) => ids.map((id) => ({ id, title: `Idea ${id.slice(3)}` }));
+  const heading = '  ideas no groom picks up until their goal fit is recorded: 7';
+  const more = '    and 2 more: hb task list';
+  const ideaLines = (result) => { const lines = goalsText(result); return lines.slice(lines.indexOf(heading) + 1).filter(Boolean); };
+  const before = read(project);
+  assert.deepEqual(before.goals.ideasWithoutFit, { count: 7, newest: newest('DH-7', 'DH-6', 'DH-5', 'DH-4', 'DH-3') });
+  assert.deepEqual(ideaLines(before), [...['DH-7', 'DH-6', 'DH-5', 'DH-4', 'DH-3'].map(named), more, CLOSE]);
+
+  task(project, ['lesson', 'Secret note 5', '--task', 'DH-1'], { as: CO });
+  const tip = ledgerTip(remote);
+  const after = read(project);
+  assert.deepEqual(after.goals.ideasWithoutFit, { count: 7, newest: [{ id: 'DH-1', title: 'Idea 1', notes: 5 }, ...newest('DH-7', 'DH-6', 'DH-5', 'DH-4')] });
+  assert.deepEqual(ideaLines(after), [named('DH-1').replace('Idea 1:', 'Idea 1 (5 notes):'), ...['DH-7', 'DH-6', 'DH-5', 'DH-4'].map(named), more,
+    '    an idea with many notes may hold more than one job: keep collecting, or write one outcome into it and record its goal fit, or file each further outcome as a task of its own: hb task new "<title>" --as <host>:<name>', CLOSE]);
+  assert.doesNotMatch(JSON.stringify(after) + briefText(after), /Secret note/);
+  assert.equal(ledgerTip(remote), tip);
+
+  refine(project, 'DH-2', CO);
+  const rows = Object.fromEntries(task(project, ['list', '--json']).tasks.map((r) => [r.id, r]));
+  assert.deepEqual(['DH-1', 'DH-4', 'DH-3'].map((id) => rows[id].notes), [5, 4, 0]);
+  assert.deepEqual([rows['DH-2'].stage, 'notes' in rows['DH-2']], ['REFINING', false]);
 });

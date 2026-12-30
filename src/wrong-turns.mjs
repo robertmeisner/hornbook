@@ -103,7 +103,7 @@ function runWorkflow(project, [workflow, ...rest], opts, typed, tokens) {
   // A message can be long, so the answer then names only the id to correct.
   if (id) return [`${writesIds([id])}; run ${rest.length ? `the same command with --task ${id}` : command(typed, tokens, idsAt(project, typed, valuesAt(tokens, 'task')), asOption(opts))}`];
   // Only a current name gets the next two answers: hb run answers a renamed workflow with its new name.
-  // A refinement also takes its task as the first word of the message (groomRunTarget in archon.mjs).
+  // A refinement also takes its task as the first word of the message (groomRunTarget in run-prepare.mjs).
   if (!opts.task && workflow === 'hornbook-groom') {
     const [word] = message.split(/\s/), own = idHere(project, word);
     if (own) return [`${writesIds([own])}; run ${message === word ? command(typed, tokens, { [wordsAt(tokens)[2]]: own }, asOption(opts)) : `the same command with ${own} in place of ${word}`}`];

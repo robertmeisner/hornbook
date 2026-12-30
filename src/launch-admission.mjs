@@ -21,7 +21,7 @@ export function launchFacts(project, workflow, profile, env = process.env) {
   try { installed = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const selection = resolveRunProfile(release, dir, { workflow, requested: profile, steps: installed, env });
   if (!selection) throw new Error(`provider profile ${profile} does not resolve for ${workflow}`);
-  // shortcut: repeats profileSteps' pick-key mapping in src/archon.mjs, which is not exported; export it once archon.mjs may change.
+  // shortcut: repeats the pick-key mapping of profileSteps in src/run-effort.mjs; call that one when this function next changes.
   const steps = renderedSteps(variantText(dir, selection.id, workflow)).map((step) => {
     const pick = selection.models?.[step.node.replace(/-r\d+$/, '').replace(/-fresh$/, '')];
     return pick?.key ? { ...step, key: pick.key } : step;

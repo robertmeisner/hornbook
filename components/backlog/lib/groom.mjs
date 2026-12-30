@@ -510,7 +510,7 @@ export function runRows(text) {
       else if (row.state === 'failed' || (row.state === 'started' && row.continuedBy)) st.ended = true;
     }
     // A recorded verdict ends the run, and so does a spend stop. A pause does not: the run waits to be resumed. A complete
-    // retirement line (a nonblank reason and actor and a time, as settledRunLine in src/archon.mjs reads it) ends it too,
+    // retirement line (a nonblank reason and actor and a time, as settledRunLine in src/verdict-recording.mjs reads it) ends it too,
     // such as a paused run of an older task version that hb cleared (DH-2315).
     if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
     if (typeof row.verdict === 'string') Object.assign(st, { paused: row.verdict === 'paused', verdict: row.verdict, artifacts: row.artifacts ?? null });

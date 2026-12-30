@@ -1,5 +1,5 @@
 // DH-1386: one Archon home's run list, read in a child of hb so the read goes on while hb is blocked in a synchronous
-// call (startRunsListing in src/archon.mjs). It runs the list as archonTry does, killed with its process tree at the
+// call (startRunsListing in src/run-listings.mjs). It runs the list as archonTry does, killed with its process tree at the
 // timeout, and writes { ok, stdout } to the named file by rename, so a reader never sees half an answer and no pipe
 // to hb can fill up and stall it. The working folder and environment are the caller's.
 import fs from 'node:fs';

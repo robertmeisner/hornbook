@@ -70,7 +70,7 @@ export function supervisionOf(project, runId, { now = Date.now(), freshMs = SUPE
   return { state: 'supervised', spendEnforced: spend !== null && now - spend <= freshMs, reason: null };
 }
 
-// The pid of the supervisor that launched a run on its host, from its launch log, or null. archon.mjs cannot import
+// The pid of the supervisor that launched a run on its host, from its launch log, or null. This file cannot import
 // detach.mjs's reader without an import cycle, so the same pattern is read here.
 function supervisorOf(project, runId) {
   const line = launchLine(project, (r) => r.run === runId);

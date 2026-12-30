@@ -234,7 +234,7 @@ test("OpenAI's insufficient_quota answer is stored as a credits hold with no cle
 test('clearing a credits hold admits the route while the blocked run is still in the journal', () => {
   const project = stateProject();
   const at = iso(NOW - 60000);
-  // A real check writes both: the stored credits hold and the blocked journal row (src/archon.mjs).
+  // A real check writes both: the stored credits hold and the blocked journal row (src/run-verify.mjs, src/verdict-recording.mjs).
   recordHolds(project, { run: 'credits-run', at, nodes: [{ state: 'failed', error: 'Credit balance is too low',
     execution: { binding: { provider: 'claude', model: { requested: 'claude-sonnet-5-5' } } } }] });
   blockedRun(project, { id: 'credits-run', at, errors: { review: 'Credit balance is too low' }, bindings: { review: claudeBinding } });

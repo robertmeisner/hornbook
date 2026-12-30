@@ -1,6 +1,6 @@
 // DH-2925: what Economy mode saves with every provider, beside the agent pool's places (DH-2144): the builds that start
 // one thinking level lower, the pump's start lines that say which saving is in force and why another is not, and the
-// small open repairs of one file that a person may join. Nothing here writes. src/archon.mjs imports this file, so this
+// small open repairs of one file that a person may join. Nothing here writes. src/run-effort.mjs imports this file, so this
 // file never imports that one: the pump hands it what it reads there.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +22,7 @@ export function economySetting(project) {
 }
 
 // Whether the installed release's gate accepts economy as the source of a level, read from its text: an older gate refuses
-// the run (runMessageRoute in src/archon.mjs reads the workflow the same way).
+// the run (runMessageRoute in src/run-preflight.mjs reads the workflow the same way).
 export function recordsEconomy(project) {
   try { return fs.readFileSync(sharedWorkflowFile(project, 'gate.mjs', 'installed'), 'utf8').includes('manifest|economy)'); } catch { return false; }
 }
@@ -55,7 +55,7 @@ export function lessThinking(project, { meta, size }, start) {
   return risky ? { reason: risky } : lowerStart(project, start);
 }
 
-// The pump's start lines, one per saving, for the provider its builds run on. `start` is economyStart of src/archon.mjs.
+// The pump's start lines, one per saving, for the provider its builds run on. `start` is economyStart of src/run-effort.mjs.
 export function savingLines(project, { provider, short, ...start }, platform = process.platform) {
   const { problem, lessThinking: upTo, carried, lean } = economySetting(project);
   const line = (saving, on, text) => `economy saving, ${saving}: ${on ? 'in force' : 'not in force'}: ${text}`;

@@ -19,7 +19,7 @@ import { JEV_MARKER, SETTINGS_FILE, readRelease, releaseJev } from '../src/proje
 import { treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-// The real path writes a run's step rows under its record lock, inside the verdict, and then calls afterRun (archon.mjs
+// The real path writes a run's step rows under its record lock, inside the verdict, and then calls afterRun (verdict-recording.mjs
 // verifyAndRecord). These cases mirror that order; afterRunOnly is the bare call.
 const afterRun = (p, opts) => { underRecordLockSync(opts.record.run, () => recordSteps(p, opts.record)); return afterRunOnly(p, opts); };
 const MIN = 60_000;

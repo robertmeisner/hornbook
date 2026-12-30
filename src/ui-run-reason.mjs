@@ -106,7 +106,7 @@ function passedOnly(text) {
   const lines = text.trim().replace(/^[^✔\r\n]*?\dms\)\s*(?=✔)/, '').split(/\r?\n/);
   return lines.every((line) => /^\s*✔/.test(line)) && !/[✖✗]|\bFAIL\b/.test(text);
 }
-// hb keeps the first 1,000 characters of a step's error (nodeErrorsOf in src/archon.mjs), 300 before DH-2897, and a
+// hb keeps the first 1,000 characters of a step's error (nodeErrorsOf in src/run-verify.mjs), 300 before DH-2897, and a
 // script's error is the end of its output, so a full one can start and end inside a word: that part of a word is left out.
 export const wasCut = (error) => error?.length === 300 || error?.length === 1000;
 function stepError(error) {

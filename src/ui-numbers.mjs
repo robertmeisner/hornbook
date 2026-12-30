@@ -1,5 +1,5 @@
 // DH-1836: the one form of each kind of number on every hb ui view: money, token counts, durations and percentages.
-// Command-line output keeps its own forms (src/costs.mjs, src/limits.mjs, src/archon.mjs, bin/hb.mjs).
+// Command-line output keeps its own forms (src/costs.mjs, src/limits.mjs, src/run-*.mjs, bin/hb.mjs).
 
 // DH-1766: '45 s', '9 min 35 s', '1 h 05 min'; a time above zero that rounds to 0 s reads 'under 1 s'. The page's counting
 // clocks (src/ui-shell.mjs, src/ui-live.mjs) run this function's own source in the browser, so it stays self-contained.

@@ -10,7 +10,7 @@ import { git, sha256 } from './util.mjs';
 export const testRun = (env) => !!env.NODE_TEST_CONTEXT;
 
 // The value a workflow run gives HB_READONLY: the project's origin URL, or 1 without one, or on a private workflow route
-// `hb-workflow:<route key>` (src/archon.mjs, readOnlyValue).
+// `hb-workflow:<route key>` (src/run-prepare.mjs, readOnlyValue).
 // Only that value exempts a command: anything else would skip the gates while the task script still writes.
 export function workflowStep(project, env = process.env) {
   if (!env.HB_READONLY) return false;

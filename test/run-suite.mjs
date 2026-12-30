@@ -167,7 +167,7 @@ const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick t
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
 // DH-2745: a test file with slow setup is named only where one of its cases checks what the text says; cases that only read
-// text sit in test/scan/. No rule names hornbook-workflow-names: a changed bin/ or src/archon.mjs reaches it at the landing.
+// text sit in test/scan/. No rule names hornbook-workflow-names: a changed bin/, src/archon.mjs or run file of src/ reaches it at the landing.
 // Nor does one name check-limit: 92 s for each change of the workflow gate it starts, against one stopped landing in a week
 // (DH-3103, docs/investigations/dh-3103-tests-that-stopped-landings.md).
 const TEXT_READERS = [

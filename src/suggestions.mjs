@@ -120,7 +120,7 @@ const result = (collected, count, filed = 0, alreadyOpen = [], notes = [], faile
 });
 
 // Files each item once, writes <artifacts>/suggestions.json, and retries only what is still incomplete.
-// runTask is the task-script runner the caller supplies (src/archon.mjs passes its bounded one); there is no default.
+// runTask is the task-script runner the caller supplies (src/verdict-recording.mjs passes its bounded one); there is no default.
 export function fileSuggestions(project, record, { runTask }) {
   try {
     const collected = collectSuggestions(record);

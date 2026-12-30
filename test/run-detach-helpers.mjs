@@ -1,6 +1,6 @@
 // DH-1445: helpers for test/run-detach.test.mjs, and for test/run-resume.test.mjs (DH-2173). Every case there records
 // in one project, so a process an earlier case started can still hold the run record lock (refs/hb/record/<run>,
-// withRecordLock in src/archon.mjs) when the next case's hb run --check waits for it 60 seconds and refuses with nothing
+// withRecordLock in src/verdict-recording.mjs) when the next case's hb run --check waits for it 60 seconds and refuses with nothing
 // on stdout.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ export const gitStarts = () => starts;
 const git = (cwd, ...args) => { starts += 1; return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); };
 export const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
 const holderOf = (project, sha) => { try { return JSON.parse(git(project, 'cat-file', '-p', sha)); } catch { return null; } };
-// The git lock files in the way of a change of the ref, by path in the common git directory (refLockFiles in src/archon.mjs).
+// The git lock files in the way of a change of the ref, by path in the common git directory (refLockFiles in src/verdict-recording.mjs).
 const lockFiles = (project, ref) => {
   const dir = path.resolve(project, git(project, 'rev-parse', '--git-common-dir'));
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
@@ -27,7 +27,7 @@ export function removeLeftLockFiles(project) {
   for (const f of [...left, path.join(dir, 'packed-refs.lock')]) fs.rmSync(f, { force: true });
 }
 const STALE_MS = 60000;
-// Removes the lock files older than 60 seconds (STALE_LOCK_MS in src/archon.mjs): a killed process left them. True when
+// Removes the lock files older than 60 seconds (STALE_LOCK_MS in src/verdict-recording.mjs): a killed process left them. True when
 // one was removed.
 const removeStale = (files, now) => files.filter((f) => { try { if (now() - fs.statSync(f).mtimeMs <= STALE_MS) return false; fs.rmSync(f); return true; } catch { return false; } }).length > 0;
 // Every record ref with the holder its blob names, or null when the blob is unreadable.

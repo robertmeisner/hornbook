@@ -11,7 +11,8 @@ import { archon, pin, probe } from './archon-probe.mjs';
 import { git, makeProject, refine, task, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture, integrate, ROOT, useArchon } from './integrate-helpers.mjs';
 import { privateRoute } from './private-route-fixture.mjs';
-import { readOnlyValue, runChildEnv, runRoute } from '../src/archon.mjs';
+import { readOnlyValue, runChildEnv } from '../src/archon.mjs';
+import { runRoute } from '../src/task-branch.mjs';
 import { restoreBaseView, workflowBaseView } from '../src/archon-gitconfig.mjs';
 
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');

@@ -15,7 +15,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
 import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanRemove, retireRun, worktreeRemoveCommand } from '../src/clean.mjs';
-import { fetchBranch } from '../src/archon.mjs';
+import { fetchBranch } from '../src/task-branch.mjs';
 import { statePath } from '../src/names.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 

@@ -17,7 +17,7 @@ import { armStallDump } from './stall-dump.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
 import { inventoryRuns, pumpCycle } from '../src/pump.mjs';
-import { taskScript } from '../src/archon.mjs';
+import { taskScript } from '../src/task-branch.mjs';
 import { statePath } from '../src/names.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -97,7 +97,7 @@ if (cmd === 'status') {
   if (m === 'kill') { process.kill(process.ppid, 'SIGKILL'); process.exit(0); }
   if (m === 'throw') { process.stderr.write('task status: the ledger is unavailable\\nand the second line must not surface\\n'); process.exit(1); }
   if (m === 'activate') {
-    for (const f of ['archon.mjs', 'detach.mjs', 'run-stops.mjs', 'verdict-recording.mjs', 'run-verify.mjs', 'run-listings.mjs']) fs.writeFileSync(path.join(HOST, 'src', f), 'throw new Error("the shared hb moved under the recording");\\n');
+    for (const f of ['archon.mjs', 'detach.mjs', 'task-branch.mjs', 'run-stops.mjs', 'verdict-recording.mjs', 'run-verify.mjs', 'run-listings.mjs']) fs.writeFileSync(path.join(HOST, 'src', f), 'throw new Error("the shared hb moved under the recording");\\n');
     setMode('ok');
   }
   out({ stage: 'REFINING', claim: null });

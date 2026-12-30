@@ -3,7 +3,7 @@
 // and runs no test.
 import { markedCheck } from '../components/backlog/lib/after-landing-wait.mjs';
 import { criterionTests } from '../components/backlog/lib/criterion-tests.mjs';
-import { taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
 import { singleTestOf } from './integrate.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { resolveTestFiles } from './packet-commands.mjs';

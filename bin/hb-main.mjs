@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, answerRun, archonEnv, archonJson, confirmedTryout, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, TERMINAL_RUN, runHomeFor, staleReport, staleRuns, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, answerRun, archonEnv, archonJson, confirmedTryout, cutOffLoss, goneNext, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, TERMINAL_RUN, runHomeFor, staleReport, staleRuns, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { reviewContract, runArtifacts, runArtifactsOf } from '../src/run-verify.mjs';
 import { allRunsJson } from '../src/run-listings.mjs';
 import { operatorStopResult, operatorStops } from '../src/run-stops.mjs';
@@ -32,7 +32,7 @@ import { agentSession, cutOffFromChat, integrationBranch, integrationRelease, la
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { notStartedLine, runRoute } from '../src/archon.mjs';
+import { taskScript, notStartedLine, runRoute } from '../src/task-branch.mjs';
 import { checkRun, checkTimingLine, recordedHere, journalLines, runBillings, settledRunLine, storedRunVerdict, withRecordLock, conflictAnchor, protectedControl, protectedLaunchOf } from '../src/verdict-recording.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';

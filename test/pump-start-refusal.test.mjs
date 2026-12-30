@@ -2,7 +2,7 @@
 // pump's start result carries it as `notStarted` (docs/guide/pump-start-result.md). Pure functions, no process or Archon.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/task-branch.mjs';
 import { pumpStartResult } from '../src/pump.mjs';
 
 const MESSAGE = "DH-9's latest run (run-1) stopped on a coordinator item: decide. Nothing has answered it since; nothing launched.";

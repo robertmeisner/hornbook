@@ -1,6 +1,6 @@
 // hb soak: whether a release has run enough real work, since its latest activation, to be offered to other projects. It
 // reads the state folder's active.json, runs.jsonl and run records and the ledger's receipts, and writes nothing.
-import { taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
 import { currentWorkflow, stateRel } from './names.mjs';
 import { readActive } from './project.mjs';
 import { blockCause, isProbeBlock, readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';

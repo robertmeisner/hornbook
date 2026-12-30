@@ -7,7 +7,7 @@
 // any comparison or push; with --unless-retired a recorded retirement is a note and exit 0 instead of a stop, so a release
 // after-step continues while a plain run keeps the DH-890 refusal. Exit 0 only when the two heads are equal at the end;
 // every other stop exits 1.
-import { taskScript } from '../src/archon.mjs';
+import { taskScript } from '../src/task-branch.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { REFUSALS, journals, permission, targetLock, withLock } from '../src/integrate.mjs';

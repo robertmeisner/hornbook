@@ -5,7 +5,7 @@
 // (src/ui-open-board.mjs, DH-1336).
 import { escapeHtml } from './ui-components.mjs';
 
-const doc = (title, body, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8">${head}<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
+const doc = (title, body, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
 
 // One target's start, at most one at a time. `current()` is the address the page already uses, `ready(address)` sets it,
 // `found()` is the read-only probe for one that already runs (its address or null), `spawn()` starts one and returns

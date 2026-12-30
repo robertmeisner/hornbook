@@ -43,7 +43,8 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 }
 
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
-// commandMs }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of hanging.
+// commandMs, ended }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of
+// hanging; `ended` resolves when it exits.
 // close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
 // (WebGL) on the processor, for who asks for it; without it a page gets no 3D at all. `env` is the browser's environment.
 export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false,
@@ -133,7 +134,7 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
     }
   };
   try { await send('Browser.getVersion'); } catch (e) { await close(); throw e; }
-  return { pid: child.pid, profile, send, on, close, commandMs };
+  return { pid: child.pid, profile, send, on, close, commandMs, ended };
 }
 
 // Two drawn frames, as an expression for `evaluate`.
@@ -142,7 +143,7 @@ export const FRAMES = 'new Promise((r) => requestAnimationFrame(() => requestAni
 // Opens url in a new tab at `width` (480 or less as a phone, with `scale` 3, else a desktop window) with the emulated media
 // `features`, runs `preload` before the page's own scripts, waits for its load, fonts and two frames, gives the tab's
 // { sessionId, evaluate } to `use` and closes the tab after it.
-export async function withPage({ send, on, commandMs }, url, { width, scale = width <= 480 ? 3 : 1, features = [], preload }, use) {
+export async function withPage({ send, on, commandMs, ended }, url, { width, scale = width <= 480 ? 3 : 1, features = [], preload }, use) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   try {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -156,6 +157,7 @@ export async function withPage({ send, on, commandMs }, url, { width, scale = wi
     const loaded = new Promise((resolve, reject) => {
       off = on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') resolve(); });
       timer = setTimeout(() => reject(new Error(`${url}: not loaded within ${commandMs} ms`)), commandMs);
+      ended.then(() => reject(new Error(`${url}: the browser ended`)));
     });
     loaded.catch(() => {});
     try {

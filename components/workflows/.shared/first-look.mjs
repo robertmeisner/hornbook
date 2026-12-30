@@ -20,6 +20,8 @@ export const LIMIT_MS = 3 * MINUTE, VIDEO_LIMIT_MS = 5 * MINUTE;
 const READ_MS = 45 * 1000, POLL_MS = 500;
 // A step that was killed leaves no answer; the read waits this much longer than the limit before it says so.
 const LATE_MS = 10 * 1000;
+// Longer than a browser that does not answer takes to be killed by its own close.
+const CLOSE_MS = 6 * 1000;
 
 const KEYS = ['open', 'run', 'who', 'goal'];
 // The line, also as a list item, as a box to tick, bold or in backticks: the marks before the words, those at the colon, the rest.
@@ -193,10 +195,13 @@ export async function look(art, round, provider, model, { source = process.cwd()
     const clean = (text) => withoutFolders(text, [...hidden, root]);
     work = (async () => {
       if (!head) throw new Missing('the commit of this review round is not recorded');
-      const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: at, open: (start) => {
+      const seen = await prepare({ look: asked, source, head, root, env, start: run.start, clean, browserFor, onStage: at, open: async (start) => {
         if (over) throw new Missing('the look has ended');
         browser = start();
-        return browser;
+        const started = await browser;
+        // What a page saves would stay in the person's own folder for downloads.
+        await started.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+        return started;
       } });
       at('the agent was started');
       const got = await askAgent({ provider, model, env, hidden, start: run.start, text: assignment(asked, seen), pictures: seen.pictures, folder: path.join(root, 'agent'), tmp: path.join(root, 'tmp'),
@@ -211,7 +216,11 @@ export async function look(art, round, provider, model, { source = process.cwd()
   } finally {
     cancel();
     over = true;
-    await Promise.all([run?.end(), browser?.then((b) => b.close()).catch(() => {})]);
+    // A browser takes its files out of the temporary folder only when it ends by itself, so it gets a moment for that before
+    // everything that names the look's folder is killed.
+    const closed = browser?.then((b) => b.close()).catch(() => {});
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, CLOSE_MS).unref())]);
+    await Promise.all([run?.end(), closed]);
     // With its programs and its browser gone the work ends too, and writes nothing into the folder any more.
     await work;
     if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

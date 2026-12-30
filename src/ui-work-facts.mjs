@@ -118,7 +118,7 @@ export function endedAttempts(p, { journal, listed, active }, now, readRecord = 
     const later = cancelled ? { cancelled } : next?.at > failedAt ? next : done ? { done: true } : null;
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {
-      row: v, record, run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.check ? null : waiting?.waitsOn,
+      row: v, record, at: failedAt, run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.check ? null : waiting?.waitsOn,
     };
   });
 }
@@ -126,8 +126,9 @@ export const failedAttempts = (p, run, now) => endedAttempts(p, run, now).map(({
   ...a, step: stoppedStep(record), started: Date.parse(record?.startedAt),
   reason: runReason({ row, record, dir: typeof row.artifacts === 'string' ? path.resolve(p.dir, row.artifacts) : null }),
 }));
-// An attempt nothing followed is settled too once its task is done or closed; `tasks` is the whole list, finished ones too.
-export function settle(attempts, tasks) {
+// An attempt nothing followed is settled too once its task is done or closed, or was taken after it on another computer:
+// `tasks` is the whole list, finished ones too, and `away` the builds elsewhere (src/ui-elsewhere.mjs).
+export function settle(attempts, tasks, away) {
   if (!attempts.length) return attempts;
   const stages = new Map(tasks.map((t) => [t.id, t.stage]));
   for (const a of attempts) {
@@ -135,6 +136,7 @@ export function settle(attempts, tasks) {
     const stage = stages.get(a.task);
     if (stage === 'CLOSED') a.later = { closed: true };
     if (stage === 'DONE') a.later = { done: true };
+    if (!a.later && away.some((b) => b.task === a.task && Date.parse(b.at) > a.at)) a.later = { elsewhere: true };
   }
   return attempts;
 }

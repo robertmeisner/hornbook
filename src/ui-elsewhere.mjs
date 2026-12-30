@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { stamp } from '../components/backlog/lib/format.mjs';
-import { BRANCH, git } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH, git, ownClaimsPath } from '../components/backlog/lib/ledger.mjs';
 import { runRoute } from './archon.mjs';
 import { repeatsBacklog } from './ui-components.mjs';
 import { addedLines, journalReader, recordNames } from './ui-fun-watch.mjs';
@@ -14,27 +14,32 @@ const MIN = 60000;
 // A claim made here is on record some minutes before its run stands in the journal.
 const WAIT_MS = 5 * MIN;
 
-// What one checkout knows of its own work: the runs it launched, and whether a claim reached the backlog from here. git
-// notes in the log of the ref how each revision came, a write of this computer as `update by push`; the first revision
-// that holds the claim's record tells how the claim came. Without a log nothing is known of it, and the journal decides.
+// What one checkout knows of its own work: the runs it launched, and whether a claim reached the backlog from here. The
+// backlog script notes each claim it writes. A claim it has not noted came from elsewhere, or from an older script here:
+// then git's log of the ref tells how each revision came, a write of this computer as `update by push`, and the first
+// revision that holds the claim's record tells how the claim came. A clone starts without a log, so its first line says
+// nothing of a claim that stood there before it. With neither the note nor the log only the journal decides.
 function ownWork(dir) {
-  const common = commonDir(dir), ref = runRoute(dir).ref(BRANCH), revisions = [], written = new Map();
+  const common = commonDir(dir), route = runRoute(dir), ref = route.ref(BRANCH), revisions = [], written = new Map(), noted = new Set();
+  const notes = addedLines(ownClaimsPath(dir, route), { begin: () => noted.clear(), line: (name) => noted.add(name.slice(0, name.lastIndexOf('-') + 1)) });
   const journals = journalFolders(dir, common).map((d) => journalReader(d));
   const look = addedLines(path.join(common, 'logs', ref), {
     begin: () => { revisions.length = 0; written.clear(); },
-    line: (text) => { const [, sha, how] = /^\S+ (\S+) [^\t]*(?:\t(.*))?$/.exec(text) ?? []; if (sha) revisions.push({ sha, here: how === 'update by push' }); },
+    line: (text) => { const [, was, sha, how] = /^(\S+) (\S+) [^\t]*(?:\t(.*))?$/.exec(text) ?? []; if (sha) revisions.push({ was, sha, here: how === 'update by push' }); },
   });
   return {
     launched: ({ id, at }) => journals.some((read) => [...read().values()].some(({ launch }) => launch && taskOfRun(launch) === id && Date.parse(launch.at) >= Date.parse(at))),
     wrote({ id, at }) {
-      look();
       const name = `receipts/${id}/${stamp(at)}-claim-`;
+      try { notes(); } catch { /* it cannot be read, so the log tells */ }
+      if (noted.has(name)) return true;
+      look();
       if (!written.has(name)) {
         const holds = (sha) => git(dir, ['ls-tree', '--name-only', sha, `receipts/${id}/`], { allowFail: true }).out.includes(name);
         let from = 0, to = revisions.length;
         while (from < to) { const mid = (from + to) >> 1; if (holds(revisions[mid].sha)) to = mid; else from = mid + 1; }
         if (from === revisions.length) return false; // not in the log yet
-        written.set(name, revisions[from].here);
+        written.set(name, revisions[from].here && !(from === 0 && holds(revisions[0].was)));
       }
       return written.get(name);
     },

@@ -84,7 +84,8 @@ const built = (run, project, state) => thing('fun-agent', `elsewhere:${project.k
   + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${ELSEWHERE}</span><span class="fun-quiet">taken by ${escape(run.holder)} ${minutes(run.minutes)} ago</span></span>`);
 
 function agents(state, view) {
-  const none = allRemote(state) && !past(view) ? 'No build on another computer is on record.' : rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.');
+  const unread = state.projects.some((p) => !p.tasks); // the backlog alone tells of a build elsewhere
+  const none = allRemote(state) && !past(view) ? (unread ? `Builds on another computer are not known until ${several(state) ? 'every' : 'the'} backlog is read.` : 'No build on another computer is on record.') : rest(state, 'No agent is at work', 'A new one shows here as soon as it starts.');
   const cards = state.projects.flatMap((project) => working(project).map((run) => (run.elsewhere ? built(run, project, state) : thing('fun-agent', `run:${run.id}`, runPage(project.key, run.id), aboutRun(run, project),
     `${bot(run)}<span class="fun-words"><span class="fun-who"><b>${escape(run.kind)}${run.task ? ` of ${unbroken(escape(run.task))}` : ''}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
     + `${run.title ? `<span class="fun-title">${escape(run.title)}</span>` : ''}<span class="fun-step">${run.step ? escape(words(run.step)) : past(view) ? '' : 'step not known'}</span>`

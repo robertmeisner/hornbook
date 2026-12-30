@@ -91,7 +91,7 @@ export function nowReader(state) {
       elsewhere: elsewhere.map((b) => ({ ...b, title: titles.get(b.task) ?? null })), landing,
       facts: {
         done: project.error || pending ? null : (project.done ?? []).length, pile: facts.pile(ready), others: othersOf(project, sources),
-        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? []) : null, ...(alone && { flow: facts.flow(ready), pump: away ? null : facts.pump() }),
+        open: attempts && (!whole || own.whole || !tasks) ? facts.open(attempts, own.list ?? [], state.takenElsewhere(project)) : null, ...(alone && { flow: facts.flow(ready), pump: away ? null : facts.pump() }),
       },
       lately: [
         ...ended, ...landed, ...versions.map((v) => ({ kind: 'version', ...v })),

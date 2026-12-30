@@ -225,7 +225,7 @@ function unread({ name, remote, ledger, error }) {
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
   const own = state.consoleOf?.(project), mode = await state.remoteMode(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: isAway(mode) ? remoteLine(mode, state.now()) : null };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, takenElsewhere: state.takenElsewhere, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, runLog: state.runLog, loading: state.starting.has(project), remote: isAway(mode) ? remoteLine(mode, state.now()) : null };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
@@ -234,13 +234,14 @@ async function answer(state, project, parts, query) {
 }
 
 // The runs in progress for the top bar and the menu (runningCount). The runs of a project in remote mode are not known
-// (DH-3077): `off` says why where every project is in it, else `away` names the ones that are. DH-3081: `elsewhere` counts
+// (DH-3077): `away` names the projects that are in it, and `off` says why where every one is. DH-3081: `elsewhere` counts
 // the builds on other computers, which the backlog tells of every project; one with such a build is not named as uncounted.
 async function runsOf(state, projects) {
   const builds = projects.map((p) => { try { return state.elsewhere(p, projects).length; } catch { return 0; } }), elsewhere = builds.reduce((n, x) => n + x, 0);
   const modes = await Promise.all(projects.map(state.remoteMode)), here = projects.filter((_, i) => !isAway(modes[i])), away = projects.filter((p, i) => !here.includes(p) && !builds[i]);
-  if (projects.length && !here.length) return { elsewhere, off: projects.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded) };
-  return { elsewhere, ...await runningCount(here, state.ownRuns), ...(away.length && { away: away.map((p) => p.name) }) };
+  const uncounted = away.length ? { away: away.map((p) => p.name) } : {};
+  if (projects.length && !here.length) return { elsewhere, off: projects.length > 1 ? remoteWords(modes) : remoteLine(modes[0], state.now()), recorded: modes.every((m) => m.recorded), ...uncounted };
+  return { elsewhere, ...await runningCount(here, state.ownRuns), ...uncounted };
 }
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
@@ -473,6 +474,8 @@ export async function openUi(named = [], options = {}) {
   const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, worlds: options.worlds, startRelease, release, projects, local, choices, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), runLog, stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime(), logs: runLog }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   state.remoteMode = remoteModeReader(state);
   state.elsewhere = elsewhereReader(state);
+  // What settles a failed attempt: asked of the project alone, so a second checkout of one backlog counts as its list does.
+  state.takenElsewhere = (project) => { try { return state.elsewhere(project, [project]); } catch { return []; } };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = local.length && hostLoad ? hostLoadReader({ read: ({ signal }) => hostLoad({ dir: local[0].dir, signal }), now: () => now().getTime(), signal: reads.signal }) : null;

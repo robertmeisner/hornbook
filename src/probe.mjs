@@ -83,8 +83,8 @@ export const FINDINGS = [
     expected: "validate workflows exits 1 with 'context.resume' is only supported on command and prompt nodes",
   },
   {
-    id: 'F-ARCHON-3', service: 'archon', version: '0.20.2',
-    evidence: 'a foreground sleep 60 run under --no-worktree, once listed as running, is cancelled from a second process: 0.20.2 stops it, 0.19.0 refuses',
+    id: 'F-ARCHON-3', service: 'archon', version: '0.21.2',
+    evidence: 'a foreground sleep 60 run under --no-worktree, once listed as running, is cancelled from a second process: 0.21.2 and 0.20.2 stop it, 0.19.0 refuses',
     probes: ['archon-cancel'],
     expected: 'from 0.20 on workflow cancel stops the running run, which is then listed as cancelled; before 0.20 it says cannot be stopped from here and the run goes on',
   },

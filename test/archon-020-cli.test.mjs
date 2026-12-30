@@ -22,13 +22,15 @@ import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
-const engine = '0.20.0';
+const engine = '0.21.2';
+const older = '0.20.2'; // runs that began on it are still followed and stopped
 const platform = process.platform + '-' + process.arch;
 const exe = path.basename(process.execPath);
-const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);
+const binOf = version => path.join(TEST_TMP, '.dev-harness/tools/archon', version, exe);
+const bin = binOf(engine);
 const shim = path.join(TEST_TMP, 'engine.cjs');
 const project = path.join(TEST_TMP, 'demo');
-placeStandIn(bin, { source: nodeProgram() });
+for (const version of [engine, older]) placeStandIn(binOf(version), { source: nodeProgram() });
 // While the flag wait.held stands, the follower's wait does not answer, so its run goes on until something ends it.
 const heldWait = `if (process.argv[2] === 'wait' && require('fs').existsSync(${JSON.stringify(path.join(TEST_TMP, 'wait.held'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 `;
@@ -70,17 +72,18 @@ Object.assign(process.env, { HB_HOME: TEST_TMP, ARCHON_HOME: path.join(TEST_TMP,
   HB_TEST_PROC_ROOT: path.join(TEST_TMP, 'proc'),
   NODE_OPTIONS: ((process.env.NODE_OPTIONS ?? '') + ' --require=' + JSON.stringify(shim)).trim() });
 
-async function launch(...args) {
-  const child = spawnTaskArchon(null, bin, ['workflow', ...args], { cwd: project, env: process.env, engine });
+async function launchOn(version, ...args) {
+  const child = spawnTaskArchon(null, binOf(version), ['workflow', ...args], { cwd: project, env: process.env, engine: version });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
   const [code] = await once(child, 'close');
   return { code, output };
 }
+const launch = (...args) => launchOn(engine, ...args);
 
 test('start registers the checkout and passes a flag-only message', async () => {
-  for (const options of [[], ['--workflow-source', 'local']]) {
-    const { code, output } = await launch('run', 'demo', ...options, 'hello world');
+  for (const [version, ...options] of [[engine], [engine, '--workflow-source', 'local'], [older]]) {
+    const { code, output } = await launchOn(version, 'run', 'demo', ...options, 'hello world');
     assert.equal(code, 0, output);
     assert.equal(output.match(RUN_ID)?.[1], id);
   }
@@ -270,7 +273,7 @@ test('a failure without a reason names the exit code', async t => {
   assert.equal(code, 1);
   assert.match(output, /^Archon failed: exit code 1$/m);
 });
-const engineDir = 'D:/private-marker/' + 'long path/'.repeat(30) + 'hornbook-engines/0.20.2';
+const engineDir = 'D:/private-marker/' + 'long path/'.repeat(30) + 'hornbook-engines/0.21.2';
 const rename = `EXDEV: cross-device link not permitted, rename '${engineDir}/staged-source/123' -> '${engineDir}/workspaces/_local/demo/workflow-source/store/abc'`;
 const hint = 'Keep staged-source and the workspace workflow-source/store on the same real volume, even behind junctions';
 function startOptions() {
@@ -389,7 +392,7 @@ test('a refused start of the run itself is asked once', async t => {
   assert.equal(commands().length, 1);
 });
 
-// The three names Archon 0.20.2 looks for, in the process environment archonEnv reads.
+// The three names Archon 0.21.2 looks for, in the process environment archonEnv reads.
 const NAMES = ['ARCHON_USER_ID', 'USER', 'USERNAME'];
 function withNames(t, names) {
   const saved = NAMES.map(name => [name, process.env[name]]);
@@ -402,18 +405,18 @@ test('without a user name Archon gets the account name', t => {
   const account = t.mock.method(os, 'userInfo', () => ({ username: 'node' }));
   for (const names of [{}, { ARCHON_USER_ID: '', USER: ' ', USERNAME: '' }]) {
     withNames(t, names);
-    assert.equal(archonEnv('0.20.2').ARCHON_USER_ID, 'node');
+    assert.equal(archonEnv('0.21.2').ARCHON_USER_ID, 'node');
   }
   account.mock.mockImplementation(() => { throw new Error('uv_os_get_passwd returned ENOENT'); });
   const uid = process.getuid ? t.mock.method(process, 'getuid', () => 4321) : null;
-  assert.equal(archonEnv('0.20.2').ARCHON_USER_ID, uid ? 'uid-4321' : 'uid-unknown');
+  assert.equal(archonEnv('0.21.2').ARCHON_USER_ID, uid ? 'uid-4321' : 'uid-unknown');
 });
 
 test('a name that is set is left alone', t => {
   t.mock.method(os, 'userInfo', () => ({ username: 'node' }));
   for (const name of NAMES) {
     withNames(t, { [name]: 'ada' });
-    const env = archonEnv('0.20.2');
+    const env = archonEnv('0.21.2');
     assert.deepEqual(NAMES.map(key => env[key]), NAMES.map(key => key === name ? 'ada' : undefined));
   }
 });

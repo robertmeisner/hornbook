@@ -3,13 +3,13 @@ import test from 'node:test';
 import { readUiHealth } from '../src/archon.mjs';
 import { drawRun, liveRuns } from '../src/ui-workflows.mjs';
 
-test('Archon 0.20 draws the checkout run from the registered project path', async () => {
+test('Archon 0.21 draws the checkout run from the registered project path', async () => {
   const consoleUrl = 'http://127.0.0.1:3090';
   const dir = '/work/my project';
   const run = { id: 'r1', workflow_name: 'build', metadata: { workflow_source: { origin: dir } } };
   const workflow = { name: 'build', nodes: [] };
   const replies = {
-    '/api/health': { version: '0.20.0' },
+    '/api/health': { version: '0.21.2' },
     '/api/project/list': { projects: [{ id: 'other', path: '/other' }, { id: 'cb1', path: dir }] },
     '/api/dashboard/runs?codebaseId=cb1&limit=100': { runs: [run] },
     '/api/workflows/runs/r1': { run, events: [{ event_type: 'workflow_started' }] },
@@ -23,7 +23,7 @@ test('Archon 0.20 draws the checkout run from the registered project path', asyn
     if (origin !== consoleUrl || (options.method ?? 'GET') !== 'GET' || !replies[key]) return new Response(null, { status: 404 });
     return Response.json(replies[key]);
   };
-  assert.deepEqual(await readUiHealth(3090, { fetchImpl }), { version: '0.20.0' });
+  assert.deepEqual(await readUiHealth(3090, { fetchImpl }), { version: '0.21.2' });
   const live = await liveRuns({ dir }, { consoleUrl, fetchImpl }, { launched: new Set() });
   assert.deepEqual(live.unavailable, []);
   assert.deepEqual(live.runs.map(r => r.id), ['r1']);

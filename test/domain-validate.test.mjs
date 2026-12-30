@@ -211,7 +211,7 @@ async function engineCheck(issues) {
   assert.ok(step.detail.results, JSON.stringify(results, null, 2));
   return { ok, step, workflow: step.detail.results.find((x) => x.name === 'archon validate small') };
 }
-// The warning of the pinned engine 0.20.2 for a step whose provider is not there.
+// The warning of Archon 0.20.2 and 0.21.2 for a step whose provider is not there.
 const noProvider = (id) => ({ level: 'warning', field: 'provider', nodeId: 'draft', message: `Provider '${id}' is not installed. Add it with: archon provider add ${id}`, hint: 'Install the provider.' });
 
 test('DH-2854: without Archon in the store, the check names the two ways to install it and to check again', async () => {

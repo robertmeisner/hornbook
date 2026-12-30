@@ -3,7 +3,7 @@
 // from this checkout's lock (DH-1153), the engine the suite validates with even while the active release still pins an
 // older one: the pinned executable is downloaded and verified, and the matching-tag provider plugins are registered
 // beside it (tools/archon/<version>/plugins), which is the credential-free fixture the tests copy from the source store.
-// The 0.20.2 candidate uses the same provider setup for workflow validation before the pin moves.
+// A candidate release named in engines.json uses the same provider setup, so workflows are validated on it before the pin moves.
 // It also stages the retained 0.14.0 executable the historical-recovery and rollback cases need, verified against
 // test/fixtures/archon/engines.json. A missing or mismatched byte fails here, never inside a test. Exits non-zero
 // naming the step that failed.

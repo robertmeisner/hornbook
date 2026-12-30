@@ -257,7 +257,7 @@ test('the README, the guide and docs/workflows.md describe the mapping file, bin
   const repo = path.resolve(import.meta.dirname, '..');
   const text = (f) => (f === 'docs/guide.md' ? guideText() : read(path.join(repo, f))).replace(/\s+/g, ' ');
   for (const f of ['docs/readme-reference.md', 'docs/guide.md']) {
-    for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
+    for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /model must offer the effort/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
   }
   const guide = text('docs/guide.md');
   for (const phrase of [/mutates_checkout: false/, /\$ARTIFACTS_DIR/, /loop steps/, /has no provider binding/]) assert.match(guide, phrase);

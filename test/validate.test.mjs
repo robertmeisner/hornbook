@@ -103,7 +103,7 @@ if (parts.includes('tools') && parts.includes('archon')) {
 }
 `;
 
-// The engine's own answer to a --json call for all workflows, copied from the pinned Archon 0.20.2: an error makes a
+// The engine's own answer to a --json call for all workflows, the same in Archon 0.20.2 and 0.21.2: an error makes a
 // workflow invalid and the exit status 1, a warning leaves it valid and the status 0. `issues` maps a name to its issues.
 function engineAnswer(cwd, names, issues = {}) {
   const results = names.map((workflowName) => {

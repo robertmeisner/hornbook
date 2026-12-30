@@ -47,16 +47,16 @@ test('protected admission checks both protocol 8 providers against the staged Ar
   const gate = sharedWorkflowFile(root, 'gate.mjs');
   fs.mkdirSync(path.dirname(gate), { recursive: true });
   fs.symlinkSync(path.join(SOURCE, '.shared/gate.mjs'), gate);
-  const source = preparedProviderHome('0.20.2');
+  const source = preparedProviderHome('0.21.2');
   const tools = path.join(storeDir(env), 'tools/archon');
   fs.mkdirSync(tools, { recursive: true });
-  fs.symlinkSync(source, path.join(tools, '0.20.2'));
-  const plugins = path.join(engineHome('0.20.2', env), 'plugins');
+  fs.symlinkSync(source, path.join(tools, '0.21.2'));
+  const plugins = path.join(engineHome('0.21.2', env), 'plugins');
   fs.mkdirSync(plugins, { recursive: true });
   for (const provider of ['codex', 'claude']) {
     const name = `archon-provider-${provider}`;
     fs.symlinkSync(path.join(source, 'plugins', name), path.join(plugins, name));
-    const receipt = JSON.parse(fs.readFileSync(preparedProviderReceipt('0.20.2', provider)));
+    const receipt = JSON.parse(fs.readFileSync(preparedProviderReceipt('0.21.2', provider)));
     const dir = path.join(plugins, 'installed', receipt.id);
     fs.mkdirSync(dir, { recursive: true });
     writeJsonFile(dir, 'receipt.json', receipt);
@@ -194,7 +194,7 @@ const { execFileSync } = require('node:child_process');
 if (process.argv.includes('--version')) { console.log('codex-cli 0.167.0 (offline fixture)'); process.exit(); }
 if (process.argv.includes('login')) { console.log('Logged in (offline fixture)'); process.exit(); }
 const send = (message) => console.log(JSON.stringify({jsonrpc: '2.0', ...message}));
-let cwd;
+let cwd, threads = 0;
 rl.createInterface({input: process.stdin}).on('line', (line) => {
   const {id, method, params} = JSON.parse(line);
   const answer = (result) => send({id, result});
@@ -205,7 +205,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
   if (method === 'plugin/installed') return answer({plugins:[]});
   if (method === 'thread/start') {
     cwd = params.cwd;
-    return answer({thread:{id:'offline-thread'}, model:'${model}', modelProvider:'openai'});
+    return answer({thread:{id:'offline-thread-' + ++threads}, model:'${model}', modelProvider:'openai'});
   }
   if (method === 'turn/start') {
     const turn = {id: 'offline-turn', status:'inProgress', items:[], error:null};
@@ -250,7 +250,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
       selected: selection.findings.map(({receipt,finding}) => ({receipt,finding,unresolved:false,note:'read in offline proof'})),
       newFindings: [], wholeChangeRead: inventory.selectedRead && inventory.mergeRead
     });
-    const scope = {threadId:'offline-thread', turnId:turn.id, itemId:'offline-message'};
+    const scope = {threadId:params.threadId, turnId:turn.id, itemId:'offline-message'};
     if (${metered}) {
       const usage = {totalTokens:32, inputTokens:25, cachedInputTokens:0, cacheWriteInputTokens:0, outputTokens:7, reasoningOutputTokens:0};
       send({method:'thread/tokenUsage/updated', params:{threadId:scope.threadId, turnId:scope.turnId,
@@ -265,7 +265,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 
 function installRuntime(root, metered) {
   const archonBase = path.join(root, 'archon');
-  // The pinned engine (0.20.2) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  // The pinned engine (0.21.2) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
   const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);

@@ -108,7 +108,8 @@ export async function boardVersion({ cwd, env = process.env, started, endImpl })
 }
 
 // The `board` target: `open(key)` for the project with that key, with openTarget's answers.
-export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, version = boardVersion, tmp = os.tmpdir(), waitMs = 120000, now = Date.now }) {
+// The limits count by the steady clock, because the time of day can leap.
+export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, version = boardVersion, tmp = os.tmpdir(), waitMs = 120000, now = () => performance.now() }) {
   const boards = new Map();
   const one = (project) => {
     let url = null, child = null, drop = () => {};

@@ -3,17 +3,20 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { LIMIT_MS, VIDEO_LIMIT_MS, askedLook, look, read } from '../components/workflows/.shared/first-look.mjs';
+import { STILL_MS, still } from '../components/workflows/.shared/first-look-page.mjs';
 import { processesNaming, windowsDescendants } from '../components/workflows/.shared/first-look-processes.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 import { builtNodes } from './built-nodes.mjs';
 import { CRITERION, DESCRIPTION, DIFF, POSIX, SHARED, TITLE, claudePictures, claudeText, commit, git, handClock, lookAt, noBrowser, noFfmpeg, programs, project, quiet, run, scratch, standIn, until } from './first-look-kit.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { BROWSER_TMP, findFullBrowser } from './ui-drawn-browser.mjs';
 
 // A PATH with git alone.
 function gitOnly() {
@@ -102,7 +105,7 @@ test('alone: the agent gets the result, who it is and the goal, and nothing that
   }
 });
 
-test('a command gets no variable of the run, and its output loses only the names of the hidden folders', async () => {
+test('a command gets no variable of the run and no key of an agent, and its output loses only the names of the hidden folders', async () => {
   const { dir, art } = project('First look: run: node print.mjs | who: a visitor');
   fs.writeFileSync(path.join(dir, 'print.mjs'), `const dir = ${JSON.stringify(dir)}; console.log(\`[\${process.env.LOG_DIR} \${process.env.USER_MESSAGE} \${process.env.SHOP} \${process.env.KEPT}] \${process.env.PYTHONUNBUFFERED} https://docs.example\${dir}/a my\${dir} \${dir}er in \${dir}/b\`);\n`);
   commit(dir, art);
@@ -111,6 +114,22 @@ test('a command gets no variable of the run, and its output loses only the names
   await look(art, 1, 'claude', 'm', { source: dir, env: programs(agent, env), ...quiet });
   const shown = /\[.*/.exec(claudeText(agent.calls()[0]))[0].replaceAll('\\', '/'), name = dir.replaceAll('\\', '/');
   assert.equal(shown, `[undefined undefined undefined kept] 1 https://docs.example${name}/a my${name} ${name}er in …/b`);
+
+  // Made-up keys: two every project may have, one of each place in the project's settings, and the two a shared harness brings, which
+  // only the installed release names. A name in capitals alone makes no key.
+  const names = ['DEEPSEEK_API_KEY', 'GEMINI_API_KEY', 'SHOP_ROUTER_KEY', 'SHOP_CLAUDE_KEY', 'SHOP_PI_KEY', 'SHARED_PROFILE_KEY', 'SHARED_STEP_KEY', 'SHOP_MAPS_API_KEY'];
+  const shop = project('First look: run: node keys.mjs | who: a visitor', {
+    'keys.mjs': `console.log('got ' + ${JSON.stringify(names)}.filter((name) => process.env[name]).join(' ') + '.');`,
+    'hornbook.json': JSON.stringify({ providers: { pi: { keys: { openrouter: 'SHOP_ROUTER_KEY', local: null } } }, providerProfiles: { profiles: {
+      work: { modelSet: 'work-claude', accounts: { claude: { apiKeyEnv: { anthropic: 'SHOP_CLAUDE_KEY' } } } }, pi: { modelSet: 'pi', accounts: { pi: { apiKeyEnv: { openai: 'SHOP_PI_KEY' } } } } } } }),
+    '.hornbook/active.json': JSON.stringify({ release: 'shop-1' }),
+    '.hornbook/releases/shop-1/release.json': JSON.stringify({
+      archon: { models: { 'hornbook-task': { review: { provider: 'pi', model: 'groq/x', key: 'SHARED_STEP_KEY' } } } },
+      providerProfiles: { profiles: [{ id: 'shared', accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'SHARED_PROFILE_KEY' } } } } }] },
+    }),
+  });
+  await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
+  assert.equal(/^got .*/m.exec(claudeText(agent.calls()[1]))[0], 'got SHOP_MAPS_API_KEY.');
 });
 
 test('what a command prints arrives as a terminal shows it: both outputs in their order, and a line that writes over itself once', async () => {
@@ -222,6 +241,8 @@ test('a look that cannot happen ends its step with 0 and gives the review the re
   assert.match(step('First look: open: tickets.txt', 'claude', nowhere), /missing: the line "First look:" in the task's Scope cannot be read: who: is missing/);
   assert.match(step('First look: open: gone.txt | who: x', 'claude', nowhere), /missing: gone\.txt is not in the reviewed commit/);
   assert.match(step('First look: open: a.pdf | who: x', 'claude', nowhere, { 'a.pdf': '%PDF-1.7\n' }), /missing: a \.pdf file is a format a first look cannot show/);
+  assert.match(step('First look: open: docs | who: x', 'claude', nowhere), /missing: docs is a folder without an index\.html\.$/m);
+  assert.match(step('First look: open: note.txt | who: x', 'claude', nowhere, { 'note.txt': Buffer.from('Gr\xfc\xdfe', 'latin1') }), /missing: the file cannot be read as text in UTF-8\.$/m);
   assert.match(step('First look: run: node -e 0 | who: x', 'claude', nowhere), /missing: the command printed nothing/);
   assert.match(step('First look: run: node -e "process.exit(3)" | open: out.txt | who: x', 'claude', nowhere), /missing: out\.txt is not in the reviewed commit and the command did not make it\. The command ended with exit code 3\. Nobody could type anything into it\.$/m);
 
@@ -418,6 +439,45 @@ test('what fades in late and what the site\'s own folder holds is in a picture, 
   assert.match(answer, /^The page asked for 2 files that were not found\.$/m);
 });
 
+const full = POSIX ? findFullBrowser() : { reason: 'an installed Chrome on Windows does not start in the home folder of a test' };
+test('a full Chrome keeps no download and leaves the temporary folder empty, also when the look is stopped while a file never comes', { skip: full?.binary ? false : full?.reason ?? 'no full Chrome was found' }, async (t) => {
+  const home = scratch('home'), tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 't-')), before = process.env.TMPDIR;
+  const env = programs(standIn({ answer: 'x' }), { HOME: home, TMPDIR: tmp }), browserFor = () => ({ binary: full.binary });
+  let asked = 0, late = 0;
+  const server = http.createServer(() => { asked++; });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // Counts each limit of 30 seconds, the browser's for one answer and for a page to load, that ran out.
+  const { setTimeout: real } = globalThis;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => real(ms === 30000 ? () => { late++; fn(); } : fn, ms, ...rest));
+  process.env.TMPDIR = tmp;
+  try {
+    const files = { 'plan.html': '<p>Hall</p><script>const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["x"])); a.download = "plan.txt"; a.click();</script>',
+      'wait.html': `<p>Hall</p><img src="http://127.0.0.1:${server.address().port}/hall.png">` };
+    const plan = project('First look: open: plan.html | who: a visitor', files);
+    await look(plan.art, 1, 'claude', 'm', { source: plan.dir, env, browserFor, ...quiet });
+    assert.match(await read(plan.art, 1), /^First look in round 1/);
+    assert.deepEqual(fs.readdirSync(tmp), []);
+    assert.deepEqual(fs.readdirSync(home, { recursive: true }).filter((name) => /plan|crdownload/i.test(name)), []);
+
+    const waits = project('First look: open: wait.html | who: a visitor', files), stop = new AbortController();
+    const looked = look(waits.art, 1, 'claude', 'm', { source: waits.dir, env, browserFor, stopped: stop.signal, ...quiet });
+    try { await until(() => asked, 'the wait of the page'); } finally { stop.abort(); await looked; }
+    assert.match(await read(waits.art, 1), /missing: the step was stopped/);
+    assert.equal(late, 0, 'the step waited for no limit to run out');
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  } finally { process.env.TMPDIR = before; server.close(); server.closeAllConnections(); }
+});
+
+test('a page is restless when something moved, not when its pictures take long', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const slow = (pictures) => { let n = 0; return still(async () => { now += STILL_MS + 500; return pictures(n++); }, () => false, STILL_MS, 3); };
+  assert.deepEqual(await slow(() => 'same'), { data: 'same', stood: true });
+  assert.equal((await slow((n) => `another ${n}`)).stood, false);
+  // Two pictures of each state: something still changes, and nobody waits for its end for ever.
+  assert.equal((await slow((n) => `another ${n >> 1}`)).stood, false);
+});
+
 test('a video is shown from start to end with its subtitles, and sound and timing are named as not judged', { skip: noFfmpeg }, async () => {
   const folder = scratch('film');
   fs.writeFileSync(path.join(folder, 's.srt'), '1\n00:00:00,500 --> 00:00:02,000\nWelcome to the hall\n');
@@ -442,6 +502,20 @@ test('a video is shown from start to end with its subtitles, and sound and timin
   const slides = project('First look: open: slides.gif | who: a visitor', { 'slides.gif': fs.readFileSync(path.join(folder, 'slides.gif')) });
   await look(slides.art, 1, 'claude', 'm', { source: slides.dir, env: programs(agent), ...quiet });
   assert.deepEqual(colours(agent.calls()[1]), ['red', 'red', 'red', 'blue', 'blue', 'blue']);
+
+  // A file that was cut off, as by a copy that stopped, with its index at the start, and one that needs none.
+  for (const [name, ...how] of [['clip.mp4', '-movflags', '+faststart'], ['clip.mkv']]) {
+    run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=320x240:d=8:r=10', '-c:v', 'mpeg4', ...how, name], { cwd: folder });
+    const bytes = fs.readFileSync(path.join(folder, name));
+    for (const [file, broken] of [[bytes, false], [bytes.subarray(0, bytes.length / 2), true]]) {
+      const clip = project(`First look: open: ${name} | who: a visitor`, { [name]: file }), viewer = standIn({ answer: 'A clock.' });
+      await look(clip.art, 1, 'claude', 'm', { source: clip.dir, env: programs(viewer), ...quiet });
+      const pictures = claudePictures(viewer.calls()[0]).map((picture) => picture.toString('base64')), answer = await read(clip.art, 1);
+      assert.ok(pictures.length > 2, `${name}: ${answer}`);
+      assert.equal(new Set(pictures).size, pictures.length, `${name}, ${broken ? 'cut off' : 'whole'}: no picture twice`);
+      assert.equal(/damaged/.test(answer), broken, `${name}: ${answer}`);
+    }
+  }
 
   if (!POSIX) return;
   // A subtitle file that is a link out of the project belongs to somebody else.

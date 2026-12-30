@@ -2,6 +2,7 @@
 // so a tool's executable may be one wrapper folder plus a file name; the installer refuses an archive entry that would
 // leave the install folder. Fixture archives are written from Node (tool-archive.mjs) and served by a stubbed fetch: no network.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,6 +10,7 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { validate } from '../src/manifest.mjs';
 import { lockPath } from '../src/names.mjs';
 import { readLocal } from '../src/project.mjs';
+import { resolveComponent } from '../src/resolve.mjs';
 import { installTool, toolInstalled, toolPath } from '../src/tools.mjs';
 import { readJson, sha256, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -24,7 +26,7 @@ let served;
 globalThis.fetch = async (url) => {
   const body = served.get(url);
   if (!body) return { ok: false, status: 404 };
-  return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) };
+  return { ok: true, status: 200, text: async () => body.toString(), arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) };
 };
 
 let n = 0;
@@ -36,23 +38,53 @@ function serve(bytes, bin, sum = sha256(bytes)) {
   return { name, tool, dir: path.join(STORE, name, '1.8.0') };
 }
 
-test('AC 1: the shipped profile pins Pi 1.11.0 off, this repository opts in, and the lock holds the three release digests', () => {
+// The SHA256SUMS lines of the release for the three archives hb uses.
+const PI_SUMS = `fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208  pi-darwin-arm64.tar.gz
+993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966  pi-linux-x64.tar.gz
+e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee  pi-windows-x64.zip
+`;
+
+test('AC 1: the shipped profile pins Pi 1.12.0 off, this repository opts in, and the pin resolves to the three release digests', async (t) => {
   const pi = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components.pi;
   assert.equal(pi.kind, 'tool');
   assert.equal(pi.enabled, false);
-  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.11.0' });
+  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.12.0' });
   assert.equal(pi.checksums, 'SHA256SUMS');
   assert.deepEqual(pi.assets, { 'win32-x64': 'pi-windows-x64.zip', 'linux-x64': 'pi-linux-x64.tar.gz', 'darwin-arm64': 'pi-darwin-arm64.tar.gz' });
   assert.deepEqual(pi.bin, { 'win32-x64': 'pi.exe', 'linux-x64': 'pi/pi', 'darwin-arm64': 'pi/pi' });
   assert.deepEqual(readJson(path.join(repoRoot, 'hornbook.json')).components.pi, { enabled: true });
+
+  // The tag lookup is answered by a local repository, the two reads of the release by the stubbed fetch.
+  const upstream = path.join(TEST_TMP, 'pi-upstream');
+  const git = (...args) => execFileSync('git', ['-C', upstream, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe', windowsHide: true });
+  fs.mkdirSync(upstream);
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'release');
+  git('tag', 'v1.12.0');
+  const rewrite = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${upstream}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/earendil-works/pi' };
+  const saved = Object.keys(rewrite).map((key) => [key, process.env[key]]);
+  t.after(() => { for (const [key, value] of saved) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  Object.assign(process.env, rewrite);
+  const assets = PI_SUMS.trim().split('\n').map((line) => line.split('  ')).map(([sum, name]) => ({ name, digest: `sha256:${sum}` }));
+  served = new Map([
+    ['https://github.com/earendil-works/pi/releases/download/v1.12.0/SHA256SUMS', Buffer.from(PI_SUMS)],
+    ['https://api.github.com/repos/earendil-works/pi/releases/tags/v1.12.0', Buffer.from(JSON.stringify({ assets }))],
+  ]);
   const lock = readJson(lockPath(repoRoot)).components.pi;
-  assert.equal(lock.version, '1.11.0');
-  assert.equal(lock.tag, 'v1.11.0');
-  assert.deepEqual(Object.fromEntries(Object.entries(lock.assets).map(([p, a]) => [p, a.sha256])), {
-    'win32-x64': '551ef784e8cb1e9ad72fe0ba266302072517794e695db2463c1b6f5a39115811',
-    'linux-x64': '347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba',
-    'darwin-arm64': '44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621',
-  });
+  const pinOf = ({ version, tag, assets: files }) => ({ version, tag, digests: Object.fromEntries(Object.entries(files).map(([p, a]) => [p, a.sha256])) });
+  const release = {
+    version: '1.12.0',
+    tag: 'v1.12.0',
+    digests: {
+      'win32-x64': 'e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee',
+      'linux-x64': '993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966',
+      'darwin-arm64': 'fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208',
+    },
+  };
+  // DH-3108: this repository's lock moves with its next activation. An entry of 1.11.0 must not be kept then.
+  const waits = lock.version === '1.11.0';
+  assert.deepEqual(pinOf(await resolveComponent('pi', pi, waits ? lock : undefined)), release);
+  if (!waits) assert.deepEqual(pinOf(lock), release);
 });
 
 test('AC 2: an archive with a pi/ wrapper installs an executable pi/pi, and a flat one still installs', async () => {

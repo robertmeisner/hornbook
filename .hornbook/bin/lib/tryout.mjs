@@ -24,11 +24,13 @@ export function tryoutDecision({ faults }, setAside = {}) {
   };
 }
 
-// Why a list no longer fits its task, with the way on; null when it fits. `derived` is the task as the ledger has it.
-export function tryoutMisfit(derived, { id, head, file, actor }) {
+// Why a list no longer fits its task, with the way on; null when it fits. `derived` is the task as the ledger has it;
+// `resume` says who may lift its pause and with which command.
+export function tryoutMisfit(derived, { id, head, file, actor, resume }) {
   const list = `Nothing recorded; the list is in ${file}.`;
   if (['DONE', 'CLOSED'].includes(derived.stage)) return `${id} is finished (${derived.stage}), so its tryout comes too late for a repair in it. ${list} Next: put the faults that matter into a new task with hb task new`;
-  if (derived.condition === 'PAUSED') return `${id} is paused. ${list} Next: resume it with hb task resume ${id}, then confirm the list again`;
-  if (derived.reviewedHead !== head) return `${id} was reviewed again since: its reviewed head is ${derived.reviewedHead?.slice(0, 12) ?? 'none'}, and the tryout used ${head.slice(0, 12)}. ${list} Next: when the change passed its review, try it out as it is then with hb run hornbook-tryout --task ${id} --as ${actor}`;
+  if (derived.condition === 'PAUSED') return `${id} is paused. ${list} Next: ${resume()} Then confirm the list again`;
+  if (!derived.reviewedHead) return `${id} has no reviewed change now: since the tryout it was sent back or its scope changed, and it is at ${derived.stage}. ${list} Next: when its next build passed its review, try it out as it is then with hb run hornbook-tryout --task ${id} --as ${actor}`;
+  if (derived.reviewedHead !== head) return `${id} was reviewed again since: its reviewed head is ${derived.reviewedHead.slice(0, 12)}, and the tryout used ${head.slice(0, 12)}. ${list} Next: when the change passed its review, try it out as it is then with hb run hornbook-tryout --task ${id} --as ${actor}`;
   return null;
 }

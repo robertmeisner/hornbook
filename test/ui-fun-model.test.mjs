@@ -232,6 +232,19 @@ test('DH-3081: a 3D world tells a build on another computer as an agent whose ca
   assert.equal(sentence(stateAt(built, story(), Date.parse(at))), 'No workflow is running.');
 });
 
+test('DH-3112: at every moment of the replay a backlog that cannot be read gives a dash at each station, and the project beside it is counted', () => {
+  const lost = { key: 'dark', name: 'dark', tasks: null, waiting: null, unknown: [UNREADABLE] }, tasks = [{ id: 'DH-1', title: 'One', stage: 'READY' }], T = Date.parse('2026-12-20T10:00:00.000Z');
+  const record = (key, unknown = []) => ({ key, name: key, events: [], landing: null, tasks: {}, unknown }), built = { ...record('dark', [UNREADABLE]), events: [{ kind: 'run-started', id: 'a', task: 'DH-7', workflow: 'hornbook-task', name: 'Build', at: '2026-12-20T09:00:00.000Z' }] };
+  const stops = (state, history, at) => [...draw(state, { history, at }).matchAll(/data-key="station:[^"]+" href[\s\S]*?<b>([^<]*)<\/b>/g)].map((m) => m[1]);
+  const DASH = Array(8).fill('–'), READY = ['0', '0', '1', '0', '0', '0', '0', '–'];
+  // The two answers are read at different times, so either may be the one that says it.
+  for (const [what, dark] of [['nothing on record', record('dark', [UNREADABLE])], ['a build on record', built], ['only the state says it', record('dark')]]) for (const min of [null, 0, 30, 600, 1440]) {
+    const seen = (projects, records) => { const state = now(...projects), history = { at: state.at, projects: records }, at = min === null ? null : T - min * 60000; return stops(at === null ? state : stateAt(state, history, at), history, at); };
+    assert.deepEqual(seen([project(lost)], [dark]), DASH, `${what}, alone, ${min ?? 'now'}`);
+    assert.deepEqual(seen([project({ tasks }), project(lost)], [record('shop'), dark]), READY, `${what}, beside another, ${min ?? 'now'}`);
+  }
+});
+
 test('a landing with a task is still told when it begins and when it was given up', () => {
   const quiet = now(project()), open = now(project({ landing: landing() })), end = { kind: 'landing', id: 'lane-1', tasks: ['DH-2'], outcome: 'given up', at };
   assert.ok(worldMoments(facts(quiet), facts(later(open))).some((m) => m.words === 'A landing of 1 task begins'));

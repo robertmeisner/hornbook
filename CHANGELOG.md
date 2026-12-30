@@ -6,6 +6,63 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.873] - 2026-12-30
+
+### Before you update
+
+1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.873`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.873` in the project instead. (`hb update` is something else: it renews the pinned parts of a project.)
+2. **Settle stopped builds.** They cannot go on after the upgrade. `hb brief` names those that wait at a usage limit or were cut off, and `hb runs recent --json` lists the runs that ended, the failed ones among them. Continue one with `hb run --resume <run-id> --as <who claimed the task>`. To start it over instead, first give it up: `hb run --cancel <run-id> --as <you>` for one that waits, and `hb run --wait <run-id> --as <you>`, with the command it prints, for one that was cut off. Both keep the commits on the task's branch, and until then hb starts no new build of that task. After a failed build you need no such step.
+3. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder (`npx hb upgrade --bump patch` when hb is in its `package.json`), and commit and push what it changes, together with `package.json` and its lock file when hb is in there. On your other computers, update hb too, pull and run `hb sync`. [Updating](docs/guide/updating.md).
+4. **End an open Archon console, then start `hb ui` again,** on every computer where you use it. A console opened before the update does not have the protection described next, and a new `hb ui` goes on using it without a warning. Press Ctrl+C in the terminal where `hb ui` runs: that ends the page and the console it started. The buttons Restart dashboard and Turn off leave the console running, and closing the terminal can too. If you did one of these since you opened the console, restart the computer, or end the console by the number that `hb upgrade` prints in its line `ui: current (pid ...)`: `kill <number>` on Linux and macOS (not `kill -9`, which leaves its server running), `taskkill /T /F /PID <number>` on Windows. On a computer where you ran only `hb sync`, no number is printed: restart that computer.
+
+If you come from a version before 0.12.864, read "Before you update" of 0.12.864 below too: since then some commands print less unless you ask for all of it.
+
+### Your Archon console answers only its own page
+
+- **This is a security repair. Update if you open the Archon console from `hb ui`.** That console is a small server on your computer which can start workflows, and workflows run commands. It now refuses what any other website open in your browser sends it, before Archon sees the request; a link to the console still opens it in a tab. Every earlier version lacks this. Steps 1 and 4 above are enough to get it, even before you upgrade a project.
+- If you open the console at another address than `127.0.0.1` or `localhost`, for example through a proxy or a tunnel, set `WEB_UI_ORIGIN` to that address, such as `https://console.example.com`, in the terminal where you start `hb ui`. Take a `WEB_UI_ORIGIN` line out of the project's `.env` file (and out of `.env.local`, `.env.development` and `.env.production`): it does not work there, and it also cancels the setting in the terminal. End a running console first, as in step 4, because it keeps its old setting. The refusal names this setting too.
+- The console listens on your own computer only. To open it to the network on purpose, set `HOST` in the terminal where you start `hb ui`, for example `HOST=0.0.0.0`. Do that only in a network you trust: anybody in it can then use the console, and so run commands on your computer, and only a part of this protection works there.
+- This covers the console that hb opens, not one you start yourself with `archon serve`.
+
+[How hb starts the console](docs/guide/runs.md#seeing-what-is-going-on).
+
+### See in Live what is built on another computer
+
+- Live, the page of `hb ui` that shows the work as it happens, now has a card for each task that is being built on another computer, with who took it and how long ago. It works for projects in a folder of yours, where the card comes about five minutes after somebody took the task, and for those you open by their address, where it comes with the next reading of the backlog, a minute or two later. Steps and logs of such a build stay unknown, because the shared backlog does not record them.
+- When whoever took such a task has recorded nothing in the shared backlog for more than six hours, it no longer counts as work in progress. It moves to one line below the cards; open the line to see who took it and how long nothing was heard. This does not mean that the work has ended.
+- An open `hb ui` now reads the shared backlog of a project in a folder of yours again every minute while you look at it, so what somebody records on another computer shows within about two minutes, on the other pages too; only the card of a build comes later, as said above. Before, it asked the remote only until it had answered once.
+- The list of failed runs under Workflows says when a task is being built again on another computer.
+
+[What another computer builds](docs/guide/ui-fun-mode.md#what-another-computer-builds).
+
+### Trust the numbers in Live
+
+- When a backlog cannot be read, Live says that its numbers are not known. Before, it showed zeros and said that nobody was at work. In the replay of the last day the stations and the arrows show a dash too.
+- When you open two folders of the same project together, each task counts once, as long as both name the remote by the same address. Before, the arrows between the stations, the last ten minutes and the 3D worlds counted it twice.
+- In the arrows between the stations and in the replay of the last day, a task that was given back now goes to Refinement, where it waits for a new approval. Before, it stayed at Ready there after a failed or cancelled build, although its station already showed it at Refinement.
+- With several projects, the first sentence stays short: it no longer names the projects that are in remote mode or whose runs cannot be read, and only says how many are not fully known. The list right below it names those and the reason; a project in remote mode is marked in its row under Projects.
+
+### Pass the faults of a tryout on with one command
+
+- [`hb run hornbook-tryout`](docs/guide/tryout.md) lets a few agents use a reviewed change and lists the faults that held up. When the tryout passed, the list now ends with one command for the task's coordinator. It records the faults on the task, sends the task back to repair and hands the tried repairs to the next build. Before, you copied each fault by hand. Leave out a fault with `--set-aside "<number of the fault>: <reason>"`. Give the command before the task is accepted; after that, hb asks you to put the faults into a new task.
+- After a build that passed, hb says in one line when a tryout is worth it: for a large task (size L or XL), or for a change to a file or folder you name in `hornbook.json`, as in `"tryout": { "paths": ["src/payments/"] }`. Nothing waits for it.
+
+### Get an answer that leads on
+
+- The help and the guide now say that [`hb slot`](docs/guide/checks.md#hb-slot) is for any heavy command, such as a compiler, a render or an export, and not only for test runs. They also say that `--short` is for short work only, because all projects on the computer share its few places, and why to switch off the helper program that some tools leave running.
+- When Git refuses to read a project's folder, for example because it belongs to another user, hb shows Git's own words with the cause.
+- When hb cannot fetch the backlog while you accept an upgrade, it now says just that. Before, it always said that the remote could not be reached, also when Git had failed for another reason.
+- `hb task override --dependency` with a task that yours does not depend on names the tasks it does depend on, and no longer offers a ready command for one of them, because an override lifts a gate.
+- `hb task lesson --task` with a task ID in small letters writes nothing and prints the whole command with the right ID, ready to run. With an empty ID it also writes nothing and says so; before, it filed a new idea.
+- `hb run hornbook-task` with neither a task nor an instruction now offers only the form with `--task`. Before, it also offered a build from an instruction alone, which always stops at its first check.
+
+[Short answers and the next step](docs/guide/short-answers.md) lists the corrected commands.
+
+### Smaller things
+
+- When a step of a build tries out another name with `git config --global`, the commits still carry the name and address from your own Git settings. Before, that other name could sign the commits of every build that was running.
+- The task board in the browser runs on Backlog.md 2.1.1. The Pi command-line tool, which hb installs only if you turn it on, is now 1.12.0.
+
 ## [0.12.868] - 2026-12-30
 
 ### Before you update

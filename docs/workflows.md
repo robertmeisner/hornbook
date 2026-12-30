@@ -1005,7 +1005,7 @@ The next `hornbook-task` run receives the faults and the references in its messa
 | Stopped: nothing to try out | `load` failed with `tryout: <task> is at <stage>`, `has no recorded review that names its change` or `the reviewed change of <task> touches no file`. | Nothing to do for that task. If it has just landed, start again once hb has recorded the landing. |
 | No searcher finished | `collect` failed with `no searcher finished, so this tryout says nothing about the change`. | Read the failed node's log in hb ui, fix the cause, and run again. |
 | Refused: the project changed | `final-gate` failed with `this run changed the project, which a tryout may only read`. | Look at the run's worktree and do not use the list. |
-| The list came too late | The confirmation says `<task> is finished` or `<task> was reviewed again since`, and where the list is; nothing is recorded. | Put the faults into a new task, or try out the change as it is now. |
+| The list came too late | The confirmation says `<task> is finished`, `<task> was reviewed again since` or `<task> has no reviewed change now`, and where the list is; nothing is recorded. | Put the faults into a new task, or try out the change as it is now once it passed its review. |
 | Refused: incomplete list | `final-gate` failed with `fault <id> lacks ...` or `finding <id> is missing`. | Run it again; if it repeats, report it as a fault of hb. |
 
 ### Artifacts and hb ui

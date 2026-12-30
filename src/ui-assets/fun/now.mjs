@@ -14,9 +14,23 @@ export function minutes(n) {
 }
 const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.task}` : ''}`;
 
-// All projects with each backlog told once: a second checkout of the same one (`sameAs`) keeps its runs and its landing, and
-// what waits and what stands in the backlog is told by the first.
-export const once = (state) => (state.projects.length < 2 ? state : { ...state, projects: state.projects.map((p) => (p.sameAs ? { ...p, waiting: 0, waits: [], tasks: [] } : p)) });
+// For each project the one that tells its backlog: itself, or for a second checkout (`sameAs`) the first, where that is shown too.
+export const homes = (projects) => projects.map((p) => (p.sameAs && projects.find((q) => !q.sameAs && q.name === p.sameAs)) || p);
+// All projects with each backlog told once: a second checkout of the same one keeps its runs and its landing, and what
+// waits and what stands in the backlog is told by the first. What the first does not know is no zero in the second either.
+// `landed` is what stands at Landing: a task there is told by the first, in whichever checkout its landing runs.
+export function once(state) {
+  const { projects } = state, home = homes(projects);
+  if (home.every((h, i) => h === projects[i])) return state;
+  return { ...state, projects: projects.map((p, i) => {
+    const h = home[i], others = projects.filter((q, j) => q !== h && home[j] === h);
+    if (p === h) return others.length ? { ...p, landed: [p, ...others].flatMap((q) => q.landing?.tasks ?? []) } : p;
+    // A run, a landing or an event on record in two checkouts is one.
+    const before = [h, ...others.slice(0, others.indexOf(p))], told = new Set(before.flatMap((q) => q.lately.map((e) => JSON.stringify(e))));
+    return { ...p, waiting: h.waiting === null ? null : 0, waits: [], tasks: h.tasks && [], landed: [], runs: p.runs && p.runs.filter((r) => !before.some((q) => q.runs?.some((x) => x.id === r.id))),
+      landing: before.some((q) => q.landing && q.landing.id === p.landing?.id) ? null : p.landing, lately: p.lately.filter((e) => !['step', 'accepted'].includes(e.kind) && !told.has(JSON.stringify(e))) };
+  }) };
+}
 
 // What stands in `unknown` for a project whose backlog cannot be read; its Tasks page names the reason.
 export const UNREADABLE = 'its backlog cannot be read';
@@ -106,11 +120,11 @@ export const STATIONS = [
 ];
 
 // Each station with its open tasks; `tasks` is null where the backlog is not known, and at Landing in remote mode.
-export function stations({ tasks, landing, remote }) {
-  const landed = new Set(landing?.tasks), known = new Map((tasks ?? []).map((t) => [t.id, t]));
+export function stations({ tasks, landing, remote, landed: inLandings = landing?.tasks }) {
+  const landed = new Set(inLandings), known = new Map((tasks ?? []).map((t) => [t.id, t]));
   return STATIONS.map(({ name, stages }) => ({
     name,
-    tasks: tasks && (name === 'Landing' ? (remote ? null : [...landed].map((id) => known.get(id) ?? { id, title: null, stage: null, priority: null, holder: null }))
+    tasks: tasks && (name === 'Landing' ? (remote && !landed.size ? null : [...landed].map((id) => known.get(id) ?? { id, title: null, stage: null, priority: null, holder: null }))
       : tasks.filter((t) => stages.includes(t.stage) && !landed.has(t.id))),
   }));
 }

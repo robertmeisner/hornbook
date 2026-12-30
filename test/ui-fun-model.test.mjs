@@ -58,6 +58,8 @@ test('with several projects the sentence names none of them, and what it leaves 
   const five = now(project({ ...north, runs: [run('a')], landing: landing({ failures: ['test/a.test.mjs'] }), waiting: 2 }), project({ ...south, ...lost }), project({ ...east, ...lost, runs: null, unknown: ['its runs are not known', UNREADABLE] }), remote(west), remote(middle));
   assert.equal(sentence(five), '1 agent is at work and 1 landing is under way, 1 test file has failed and 2 things wait for a person; 2 projects are not fully known.');
   const html = draw(five), text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(html, /<h1 class="fun-now long"/, 'a long sentence is set smaller');
+  assert.match(draw(now(project())), /<h1 class="fun-now"/);
   for (const said of ['south: its backlog cannot be read', 'east: its runs are not known', 'east: its backlog cannot be read']) assert.ok(text.includes(said), said);
   for (const { key } of [west, middle]) assert.match(html, new RegExp(`data-key="project:${key}:remote"`));
   assert.ok(text.includes('Builds on another computer are not known until the backlogs of south and east are read.'), 'the line under the agents names them');

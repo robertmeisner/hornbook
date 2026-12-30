@@ -157,7 +157,9 @@ export function headline(state, view) {
   // How old each backlog is stands on the page of its project, and an earlier time has no such age.
   const away = !allRemote(state) ? '' : several(state) || past(view) ? remoteWords(state.projects.map((p) => p.remote)) : remoteLine(state.projects[0].remote, state.at);
   const then = past(view) ? `<span class="fun-then">${clockOf(view.at)}, ${agoOf(view.at, nowOf(view))}</span> ` : '';
-  return `<h1 class="fun-now" id="fun-now-said" tabindex="-1">${then}${escape(sentence(state))}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
+  // DH-3105: a long sentence of several projects is set smaller and wider, so that it takes two lines on a desktop and not three.
+  const now = sentence(state);
+  return `<h1 class="fun-now${several(state) && now.length > 90 ? ' long' : ''}" id="fun-now-said" tabindex="-1">${then}${escape(now)}</h1>${away ? `<p class="fun-quiet" data-key="remote">${escape(away)}</p>` : ''}`;
 }
 // `view` is what the page adds to the state (flow.mjs names it); without it the state of now is drawn alone.
 export function draw(state, view = {}) {

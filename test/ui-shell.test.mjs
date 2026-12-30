@@ -59,6 +59,8 @@ test('need you is not known without the backlog, and partial beside a project wh
   const lost = { key: 'lost', name: 'Lost <a>', error: 'it is gone' }, needs = (projects, all = true) => /<a class="counter-link" href="[^"]*#part-first">([\s\S]*?)<\/a>/.exec(shell(projects, projects[0], 'live', '', { views: [], pagePort: 4000, running: 0, all }))[1];
   const why = 'What waits for a person is not known: the backlog of Lost &lt;a&gt; cannot be read', dark = `<span class="counter unread" title="${why}">need you not known</span>`;
   assert.equal(needs([lost], false), dark);
+  assert.equal(needs([{ ...lost, backlog: 'one' }], false), dark, 'also where hb knows which backlog it is');
+  assert.equal(needs([{ ...lost, backlog: 'one' }, { ...project, backlog: 'one' }]), '<span class="counter">0 need you</span>', 'another checkout of the same backlog tells it');
   assert.equal(needs([lost]), dark, 'all projects, and none can be read');
   const partial = (n) => `<span class="counter${n ? ' amber' : ''}">${n} need you <span class="dash" title="${why}">partial</span></span>`;
   assert.equal(needs([lost, project]), partial(0));

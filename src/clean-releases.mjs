@@ -4,7 +4,7 @@
 // whole. A rollback target, a staged or newer release, a folder Git tracks and the release of an unfinished run stay.
 import fs from 'node:fs';
 import path from 'node:path';
-import { listedArtifactsOf } from './archon.mjs';
+import { listedArtifactsOf } from './run-verify.mjs';
 import { compareVersions } from './identity.mjs';
 import { statePath, stateRel } from './names.mjs';
 import { bareFileName, exists, git } from './util.mjs';

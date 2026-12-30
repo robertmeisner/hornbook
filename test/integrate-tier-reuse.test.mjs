@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checksKey } from '../src/archon.mjs';
+import { checksKey } from '../src/run-verify.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { GATE_NODE } from './integrate-helpers.mjs';
 import { supervisorsEnded, tierReuse } from './integrate-tier-reuse-helper.mjs';

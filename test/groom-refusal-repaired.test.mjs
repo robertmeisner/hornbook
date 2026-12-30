@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch, refusedRounds, verifyRun } from '../src/archon.mjs';
+import { buildBatch } from '../src/archon.mjs';
+import { refusedRounds, verifyRun } from '../src/run-verify.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 

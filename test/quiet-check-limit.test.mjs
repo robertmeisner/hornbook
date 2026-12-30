@@ -10,7 +10,7 @@ import test, { describe } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
-import { failedCheckDetails } from '../src/archon.mjs';
+import { failedCheckDetails } from '../src/run-verify.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { laneCheck, lanePrep, laneState } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';

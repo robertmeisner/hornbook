@@ -11,7 +11,7 @@ import test from 'node:test';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
 import { collectLeaks } from './process-leaks.mjs';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-verify.mjs';
 import {
   command, count, counter, clearIntegration, integrationJournal, saveJournal, receiptOf, saveLedger, groom, prepare, recordFile,
   resultOf, run, repo, shared, sharedFolder, lockOf, keyOf, json, tmp, write, hash, start, settled,

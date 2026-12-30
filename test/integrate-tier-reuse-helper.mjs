@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, task } from './backlog-helpers.mjs';
-import { checksKey } from '../src/archon.mjs';
+import { checksKey } from '../src/run-verify.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, fixture, GATE_NODE, hb, journal, ROOT, useArchon } from './integrate-helpers.mjs';

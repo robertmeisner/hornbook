@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-verify.mjs';
 import {
   gate, hash, write, json, tmp, repo, runs, git, gitTry, baseline, sharedRel, shared, command, count, prepare, groomEnv,
   run, record, recordFile, execution, journalFile, clearIntegration, integrationJournal, saveJournal, saveLedger, receiptOf,

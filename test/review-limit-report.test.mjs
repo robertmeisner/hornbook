@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 // A namespace import, so the file loads and its assertions run where the helper does not exist yet.
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-verify.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const H = 'a'.repeat(40);

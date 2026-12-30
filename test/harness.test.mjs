@@ -8,7 +8,7 @@ import test, { after, before } from 'node:test';
 import { buildRelease, checkGateRules, lockProject, recoverRelease } from '../src/build.mjs';
 import { doctor, skillWarnings } from '../src/doctor.mjs';
 import { initProject, setComponent } from '../src/edit.mjs';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { hashFile, readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';

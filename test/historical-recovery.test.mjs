@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 import { removeFolder } from './remove-folder.mjs';

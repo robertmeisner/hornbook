@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { checksKey } from '../src/archon.mjs';
+import { checksKey } from '../src/run-verify.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { GATE_NODE, journal, verifies } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';

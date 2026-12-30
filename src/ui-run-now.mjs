@@ -2,7 +2,7 @@
 // its round, its next two steps, the latest step start, end or log write, one health word, and the hb commands that act
 // on the run, to copy, in a closed Commands fold (DH-1885).
 // It reads only what the run page has already read (the step graph, the definition, the journal and its run records).
-import { decisionWaitOf } from './archon.mjs';
+import { decisionWaitOf } from './run-verify.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { currentWorkflow } from './names.mjs';
 import { instant } from './quota-stop.mjs';

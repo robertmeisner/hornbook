@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { checksKey } from '../src/archon.mjs';
+import { checksKey } from '../src/run-verify.mjs';
 import { checksOf, setupOf, sourceChecks } from '../src/integrate.mjs';
 import { git, task } from './backlog-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';

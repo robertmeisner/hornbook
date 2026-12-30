@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-verify.mjs';
 import {
   baseline, command, count, clearIntegration, git, gitTry, hash, integrationDir, integrationJournal, nextId,
   laneReceipt, laneRecord, receiptOf, record, recordFile, repo, run, saveLedger, saveLedgers, sharedRel, tmp, write,

@@ -9,7 +9,7 @@ import { after } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { importCommits } from './backlog-helpers.mjs';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-verify.mjs';
 import { hostCheckRecord } from '../src/integrate.mjs';
 
 export const gate = path.resolve('components/workflows/.shared/gate.mjs');

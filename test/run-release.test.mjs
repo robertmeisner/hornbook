@@ -10,7 +10,7 @@ import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, WORKFLOW_RENAMES, workflowFile, workflowLayout } from '../src/names.mjs';
-import { checksKey, verifyRun } from '../src/archon.mjs';
+import { checksKey, verifyRun } from '../src/run-verify.mjs';
 import { activate, install, releasePath } from '../src/project.mjs';
 import { hashFile, readJson, storeDir, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';

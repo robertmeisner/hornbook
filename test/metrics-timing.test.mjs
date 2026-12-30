@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { formatMetrics, metricsReport, metricWindows, readMetricSources } from '../src/metrics.mjs';
-import { stepTimings } from '../src/archon.mjs';
+import { stepTimings } from '../src/run-verify.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const CLI = path.resolve('bin/hb.mjs');

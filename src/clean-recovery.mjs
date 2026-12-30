@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
-import { journalLines, listedArtifactsOf, quotaCustodyRefusal, routeChange, runRoute, settledRunLine, taskScript } from './archon.mjs';
+import { journalLines, quotaCustodyRefusal, routeChange, runRoute, settledRunLine, taskScript } from './archon.mjs';
+import { listedArtifactsOf } from './run-verify.mjs';
 import { currentWorkflow } from './names.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 

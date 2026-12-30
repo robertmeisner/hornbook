@@ -459,7 +459,8 @@ test('fast lane leaves review advice and nit findings for the notes, not adjudic
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
 });
 
-import { buildBatch, fastLaneSessionProblems, recordedVerdict } from '../src/archon.mjs';
+import { buildBatch } from '../src/archon.mjs';
+import { fastLaneSessionProblems, recordedVerdict } from '../src/run-verify.mjs';
 
 for (const [scenario, refusal] of [
   ['independent'], ['missing'], ['shared'], ['shared with new blocker'], ['failed checks'],

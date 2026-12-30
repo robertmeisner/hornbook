@@ -6,6 +6,46 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.868] - 2026-12-30
+
+### Before you update
+
+1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.868`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.868` in the project instead. (`hb update` is something else: it renews the pinned parts of a project.)
+2. **Settle stopped builds.** They cannot go on after the upgrade. `hb brief` names those that wait at a usage limit or were cut off, and `hb runs recent --json` lists the runs that ended, the failed ones among them. Continue one with `hb run --resume <run-id> --as <who claimed the task>`. To start it over instead, first give it up: `hb run --cancel <run-id> --as <you>` for one that waits, and `hb run --wait <run-id> --as <you>`, with the command it prints, for one that was cut off. Both keep the commits on the task's branch, and until then hb starts no new build of that task. After a failed build you need no such step.
+3. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder (`npx hb upgrade --bump patch` when hb is in its `package.json`), and commit and push what it changes, together with `package.json` and its lock file when hb is in there. If `hb ui` is open, start it again. On your other computers, update hb too, pull and run `hb sync`. [Updating](docs/guide/updating.md).
+
+If you come from a version before 0.12.864, read "Before you update" of 0.12.864 below too: since then some commands print less unless you ask for all of it.
+
+### Wait less
+
+- `hb upgrade --preview` no longer looks through ignored folders, such as downloaded packages, on Windows. When both versions read tasks with the same code, it works out each task once instead of twice. Every ten seconds it says what it is doing and for how long.
+- A first setup that was cut off, for example by a closed terminal or by the time limit an agent gives its commands, goes on when you run the same command again. Before, when it was cut off while it registered the AI providers, which takes minutes the first time, the next try waited 15 minutes and then asked you to remove a folder. hb goes on by itself only where it can prove that the earlier setup has ended; otherwise it waits as before.
+- When the computer stops just as hb begins or ends the recording of a finished run, Git can leave a lock file behind. The next check of that run now removes it once it is a minute old, and records the run. Before, when only that file was left, every check refused until somebody deleted it by hand.
+- A small task whose change holds a picture, sound, video, font or PDF stays on the short way without a refinement. hb names each such file, asks the coordinator to open it, and then takes the confirmation. Other files whose change Git cannot show as text, such as programs, Word documents and archives, are still refused.
+
+### Get the command that works
+
+- A corrected command now keeps every option you typed, and hb changes only the task ID in it. A task ID in small letters is corrected in more places: for a refinement, for a landing, for `hb task override --dependency` and for `hb task claim --on`. Before, `hb task claim --on` refused such an ID without naming the right one.
+- `hb task override --dependency` now refuses a task that yours does not depend on, records nothing and names the tasks it does depend on. Before, it reported success and changed nothing, so a script that calls it can now stop there.
+- `hb task note`, `comment`, `log` and `remark` are answered with the command that adds a line to a task.
+- `hb run hornbook-task` with neither a task nor a message starts nothing and names the command that builds a task. Before, it started a run without a task, which stopped at its first check.
+- `hb task --help` works in a subfolder too.
+- After a failed refinement, the next step is now a command that leads on. Where a project uses the fast lane, a small task that waits for another one is offered that short way instead of a refinement it does not need. When a conflict kept every task off a landing lane, `hb lane check`, `land` and `refresh` name the command that repairs it.
+- When an early start on a reviewed task is refused because hb was updated in between, the refusal names the commands that lead on.
+
+[Short answers and the next step](docs/guide/short-answers.md) lists the corrected commands; [early start](docs/guide/early-start.md) covers the refusal after an update.
+
+### Read what is really missing
+
+- When a refined task still waits for something else, such as an answer or an empty field, `hb task next-step` says what is missing. Before, it proposed another paid refinement, which would not have settled it.
+- In a project without hb, `hb brief` names the two setup commands straight away. Before, it had the agent ask you once more whether the project shares the hb on your computer or keeps its own.
+- After `hb init` and before the first `hb apply`, `hb doctor` says when a Git repository, a remote or a check is missing. Without any one of them, `hb apply` refuses.
+- A copy of the project that has not fetched the integration branch yet is asked to fetch it. Before, hb said that the setup was not pushed.
+- When `hb upgrade --preview` cannot trust the active version because a file was changed or its activation is not committed or pushed, it names the file and the step that helps.
+- When the remote cannot be reached while you accept an upgrade, hb says that nothing was activated and that you can run the same command again.
+- A change of scope or a rejected result takes the reviews of a task back. When a known defect that waits for repair is lost that way, hb now names it, so that you can pass it on.
+- A built task that was given back and only needs an independent check that a known defect is repaired is now offered to the next agent by `hb start` and `hb task next`. `hb pump` still leaves it alone.
+
 ## [0.12.864] - 2026-12-29
 
 ### Before you update

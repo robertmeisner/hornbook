@@ -66,6 +66,18 @@ test('protect keeps an outside file', () => {
   assert.equal(manifestOf(s).items.length, 1);
 });
 
+test('a reference a tryout kept carries its run until someone protects the same bytes by hand', () => {
+  const s = setup();
+  const protect = (over) => protectReference(s.p, s.file('repair.patch', 'diff\n'), { task: TASK, actor: COORD, show: s.show, ...over });
+  protect({ tryout: 'run-1' });
+  protect({ tryout: 'run-1' });
+  assert.equal(manifestOf(s).items[0].tryout, 'run-1');
+  assert.equal(protect().added, false);
+  protect({ tryout: 'run-1' });
+  assert.equal(manifestOf(s).items.length, 1);
+  assert.ok(!('tryout' in manifestOf(s).items[0]), 'and no later run marks it again');
+});
+
 test('protect refusals and revisions', () => {
   const cases = [
     ['an actor who is neither coordinator nor PO', (s) => [s.file('a.png', 'a'), 'claude:stranger'], /claude:stranger is neither T-1's coordinator nor its PO/],

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
 import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, refuse, taskRuns, withId } from '../lib/groom.mjs';
-import { CLOSED, STAGE, activeClaim, approves, confirmationDue, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, STAGE, activeClaim, approves, confirmationDue, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, landed, liveBranch, makeActor, repairNext, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
 import { nextStep } from '../lib/next-step.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
@@ -374,7 +374,7 @@ export default {
       const refused = new Map();
       for (const { task: t } of proposalOrder(model)) {
         const d = model.derived(t.id);
-        if (d.claim || (STAGE[d.stage] > STAGE.READY && !confirmationDue(d))) continue;
+        if (d.claim || (STAGE[d.stage] > STAGE.READY && !confirmationDue(d) && !repairNext(d))) continue;
         if (d.startHold) continue; // passedOver names the hold
         try {
           const plan = claimPlan(model, t.id, actor, settings);

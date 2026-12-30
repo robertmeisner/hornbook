@@ -30,10 +30,10 @@ test('fast-lane-to-full leaves the re-claimed task at REVIEW', () => {
 });
 
 // Injected delivery parts over a task at `stage`; a claim moves an unclaimed READY task to the re-claimed REVIEW state.
-function deps({ stage = 'REVIEW', admission = 'the coordinator confirmed the instruction and the capacity', listing = [], gates = GATES } = {}) {
+function deps({ stage = 'REVIEW', admission = 'the coordinator confirmed the instruction and the capacity', listing = [], gates = GATES, facts = {} } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-repair-'));
   fs.mkdirSync(path.join(project, '.git'));
-  const at = { stage, claim: stage === 'READY' ? null : { actor: { id: AT } }, gates: stage === 'READY' ? [] : gates };
+  const at = { stage, claim: stage === 'READY' ? null : { actor: { id: AT }, baseline: BASELINE }, gates: stage === 'READY' ? [] : gates };
   const calls = [];
   return {
     project, calls, listing,
@@ -43,7 +43,7 @@ function deps({ stage = 'REVIEW', admission = 'the coordinator confirmed the ins
         if (args[0] === 'claim') return Object.assign(at, { stage: 'REVIEW', claim: { actor: { id: AT } }, gates: GATES });
         if (args[0] === 'show') return { ledger: 'l', version: 'v', meta: { coordinator: AT, po: 'human:po', owner: 'human:owner' }, sections: { acceptance: '- [ ] #1 criteria' } };
         if (args[0] === 'history') return { ledger: 'l', history: [] };
-        return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates, batchBaseline: BASELINE };
+        return { ledger: 'l', version: 'v', stage: at.stage, fastLane: null, claim: at.claim, open: { task: [], code: [] }, children: [], gates: at.gates, batchBaseline: BASELINE, ...facts };
       },
       runs: () => ({ runs: listing, total: listing.length }),
       readJournals: () => [], readReceipt: () => { throw new Error('no receipt'); },
@@ -88,6 +88,19 @@ test('an accepted finding owed repair evidence gets its repair build', async () 
   const result = await deliver(f.project, 'DH-1', AT, f.deps);
   assert.deepEqual(f.calls, ['hornbook-task']);
   assert.doesNotMatch(result.reason, /task needs a different action before delivery/);
+});
+
+// A claim of a landed task moves its branch to the head of main, which no review covers and no repair has touched yet.
+test('an owed repair is built when the only other gap is the head at which the claim began', async () => {
+  const gates = [{ ...OWED[0], reasons: [...OWED[0].reasons, `task branch head ${BASELINE.slice(0, 12)} is not covered by a review or recheck`] }];
+  const facts = (head) => ({ inputs: { taskBranch: head }, open: { task: [], code: [], owed: [{ receipt: 'receipts/DH-1/review/01.json', finding: 'F1', kept: false }] } });
+  const f = deps({ gates, facts: facts(BASELINE) });
+  await deliver(f.project, 'DH-1', AT, f.deps);
+  assert.deepEqual(f.calls, ['hornbook-task']);
+  // Work after the claim is judged first, as before.
+  const later = deps({ gates, facts: facts('c'.repeat(40)) });
+  assert.match((await deliver(later.project, 'DH-1', AT, later.deps)).reason, /task needs a different action before delivery/);
+  assert.deepEqual(later.calls, []);
 });
 
 test('owed repair evidence beside another VERIFY gap starts nothing', async () => {

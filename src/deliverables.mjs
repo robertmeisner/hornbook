@@ -212,8 +212,10 @@ function referenceItems(checkout, task) {
 const roleHolders = (show, role) => (show.roles ? show.roles[role]?.actors ?? [] : role === 'coordinator' ? [show.meta?.coordinator, ...(show.coordinators ?? [])] : [show.meta?.[role]]);
 
 // Copies one file into the task's references and records it; `show` is the task as `hb task show --json` gives it.
+// `tryout` is the run whose confirmation keeps its own tried repair (DH-3115); an entry someone else protects too, by hand
+// or from another run, loses that mark for good, so no later confirmation takes it back.
 // Returns { added, item, manifest }. A refusal throws, naming its cause, before anything is written.
-export function protectReference(project, source, { task, actor, show, now = new Date() }) {
+export function protectReference(project, source, { task, actor, show, tryout, now = new Date() }) {
   if (!bareFileName(task) || show?.id !== task) throw new Error(`task ${task} does not exist`);
   if (['DONE', 'CLOSED'].includes(show.derived?.stage)) throw new Error(`${task} is ${show.derived.stage}; only an open task takes references`);
   if (![...roleHolders(show, 'coordinator'), ...roleHolders(show, 'po')].includes(actor)) throw new Error(`${actor} is neither ${task}'s coordinator nor its PO`);
@@ -228,14 +230,32 @@ export function protectReference(project, source, { task, actor, show, now = new
   const sum = sha256(bytes);
   const manifest = referencesManifest(checkout, task);
   const same = items.find((i) => i.sha256 === sum);
-  if (same) return { added: false, item: same, manifest };
+  if (same) {
+    if (same.tryout && same.tryout !== tryout) {
+      delete same.tryout;
+      writeJsonAtomic(manifest, { task, items });
+    }
+    return { added: false, item: same, manifest };
+  }
   const name = `${sum.slice(0, 12)}-${path.basename(from)}`;
   const dest = path.join(path.dirname(manifest), name);
   ignoreFolder(checkout);
   if (keep(bytes, dest) !== 'preserved') throw new Error(`${dest} already holds other bytes; move it aside`);
-  const item = { name, file: posix(path.relative(checkout, dest)), sha256: sum, source: from, actor, at: now.toISOString() };
+  const item = { name, file: posix(path.relative(checkout, dest)), sha256: sum, source: from, actor, at: now.toISOString(), ...(tryout && { tryout }) };
   writeJsonAtomic(manifest, { task, items: [...items, item] });
   return { added: true, item, manifest };
+}
+
+// Takes back the references that only an earlier, stopped confirmation of the tryout run `tryout` kept, except the
+// sha256 sums in `keep`. The manifest goes first: a run reads that, and a file left without its entry reaches no build.
+export function takeBackReferences(project, { task, tryout, keep }) {
+  const checkout = mainCheckout(project);
+  const items = referenceItems(checkout, task);
+  const gone = items.filter((i) => i.tryout === tryout && !keep.includes(i.sha256));
+  if (!gone.length) return;
+  const manifest = referencesManifest(checkout, task);
+  writeJsonAtomic(manifest, { task, items: items.filter((i) => !gone.includes(i)) });
+  for (const { name } of gone) fs.rmSync(path.join(path.dirname(manifest), name), { force: true });
 }
 
 // One run-message line per protected reference of the task, for the provenance gate to verify and copy (DH-1636).

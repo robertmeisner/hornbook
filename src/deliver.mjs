@@ -891,7 +891,8 @@ export async function deliver(project, id, actor, {
     }
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence; with none, the build below starts as for an IMPLEMENTING task (DH-1547).
-    // A task whose only VERIFY gap is repair evidence for accepted findings takes the same path: the build repairs them (DH-1705).
+    // A task whose only VERIFY gap is repair evidence for accepted findings takes the same path: the build repairs them (DH-1705),
+    // also when the claim itself moved the branch to a head no review covers and nothing was built since (DH-3115).
     // So does a task whose only VERIFY gap is a head no review covers, as a hornbook-conflict repair leaves it (DH-1706).
     if (state.status.stage === 'REVIEW') {
       // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.

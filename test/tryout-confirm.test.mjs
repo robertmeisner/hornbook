@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { advance, git, ledgerTip, makeReady, setup, stageOf, task, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, ledgerTip, makeReady, run, setup, stageOf, task, writeJsonFile } from './backlog-helpers.mjs';
 import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -13,6 +13,7 @@ import { preflightRun, readRunInput } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { protectReference } from '../src/deliverables.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
+import { tryoutLines } from '../src/tryout.mjs';
 import { hashFile } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -86,8 +87,16 @@ function tried(stage, faults) {
     confirm: (opts = {}) => hbHere(hostPath(builder, { HB_HOME: home }), { project: p, cwd: process.cwd(), env, opts: { check: RUN, as: COORDINATOR, digest: sha(fs.readFileSync(file)), ...opts } }),
     typed: (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', RUN, '--as', COORDINATOR, '--project', p, ...args], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true }),
     // The message of the next build, with the notes it encodes for the steps as they read them.
-    nextBuild: () => { const { message } = preflightRun(p, 'hornbook-task', '', { task: 'DH-1', actor: 'codex:w1' }); return [message, ...readRunInput(message)].join('\n'); } };
+    nextBuild: (actor = 'codex:w1') => { const { message } = preflightRun(p, 'hornbook-task', '', { task: 'DH-1', actor }); return [message, ...readRunInput(message)].join('\n'); } };
 }
+
+// What a command printed, on both streams; the `next:` lines of it, without that word; and the commands a screen gives alone on a line.
+const said = (t, args, as) => { const r = run(t.p, args, { as }); assert.equal(r.status, 0, r.stderr); return r.stdout + r.stderr; };
+const nextLines = (text) => [...text.matchAll(/^next: (.*)$/gm)].map(([, line]) => line);
+const commands = (text) => [...text.matchAll(/^ *(hb (?:task claim|run hornbook-task|deliver) .*)$/gm)].map(([, line]) => line);
+const briefLine = (t, as) => said(t, ['brief'], as).split('\n').find((line) => /DH-1\b.*(repair|claim|review|adjudicate): /.test(line)) ?? '';
+const BUILD = 'hb run hornbook-task --task DH-1 --as codex:w1';
+const release = (t) => task(t.p, ['release', 'DH-1', '--reason', 'its builder is gone'], { as: 'codex:w1' });
 
 const nothingRecorded = (t, before) => assert.deepEqual([t.tip(), t.kept()], [before, []]);
 
@@ -100,8 +109,15 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
     const done = await t.confirm();
     assert.equal(done.status, 0, done.stderr);
     assert.equal(stageOf(t.p, 'DH-1'), 'REVIEW');
-    // codex:w1 holds the claim and claude:coord coordinates, so hb deliver refuses both; nextBuild shows that this one starts.
-    assert.match(done.stdout, /whoever holds its claim repairs it with hb run hornbook-task --task DH-1 --as <you>/);
+    // codex:w1 holds the claim, so it alone starts the repair; every screen says so and none asks for a review first.
+    const waits = `DH-1 has accepted findings to repair; its claimant (codex:w1) repairs them: ${BUILD}`;
+    assert.deepEqual(nextLines(done.stdout + done.stderr), [waits]);
+    assert.doesNotMatch(done.stdout + done.stderr, /needs an independent review|whoever holds its claim/);
+    for (const [as, lines] of [[COORDINATOR, [waits]], ['claude:other', [waits]], ['codex:w1', [BUILD, 'hb run --wait <the run id it printed> --as codex:w1']]]) {
+      assert.deepEqual(said(t, ['next-step', 'DH-1'], as).trim().split('\n').map((l) => l.trim().replace(/^next: /, '')), lines, as);
+    }
+    assert.deepEqual(commands(said(t, ['start'], 'codex:w1')), [BUILD]);
+    assert.ok(briefLine(t, 'codex:w1').includes(`repair: ${BUILD}`), briefLine(t, 'codex:w1'));
     assert.deepEqual(t.receipts(), ['adjudication', 'review']);
     // Fault and repair reach the build through its own message, which nobody wrote by hand.
     const message = t.nextBuild();
@@ -119,6 +135,61 @@ for (const stage of ['VERIFY', 'ACCEPTANCE']) {
     assert.deepEqual([t.tip(), t.receipts().length, t.kept().length], [before, 2, 2]);
   });
 }
+
+test('a confirmed task nobody holds is offered to an agent who may build, and the printed claim leads to its repair', async () => {
+  const t = tried('VERIFY', [BLOCKER]);
+  release(t);
+  const done = await t.confirm();
+  assert.equal(done.status, 0, done.stderr);
+  const claim = (as) => `hb task claim DH-1 --as ${as}`;
+  assert.equal(nextLines(done.stderr)[1], claim(COORDINATOR));
+  assert.doesNotMatch(done.stdout + done.stderr, /needs an independent review|whoever holds its claim/);
+  assert.deepEqual(commands(said(t, ['next-step', 'DH-1'], 'codex:w2').replace(/^next: /gm, '')), [claim('codex:w2'), BUILD.replace('w1', 'w2')]);
+  assert.deepEqual(commands(said(t, ['start'], 'codex:w2'))[0], claim('codex:w2'));
+  assert.match(briefLine(t, 'codex:w2'), /claim: hb task claim DH-1 --as <you>/);
+  // A person cannot build a task agents build, so they read who claims it, and hb task next offers them nothing.
+  assert.match(said(t, ['next-step', 'DH-1'], 'human:sam'), /its implementer \(.+\) claims it: hb task claim DH-1 --as <an implementer>/);
+  assert.match(run(t.p, ['next'], { as: 'human:sam' }).stderr, /no task is available for this actor/);
+  // A proposal for several builds, which the pump and hb deliver read, stays at READY tasks.
+  assert.deepEqual(task(t.p, ['next', '--parallel', '1', '--json'], { as: 'codex:w2' }).tasks, []);
+  // A trial of hb task next, so the printed claim below meets a task that is still free.
+  assert.match(said(t, ['next', '--dry-run'], 'codex:w3'), /receipts\/DH-1\/\S+-claim-/);
+  assert.deepEqual(nextLines(said(t, claim('codex:w2').split(' ').slice(2, 4), 'codex:w2'))[0], BUILD.replace('w1', 'w2'));
+  assert.ok(t.nextBuild('codex:w2').includes(BLOCKER.title));
+});
+
+test('a claim that moves the landed branch to the head of main still leads to the repair', async () => {
+  const t = tried('VERIFY', [BLOCKER]);
+  const before = git(t.p, 'rev-parse', 'main');
+  git(t.p, 'merge', '-q', '--no-ff', '-m', 'integrate DH-1', t.head);
+  git(t.p, 'push', '-q', 'origin', 'main');
+  const integrated = git(t.p, 'rev-parse', 'main');
+  task(t.p, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t.root, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead: t.head, checks: [{ name: 'test', exitCode: 0 }] })], { as: COORDINATOR });
+  assert.equal(stageOf(t.p, 'DH-1'), 'ACCEPTANCE');
+  release(t);
+  assert.equal((await t.confirm()).status, 0);
+  task(t.p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const { claim, inputs } = task(t.p, ['status', 'DH-1', '--json']);
+  assert.deepEqual([claim.baseline, inputs.taskBranch], [integrated, integrated], 'the claim moved the branch');
+  assert.equal(commands(said(t, ['next-step', 'DH-1'], 'codex:w1').replace(/^next: /gm, ''))[0], BUILD);
+  assert.deepEqual(commands(said(t, ['start'], 'codex:w1')), [BUILD]);
+  assert.ok(briefLine(t, 'codex:w1').includes(`repair: ${BUILD}`), briefLine(t, 'codex:w1'));
+});
+
+test('after a tryout that did not pass, the owner sends the task back as printed and a reviewer records the fault', () => {
+  for (const stage of ['VERIFY', 'ACCEPTANCE']) {
+    const t = tried(stage, [BLOCKER]);
+    const lines = tryoutLines({ run: RUN, workflow: 'hornbook-tryout', artifacts: t.art, gates: { 'final-gate': 'completed' }, verdict: 'blocked' }).join('\n');
+    const [, reject] = /hb task (reject DH-1 --to REVIEW .*? --as )<owner>/.exec(lines) ?? assert.fail(lines);
+    const args = [...reject.replace(/"<[^"]*>"/g, '"seen"').matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, word]) => quoted ?? word);
+    task(t.p, args.slice(0, -1), { as: 'human:robert' });
+    assert.equal(stageOf(t.p, 'DH-1'), 'REVIEW', stage);
+    const base = task(t.p, ['status', 'DH-1', '--json']).batchBaseline;
+    task(t.p, ['record', 'DH-1', 'review', '--file', writeJsonFile(t.root, 'fault.json', { base, head: t.head, findings: [{ id: 'F1', severity: 'blocker', text: BLOCKER.title }] })], { as: 'claude:reviewer' });
+    const status = task(t.p, ['status', 'DH-1', '--json']);
+    assert.deepEqual([status.stage, status.open.code.map((f) => f.finding)], ['REVIEW', ['F1']], stage);
+  }
+});
 
 test('a fault set aside with a reason does not reach the build', () => {
   const t = tried('VERIFY', [BLOCKER, SMALLER]);
@@ -140,6 +211,29 @@ test('a fault set aside with a reason does not reach the build', () => {
   // The reason can be read later in the receipt the confirmation names.
   const decision = JSON.parse(git(t.p, 'show', `${t.tip()}:${done.stdout.match(/receipts\/DH-1\/\S+-adjudication-\w+\.json/)[0]}`));
   assert.equal(decision.dispositions.find((d) => d.finding === '2-1').reason, 'the page wants it so');
+});
+
+test('a confirmation refused at the push and given again with a fault set aside takes back only the repair it kept itself', async () => {
+  const byHand = (t) => protectReference(t.p, path.join(t.art, SMALLER.repair.patch), { task: 'DH-1', actor: COORDINATOR, show: task(t.p, ['show', 'DH-1', '--json']) });
+  for (const [name, before, after] of [['nobody protected it', false, false], ['protected by hand before', true, false], ['protected by hand after', false, true]]) {
+    const t = tried('VERIFY', [BLOCKER, SMALLER]);
+    if (before) byHand(t);
+    const hook = path.join(t.remote, 'hooks/pre-receive');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const stopped = await t.confirm();
+    assert.notEqual(stopped.status, 0, name);
+    assert.deepEqual([t.receipts(), t.kept().length], [[], 2], `${name}: it stopped after the files and before the receipt`);
+    fs.rmSync(hook);
+    if (after) byHand(t);
+    const done = await t.confirm({ 'set-aside': ['2-1: the page wants it so'] });
+    assert.equal(done.status, 0, done.stderr);
+    const message = t.nextBuild();
+    assert.ok(message.includes(BLOCKER.title) && message.includes(BLOCKER.repair.sha256), name);
+    assert.ok(!message.includes(SMALLER.title), name);
+    assert.equal(message.includes(SMALLER.repair.sha256), before || after, name);
+    assert.equal(t.kept().length, before || after ? 2 : 1, name);
+  }
 });
 
 test('a task stays where it is when every fault is set aside or the tryout found none', async () => {
@@ -188,6 +282,9 @@ test('a list that no longer fits its task is not recorded, and hb names the way 
   const finished = tried('ACCEPTANCE', [BLOCKER]);
   advance(finished.p, 'DH-1', 'DONE');
   await refusal(finished, /DH-1 is finished/, /hb task new/);
+  const clean = tried('ACCEPTANCE', []);
+  advance(clean.p, 'DH-1', 'DONE');
+  assert.doesNotMatch(await refusal(clean, /DH-1 is finished/, /nothing to hand on/), /hb task new/);
 
   const moved = tried('VERIFY', [BLOCKER]);
   task(moved.p, ['pause', 'DH-1', '--reason', 'hold'], { as: COORDINATOR });

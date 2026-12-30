@@ -30,7 +30,19 @@ placeStandIn(bin, { source: nodeProgram() });
 // While the flag wait.held stands, the follower's wait does not answer, so its run goes on until something ends it.
 const heldWait = `if (process.argv[2] === 'wait' && require('fs').existsSync(${JSON.stringify(path.join(TEST_TMP, 'wait.held'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 `;
-writeFile(shim, heldWait + standInSource({ STATE: TEST_TMP, UUID: id }) + `
+// While the flag register.held stands, the next start that takes the list of exit codes is refused once, as Windows
+// refuses it while the other start holds the file.
+const heldList = `const heldFs = require('fs'), renameFile = heldFs.renameSync;
+heldFs.renameSync = (from, to) => {
+  if (String(from).endsWith('register.exits')) {
+    let held = true;
+    try { heldFs.unlinkSync(${JSON.stringify(path.join(TEST_TMP, 'register.held'))}); } catch (e) { if (e.code !== 'ENOENT') throw e; held = false; }
+    if (held) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  }
+  return renameFile(from, to);
+};
+`;
+writeFile(shim, heldWait + heldList + standInSource({ STATE: TEST_TMP, UUID: id }) + `
 // The supervisor's two-second pauses between its cancels only move its clock.
 if (process.argv.includes('--supervise')) {
   const now = performance.now.bind(performance), pause = Atomics.wait;
@@ -348,11 +360,13 @@ function newProject(t, exits) {
 for (const [how, exit] of [['refused', 2], ['failed', 1]]) {
   test('two first starts of a project: the one ' + how + ' meanwhile still gets its run', async t => {
     const asked = newProject(t, [exit]);
+    writeFile(path.join(TEST_TMP, 'register.held'), '');
     for (const { code, output } of await Promise.all([launch('run', 'demo', 'hello world'), launch('run', 'demo', 'hello world')])) {
       assert.equal(code, 0, output);
       assert.equal(output.match(RUN_ID)?.[1], id);
       assert.doesNotMatch(output, /refused|EEXIST/);
     }
+    assert.equal(fs.existsSync(path.join(TEST_TMP, 'register.held')), false, 'one start met the held list');
     assert.equal(asked(), 3);
   });
 }

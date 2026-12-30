@@ -737,6 +737,9 @@ nodes:
       return { r, errors, stopped: errors.filter((e) => /stopped:/.test(e)) };
     }
 
+    // Windows soon gives the id of an ended process to a new one: here this test's own process has the run's old id.
+    const reuseRunPid = () => put('run.pid', process.pid);
+
     // Each run below reuses one run id, so its stand-in state, runs.jsonl and the checkouts' shared run-spend.jsonl start empty.
     const fresh = () => {
       fs.rmSync(STATE, { recursive: true, force: true });
@@ -772,7 +775,8 @@ nodes:
         const verdictLine = runsLog().at(-1);
         assert.deepEqual([verdictLine.verdict, verdictLine.usd, verdictLine.tokens, verdictLine.stopped], ['blocked', 1.1, 300, reason]);
 
-        // hb run --check reads the same reason from runs.jsonl and exits 1.
+        // hb run --check reads the same reason from runs.jsonl and exits 1, also when another process has the run's old id.
+        reuseRunPid();
         provenance();
         const check = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
         assert.equal(check.status, 1, check.stderr);
@@ -817,6 +821,11 @@ nodes:
         assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
         assert.equal(r.verdict, 'blocked');
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
+        // hb ended the run's process before the refused cancel, so the run stays ended when another process has its old id.
+        reuseRunPid();
+        t.mock.method(console, 'error', () => {});
+        assert.equal((await checkRun(p, RUN, 'test:me')).status, 'completed');
+        t.mock.restoreAll();
       });
 
       // DH-934, and DH-2995 for every workflow: a run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
@@ -871,7 +880,8 @@ nodes:
         assert.equal(r.verdict, 'blocked');
         assert.ok(r.problems.includes(`spend limit: ${reason}`));
         assert.equal(r.stopped, reason);
-        // With runs.jsonl gone, --check finds the same reason in the final detail alone.
+        // With runs.jsonl gone, --check finds the same reason in the final detail alone; another process has the run's old id.
+        reuseRunPid();
         fs.rmSync(path.join(p, '.harness/runs.jsonl'));
         t.mock.method(console, 'error', () => {});
         assert.equal((await checkRun(p, RUN, 'test:me')).stopped, reason);

@@ -246,7 +246,11 @@ test('the expanded hornbook-task guards every check and waits on the previous fi
   assert.deepEqual(graph.get('review-head-r2').deps, ['review-cycle-check-r1', 'fix-check-r1', 'verify']);
   assert.deepEqual(graph.get('review-head-r3').deps, ['review-cycle-check-r2', 'fix-check-r2', 'verify']);
   for (const r of [1, 2, 3]) {
-    assert.deepEqual(graph.get(`review-cycle-check-r${r}`).deps, r === 1 ? ['fix-check-r1'] : [`fix-check-r${r}`, `review-cycle-check-r${r - 1}`]);
+    assert.deepEqual(graph.get(`review-cycle-check-r${r}`).deps, [`first-look-r${r}`, `fix-check-r${r}`, ...(r === 1 ? [] : [`review-cycle-check-r${r - 1}`])]);
+    // The first look and the review of a round start together, and nothing that judges the change waits for the look (DH-3098).
+    assert.deepEqual(graph.get(`first-look-r${r}`).deps, [`review-head-r${r}`]);
+    assert.deepEqual(graph.get(`review-r${r}`).deps, [`review-head-r${r}`]);
+    assert.deepEqual([...graph.values()].filter((n) => n.deps.includes(`first-look-r${r}`)).map((n) => n.id), [`review-cycle-check-r${r}`]);
     assert.equal(graph.get(`review-cycle-check-r${r}`).rule, 'all_done');
     assert.match(graph.get(`review-cycle-check-r${r}`).body, /rounds-ok "\$ARTIFACTS_DIR"; then echo failed; exit 1; fi/);
     assert.match(graph.get(`review-cycle-check-r${r}`).body, /approved "\$ARTIFACTS_DIR"; then echo settled; else echo open; fi/);

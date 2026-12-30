@@ -817,6 +817,13 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd,
     text = text
       .replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (provider === 'codex' ? `$${s}` : `the ${s} skill`))
       .replace(/^(\s*)#hb-claude (.*)\n/gm, (_, indent, rest) => (provider === 'claude' ? `${indent}${rest}\n` : ''))
+      // `{{model-of:<step>}}` is the provider and model of a step, as two shell words, for a script that starts an agent as
+      // that step does (DH-3098). Each provider profile renders its own.
+      .replace(/\{\{model-of:([\w-]+)\}\}/g, (all, step) => {
+        const its = models ? models[name(f)]?.[step] : { provider, model: manifest.archon.model };
+        if (!its) throw new Error(`${f}: ${all} names no AI step`);
+        return [its.provider ?? provider, its.model ?? manifest.archon.model].map((word) => `'${String(word).replaceAll("'", "'\\''")}'`).join(' ');
+      })
       .replace(/\{\{(\w+)\}\}/g, (all, k) => {
         if (!(k in tokens)) throw new Error(`${f}: unknown token ${all}`);
         return tokens[k];

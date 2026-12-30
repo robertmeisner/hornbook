@@ -150,7 +150,7 @@ async function waitForPlace(dir, setting, record, { now = Date.now, stderr = pro
 
 // A helper call starts no agent session, so it takes no place and writes no line: Archon's Claude provider runs
 // `claude plugin list --json` before every step, and a helper that waited would hold that step behind a full role.
-const HELPERS = { claude: ['plugin', 'mcp', 'config', 'doctor', 'update'], codex: ['version', 'help', 'login', 'mcp'] };
+const HELPERS = { claude: ['plugin', 'mcp', 'config', 'doctor', 'update'], codex: ['version', 'help', 'login', 'mcp', 'features'] };
 export function isHelperCall(provider, args) {
   return HELPERS[provider]?.includes(args[0]) || args.some((a) => a === '--version' || a === '--help' || a === '-h');
 }

@@ -529,6 +529,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['src/build.mjs', 'dh-31-apply'],
     ['src/util.mjs', 'isolation npm-test-script'],
     ['test/run-suite.mjs', 'changed-tier-send-backs'],
+    ['test/fixtures/first-look/agent.mjs', 'first-look'],
     ['test/test-seconds.json', 'changed-tier-budget'],
   ];
   const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));

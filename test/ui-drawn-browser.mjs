@@ -19,17 +19,11 @@ export { findBrowser, findFullBrowser } from './find-browser.mjs';
 // Starts the browser with a fresh profile in the test temp folder and returns { pid, profile, send, on, measure, close }.
 // `software3d` lets its pages draw 3D without a graphics card (DH-2892); `isolateSites` gives a frame from elsewhere a process of its own (DH-2899).
 export async function openBrowser(binary, { commandMs = 30000, software3d = false, isolateSites = false } = {}) {
-  // The driver spawns synchronously. Restore the test environment before yielding.
   const tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 'd-'));
   const cleanup = () => removeFolder(tmp);
-  const previous = process.env.TMPDIR;
-  let opening;
-  try {
-    process.env.TMPDIR = tmp;
-    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d, isolateSites });
-  } finally {
-    process.env.TMPDIR = previous;
-  }
+  // An installed Chrome on Windows does not start in the home folder of a test, so it gets the person's own; its profile is new all the same.
+  const home = process.platform === 'win32' && process.env.HB_TEST_REAL_HOME ? { USERPROFILE: process.env.HB_TEST_REAL_HOME } : {};
+  const opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs, software3d, isolateSites, env: { ...process.env, ...home, TMPDIR: tmp } });
   const browser = await opening.catch(error => {
     cleanup();
     throw error;

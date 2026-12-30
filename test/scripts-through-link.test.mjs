@@ -26,6 +26,7 @@ const scripts = [
   { script: 'scripts/scan-private-material.mjs' },
   { script: 'scripts/verify-release.mjs' },
   { script: 'components/hb-read-guard/skills/hb-delegate/delegate.mjs' },
+  { script: 'components/workflows/.shared/first-look.mjs', says: /usage: first-look/ },
   { script: 'components/workflows/.shared/judge-evidence.mjs', says: /usage: judge-evidence/ },
   { script: 'components/workflows/.shared/maintain-evidence.mjs', says: /usage: maintain-evidence/ },
   { script: 'components/workflows/.shared/maintain-report.mjs', says: /usage: maintain-report/ },

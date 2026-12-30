@@ -3,9 +3,12 @@
 // the board never sees the `backlog/` checkout and nothing done on it reaches the ledger: version 2 changes the files it
 // opens, and refuses them all when one head is not valid YAML, so the copy's heads are written validly first (DH-2962).
 // `backlog browser` serves on 127.0.0.1 unless `--host` names another address, which hb never does. The scratch folder
-// goes when the board ends: at page stop, when it exits, or when it does not answer within the wait. One board per
+// goes when the board ends: at page stop, when it exits, or when it does not answer within the wait. The wait is two
+// minutes from the moment the pinned version is in npm's cache; while npx downloads it, only npm ends a download that
+// fails, and where hb cannot tell whether it is there the wait is five minutes from the start (DH-3109). One board per
 // project key.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -17,6 +20,9 @@ import { openTarget } from './ui-open.mjs';
 
 const NAME = 'Backlog board';
 const PACKAGE = 'backlog.md@2.1.1';
+// What npm downloads for it, not the 97 MB it unpacks to (measured for Linux x64).
+const SIZE = '50 MB';
+const UNKNOWN_MS = 5 * 60000;
 const WINDOWS = process.platform === 'win32';
 
 // The reason a child failed ('' when it closed with code 0), from its last stderr line.
@@ -73,11 +79,48 @@ export function boardSpawn(cmd, args, opts) {
   return WINDOWS ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmd, ...args], { ...opts, windowsHide: true }) : spawn(cmd, args, { ...opts, windowsHide: true });
 }
 
+// npm's cache folder as npx sees it from `cwd`, an .npmrc included, or null when npm does not name it. It asks no network
+// and writes no log. The child stands in `started` while it runs, so the page ends it when it stops.
+function npmCache({ cwd, env, started, endImpl }) {
+  return new Promise((resolve) => {
+    const child = boardSpawn('npm', ['config', 'get', 'cache', '--no-update-notifier', '--logs-max=0'], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: DETACHED });
+    started.push(child);
+    const forget = () => { clearTimeout(limit); if (started.includes(child)) started.splice(started.indexOf(child), 1); };
+    const limit = setTimeout(() => { forget(); resolve(null); endImpl(child); }, 10000);
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.once('error', () => { forget(); resolve(null); });
+    child.once('close', (code) => { forget(); resolve(code === 0 && path.isAbsolute(out.trim()) ? out.trim() : null); });
+  });
+}
+
+// Looks up npm's cache once and returns a check that only looks for one file there: true when the pinned version is on
+// the computer, false when it is missing, null when hb cannot tell. npx keeps a package in a folder named by the hash of
+// its name and version, and npm writes the lock file there after all the packages.
+// shortcut: npx's own folder rule (npm 7 to 11), look again when a new npm names the folder another way.
+export async function boardVersion({ cwd, env = process.env, started, endImpl }) {
+  const cache = await npmCache({ cwd, env, started, endImpl });
+  if (!cache) return () => null;
+  const lock = path.join(cache, '_npx', createHash('sha512').update(PACKAGE).digest('hex').slice(0, 16), 'node_modules', '.package-lock.json');
+  return () => {
+    try { fs.statSync(lock); return true; } catch (e) { return e.code === 'ENOENT' ? false : null; }
+  };
+}
+
 // The `board` target: `open(key)` for the project with that key, with openTarget's answers.
-export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, tmp = os.tmpdir(), waitMs = 120000, now = Date.now }) {
+// The limits count by the steady clock, because the time of day can leap.
+export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, version = boardVersion, tmp = os.tmpdir(), waitMs = 120000, now = () => performance.now() }) {
   const boards = new Map();
   const one = (project) => {
-    let url = null, child = null, deadline = 0, drop = () => {};
+    let url = null, child = null, drop = () => {};
+    // The start, the check for the version, and since when the version is known to be there.
+    let began = 0, check = null, since = null;
+    const look = async () => {
+      if (since !== null) return true;
+      const there = (await check)();
+      if (there) since = now();
+      return there;
+    };
     return openTarget({
       name: NAME, started, note,
       current: () => url,
@@ -93,7 +136,9 @@ export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSp
           const gone = () => { url = null; drop(); };
           child.on('exit', gone);
           child.on('error', gone);
-          deadline = now() + waitMs;
+          began = now();
+          since = null;
+          check = version({ cwd: scratch, started, endImpl }).catch(() => () => null);
           return { address: `http://127.0.0.1:${port}/`, child };
         } catch (e) {
           drop();
@@ -102,12 +147,19 @@ export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSp
       },
       answers: async (address) => {
         if (await probe(address)) return true;
-        if (now() < deadline) return false;
+        const there = await look();
+        if (there === false) return false;
+        const limit = there ? waitMs : UNKNOWN_MS;
+        if (now() - (there ? since : began) < limit) return false;
         const silent = child;
         if (started.includes(silent)) started.splice(started.indexOf(silent), 1);
         await endImpl(silent);
         drop();
-        throw new Error(`it did not answer within ${Math.round(waitMs / 1000)} s`);
+        throw new Error(`it did not answer within ${Math.round(limit / 1000)} s`);
+      },
+      download: async () => {
+        const there = await look();
+        return there ? null : { size: SIZE, sure: there === false };
       },
     });
   };

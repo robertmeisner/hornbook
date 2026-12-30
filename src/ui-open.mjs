@@ -5,13 +5,14 @@
 // (src/ui-open-board.mjs, DH-1336).
 import { escapeHtml } from './ui-components.mjs';
 
-const doc = (title, body, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8">${head}<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
+const doc = (title, body, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
 
 // One target's start, at most one at a time. `current()` is the address the page already uses, `ready(address)` sets it,
 // `found()` is the read-only probe for one that already runs (its address or null), `spawn()` starts one and returns
 // { address, child }, and `answers(address)` probes it, or throws when the start has failed. A started child goes to
-// `started`, which the page ends when it stops.
-export function openTarget({ name, current, ready, found, spawn, answers, started, note }) {
+// `started`, which the page ends when it stops. `download()` is asked for each starting page: null when the program is on
+// the computer, else { size, sure }, with `sure` false where hb cannot tell whether it is being downloaded (DH-3109).
+export function openTarget({ name, current, ready, found, spawn, answers, download, started, note }) {
   let flight = null;
   const begin = async () => {
     try {
@@ -19,8 +20,10 @@ export function openTarget({ name, current, ready, found, spawn, answers, starte
       if (live) return { address: live, ready: true };
       const { address, child } = await spawn();
       const entry = { address };
-      child.on('error', (e) => { entry.error ??= e.message; });
-      child.once('exit', (code, signal) => { entry.error ??= `it exited (${signal ?? `code ${code}`})`; });
+      entry.gone = new Promise((resolve) => {
+        child.on('error', (e) => { entry.error ??= e.message; resolve(); });
+        child.once('exit', (code, signal) => { entry.error ??= `it exited (${signal ?? `code ${code}`})`; resolve(); });
+      });
       started.push(child);
       return entry;
     } catch (e) {
@@ -30,7 +33,7 @@ export function openTarget({ name, current, ready, found, spawn, answers, starte
   };
   return {
     name,
-    // { to } once the target answers, { error } when the start failed, else { starting: true }.
+    // { to } once the target answers, { error } when the start failed, else { starting: true, download }.
     async open() {
       if (current()) return { to: current() };
       const first = !flight;
@@ -39,12 +42,17 @@ export function openTarget({ name, current, ready, found, spawn, answers, starte
       // The first GET answers the starting page: a process just started does not answer yet. A probe that throws names
       // why the start failed (a board that never answers).
       const up = entry.ready || (!first && !entry.error && await answers(entry.address).catch((e) => { entry.error = e.message; note(`hb: the ${name} cannot start (${e.message})`); return false; }));
+      // A process that ends while its download is looked up is reported now, not after the look.
+      const loading = up || entry.error ? null : await Promise.race([entry.gone, download()]);
       if (entry.error) { flight = null; return { error: entry.error }; }
       if (up) { flight = null; ready(entry.address); return { to: entry.address }; }
-      return { starting: true };
+      return { starting: true, download: loading };
     },
   };
 }
+
+// What the starting page adds while its program is, or may be, downloading; nothing once it is on the computer.
+const downloadText = ({ size, sure }) => `<p>${sure ? 'It is being downloaded now' : 'A first start may be downloading it'}, once for this version: about ${escapeHtml(size)}. This can take several minutes.</p>`;
 
 // The response for a GET of `/p/<key>/open/<target>`: { location } or { status, body }.
 export async function answerOpen(targets, { parts, method, headers }) {
@@ -55,5 +63,5 @@ export async function answerOpen(targets, { parts, method, headers }) {
   const result = await target.open(parts[1]);
   if (result.to) return { location: result.to };
   if (result.error) return { status: 500, body: doc(`The ${target.name} cannot start`, `<p>The ${escapeHtml(target.name)} cannot start: ${escapeHtml(result.error)}</p><p><a href="">Try again</a></p>`) };
-  return { status: 200, body: doc(`Starting the ${target.name}`, `<p>Starting the ${escapeHtml(target.name)}. This page reloads itself until it answers.</p>`, '<meta http-equiv="refresh" content="1">') };
+  return { status: 200, body: doc(`Starting the ${target.name}`, `<p>Starting the ${escapeHtml(target.name)}. This page reloads itself until it answers.</p>${result.download ? downloadText(result.download) : ''}`, '<meta http-equiv="refresh" content="1">') };
 }

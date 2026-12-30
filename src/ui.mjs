@@ -393,6 +393,14 @@ const OLD_MS = 2 * 60000;
 const LATE_MS = 60000;
 const LATE = 'Its repository has not sent the backlog within a minute. hb ui is still asking.';
 
+// DH-3109: Archon downloads its server and its web files into its home on the first start of a version, and puts each in
+// place only when it is complete. The size is that of the download, the same for nearby versions.
+const CONSOLE_SIZE = '120 MB';
+function consoleThere(home, version) {
+  const [system, end] = process.platform === 'win32' ? ['windows', '.exe'] : [process.platform, ''];
+  return fs.existsSync(path.join(home, 'server', version, `archon-server-${system}-${process.arch}${end}`)) && fs.existsSync(path.join(home, 'web-dist', version));
+}
+
 // Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
 // --project values. Only a launch without projects or remotes uses the current folder. `restart` holds the hb command's restart facts
 // ({ execve, execPath, execArgv, entry }, DH-1599): a valid restart POST stops the page, leaving a console it started
@@ -401,7 +409,7 @@ const LATE = 'Its repository has not sent the backlog within a minute. hb ui is 
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), remotes = [], health = readUiHealth,
-    consoleSpawn, consoleEnv, consoleCheck, endImpl = endTree, boardSpawn, boardProbe, boardArchive, boardTmp, boardWaitMs,
+    consoleSpawn, consoleEnv, consoleCheck, endImpl = endTree, boardSpawn, boardProbe, boardVersion, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
@@ -744,6 +752,7 @@ export async function openUi(named = [], options = {}) {
             return { address: at(port), child };
           },
           answers: async (address) => Boolean(await health(Number(new URL(address).port))),
+          download: () => (consoleThere(home, engine) ? null : { size: CONSOLE_SIZE, sure: true }),
         });
         return entry;
       };
@@ -752,7 +761,7 @@ export async function openUi(named = [], options = {}) {
       state.consoleOf = (project) => consoleOf.get(project);
       state.open.console = { name: 'Archon console', open: (key) => consoleOf.get(byKey.get(key) ?? local[0]).target.open() };
       // DH-1336: each project's Backlog.md board, on a scratch copy of its pinned ledger, starts from its sidebar link.
-      state.open.board = boardTarget({ byKey, started, note, endImpl, spawnImpl: boardSpawn, probe: boardProbe, archive: boardArchive, tmp: boardTmp, waitMs: boardWaitMs });
+      state.open.board = boardTarget({ byKey, started, note, endImpl, spawnImpl: boardSpawn, probe: boardProbe, version: boardVersion, archive: boardArchive, tmp: boardTmp, waitMs: boardWaitMs });
     }
     if (stopping) { await finish(); return 0; }
     say(`hb: ui: http://127.0.0.1:${state.pagePort}/`);

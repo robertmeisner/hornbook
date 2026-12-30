@@ -289,12 +289,12 @@ const TEXT_READERS = [
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
   ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline ' +
     'groom-budget groom-context-pack groom-facts groom-restart groom-rounds groom-settle groom-split-state hb-archon jev-build round-wiring ' +
-    'split-drafts-reach-steps task-size workflow-plugins'],
+    'split-drafts-reach-steps task-size ui-flow ui-flow-live workflow-plugins'],
   ['components/workflows/hornbook-adjudicate/hornbook-adjudicate.yaml', 'jev-build'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
   ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],
   ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers first-look hb-archon ' +
-    'implement-complete implement-exhaustion jev-build retrospect review-contract review-range round-wiring run-suggestions task-size test-proof'],
+    'implement-complete implement-exhaustion jev-build retrospect review-contract review-range round-wiring run-suggestions task-size test-proof ui-flow ui-flow-dense'],
   // DH-2796: tests that left the quick list and start their program by path, load it through a helper or with import(), or
   // import it although more than WIDE_MODULE test files do.
   [/^(?:components\/backlog\/(?:task|(?:commands|lib)\/[^/]+)|test\/backlog-helpers)\.mjs$/, 'adjudicate-task-file-citation backlog-additive ' +

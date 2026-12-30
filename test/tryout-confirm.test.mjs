@@ -150,6 +150,8 @@ test('a confirmed task nobody holds is offered to an agent who may build, and th
   // A person cannot build a task agents build, so they read who claims it, and hb task next offers them nothing.
   assert.match(said(t, ['next-step', 'DH-1'], 'human:sam'), /its implementer \(.+\) claims it: hb task claim DH-1 --as <an implementer>/);
   assert.match(run(t.p, ['next'], { as: 'human:sam' }).stderr, /no task is available for this actor/);
+  // A proposal for several builds, which the pump and hb deliver read, stays at READY tasks.
+  assert.deepEqual(task(t.p, ['next', '--parallel', '1', '--json'], { as: 'codex:w2' }).tasks, []);
   // A trial of hb task next, so the printed claim below meets a task that is still free.
   assert.match(said(t, ['next', '--dry-run'], 'codex:w3'), /receipts\/DH-1\/\S+-claim-/);
   assert.deepEqual(nextLines(said(t, claim('codex:w2').split(' ').slice(2, 4), 'codex:w2'))[0], BUILD.replace('w1', 'w2'));

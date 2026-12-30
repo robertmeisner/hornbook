@@ -2,7 +2,7 @@
 // origin and the ledger and prints the title, the body, the command that opens it and the command that records the
 // landing. It creates no branch, receipt or file and starts no hosting program; its fetches move only origin's
 // remote-tracking refs, as every hb read does. A refusal names every cause and prints no command to run.
-import { fetchBranch, taskScript } from './archon.mjs';
+import { fetchBranch, taskScript } from './task-branch.mjs';
 import { statePath } from './names.mjs';
 import { exists, git } from './util.mjs';
 

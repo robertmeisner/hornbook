@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checksKey } from '../src/archon.mjs';
+import { checksKey } from '../src/run-verify.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));

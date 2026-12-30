@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
 import { run } from './util.mjs';
 
 const GH_ARGS = (label) => ['issue', 'list', '--label', label, '--state', 'open', '--limit', '100', '--json', 'number,title,body,url'];

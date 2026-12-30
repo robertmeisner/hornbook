@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { archonJson, launchLine, resolveTaskLaunch } from './archon.mjs';
+import { archonJson } from './archon.mjs';
+import { resolveTaskLaunch } from './run-start.mjs';
+import { launchLine } from './verdict-recording.mjs';
 import { currentWorkflow } from './names.mjs';
 import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, pendingAttempt, printedRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
 

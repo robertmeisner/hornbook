@@ -15,7 +15,7 @@ const repo = fs.mkdtempSync(path.join(TEST_TMP, 'repo-'));
 git(repo, 'init', '-q');
 const RUN = '00000000-0000-4000-8000-000000000001';
 const REF = `refs/hb/record/${RUN}`;
-// The holder blob in the form withRecordLock in src/archon.mjs writes it.
+// The holder blob in the form withRecordLock in src/verdict-recording.mjs writes it.
 const hold = (holder) => {
   const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ token: 't', at: new Date().toISOString(), ...holder })}\n` }).trim();
   git(repo, 'update-ref', REF, sha);

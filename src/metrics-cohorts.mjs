@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SIZE_CLASSES, taskSize } from '../components/backlog/lib/format.mjs';
-import { launchedText, rewriteEffort } from './archon.mjs';
+import { launchedText, rewriteEffort } from './run-effort.mjs';
 import { usdSum } from './costs.mjs';
 import { DAY, REPORT_SCHEMA, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';

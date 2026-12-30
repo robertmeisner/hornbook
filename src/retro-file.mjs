@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { appendNote } from '../components/backlog/lib/format.mjs';
-import { journalLines, taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
+import { journalLines } from './verdict-recording.mjs';
 import { git, writeJsonAtomic } from './util.mjs';
 
 // The fields a filed proposal needs, as hornbook-retro's evidence check (components/workflows/.shared/retro-evidence.mjs

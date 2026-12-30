@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { detect } from '../src/retrospect.mjs';
 import { ROOT, RUN, node, stage, useArchon } from './run-retrospective-helpers.mjs';

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { install, verify, verifyReused } from '../src/project.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';

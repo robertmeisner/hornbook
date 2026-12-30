@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { activation, groomCli } from './groom-preflight-fixture.mjs';
 import { git, makeProject, refine, task, writeJsonFile } from './backlog-helpers.mjs';
-import { runRoute } from '../src/archon.mjs';
+import { runRoute } from '../src/task-branch.mjs';
 import { releaseOrder } from '../src/changes.mjs';
 // A namespace, so the reproduction reaches its assertions on code that lacks the new check.
 import * as session from '../src/session.mjs';

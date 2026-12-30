@@ -14,7 +14,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { checkRun, journalLines, lastAttemptOf, prepareRecovery, runRoute } from '../src/archon.mjs';
+import { prepareRecovery } from '../src/run-resume.mjs';
+import { runRoute } from '../src/task-branch.mjs';
+import { checkRun, journalLines, lastAttemptOf } from '../src/verdict-recording.mjs';
 import { recoverRun } from '../src/detach.mjs';
 import { cleanRemove } from '../src/clean.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -772,7 +774,7 @@ test('a released claim cannot be continued, and recovery does not create one', a
 // lock that another live process keeps fails one case and then fails the next at once instead of waiting for it again.
 describe('fresh() clears the record locks earlier cases left', () => {
   const RECORD = 'refs/hb/record/00000000-0000-4000-8000-0000000000fe';
-  // The holder blob in the form withRecordLock in src/archon.mjs writes it.
+  // The holder blob in the form withRecordLock in src/verdict-recording.mjs writes it.
   const plant = (pid) => {
     const sha = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ host: os.hostname(), pid, token: 't', at: new Date().toISOString() })}\n` }).stdout.trim();
     git(p, 'update-ref', RECORD, sha);

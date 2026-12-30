@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
 import { stateRel } from './names.mjs';
 import { readActive, readLedger, verify } from './project.mjs';
 import { git, run, sha256 } from './util.mjs';

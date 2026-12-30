@@ -16,7 +16,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { placeFolder } from './place-folder.mjs';
-import { checkRun, lineWait, runArtifactsOf, untilStarted, waitRun, withRecordLock } from '../src/archon.mjs';
+import { untilStarted } from '../src/run-answer.mjs';
+import { lineWait, waitRun } from '../src/run-wait.mjs';
+import { checkRun, withRecordLock } from '../src/verdict-recording.mjs';
+import { runArtifactsOf } from '../src/run-verify.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { countWindow, readMetricSources, timestamp } from '../src/metrics.mjs';
@@ -307,7 +310,7 @@ beforeEach(() => {
   });
 
   test('the last answer holds for a quiet log of a running run, and for less than two minutes', async (t) => {
-    const { statusAsker } = await import('../src/archon.mjs');
+    const { statusAsker } = await import('../src/run-wait.mjs');
     assert.equal(typeof statusAsker, 'function', 'the shared helper exists');
     const file = quietLog(t);
     const grow = () => fs.appendFileSync(file, '{"type":"step"}\n');

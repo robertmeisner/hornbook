@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { failedCheckDetails } from '../src/archon.mjs';
+import { failedCheckDetails } from '../src/run-verify.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'failed-check-'));

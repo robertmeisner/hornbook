@@ -4,7 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine, taskScript, TERMINAL_RUN } from './archon.mjs';
+import { archonJson } from './archon.mjs';
+import { TERMINAL_RUN } from './run-resume.mjs';
+import { otherEngineTaskRows } from './run-prepare.mjs';
+import { taskScript } from './task-branch.mjs';
+import { isOperatorStop, operatorStops } from './run-stops.mjs';
+import { settledRunLine } from './verdict-recording.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
@@ -15,7 +20,7 @@ import { git, sha256 } from './util.mjs';
 const checks = 'Independently reconcile original host launches, Archon history, run and stop records and ledger decisions. '
   + 'Stop all writers across checkouts, hosts and containers. Keep work blocked if any evidence is uncertain.';
 const conflict = reason => { throw new Error(reason + '. ' + checks); };
-// The two reasons hb itself marks a task result unfinished with (src/archon.mjs); a finished task settles them (DH-2171).
+// The two reasons hb itself marks a task result unfinished with (src/verdict-recording.mjs); a finished task settles them (DH-2171).
 const SETTLED_UNFINISHED = ['receipts not recorded', 'delivery or receipts refused'];
 
 // The task's stage through the installed task reader that authorize has just verified; null when it cannot be read.

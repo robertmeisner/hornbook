@@ -2,7 +2,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { stepRecords } from '../src/archon.mjs';
+import { stepRecords } from '../src/run-verify.mjs';
 import assert from 'node:assert/strict';
 import { buildGraph, readActive, readJournal } from '../src/ui-workflows.mjs';
 import { renderFlow } from '../src/ui-flow.mjs';

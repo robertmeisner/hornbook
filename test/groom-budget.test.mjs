@@ -9,7 +9,7 @@ import test from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkSessionRules } from '../src/build.mjs';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { countStep } from '../src/evidence.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';

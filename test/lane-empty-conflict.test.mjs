@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { git, task } from './backlog-helpers.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { COORD, fixture, message } from './lane-fixture.mjs';
 

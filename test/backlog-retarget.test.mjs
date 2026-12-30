@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setField } from '../components/backlog/lib/format.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
-import { appendRunsLine } from '../src/archon.mjs';
+import { appendRunsLine } from '../src/verdict-recording.mjs';
 import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { commitOnTaskBranch, fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { armRace, second } from './backlog-optimisation-helpers.mjs';

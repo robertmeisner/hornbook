@@ -76,7 +76,7 @@ function bindPage(server, port) {
 
 // DH-1696: the Archon home of a project's own console, { home, engine }, or null. A project whose run journal records a
 // home outside the shared base (its own ARCHON_HOME, DH-1693) has one, on the engine its folder names, as
-// listingEntries in src/archon.mjs reads it.
+// listingEntries in src/run-listings.mjs reads it.
 function ownHome(dir, base) {
   const homes = [...readJournal(dir).homes].map((h) => path.resolve(h)).filter((h) => path.resolve(archonBase({ ARCHON_HOME: h })) !== path.resolve(base));
   // shortcut: a Set keeps each home's first place, so a home used again after another is not taken as the newest; read rows in order if projects switch homes back.

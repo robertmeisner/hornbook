@@ -1,7 +1,8 @@
 // When the delivery retrospective is due (DH-1459): the first deliveryRetro threshold (hours, accepted tasks, landed
 // lanes) reached since the last passed hornbook-retro run, as the run journal records it. The rule is pure; the reader
 // takes the facts from the project's run journal, its closed lanes and the ledger.
-import { journalLines, taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
+import { journalLines } from './verdict-recording.mjs';
 import { landedLaneTimes } from './lane.mjs';
 import { deliveryRetroSetting, readProjectManifest } from './manifest.mjs';
 import { manifestName, manifestPath } from './names.mjs';

@@ -5,7 +5,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { checkRun, verifyRun, waitRun } from '../src/archon.mjs';
+import { waitRun } from '../src/run-wait.mjs';
+import { checkRun } from '../src/verdict-recording.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { writeJson } from '../src/util.mjs';
 import { HB, RUN, archon, calls, node, stage, useArchon } from './run-retrospective-helpers.mjs';
 

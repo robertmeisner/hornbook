@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/run-costs.mjs';
 import { statePath } from '../src/names.mjs';
 import { fixtures, run, tmp } from './backlog-helpers.mjs';
 

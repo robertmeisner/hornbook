@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { setup, git, makeReady, task, advance } from './backlog-helpers.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { readJson, storeDir, writeJson } from '../src/util.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { pinnedEngine, preparedProviderReceipt, requirePrepared, thawWorkflowSources } from './archon-fixtures.mjs';

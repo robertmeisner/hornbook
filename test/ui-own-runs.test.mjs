@@ -11,14 +11,17 @@ import { T0, box, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import * as own from '../src/ui-own-runs.mjs';
 import { ownRunsReader } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
-import * as archon from '../src/archon.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import * as runCancel from '../src/run-cancel.mjs';
+import * as runListings from '../src/run-listings.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { writeJson } from '../src/util.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { readJournal, runHref } from '../src/ui-workflows.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { whenReady } from '../components/backlog/lib/process-tree.mjs';
+
+const archon = { ...runCancel, ...runListings };
 
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const cb = { id: 'cb1' };

@@ -17,7 +17,7 @@ const notedTexts = (file) => {
 };
 
 // null when there is nothing to note (no task, no file, a blank file); otherwise { task, status: 'noted' } or
-// { task, status: 'failed', error }. runTask is the task-script runner the caller supplies (src/archon.mjs passes its bounded one).
+// { task, status: 'failed', error }. runTask is the task-script runner the caller supplies (src/verdict-recording.mjs passes its bounded one).
 export function noteTaskRecord(record, { runTask }) {
   const task = taskIdOf(record);
   if (!task || !record.artifacts) return null;

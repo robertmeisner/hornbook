@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { resumeDecision } from '../src/archon.mjs';
+import { resumeDecision } from '../src/run-resume.mjs';
 import { fixtures, run, task, taskPath } from './backlog-helpers.mjs';
 
 const question = 'coordinator: Which interpretation?';

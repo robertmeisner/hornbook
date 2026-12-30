@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
-import { taskScript } from '../src/archon.mjs';
+import { taskScript } from '../src/task-branch.mjs';
 import { keptHostSetup, runHostCheck } from '../src/integrate.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
 import * as reader from '../src/task-reads.mjs';

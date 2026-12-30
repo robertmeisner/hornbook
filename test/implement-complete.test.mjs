@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { archonCommand } from './fixture-archon-command.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { readRunInput, runInputLine } from '../src/archon.mjs';
+import { readRunInput, runInputLine } from '../src/run-preflight.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 

@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
-import { groomIdentity, integrityProblems, limitOutcome, limitVerdict, releasedGroomWorkflow, verifyRun } from '../src/archon.mjs';
+import { groomIdentity } from '../src/verdict-recording.mjs';
+import { integrityProblems, limitOutcome, limitVerdict, releasedGroomWorkflow, verifyRun } from '../src/run-verify.mjs';
 import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 

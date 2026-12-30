@@ -2,7 +2,7 @@
 // `launch_failed`, such as one whose workspace it could not create) has no provenance to check. hb run --check and --wait
 // record it once in runs.jsonl as `launch-failed`, with Archon's cause and the incomplete workspace Archon names, and
 // report the command that removes that workspace. hb deletes nothing: Archon asks for the folder to be inspected first.
-import { appendRunsLine, journalLines, settledRunLine, withRecordLock } from './archon.mjs';
+import { appendRunsLine, journalLines, settledRunLine, withRecordLock } from './verdict-recording.mjs';
 import { INTEGRATE, closeIntegrate } from './integrate.mjs';
 import { currentWorkflow } from './names.mjs';
 

@@ -16,7 +16,7 @@ import { formatImpact, previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { previewGit } from '../src/upgrade-preview-git.mjs';
-import { runRoute } from '../src/archon.mjs';
+import { runRoute } from '../src/task-branch.mjs';
 import { snapshotDir } from '../src/resolve.mjs';
 import { RELEASE_LOCK } from '../src/names.mjs';
 

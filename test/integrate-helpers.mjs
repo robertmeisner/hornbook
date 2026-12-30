@@ -8,7 +8,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import { advance, commitOnTaskBranch, fixedFile, git, makeReady, setup, sharedSnapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
-import { checkRun, runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
+import { checkRun } from '../src/verdict-recording.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
 import './archon-stand-in.mjs'; // Under Bun, makes hb's supervisor load the shim below (DH-1911).

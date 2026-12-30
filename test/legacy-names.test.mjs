@@ -9,7 +9,7 @@ import test from 'node:test';
 import { placeStandIn } from './stand-in-binary.mjs';
 process.env.HB_TEST_TMP ||= path.join(os.tmpdir(), 'hb-test-tmp');
 const { TEST_TMP } = await import('./temp-root.mjs');
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { activate, install, readActive, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { lockPath, manifestPath, statePath } from '../src/names.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';

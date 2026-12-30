@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { publishStandInState } from './archon-stand-in.mjs';
 import { ROOT, STATE, UUID, interruptedLines, p, publish, reset, status, subs, taskRun, worktree } from './cut-off-project.mjs';
-import { releaseStaleRun } from '../src/archon.mjs';
+import { releaseStaleRun } from '../src/run-cancel.mjs';
 
 beforeEach(reset);
 
@@ -77,7 +77,7 @@ test('a run Archon already shows completed is left alone, not abandoned or recor
 test('a run that completes while the release waits for its record lock is not recorded interrupted', async () => {
   publish(taskRun(null));
   const holder = spawn(process.execPath, ['--input-type=module', '-e', `
-    import { withRecordLock } from './src/archon.mjs';
+    import { withRecordLock } from './src/verdict-recording.mjs';
     await withRecordLock(process.argv[1], process.argv[2], async () => {
       process.stdout.write('locked');
       for await (const chunk of process.stdin) {}

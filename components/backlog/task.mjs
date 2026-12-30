@@ -346,7 +346,7 @@ export function guardReadOnly() {
   if (readonly) {
     const same = (a, b) => path.resolve(call.project, a).toLowerCase() === path.resolve(call.project, b).toLowerCase();
     const origin = git(call.project, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
-    // A run on a private route names that route by its opaque identity (src/archon.mjs, readOnlyValue).
+    // A run on a private route names that route by its opaque identity (src/run-prepare.mjs, readOnlyValue).
     if (readonly === '1' || (call.route.key && readonly === `hb-workflow:${call.route.key}`) || call.route.matchesReadOnly?.(call.project, readonly)
       || (origin && (origin === readonly || (!/^[a-z+]+:\/\//i.test(origin) && same(origin, readonly))))) {
       throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');

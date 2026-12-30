@@ -9,7 +9,7 @@ import { advance, git, ledgerTip, makeReady, run, setup, stageOf, task, writeJso
 import { hbHere } from './hb-here.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
-import { preflightRun, readRunInput } from '../src/archon.mjs';
+import { preflightRun, readRunInput } from '../src/run-preflight.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { protectReference } from '../src/deliverables.mjs';
 import { hostPath, importHost } from '../src/host.mjs';

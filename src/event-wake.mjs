@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TERMINAL_RUN } from './archon.mjs';
+import { TERMINAL_RUN } from './run-resume.mjs';
 import { claimWake } from './project-events.mjs';
 
 export const NOTICE = 'Local work needs attention. Read project events.';

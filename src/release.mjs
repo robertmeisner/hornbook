@@ -14,7 +14,7 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { applySetup } from './apply.mjs';
 import { changedPaths } from './setup-files.mjs';
-import { taskScript } from './archon.mjs';
+import { taskScript } from './task-branch.mjs';
 import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';

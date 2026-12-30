@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { preserveDeliverables, protectReference } from '../src/deliverables.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');

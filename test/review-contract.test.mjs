@@ -6,7 +6,10 @@ import { spawnSync } from 'node:child_process';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { expandRounds } from '../src/build.mjs';
-import * as archon from '../src/archon.mjs';
+import * as runVerify from '../src/run-verify.mjs';
+import * as verdictRecording from '../src/verdict-recording.mjs';
+
+const archon = { ...runVerify, ...verdictRecording };
 const { buildBatch, reviewContract, reviewProblems } = archon;
 
 const yaml = fs.readFileSync('components/workflows/hornbook-task/hornbook-task.yaml', 'utf8');

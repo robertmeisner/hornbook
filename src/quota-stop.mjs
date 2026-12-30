@@ -1,6 +1,6 @@
 // A verified provider usage-limit stop (DH-1172): what Archon's typed events say about a run that waits for, or failed on,
 // an exhausted subscription, read from one `workflow get --verbose --events` answer. Pure: nothing here reads Archon or
-// writes a file; src/archon.mjs reads, takes the run's record lock and records the one entry per occurrence this builds.
+// writes a file; src/run-stops.mjs reads, takes the run's record lock and records the one entry per occurrence this builds.
 //
 // Only `node_failed.data.provider_failure.class = quota_exhausted` counts. Prose, a transient rate limit, an auth, spend
 // or operator stop, and a generic pause are never a quota signal, and the raw `evidence` text of a failure is never copied.

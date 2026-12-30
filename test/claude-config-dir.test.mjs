@@ -13,7 +13,12 @@ import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
-import { checkRun, journalLines, verifyRun, launchEnv, prepareRecovery, prepareRun, runEnv, runWorkflow } from '../src/archon.mjs';
+import { launchEnv, runEnv } from '../src/archon.mjs';
+import { prepareRecovery } from '../src/run-resume.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
+import { checkRun, journalLines } from '../src/verdict-recording.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import * as claudeConfigModule from '../src/claude-config.mjs';
 
 const { claudeConfig, claudeConfigLine, claudeEnv, folderInForce } = claudeConfigModule;

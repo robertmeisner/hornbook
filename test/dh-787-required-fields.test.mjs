@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { preflightReport, preflightRun } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { git, ledgerTip, refine, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 

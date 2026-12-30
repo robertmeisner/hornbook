@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 // A namespace import, so the cases before the helper existed fail on their assertions rather than on the import.
-import * as archon from '../src/archon.mjs';
+import * as archon from '../src/verdict-recording.mjs';
 import { pumpCycle } from '../src/pump.mjs';
 import { git, run } from '../src/util.mjs';
 import { removeFolder } from './remove-folder.mjs';

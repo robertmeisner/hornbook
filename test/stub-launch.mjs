@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { prepareRun, writeDeliveryLine } from '../src/archon.mjs';
+import { prepareRun } from '../src/run-prepare.mjs';
+import { writeDeliveryLine } from '../src/verdict-recording.mjs';
 import { git } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 

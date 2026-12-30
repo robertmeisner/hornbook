@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { CHECKPOINT, checkpointWork, declares } from '../src/archon.mjs';
+import { CHECKPOINT, checkpointWork, declares } from '../src/verdict-recording.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');

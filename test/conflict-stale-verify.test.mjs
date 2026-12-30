@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkTaskBranch } from '../src/archon.mjs';
+import { checkTaskBranch } from '../src/task-branch.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ID = 'DH-9001';

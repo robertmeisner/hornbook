@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { verifyRun } from '../src/archon.mjs';
+import { verifyRun } from '../src/run-verify.mjs';
 import { doctor, printDoctor, rtkHookReport, rtkVersion } from '../src/doctor.mjs';
 import { countStep, pipedKind, transcriptFolder } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';

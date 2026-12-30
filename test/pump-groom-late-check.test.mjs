@@ -4,7 +4,7 @@
 // Archon, provider or network.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import * as pump from '../src/pump.mjs';
 import { fixtures, task } from './backlog-helpers.mjs';
 

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
-import { retireSettledRun } from '../src/archon.mjs';
+import { retireSettledRun } from '../src/run-cancel.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { cancelDetached } from '../src/detach.mjs';
 import { builderIdentity } from '../src/build.mjs';

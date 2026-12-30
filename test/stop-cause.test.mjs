@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { buildBatch, runRoute } from '../src/archon.mjs';
+import { runRoute } from '../src/task-branch.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { calculateReport, formatReport } from '../src/runs.mjs';
 import { git, tmp } from './backlog-helpers.mjs';
 

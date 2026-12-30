@@ -8,7 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { buildBatch, roundProblems } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
+import { roundProblems } from '../src/run-verify.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 

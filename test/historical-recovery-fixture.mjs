@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';

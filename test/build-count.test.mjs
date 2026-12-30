@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { sha256 } from '../src/util.mjs';
-import { taskRunLimitCheck } from '../src/archon.mjs';
+import { taskRunLimitCheck } from '../src/run-prepare.mjs';
 
 test('a reservation counts once from before listing through naming, apart from older runs', () => {
   const owner = { host: 'local', pid: 123 };

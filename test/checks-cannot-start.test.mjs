@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { checksBlockedProblem } from '../src/archon.mjs';
+import { checksBlockedProblem } from '../src/run-verify.mjs';
 
 const gate = path.resolve(process.env.HB_TEST_GATE ?? 'components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');

@@ -6,7 +6,7 @@ import { report } from '../src/report.mjs';
 import { liveLine } from '../src/ui-board.mjs';
 import { trackRow } from '../src/ui-run-tracks.mjs';
 import { activeRows } from '../src/ui-workflows.mjs';
-import { neverStarted } from '../src/archon.mjs';
+import { neverStarted } from '../src/run-cancel.mjs';
 
 const now = '2026-12-12T12:00:00Z';
 for (const fields of [{ active_nodes: ['review-r1'] }, { current_step_name: 'review-r1' },

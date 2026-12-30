@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
-import { settleFailedLaunch } from '../src/archon.mjs';
+import { settleFailedLaunch } from '../src/run-start.mjs';
 import { sha256 } from '../src/util.mjs';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();

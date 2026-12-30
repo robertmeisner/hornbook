@@ -193,7 +193,7 @@ test('a build that was cancelled before any step failed counts as interrupted, n
   add('fast-lane', 'r2', { problems: ['review not started: fast lane check failed; use the full route'] });
   // Reused checks (the lines hb itself writes): the final commit's key is unknown while the final gate has not completed, which
   // is no failure; a key no gate printed, or one that differs after a completed final gate, is.
-  const { checksProblems } = await import('../src/archon.mjs');
+  const { checksProblems } = await import('../src/run-verify.mjs');
   const checks = [{ name: 'test', key: 'k1', reused: true }], verify = [{ nodeId: 'verify', state: 'completed', outputPreview: 'checks key k1 reused from implement' }];
   const [unknownKey, ...rest] = checksProblems(verify, checks, null);
   assert.match(unknownKey, /^checks mismatch: .* key is none$/); assert.deepEqual(rest, []);
@@ -437,7 +437,7 @@ test('a failed-state stop and a run without stops keep their full wall time', as
 // DH-2897: a run record keeps 1,000 characters of a step's error, enough for the cause at its end (the record hb writes is
 // checked in test/run-settled-check.test.mjs), and the report reads such a record as it reads an older one.
 test('a new run record keeps 1,000 characters of an error of 1,200, and hb runs report reads it as before', async () => {
-  const { nodeErrorsOf } = await import('../src/archon.mjs');
+  const { nodeErrorsOf } = await import('../src/run-verify.mjs');
   const { calculateReport } = await import('../src/runs.mjs');
   const said = 'the lock file names a package nobody installed; '.repeat(25).slice(0, 1200);
   const nodeErrors = nodeErrorsOf?.([{ nodeId: 'verify', state: 'failed', error: said }, { nodeId: 'implement', state: 'completed', error: 'no failure' }]);

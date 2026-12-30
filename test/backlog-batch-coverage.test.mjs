@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // DH-775: a passed, approved run whose review covers something that is no code finding of the task is still recorded.

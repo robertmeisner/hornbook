@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtures, refine, run, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { preflightRun } from '../src/run-preflight.mjs';
 import { projectIo } from '../src/pump.mjs';
 
 const OLD = 'codex:old', NEW = 'claude:new', OWNER = 'human:robert';

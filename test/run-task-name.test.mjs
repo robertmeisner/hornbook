@@ -1,7 +1,7 @@
 // DH-2169: the task a run works on is read from its message; a run with no task reads as none, not its first word.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { taskOf } from '../src/archon.mjs';
+import { taskOf } from '../src/run-cancel.mjs';
 
 test('a run whose message starts with an ordinary word has no task', () => {
   assert.equal(taskOf({ user_message: 'Provider spend view this week' }), null);

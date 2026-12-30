@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { checksExpected, checksKey, checksProblems } from '../src/run-verify.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { EXECUTION, GATE, SHARED, mkRepo, postFixAt, tieredRepo } from './check-reuse-fixture.mjs';

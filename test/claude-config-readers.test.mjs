@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { preflightReport } from '../src/archon.mjs';
+import { preflightReport } from '../src/run-preflight-report.mjs';
 import { agentAuth, claudeRtk, doctor, doctorProbe, nextSteps, skillWarnings } from '../src/doctor.mjs';
 import { transcriptFolder, workflowEvidence } from '../src/evidence.mjs';
 import { claudeSkillsRoot, install, verifyReused } from '../src/project.mjs';

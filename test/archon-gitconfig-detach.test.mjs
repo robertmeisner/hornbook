@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { runWorkflow } from '../src/archon.mjs';
+import { runWorkflow } from '../src/run-start.mjs';
 import { cancelDetached, launchDetached, runEnvOf } from '../src/detach.mjs';
 import { harnessPath, personalSources } from '../src/archon-gitconfig.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';

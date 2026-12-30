@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { buildBatch } from '../src/archon.mjs';
+import { buildBatch } from '../src/verdict-recording.mjs';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { fixtures, ledgerTip, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';

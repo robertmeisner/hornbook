@@ -486,6 +486,8 @@ test("the pump's log says that the check runs, then that it has passed, and that
 
 const headOf = (p, id) => git(p.remote, 'rev-parse', `refs/heads/hb/task/${id}`);
 const yes = (p, ...ids) => { const r = run(p.project, ['land-yes', ...ids.map((id) => `${id}@${headOf(p, id)}`)], { as: COORD }); assert.equal(r.status, 0, r.stderr); };
+const DOUBT = 'a measurement raised a doubt';
+const takeBack = (project, id) => { const r = run(project, ['land-yes', id, '--take-back', '--reason', DOUBT], { as: COORD }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
 const early = (p, ids) => {
   const prep = lanePrep(p.project, ids, { byPump: true, beforeYes: true });
   assert.equal(prep.ok, true, prep.lines.join('\n'));
@@ -494,7 +496,7 @@ const early = (p, ids) => {
 };
 const land = (p) => laneLand(p.project, { actor: COORD });
 
-test('hb lane land pushes no early landing while a yes is missing or names an older commit, or a task was paused or sent back after it', () => {
+test('hb lane land pushes no early landing while a yes is missing, names an older commit or was taken back, or a task was paused or sent back after it', () => {
   const p = fixture();
   // DH-1 has a yes to the commit that was reviewed first and is then reviewed again at a newer one.
   yes(p, 'DH-1');
@@ -509,12 +511,15 @@ test('hb lane land pushes no early landing while a yes is missing or names an ol
   yes(p, 'DH-2');
   attempt(); // DH-1 has only the yes to the older commit
   yes(p, 'DH-1');
+  takeBack(p.project, 'DH-1');
+  attempt();
+  yes(p, 'DH-1');
   task(p.project, ['pause', 'DH-2', '--reason', 'hold it'], { as: COORD });
   attempt();
   task(p.project, ['resume', 'DH-2', '--channel', 'chat: go on'], { as: 'human:robert' });
   task(p.project, ['reject', 'DH-2', '--to', 'IMPLEMENTING', '--reason', 'one more change', '--channel', 'chat: send it back'], { as: 'human:robert' });
   attempt();
-  for (const [i, why] of [/DH-1 .*yes/, /DH-2 is paused/, /DH-2 is at READY, not VERIFY/].entries()) assert.match(refused[i], why);
+  for (const [i, why] of [/DH-1 .*yes/, new RegExp(`DH-1 .*yes.*${DOUBT}`), /DH-2 is paused/, /DH-2 is at READY, not VERIFY/].entries()) assert.match(refused[i], why);
   // A lane rebuilt without the task that was sent back is still an early landing.
   laneSplit(p.project, ['DH-2']);
   assert.equal(laneStatus(p.project).beforeYes, true);
@@ -562,6 +567,46 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
   assert.equal(land(p).ok, true);
   assert.notEqual(originMain(p), main);
   assert.equal(checksRun(p), spent);
+});
+
+test('a yes taken back stops the push of an ordinary pump landing until it is given again, without a second check', () => {
+  const p = fixture();
+  yes(p, 'DH-1', 'DH-2');
+  assert.equal(lanePrep(p.project, ['DH-1', 'DH-2'], { byPump: true }).ok, true);
+  // The check reads no yes, so one taken back just before it stands for one taken back while it runs. The coordinator
+  // works in a linked worktree, whose state folder knows no lane.
+  const linked = path.join(p.root, 'linked');
+  git(p.project, 'worktree', 'add', '-q', '--detach', linked);
+  const answer = takeBack(linked, 'DH-1');
+  assert.equal(laneCheck(p.project).ok, true);
+  const main = originMain(p), next = () => laneStatus(p.project).lines.at(-1);
+  const refusal = message(() => land(p));
+  assert.equal(originMain(p), main);
+  assert.match(refusal, new RegExp(`DH-1.*${DOUBT}`));
+  assert.doesNotMatch(refusal, /DH-2@/);
+  for (const said of [answer, refusal, next()]) {
+    assert.ok(said.includes(`hb task land-yes DH-1@${headOf(p, 'DH-1')} --as ${COORD}`), said);
+    assert.match(said, /hb lane land --as/);
+    assert.match(said, /hb lane drop/);
+  }
+  const spent = checksRun(p);
+  yes(p, 'DH-1');
+  assert.equal(next(), 'next: hb lane land --as <coordinator>');
+  assert.equal(land(p).ok, true);
+  assert.notEqual(originMain(p), main);
+  assert.equal(checksRun(p), spent);
+});
+
+test('a lane prepared by hand lands although a yes was taken back, and the answer says so', () => {
+  const p = fixture();
+  yes(p, 'DH-1');
+  assert.equal(lanePrep(p.project, ['DH-1', 'DH-2']).ok, true);
+  assert.match(takeBack(p.project, 'DH-1'), /by hand/);
+  assert.equal(laneCheck(p.project).ok, true);
+  assert.equal(laneStatus(p.project).next, 'hb lane land --as <coordinator>');
+  const main = originMain(p);
+  assert.equal(land(p).ok, true);
+  assert.notEqual(originMain(p), main);
 });
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };

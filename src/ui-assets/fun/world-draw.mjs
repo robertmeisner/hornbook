@@ -3,6 +3,8 @@
 // server draws the choice of worlds with chooser(). page.mjs lays each drawing over what stands there, as it does alone.
 import { FINISHED, attention, escape, folded, headline, known, minutes, rest, unbroken } from './draw.mjs';
 import { strip } from './flow.mjs';
+import { once } from './now.mjs';
+import { joined } from './past.mjs';
 import { drawCard } from './world-card.mjs';
 
 const SHOWN = 12;
@@ -50,10 +52,10 @@ const soundButton = (is) => (is ? `<button type="button" class="fun-play" data-k
 
 /** `over` is what world-page.mjs shows: { told, about, open (`all`, `done` or null), folded, sound (the state of sound-switch.mjs), legend, card (the lines of card-name.mjs) }. */
 export function drawOver(state, view, over) {
-  const shown = known(state, view), { told, about, open, legend, card } = over;
+  const shown = once(known(state, view)), { told, about, open, legend, card } = over;
   const panel = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-label="${title}"${open === name && !over.folded ? '' : ' hidden'}>${inner}</section>`;
   const tab = (name, title) => `<button type="button" class="fun-play" data-key="open:${name}" data-open="${name}" aria-expanded="${open === name}">${title}</button>`;
-  return `<div class="fun-head" data-key="head">${headline(state, view)}${attention(shown, view)}</div>${drawCard(about)}`
+  return `<div class="fun-head" data-key="head">${headline(shown, view)}${attention(shown, view)}</div>${drawCard(about)}`
     + `<div class="fun-parts" data-key="parts"><div class="fun-tabs" data-key="tabs">${over.folded ? '' : tab('all', 'Everything<span> here</span>') + tab('done', 'Finished<span> work</span>')}${soundButton(over.sound)}<button type="button" class="fun-play" data-key="open:fold" data-open="fold">${over.folded ? 'Show the words' : 'Hide<span> the words</span>'}</button></div>`
-    + `${panel('all', 'Everything here', everything(told, (none) => `<p class="fun-quiet">${rest(state, none)}</p>`, legend, card))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view)}`;
+    + `${panel('all', 'Everything here', everything(told, (none) => `<p class="fun-quiet">${rest(state, none)}</p>`, legend, card))}${panel('done', 'Finished work', FINISHED)}</div>${strip(view.history ? { ...view, history: joined(view.history, state.projects) } : view)}`;
 }

@@ -2,7 +2,7 @@
 // which tasks went from one station to another, what was going on at a time and how much. Pure, like now.mjs. A step
 // that does not say where its task went is decided by what follows it, then by the task's present stage; where these do
 // not tell either, no move is counted.
-import { STATIONS, worthTelling } from './now.mjs';
+import { STATIONS, UNREADABLE, homes, unread, worthTelling } from './now.mjs';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
 const KEPT = 3 * DAY, LATELY = 600000, OWN_RUN = 300000;
@@ -84,11 +84,11 @@ function track(id, events, info) {
 
 // What the events of one project come to, worked out once: { tracks: task → { moves, gone }, moves, born, runs, landings }.
 const known = new WeakMap();
+// A landing's record keeps when it began, so its start is an event as well.
+const began = (project) => [...project.events.filter((e) => e.kind === 'landing-ended'), ...(project.landing ? [project.landing] : [])].filter((l) => l.begun).map(({ id, tasks, begun }) => ({ kind: 'landing-started', id, tasks, at: begun }));
 function read(project) {
   if (known.has(project)) return known.get(project);
-  // A landing's record keeps when it began, so its start is an event as well.
-  const began = [...project.events.filter((e) => e.kind === 'landing-ended'), ...(project.landing ? [project.landing] : [])].filter((l) => l.begun).map(({ id, tasks, begun }) => ({ kind: 'landing-started', id, tasks, at: begun }));
-  const events = once([...project.events, ...began].filter(worthTelling)), tasks = new Map(), runs = new Map(), landings = new Map(), first = new Map();
+  const events = once([...project.events, ...began(project)].filter(worthTelling)), tasks = new Map(), runs = new Map(), landings = new Map(), first = new Map();
   const add = (map, key, value) => { if (!map.has(key)) map.set(key, []); map.get(key).push(value); };
   for (const e of events) {
     for (const id of e.tasks ?? (e.task ? [e.task] : [])) add(tasks, id, e);
@@ -113,8 +113,27 @@ function read(project) {
   return value;
 }
 
+// The history with each backlog told once, for the `projects` of a state. The runs and landings of one checkout are not in
+// the record of another, and a move is only known from all of them. So the checkouts of one backlog share a record,
+// `whole`, that joins theirs; its moves are those of the first, and the others `repeat` it. Each keeps its own runs and
+// landings beside it. It stays the same object while the history does, as read() works it out once for each.
+const joins = new WeakMap();
+export function joined(history, projects) {
+  const home = homes(projects).map((h) => h.key), said = JSON.stringify(projects.map((p, i) => [p.key, home[i]])), had = joins.get(history.projects);
+  if (had?.said === said) return { ...history, projects: had.projects };
+  const homeOf = new Map(projects.map((p, i) => [p.key, home[i]])), wholes = new Map();
+  for (const key of new Set(home)) {
+    const own = history.projects.filter((h) => homeOf.get(h.key) === key), first = own.find((h) => h.key === key);
+    if (first && own.length > 1) wholes.set(key, { ...first, landing: null, events: once(own.flatMap((h) => [...h.events, ...began(h)])), tasks: Object.assign({}, ...own.filter((h) => h !== first).map((h) => h.tasks), first.tasks) });
+  }
+  const value = { said, projects: history.projects.map((h) => { const whole = wholes.get(homeOf.get(h.key)); return whole ? { ...h, whole, repeats: h.key !== whole.key } : h; }) };
+  joins.set(history.projects, value);
+  return { ...history, projects: value.projects };
+}
+const wholeOf = (project) => project.whole ?? project;
+
 // The moves of a project after `from` until `to`, each { task, from, to, at }.
-export const moves = (project, from = -Infinity, to = Infinity) => read(project).moves.filter(({ at }) => time(at) > from && time(at) <= to);
+export const moves = (project, from = -Infinity, to = Infinity) => (project.repeats ? [] : read(wholeOf(project)).moves).filter(({ at }) => time(at) > from && time(at) <= to);
 
 // Whether a run or a landing was open at `t`: its last event by then is no end. One whose end was never recorded leaves
 // when the next one begins (`next`), at the latest after a day.
@@ -151,18 +170,20 @@ function placeAt(id, project, stage, t) {
 
 // What was going on at `t`, in the shape of the state of now (src/ui-fun-data.mjs), so the same drawing shows it. What is
 // known for now only (what waits for a person, the step of a run, the computer, a build on another one) is left out.
+// DH-3112: the tasks without an event stand in the list of now alone, so without it no station has a number.
 export function stateAt(now, history, t) {
+  const records = joined(history, now.projects).projects;
   return { at: new Date(t).toISOString(), computer: { cpu: null, places: null }, projects: now.projects.map((p) => {
-    const past = history.projects.find((h) => h.key === p.key) ?? { events: [], tasks: {}, unknown: [] };
-    const { runs, landing } = openAt(past, t), { events } = read(past), minutes = (at) => Math.floor((t - time(at)) / 60000);
-    const seen = new Map([...(p.tasks ?? []), ...Object.entries(past.tasks).map(([id, info]) => ({ id, ...info }))].map((x) => [x.id, x]));
-    for (const id of read(past).tracks.keys()) if (!seen.has(id)) seen.set(id, { id, title: null, stage: null });
-    const places = [...seen.values()].map(({ id, title, stage }) => ({ id, title, place: placeAt(id, past, stage, t) })).filter((x) => x.place && x.place !== DONE);
+    const past = records.find((h) => h.key === p.key) ?? { events: [], tasks: {}, unknown: [] };
+    const { runs, landing } = openAt(past, t), { events } = read(past), whole = wholeOf(past), minutes = (at) => Math.floor((t - time(at)) / 60000);
+    const seen = new Map([...(p.tasks ?? []), ...Object.entries(whole.tasks).map(([id, info]) => ({ id, ...info }))].map((x) => [x.id, x]));
+    for (const id of read(whole).tracks.keys()) if (!seen.has(id)) seen.set(id, { id, title: null, stage: null });
+    const places = [...seen.values()].map(({ id, title, stage }) => ({ id, title, place: placeAt(id, whole, stage, t) })).filter((x) => x.place && x.place !== DONE);
     const lately = [...events, ...moves(past).filter((m) => m.to === DONE).map(({ task, at }) => ({ kind: 'accepted', task, at }))].filter((e) => time(e.at) <= t && t - time(e.at) <= LATELY);
     const versions = events.filter((e) => e.kind === 'version'), before = versions.findLast((e) => time(e.at) <= t);
     return {
-      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, facts: null, elsewhere: [], unknown: past.unknown,
-      tasks: places.map(({ id, title, place }) => ({ id, title, stage: stageOf(place), priority: null, holder: null })),
+      ...p, release: before ? before.release : versions.length ? null : p.release, waiting: 0, waits: [], stages: null, facts: null, elsewhere: [], unknown: [...new Set([...past.unknown, ...(unread(p) ? [UNREADABLE] : [])])],
+      tasks: !p.tasks || unread(past) ? null : places.map(({ id, title, place }) => ({ id, title, stage: stageOf(place), priority: null, holder: null })),
       runs: runs.map((own) => ({ id: own[0].id, workflow: own[0].workflow, kind: own[0].name, task: own[0].task, title: seen.get(own[0].task)?.title ?? null, steps: [], step: null, stepMinutes: null,
         minutes: own[0].kind === 'run-started' ? minutes(own[0].at) : null, quietMinutes: null, model: null, effort: null, stopped: last(own, t).kind === 'run-stopped' ? 'It waited.' : null })),
       landing: landing && { id: landing[0].id, tasks: places.filter((x) => x.place === LANDING && landing[0].tasks.includes(x.id)).map((x) => x.id), steps: [], step: null, doing: null, failed: false, done: null, all: null, minutes: minutes(landing[0].at), left: null, failures: [] },
@@ -179,7 +200,7 @@ export function ways({ projects }, t) {
     const key = `${move.from}:${move.to}`, at = time(move.at);
     if (!all.has(key)) all.set(key, { from: move.from, to: move.to, hour: [], day: [] });
     if (at > t || at <= t - DAY) continue;
-    const item = { ...move, project: project.key, title: project.tasks[move.task]?.title ?? null };
+    const item = { ...move, project: project.key, title: wholeOf(project).tasks[move.task]?.title ?? null };
     all.get(key).day.push(item);
     if (at > t - HOUR) all.get(key).hour.push(item);
   }

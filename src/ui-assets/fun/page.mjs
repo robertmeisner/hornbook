@@ -5,9 +5,9 @@
 import { askFor, asker, projectOf } from './ask.mjs';
 import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
-import { moments } from './now.mjs';
+import { moments, once } from './now.mjs';
 import { placeOf } from './old-places.mjs';
-import { merged, moves, stateAt } from './past.mjs';
+import { joined, merged, moves, stateAt } from './past.mjs';
 import { bubbleAt, noticeAt } from './place.mjs';
 import { keyed, player } from './replay.mjs';
 
@@ -71,7 +71,7 @@ function goTo(to) {
   const was = view.at;
   view.at = to;
   render();
-  if (to !== null && was !== null && to > was) light(view.history.projects, was, to);
+  if (to !== null && was !== null && to > was) light(joined(view.history, state.projects).projects, was, to);
 }
 const replay = player({ now, show: goTo, calm: () => calm.matches });
 
@@ -101,7 +101,7 @@ function show(moment, was) {
 }
 
 function take(next) {
-  const news = view.at === null ? moments(state, next) : [], was = new Map(news.map(({ key }) => [key, at(key)?.getBoundingClientRect()]));
+  const news = view.at === null ? moments(once(state), once(next)) : [], was = new Map(news.map(({ key }) => [key, at(key)?.getBoundingClientRect()]));
   state = next;
   ahead = Date.parse(state.at) - Date.now();
   if (view.at === null) render();
@@ -195,7 +195,7 @@ async function askHistory() {
     const part = byId(location.hash.slice(1)), box = part?.getBoundingClientRect();
     if (box && box.top >= 0 && box.bottom <= innerHeight) part.scrollIntoView();
   }
-  if (had && view.at === null) light(next.projects.filter((p) => !had.projects.includes(p)), Date.parse(had.at), Infinity);
+  if (had && view.at === null) light(joined(next, state.projects).projects.filter((p) => !had.projects.includes(p)), Date.parse(had.at), Infinity);
 }
 const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];
 document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));

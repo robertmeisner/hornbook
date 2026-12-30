@@ -2,7 +2,7 @@
 // that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
-import { STATIONS, allRemote, landingNow, stations, unreadOf, working, worthTelling } from './now.mjs';
+import { STATIONS, allRemote, homes, landingNow, stations, unreadOf, working, worthTelling } from './now.mjs';
 import { escape, folded, landingPage, minutes, page, part, rest, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
@@ -61,7 +61,8 @@ function pace({ tasks, facts }, pile) {
 }
 
 export function flow(state, view) {
-  const all = state.projects.map((project) => ({ project, at: stations(project), busy: new Set(working(project).map((r) => r.task)) })), known = all.filter(({ at }) => at[0].tasks);
+  const home = homes(state.projects), runsOf = (h) => state.projects.filter((p, i) => home[i] === h).flatMap(working);
+  const all = state.projects.map((project) => ({ project, at: stations(project), busy: new Set(runsOf(project).map((r) => r.task)) })), known = all.filter(({ at }) => at[0].tasks);
   const one = several(state) ? null : state.projects[0];
   // The landings of a project in remote mode are not known, so an empty way into or out of one is no zero (DH-3071).
   const unseen = allRemote(state) ? rest(state) : null;

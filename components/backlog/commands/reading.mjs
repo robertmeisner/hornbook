@@ -15,7 +15,7 @@ import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
-import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceCheck, acceptanceWait } from '../task.mjs';
@@ -277,7 +277,7 @@ function briefDecisions(model, ordered, waits = new Map()) {
     const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)) && !(x.kind === 'acceptance' && waits.has(t.id)));
     // DH-2401: the pump grooms no task at REFINING with an eligible, unanswered fast-lane offer; it waits on the coordinator.
     if (call && d.stage === 'REFINING' && fastLaneProposalOf(model, t, d, laneOf(t), laneOf(t).enabled && declared())?.eligible) {
-      decisions.push({ task: t.id, kind: 'fast-lane', text: `inspect the fast-lane offer, then accept it with hb task fast-lane ${t.id} --attest observable --as <coordinator> or take the full route with hb task fast-lane ${t.id} --full --as <coordinator>` });
+      decisions.push({ task: t.id, kind: 'fast-lane', text: `inspect the fast-lane offer; ${LANE_QUESTION}; accept it with hb task fast-lane ${t.id} --attest observable --as <coordinator> or take the full route with hb task fast-lane ${t.id} --full --as <coordinator>` });
     }
     return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
       text: `split into its ${split.count} children with hb task split ${t.id} --run ${split.run} --as <coordinator>` }] : decisions;

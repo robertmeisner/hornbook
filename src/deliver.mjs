@@ -7,6 +7,7 @@ import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, 
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { groomVersion, refineCommand, refinementLeft } from '../components/backlog/lib/groom.mjs';
+import { LANE_QUESTION } from '../components/backlog/lib/next-step.mjs';
 import { failedStep, nothingToContinue, stoppedContinuation, unjudgedBuild } from '../components/backlog/lib/continuation.mjs';
 import { codexRefresh } from '../components/backlog/lib/codex-refresh.mjs';
 import { ACTIVE, archonJson, STATUS_READ_MS } from './archon.mjs';
@@ -658,17 +659,20 @@ export async function deliver(project, id, actor, {
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
       : null);
+    const fullRoute = `To take the full route, run hb task fast-lane ${shellArg(id)} --full --as ${shellArg(actor)}, then hb deliver ${shellArg(id)} --as ${shellArg(actor)}.`;
     // What PO approval needs from the person: the text that would be approved and the command that approves it. Delivery
-    // approves nothing and records no goal fit; under goalFit required the coordinator's goal-fit command comes first.
+    // approves nothing and records no goal fit; under goalFit required the coordinator's goal-fit command comes first. In
+    // the fast lane this is the last text before the build is paid for, so it asks the lane's question.
     const approval = () => {
       const { sections = {}, meta = {}, roles } = state.show;
       const as = (role) => roles?.[role]?.holder || meta[role] || `<${role}>`;
       const command = `hb task ready ${id} --channel "<your decision and where>" --as ${as('po')}`;
+      const inLane = state.status.fastLane?.selected === true;
       const fit = state.status.goalFit === 'required' && state.status.goalFitRecorded !== true ? `hb task goal-fit ${id} yes|partly|no "<reason>" --as ${as('coordinator')}` : null;
       return { outcome: 'approval-required', task: id, version: state.show.version, status: state.status,
         sections: { description: sections.description ?? '', scope: sections.scope ?? '', excluded: sections.excluded ?? '', acceptance: sections.acceptance ?? '' },
         command, ...(fit && { goalFitCommand: fit }),
-        nextAction: `${fit ? `The coordinator records the goal fit first, because an approval is refused without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}` };
+        nextAction: `${inLane ? `This task skips its refinement; ${LANE_QUESTION}. ` : ''}${fit ? `The coordinator records the goal fit first, because an approval is refused without it: ${fit}. Then ` : ''}Read the sections of version ${state.show.version.slice(0, 12)}; if you approve exactly them, the product owner records the approval with: ${command}${inLane ? `. ${fullRoute}` : ''}` };
     };
     const refineAgain = refineCommand(shellArg(id), shellArg(actor));
     const afterGroom = (res) => {
@@ -732,9 +736,8 @@ export async function deliver(project, id, actor, {
           } catch (e) { return stop(e.message, state); }
           return onlyApproval(state) ? approval() : stop(`${id} is not READY: ${notReady(state).join('; ') || 'the gate names no reason'}`, state);
         }
-        const taskArg = shellArg(id), as = shellArg(actor);
         return { outcome: 'fast-lane-proposed', task: id, version: state.show.version, status: state.status, reasons: proposal.reasons, command: proposal.command,
-          nextAction: `Inspect each criterion, then confirm with ${proposal.command}. To decline, run hb task fast-lane ${taskArg} --full --as ${as}, then hb deliver ${taskArg} --as ${as}.` };
+          nextAction: `Inspect each criterion; ${LANE_QUESTION}. If none does, confirm with ${proposal.command}. ${fullRoute}` };
       }
       // A groom now would find the code a declared dependency adds missing (DH-1307); a hand-started groom is never held.
       const waits = state.status.dependencyWaits ?? [];

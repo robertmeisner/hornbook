@@ -1,7 +1,7 @@
 // hb brief's Best next moves (DH-1759): at most three ranked moves, each with the numbers it rests on and the command to
 // run, from parts the brief already reads. Pure: brief.mjs passes the parts in; the brief only prints the commands.
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
-import { CHANNEL_SUMMARY } from '../components/backlog/lib/next-step.mjs';
+import { CHANNEL_SUMMARY, LANE_QUESTION } from '../components/backlog/lib/next-step.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { currentWorkflow } from './names.mjs';
@@ -168,7 +168,7 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
   const offers = decisions.filter((d) => d.kind === 'fast-lane');
   for (const d of offers) {
     moves.push({ action: `answer the fast-lane offer for ${d.task}`,
-      reason: `the pump skips the groom of ${d.task} until the coordinator inspects its offer, ${plural(offers.length, 'task')} wait${offers.length === 1 ? 's' : ''} so; to take the full route instead: hb task fast-lane ${d.task} --full --as ${who}`,
+      reason: `the pump skips the groom of ${d.task} until the coordinator inspects its offer, ${plural(offers.length, 'task')} wait${offers.length === 1 ? 's' : ''} so; ${LANE_QUESTION}: hb task fast-lane ${d.task} --full --as ${who}`,
       command: `hb task fast-lane ${d.task} --attest observable --as ${who}` });
   }
   const approvals = decisions.filter((d) => d.kind === 'po-approval');

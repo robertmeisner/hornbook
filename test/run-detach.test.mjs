@@ -73,8 +73,7 @@ Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.rep
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
-// A record file read while its writer appends can end mid-line; an unparsable line is simply not written yet.
-const jsonLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : []);
+const jsonLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse) : []);
 const calls = (sub) => {
   const all = jsonLines(path.join(STATE, 'argv.jsonl'));
   return sub ? all.filter((a) => a[0] === sub) : all;
@@ -1308,8 +1307,10 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
   t.after(cleanup);
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-  const journal = path.join(project, '.harness/runs.jsonl');
-  const lines = () => fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const cut = path.join(root, 'cut.jsonl');
+  fs.writeFileSync(cut, '{"run":"finished"}\n{"run":"half');
+  assert.deepEqual(jsonLines(cut), [{ run: 'finished' }], 'a line its writer has not finished is left out');
+  const lines = () => runsLines(project);
   const realNow = performance.now.bind(performance);
   let start;
   t.mock.method(performance, 'now', () => {

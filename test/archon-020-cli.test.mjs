@@ -15,7 +15,8 @@ import { COORD, fixture, integrate, journal, journalDir, journalFiles } from './
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
-import { archonEnv, archonProjects, cancelRun, gone } from '../src/archon.mjs';
+import { archonEnv, archonProjects, gone } from '../src/archon.mjs';
+import { cancelRun } from '../src/run-cancel.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';

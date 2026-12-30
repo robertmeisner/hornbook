@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { publishStandInState } from './archon-stand-in.mjs';
 import { ROOT, STATE, UUID, interruptedLines, p, publish, reset, status, subs, taskRun, worktree } from './cut-off-project.mjs';
-import { releaseStaleRun } from '../src/archon.mjs';
+import { releaseStaleRun } from '../src/run-cancel.mjs';
 
 beforeEach(reset);
 

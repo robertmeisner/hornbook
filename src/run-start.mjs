@@ -17,7 +17,8 @@ import { quotaWatcher } from './run-stops.mjs';
 import { ledgerChanges } from './task-branch.mjs';
 import { removeMessageFile, removeTempDir } from './run-preflight.mjs';
 import { completeRunListing, prepareRun } from './run-prepare.mjs';
-import { appendAdvice, archonJson, archonTry, cancelRun, checkSpend, cleanupResult, statusAsker, stopMessage, unconfirmedCleanup } from './archon.mjs';
+import { archonJson, archonTry, checkSpend, statusAsker, stopMessage } from './archon.mjs';
+import { appendAdvice, cancelRun, cleanupResult, unconfirmedCleanup } from './run-cancel.mjs';
 
 export function settleFailedLaunch(project, launch, workflow, error) {
   try {

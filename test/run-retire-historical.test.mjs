@@ -9,7 +9,7 @@ import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
-import { retireSettledRun } from '../src/archon.mjs';
+import { retireSettledRun } from '../src/run-cancel.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';

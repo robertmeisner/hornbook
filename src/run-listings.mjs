@@ -9,7 +9,8 @@ import { ENGINE_DIR, LEGACY_ENGINE, boundBin, boundHome, engineHome, engineHomes
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath } from './names.mjs';
 import { repositoryOf } from './task-launch.mjs';
-import { ABANDON_EFFECT, activeRelease, archonBinFor, archonEnv, archonJson, archonTry, engineBinFor, engineUsed, recordedRuns, releaseCommand, runHomeFor, tryAnswer } from './archon.mjs';
+import { activeRelease, archonBinFor, archonEnv, archonJson, archonTry, engineBinFor, engineUsed, recordedRuns, runHomeFor, tryAnswer } from './archon.mjs';
+import { ABANDON_EFFECT, releaseCommand } from './run-cancel.mjs';
 
 // The homes one run-list read asks, each with the binary that can read it: the selected engine's home first, then every
 // other created home whose engine has a binary here. DH-1693: `named` adds the homes a caller names (the homes the

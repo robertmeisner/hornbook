@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { taskOf } from './archon.mjs';
+import { taskOf } from './run-cancel.mjs';
 import { engineListings, mergeListings } from './run-listings.mjs';
 import { errorLine, runList } from './brief.mjs';
 import { builderIdentity, compiled, hbId, startEnv } from './identity.mjs';

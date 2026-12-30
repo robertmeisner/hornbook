@@ -3,7 +3,8 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, archonBin, archonEnv, checksNotApplicable, neverStarted, NEVER_STARTED_MS, ownerGone, goneNext, placeText, runHomeFor, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, archonBin, archonEnv, checksNotApplicable, ownerGone, goneNext, placeText, runHomeFor, todaySpend } from './archon.mjs';
+import { neverStarted, NEVER_STARTED_MS, taskOf } from './run-cancel.mjs';
 import { workflowSteps } from './run-effort.mjs';
 import { operatorStopResult, operatorStops } from './run-stops.mjs';
 import { journalLines, recordLockHolder, settledRunLine } from './verdict-recording.mjs';

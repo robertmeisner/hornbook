@@ -13,7 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
-import { supervisionOf } from '../src/archon.mjs';
+import { supervisionOf } from '../src/run-wait.mjs';
 import { leftoverCommand, unconfirmedCleanup } from '../src/run-cancel.mjs';
 import { branchName } from '../src/run-prepare.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';

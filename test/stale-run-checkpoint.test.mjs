@@ -18,7 +18,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { waitRun } from '../src/archon.mjs';
+import { waitRun } from '../src/run-wait.mjs';
 import { abandonAdvice, cancelRun } from '../src/run-cancel.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
 import { withRecordLock } from '../src/verdict-recording.mjs';

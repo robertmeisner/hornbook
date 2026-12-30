@@ -186,6 +186,34 @@ describe('the point lookup gives what the retained snapshot lookup gives', () =>
     const history = { ...model, point: undefined, history: (c) => readLedger(project, c, null) };
     assert.equal(versionAt(history, at('v6'), 'DH-6'), before);
   });
+
+  // DH-3124: old commits share most of their texts, so each text is asked of git once.
+  test('more than 200 lookups over commits that share one config.yml ask git for its text once', (t) => {
+    const project = fixture();
+    t.after(() => setGitSpawn());
+    const all = Array.from({ length: 41 }, (_, i) => `DH-${i + 1}`);
+    const commits = importCommits(project, 'refs/hb-test/ledger-shared', [
+      { files: { ...Object.fromEntries(all.map((id) => taskFile(id))), 'config.yml': 'role_defaults:\n  owner: human:robert\n' } },
+      ...[1, 2, 3, 4].map((n) => ({ files: Object.fromEntries([taskFile('DH-1', { description: `Text ${n}.` })]) })),
+    ]);
+    const requests = commits.flatMap((commit) => all.map((id) => ({ commit, id, file: taskFile(id)[0] })));
+    assert.ok(requests.length > 200);
+    const config = git(project, 'rev-parse', `${commits[0]}:config.yml`);
+    let texts = 0;
+    setGitSpawn({ spawn: (command, args, options) => {
+      if (args[0] === 'cat-file' && args[1] === '--batch') texts += String(options.input).split('\n').filter((name) => name === config || name.endsWith(':config.yml')).length;
+      return spawnSync(command, args, { ...options, windowsHide: true });
+    } });
+    const point = pointReader(project).read(requests).map((r) => ({ config: r.config, meta: r.task.meta, body: r.task.body }));
+    setGitSpawn();
+    assert.equal(texts, 1);
+    const history = commits.flatMap((commit) => {
+      const files = new Map(readLedger(project, commit, null).files.map(([p, , c]) => [p, c]));
+      const { tasks } = buildModel(files, new Map());
+      return all.map((id) => ({ config: files.get('config.yml'), meta: tasks.get(id).meta, body: tasks.get(id).body }));
+    });
+    assert.deepEqual(point, history);
+  });
 });
 
 describe('a commit or file git cannot give is never replaced by today\'s answer', () => {
@@ -279,10 +307,18 @@ describe('git failing part-way, or an object it cannot read, is an error and nev
       'one answer short': (res) => ({ ...res, stdout: res.stdout.subarray(0, res.stdout.indexOf(10, res.stdout.indexOf(10) + 1) + 1) }),
       'extra output': (res) => ({ ...res, stdout: Buffer.concat([res.stdout, Buffer.from('x missing\n')]) }),
     };
-    for (const [name, hurt] of Object.entries(damage)) {
-      setGitSpawn({ spawn: (command, args, options) => { const res = spawnSync(command, args, { ...options, windowsHide: true }); return args[0] === 'cat-file' ? hurt(res) : res; } });
-      assert.throws(() => lookup(project, first), Error, name);
-      assert.throws(() => lookup(project, first, { lenient: true }), Error, `${name}, lenient`);
+    // Both the listing of the objects' names (DH-3124) and the reading of their texts.
+    for (const mode of ['--batch-check', '--batch']) for (const [name, hurt] of Object.entries(damage)) {
+      let hurts = 0;
+      setGitSpawn({ spawn: (command, args, options) => {
+        const res = spawnSync(command, args, { ...options, windowsHide: true });
+        if (args[0] !== 'cat-file' || args[1] !== mode) return res;
+        hurts++;
+        return hurt(res);
+      } });
+      assert.throws(() => lookup(project, first), Error, `${mode}, ${name}`);
+      assert.throws(() => lookup(project, first, { lenient: true }), Error, `${mode}, ${name}, lenient`);
+      assert.equal(hurts, 2, `${mode}, ${name}`);
     }
     setGitSpawn();
     assert.equal(lookup(project, first)[0].task.meta.id, 'DH-1');

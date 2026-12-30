@@ -890,6 +890,10 @@ function pointRead(model, requests, lenient) {
   const keep = (key, value) => { memo.set(key, value); model.ask?.store?.remember(key, value); };
   const todo = [...new Map(requests.filter((q) => pointKnown(model, q) === undefined).map((q) => [pointKey(q.kind, q.commit, q.id, q.file), q])).values()];
   const results = todo.length ? model.point.read(todo, { lenient }) : [];
+  // Requests share texts, so what a text decides is worked out once.
+  const once = (work) => { const known = new Map(); return (x) => { if (!known.has(x)) known.set(x, work(x)); return known.get(x); }; };
+  const defaultsOf = once((config) => { try { return roleDefaults(new Map([['config.yml', config ?? '']])); } catch { return {}; /* invalid defaults confer no authority */ } });
+  const versionOf = once(taskVersion);
   todo.forEach((q, i) => {
     const res = results[i];
     if (!res) return;
@@ -901,10 +905,9 @@ function pointRead(model, requests, lenient) {
       if (lenient || model.pointLenient || q.kind === 'v') return;
       throw new Error(`cannot parse the task file of ${q.id} at ledger commit ${q.commit}`);
     }
-    let defaults = {};
-    try { defaults = roleDefaults(new Map([['config.yml', res.config ?? '']])); } catch { /* invalid defaults confer no authority */ }
+    const defaults = defaultsOf(res.config);
     keep(pointKey('o', q.commit, q.id, q.file), res.task ? ownerOf({ defaults }, res.task) : '');
-    keep(pointKey('v', q.commit, q.id, q.file), res.task ? taskVersion(res.task) : null);
+    keep(pointKey('v', q.commit, q.id, q.file), res.task ? versionOf(res.task) : null);
   });
 }
 
@@ -926,10 +929,11 @@ function pointPrefetch(model) {
       if (!r.commit) continue;
       const owner = appointments.some((a) => a.delegate === r.actor?.id && (a.scope === '*' || a.scope === id) && a.order < r.order);
       const version = r.type === 'owner-decision' && r.outcome === 'accept' && r.taskVersion === undefined;
-      if (owner || version) requests.set(`${r.commit}:${id}`, { kind: owner ? 'o' : 'v', commit: r.commit, id, file: task.file });
+      if (owner || version) requests.set(`${r.commit}:${id}`, { kind: owner ? 'o' : 'v', commit: r.commit, id, file: task.file, order: r.order });
     }
   }
-  pointRead(model, [...requests.values()], true);
+  // In ledger order, neighbours share most objects: git took 12 to 14 s so, and 39 s in the order of the commit ids.
+  pointRead(model, [...requests.values()].sort((a, b) => a.order - b.order), true);
 }
 
 function pointAnswer(model, q) {

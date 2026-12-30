@@ -143,10 +143,9 @@ test('the real runner drains a registered detached child before the first bisect
       if (!fs.existsSync('src/dh-2/DH-2.txt')) return;
       await new Promise(resolve => {
         const ready = ${JSON.stringify(pid)};
-        const watcher = fs.watch(${JSON.stringify(p.root)}, check);
-        const recheck = setInterval(check, 250); // Watches can miss a change.
+        const recheck = setInterval(check, 250);
         const deadline = setTimeout(done, 10000);
-        function done() { watcher.close(); clearInterval(recheck); clearTimeout(deadline); resolve(); }
+        function done() { clearInterval(recheck); clearTimeout(deadline); resolve(); }
         function check() { if (fs.existsSync(ready) && fs.statSync(ready).size) done(); }
         check();
       });
@@ -294,9 +293,8 @@ test('SIGTERM stops the suite and the held live retry before its deadline', live
   });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
-  const watcher = fs.watch(cwd, checkReady);
-  const recheck = setInterval(checkReady, 250); // Watches can miss a change.
-  const stopLooking = () => { watcher.close(); clearInterval(recheck); };
+  const recheck = setInterval(checkReady, 250);
+  const stopLooking = () => clearInterval(recheck);
   function checkReady() {
     if (!fs.statSync(path.join(cwd, 'ready'), { throwIfNoEntry: false })?.size) return;
     stopLooking();

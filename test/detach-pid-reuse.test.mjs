@@ -19,9 +19,8 @@ function engine(real, guess, print) {
   const has = name => fs.existsSync(f(name));
   const when = (ready, act) => {
     const timer = setTimeout(() => { throw Error('missing event: ' + ready); }, 20000);
-    const watcher = fs.watch(__dirname, check);
-    const recheck = setInterval(check, 250); // Watches can miss a change.
-    function check() { if (ready()) { clearTimeout(timer); clearInterval(recheck); watcher.close(); act(); } }
+    const recheck = setInterval(check, 250);
+    function check() { if (ready()) { clearTimeout(timer); clearInterval(recheck); act(); } }
     check();
   };
   if (process.argv.includes('--supervise')) {

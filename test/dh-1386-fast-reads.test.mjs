@@ -99,11 +99,10 @@ const marker = ${JSON.stringify(marker)};
 const failed = marker + '.gave-up';
 if (fs.existsSync(failed)) { process.stderr.write('no marker\\n'); process.exit(3); }
 await new Promise((resolve) => {
-  const done = () => { clearTimeout(limit); clearInterval(recheck); watcher.close(); resolve(); };
+  const done = () => { clearTimeout(limit); clearInterval(recheck); resolve(); };
   const look = () => { if (fs.existsSync(marker)) done(); };
   const limit = setTimeout(() => { fs.writeFileSync(failed, ''); process.stderr.write('no marker within 5 s\\n'); process.exit(3); }, 5000);
-  const watcher = fs.watch(${JSON.stringify(path.dirname(marker))}, look);
-  const recheck = setInterval(look, 250); // Watches can miss a change.
+  const recheck = setInterval(look, 250);
   look();
 });
 ${answer}

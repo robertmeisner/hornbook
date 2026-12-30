@@ -81,9 +81,8 @@ test('a fresh launch gives Archon one private 0700 temp folder under <root>/hb-r
     assert.equal(fs.statSync(users).mode & 0o777, 0o700, 'the per-user folder is made 0700');
     // The supervisor that waited for Archon removes the folder on its exit, which follows the stand-in's.
     await new Promise((resolve) => {
-      const check = () => { if (!fs.existsSync(got.TMPDIR)) { watcher.close(); clearInterval(recheck); resolve(); } };
-      const watcher = fs.watch(users, check);
-      const recheck = setInterval(check, 250); // Watches can miss a change.
+      const check = () => { if (!fs.existsSync(got.TMPDIR)) { clearInterval(recheck); resolve(); } };
+      const recheck = setInterval(check, 250);
       check();
     });
     assert.deepEqual(fs.readdirSync(users), [], 'the launch\'s folder is gone once the Archon process has exited');

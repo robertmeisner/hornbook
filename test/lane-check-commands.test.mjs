@@ -42,8 +42,7 @@ async function held(opts, fn) {
   fs.mkdirSync(barrier);
   const full = { test: node('held.cjs', `const fs = require('fs');
 const done = () => { if (fs.existsSync(${JSON.stringify(release)})) process.exit(0); };
-fs.watch(${JSON.stringify(barrier)}, done);
-setInterval(done, 250); // Watches can miss a change.
+setInterval(done, 250);
 setTimeout(() => process.exit(9), 240000);
 fs.writeFileSync(${JSON.stringify(started)}, '');
 done();
@@ -66,8 +65,8 @@ process.exitCode = r.ok ? 0 : 1;`;
   run.finish = () => { fs.writeFileSync(release, ''); return exit; };
   try {
     await until('the start of the held command', () => fs.existsSync(started), (look) => {
-      const watcher = fs.watch(barrier, look), recheck = setInterval(look, 250); // Watches can miss a change.
-      return () => { watcher.close(); clearInterval(recheck); };
+      const recheck = setInterval(look, 250);
+      return () => clearInterval(recheck);
     }, exit);
     await fn(run);
   } finally { await run.finish(); }

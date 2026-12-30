@@ -565,12 +565,11 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
 });
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-// Resolves once `ready()` holds; the watch of a real process has no clock of the test's own.
-const until = (dir, ready) => new Promise((resolve) => {
-  const look = () => { if (ready()) { watcher.close(); clearInterval(again); resolve(); } };
-  const watcher = fs.watch(dir, look), again = setInterval(look, 100); // a watch can miss a change
-  // The watched process keeps the test alive; a watch nobody waits for any more does not.
-  for (const x of [watcher, again]) x.unref();
+// Resolves once `ready()` holds; the wait for a real process has no clock of the test's own.
+const until = (ready) => new Promise((resolve) => {
+  const look = () => { if (ready()) { clearInterval(again); resolve(); } };
+  // The process waited for keeps the test alive; a wait nobody needs any more does not.
+  const again = setInterval(look, 100).unref();
   look();
 });
 
@@ -629,7 +628,7 @@ setInterval(() => {}, 1e6);
   };
   try {
     landings.push((await killed.begin(0)).landing);
-    await Promise.race([until(pids, () => started().length === 2), landings[0]]);
+    await Promise.race([until(() => started().length === 2), landings[0]]);
     const orphans = started();
     assert.deepEqual([orphans.filter(alive).length, laneStatus(p.project).steps.map((s) => s.task)], [2, ['DH-1', 'DH-2']], text(killed));
     asOnWindows();
@@ -640,7 +639,7 @@ setInterval(() => {}, 1e6);
     git(p.project, 'push', '-q', 'origin', 'side');
     // A check it started by mistake would not end either, so a third process of a check ends the wait too.
     landings.push((await next.begin(0)).landing);
-    await Promise.race([until(pids, () => started().length > 2), landings[1]]);
+    await Promise.race([until(() => started().length > 2), landings[1]]);
     assert.deepEqual([started().filter(alive), laneStatus(p.project).checks], [orphans, 'checking'], text(next));
     git(p.project, 'checkout', '-q', 'main');
     yes(p, 'DH-2');
@@ -654,7 +653,7 @@ setInterval(() => {}, 1e6);
     for (const pid of orphans) fs.rmSync(path.join(pids, String(pid)));
 
     landings.push((await w.begin(0)).landing);
-    await Promise.race([until(pids, () => started().length === 2), landings[0]]);
+    await Promise.race([until(() => started().length === 2), landings[0]]);
     assert.equal(started().length, 2, `the early check never ran: ${used.join(' ')}\n${text(w)}`);
     assert.equal(takenSlots(), 1);
     asOnWindows();

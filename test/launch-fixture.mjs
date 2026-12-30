@@ -19,14 +19,13 @@ export function launchMarkers(name) {
   };
 }
 
-export function onMarker(fs, root, file, act, signal, missing) {
+export function onMarker(fs, file, act, signal, missing) {
   if (signal?.aborted) return;
   let done = false;
   function stop() {
     done = true;
     clearInterval(recheck);
     clearTimeout(deadline);
-    watcher.close();
     signal?.removeEventListener('abort', stop);
   }
   function check() {
@@ -34,8 +33,7 @@ export function onMarker(fs, root, file, act, signal, missing) {
     stop();
     act();
   }
-  const watcher = fs.watch(root, check);
-  const recheck = setInterval(check, 250); // Directory notifications can be lost.
+  const recheck = setInterval(check, 250);
   const deadline = missing && setTimeout(() => {
     check();
     if (!done) {
@@ -84,7 +82,7 @@ function engine(root, engineMs) {
   if (cmd === 'runs') {
     if (process.env.STOP_BEFORE && !fs.existsSync(file('stop'))) {
       mark('stop');
-      return onMarker(fs, root, file('resume'), () => process.exit(1));
+      return onMarker(fs, file('resume'), () => process.exit(1));
     }
     const list = rows.filter(r => process.argv.includes('--all') || r.metadata.workflow_source.origin === process.cwd());
     send({ runs: list.slice(0, Number(process.argv[process.argv.indexOf('--limit') + 1])), total: list.length });
@@ -102,7 +100,7 @@ function engine(root, engineMs) {
       git('worktree', 'add', '-q', '-b', flag('--branch'), file('wt-' + task), flag('--from'));
       nameRun();
     };
-    return onMarker(fs, root, file('cut-' + task), cut);
+    return onMarker(fs, file('cut-' + task), cut);
   }
   nameRun();
   function nameRun() {
@@ -113,7 +111,7 @@ function engine(root, engineMs) {
     fs.writeFileSync(file('tmp-' + task), JSON.stringify(row));
     fs.renameSync(file('tmp-' + task), file('pending-' + task));
     fs.writeSync(1, 'logs/' + id + '.jsonl\n');
-    onMarker(fs, root, file('finish'), () => {});
+    onMarker(fs, file('finish'), () => {});
   }
 }
 
@@ -197,7 +195,7 @@ export function fixture(t, n, { mode, privateRoute = false, engineMs = ENGINE_MS
   const mark = name => fs.writeFileSync(f(name), '');
   // A wait with a signal has no limit of its own: the end of the launching command, which hb limits, cancels it.
   const wait = (name, signal) => new Promise((resolve, reject) => {
-    onMarker(fs, root, f(name), () => resolve(name), signal, signal ? undefined : () => reject(Error('missing ' + name)));
+    onMarker(fs, f(name), () => resolve(name), signal, signal ? undefined : () => reject(Error('missing ' + name)));
   });
   const publish = id => fs.renameSync(f('pending-' + id), f('row-' + id));
   const runs = [];

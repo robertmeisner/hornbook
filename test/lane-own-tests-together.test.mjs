@@ -42,15 +42,13 @@ function end(status) {
 // Runs then() once the log holds what is waited for; ends with no result, naming the wait, when it never comes.
 function when(what, ready, then) {
   const deadline = setTimeout(() => { console.log('never came: ' + what); say('end'); process.exit(2); }, 60000);
-  const watcher = fs.watch(path.dirname(log), look);
-  const recheck = setInterval(look, 250); // Watches can miss a change.
+  const recheck = setInterval(look, 250);
   let done = false;
   function look() {
     if (done || !ready()) return;
     done = true;
     clearTimeout(deadline);
     clearInterval(recheck);
-    watcher.close();
     then();
   }
   look();

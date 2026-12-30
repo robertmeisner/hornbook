@@ -12,10 +12,9 @@ test('a later file reports failure while the first is still open', () => {
     import test from 'node:test';
     test('hold', async () => {
       await new Promise(resolve => {
-        const watcher = fs.watch('.', check);
-        const recheck = setInterval(check, 250); // Watches can miss a change.
+        const recheck = setInterval(check, 250);
         const deadline = setTimeout(done, 15000);
-        function done() { watcher.close(); clearInterval(recheck); clearTimeout(deadline); resolve(); }
+        function done() { clearInterval(recheck); clearTimeout(deadline); resolve(); }
         function check() {
           try {
             const live = JSON.parse(fs.readFileSync('results.json.live'));

@@ -21,7 +21,9 @@ const attested = () => task(project, ['history', '--task', 'DH-1', '--json']).hi
 
 test('the plain text of fast-lane-diff carries the whole 64-character digest that --json reports', () => {
   assert.match(probe.digest, /^[0-9a-f]{64}$/);
-  assert.ok(task(project, ['fast-lane-diff', 'DH-1']).includes(probe.digest));
+  const text = task(project, ['fast-lane-diff', 'DH-1']);
+  assert.ok(text.includes(probe.digest));
+  assert.ok(text.includes('Attest only if no change affects schema, authentication, contracts or safety.'), text);
 });
 
 test('the reviewed head commit given as the digest is refused as the head commit, asking for the 64-character digest', () => {

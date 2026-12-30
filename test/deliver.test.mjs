@@ -11,6 +11,7 @@ import { updateCostRecord } from '../src/run-costs.mjs';
 import { buildBatch, checkRun } from '../src/verdict-recording.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { deliverLines } from '../src/deliver-answer.mjs';
 import { writeDeliveryArchonShim, deliverProject } from './deliver-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -439,6 +440,12 @@ describe('a waited run and a checked run of one passing run record it once', () 
 // DH-1020: hb deliver adopts the groom the pump started, and waits out a launch proof whose run id binds seconds after it
 // was written. These drive the deliver seam with fixture journals and launches; no project processes are started.
 const AT = 'claude:coord';
+// The question of the fast lane (DH-3113): it stands before the first command of a text, with the full route as the other answer.
+const LANE_QUESTION = 'only if no change affects schema, authentication, contracts or safety';
+const asksBefore = (text, command) => {
+  const asked = text.indexOf(LANE_QUESTION), other = text.indexOf('the full route is the answer'), at = text.indexOf(command);
+  assert.ok(asked >= 0 && asked < other && other < at, text);
+};
 const approvalGate = [{ into: 'READY', ok: false, reasons: ['no PO approval for the current version'] }];
 
 // The injected parts of one delivery over fixtures: the task script, the Archon run list, the journals and the launches.
@@ -485,8 +492,11 @@ test('delivery proposes the fast lane before launching a groom', async () => {
     assert.deepEqual(writes, []);
     assert.equal(result.outcome, 'fast-lane-proposed');
     assert.equal(result.command, command);
-    assert.ok(result.nextAction.includes(command));
+    asksBefore(result.nextAction, command);
     assert.ok(result.nextAction.includes(`hb task fast-lane DH-1 --full --as ${as}`));
+    const closing = deliverLines(result, { actor }).at(-1);
+    asksBefore(closing, command);
+    assert.ok(closing.startsWith('next: ') && closing.endsWith(command), closing);
     assert.ok(result.nextAction.includes(`hb deliver DH-1 --as ${as}`));
   }
 });
@@ -560,6 +570,7 @@ test('delivery of a held REFINING task stops, naming the hold and its clear comm
 test('delivery records a signs selection, rereads READY, and launches no groom', async () => {
   for (const scenario of [
     { actor: AT, gates: approvalGate, outcome: 'approval-required' },
+    { actor: AT, gates: approvalGate, goalFit: 'required', outcome: 'approval-required' },
     { actor: 'human:po', gates: [{ into: 'READY', ok: false, reasons: ['the PO declined this version'] }], outcome: 'blocked', reason: /the PO declined this version/ },
     { actor: AT, refusal: 'auto selection is off', outcome: 'blocked', reason: /auto selection is off/ },
   ]) {
@@ -580,12 +591,21 @@ test('delivery records a signs selection, rereads READY, and launches no groom',
         return;
       }
       const data = readTask(p, args);
-      return args[0] === 'status' && selected ? { ...data, fastLaneProposal: null, gates: scenario.gates } : data;
+      return args[0] === 'status' && selected ? { ...data, fastLane: { selected: true }, fastLaneProposal: null, gates: scenario.gates, goalFit: scenario.goalFit } : data;
     };
     const result = await deliver(project, 'DH-1', scenario.actor, deps);
     assert.deepEqual(writes, [['fast-lane', 'DH-1', '--attest', 'signs', '--as', scenario.actor]]);
     assert.equal(result.outcome, scenario.outcome);
     if (scenario.reason) assert.match(result.reason, scenario.reason);
+    if (result.outcome === 'approval-required') {
+      const first = scenario.goalFit ? result.goalFitCommand : result.command;
+      const full = `hb task fast-lane DH-1 --full --as ${AT}`;
+      asksBefore(result.nextAction, first);
+      assert.ok(result.nextAction.indexOf(full) > result.nextAction.indexOf(result.command), result.nextAction);
+      const closing = deliverLines(result, { actor: AT }).at(-1);
+      asksBefore(closing, first);
+      assert.ok(closing.endsWith(`: ${first}`), closing);
+    }
     assert.deepEqual(deps.calls, []);
     assert.deepEqual(deps.resumed, []);
   }
@@ -631,6 +651,8 @@ describe('hb deliver adopts the pump\'s groom and waits for a launch binding (DH
     const result = await deliver(project, 'DH-1', AT, deps);
     assert.equal(result.outcome, 'approval-required', JSON.stringify(result));
     assert.deepEqual([deps.calls, deps.resumed], [['hornbook-groom'], []]);
+    // The fast lane's question is not for a groomed task (DH-3113).
+    for (const text of [result.nextAction, ...deliverLines(result, { actor: AT })]) assert.doesNotMatch(text, /affects schema|full route/);
   });
 
   // A launch proof already in runs.jsonl without its run id, and the run record the continuation reads once it binds.

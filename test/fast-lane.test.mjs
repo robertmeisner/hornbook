@@ -64,7 +64,7 @@ test('selection requires an authorized actor, enabled setting and observability 
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:builder', fail: true }), /coordinator|PO/);
   assert.match(task(project, ['fast-lane', 'DH-1'], { as: 'claude:coord', fail: true }), /attest/);
-  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' }), /hb task ready DH-1/);
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' }), /only if no change affects schema, authentication, contracts or safety.*full route is the answer.*hb task fast-lane DH-1 --full.*hb task ready DH-1/);
   const selection = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane');
   assert.ok(selection);
 });

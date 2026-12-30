@@ -49,7 +49,7 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   // Seed the setting to exercise the selection command itself against the baseline.
   importCommits(remote, 'refs/heads/hb/backlog', [{ files: { 'hb.json': '{"fastLane":{"enabled":true,"auto":true}}' } }]);
   const proposed = status();
-  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'signs'], { as: coordinator }), /hb task ready DH-1/);
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'signs'], { as: coordinator }), /only if no change affects schema, authentication, contracts or safety.*full route is the answer.*hb task fast-lane DH-1 --full.*hb task ready DH-1/);
   assert.equal(proposed.fastLaneProposal?.eligible, true);
   assert.equal(proposed.fastLaneProposal.auto, true);
   const selected = status();

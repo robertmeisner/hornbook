@@ -279,7 +279,7 @@ const AUTO_TABLE = [
   ['REFINING, a refined text with an open question: the question and no refinement', { ...AUTO, stage: 'REFINING', byHand: true, settled: '1 material question(s) open' }, true,
     ['APP-1 was refined and waits for: 1 material question(s) open; settle that in the task before any other refinement:', 'hb task show APP-1']],
   ['REFINING, waits for another task and fits the fast lane: both answers', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: LANE }, true,
-    ['APP-1 waits for another task and fits the fast lane, which needs no refinement; inspect each criterion, then confirm with the first command or decline with the second:', LANE.command, 'hb task fast-lane APP-1 --full --as claude:coord']],
+    ['APP-1 waits for another task and fits the fast lane, which needs no refinement; inspect each criterion; the fast lane is right only if no change affects schema, authentication, contracts or safety; if one does, or you are unsure, the full route is the answer; confirm with the first command or take the full route with the second:', LANE.command, 'hb task fast-lane APP-1 --full --as claude:coord']],
   ['REFINING, the same where hb deliver signs the fast lane itself: hb deliver', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: { ...LANE, auto: true } }, true, [ONE]],
   ['REFINING, the same for a delegate whom hb deliver refuses: as before', { ...AUTO, stage: 'REFINING', byHand: true, fastLane: LANE, actor: 'claude:delegate', lead: false }, true, GROOM('claude:delegate')],
   // A groom with --claimed leaves the claim standing, and hb deliver refines only a task nobody holds.

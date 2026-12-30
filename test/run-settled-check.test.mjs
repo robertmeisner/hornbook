@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { groomCheckLine } from '../src/archon.mjs';
+import { groomCheckLine } from '../src/run-proposal.mjs';
 import { verifyRun } from '../src/run-verify.mjs';
 import { hostPath, importHost } from '../src/host.mjs';
 import { recentRuns } from '../src/brief.mjs';

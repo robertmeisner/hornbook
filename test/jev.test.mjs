@@ -8,7 +8,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { MAX_REQUEST_CHARS, absenceArtifact, absentAt, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codePassages, launcher, namedPaths, needsReview, requestSize, resolveCommit, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
-import { inspectProposal, proposalRouteLine } from '../src/archon.mjs';
+import { inspectProposal, proposalRouteLine } from '../src/run-proposal.mjs';
 import { GATE, callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');

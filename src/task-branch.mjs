@@ -12,7 +12,7 @@ import { git, run } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { showState, statePath, stateRel } from './names.mjs';
 import { stillWorking } from './progress.mjs';
-import { CONFLICT } from './archon.mjs';
+import { CONFLICT } from './run-proposal.mjs';
 
 // hb run reads and records on the route the task script resolves itself; only a broken manifest stops its writes here.
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {

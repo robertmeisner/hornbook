@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { lockFingerprint } from './resolve.mjs';
-import { actorOf } from './archon.mjs';
+import { actorOf } from './run-proposal.mjs';
 import { routeId, runRoute, taskScript } from './task-branch.mjs';
 import { admittedEnv, atLoad, landingExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, leadsText, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, sourceChecks, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';

@@ -43,6 +43,9 @@ async function startServer(env, times = 1) {
     for (const [, url] of (env.BUN_OPTIONS ?? '').matchAll(/--preload=(data:\S+)/g)) await import(`${url}#${loads += 1}`);
     const loaded = process.env.BUN_OPTIONS;
     let server;
+    const plain = { port: 0 };
+    bun.serve(plain);
+    assert.equal(options, plain, 'a server without fetch, as node:http opens it, is handed on as it is');
     for (let i = 0; i < times; i += 1) server = bun.serve({ hostname: env.HOST, port: 3099, idleTimeout: 255, fetch: (request) => { seen.push(request); return new Response('archon'); } });
     return {
       server, options, loaded, left: process.env.BUN_OPTIONS,

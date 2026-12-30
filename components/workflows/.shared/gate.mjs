@@ -2972,7 +2972,11 @@ function tempCitations(outDir, text) {
   const temps = [os.tmpdir(), process.env.TMPDIR, process.env.TEMP, process.env.TMP].filter(Boolean).map(norm);
   const inside = [path.resolve(outDir), process.cwd()].map(norm);
   const vars = ['%TEMP%', '%TMP%', '$TMPDIR', '$TEMP'].map((v) => `${norm(v)}/`);
-  return String(text ?? '').split(/\s+/).map((tok) => tok.replace(/^[`'"([{<]+/, '').replace(/[`'"\])}>.,;:]+$/, '')).filter((tok) => {
+  // One of these folders is part of a token as a whole, so a space in its own name does not end the token; the longest first.
+  const spaced = [...temps, ...inside].filter((d) => /\s/.test(d)).sort((x, y) => y.length - x.length)
+    .map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('/', '[\\\\/]'));
+  const token = new RegExp(`(?:${[...spaced, '\\S'].join('|')})+`, process.platform === 'win32' ? 'gi' : 'g');
+  return (String(text ?? '').match(token) ?? []).map((tok) => tok.replace(/^[`'"([{<]+/, '').replace(/[`'"\])}>.,;:]+$/, '')).filter((tok) => {
     const t = norm(tok);
     return !!t && !inside.some((d) => under(t, d)) && (temps.some((d) => under(t, d)) || vars.some((v) => t.startsWith(v)));
   });

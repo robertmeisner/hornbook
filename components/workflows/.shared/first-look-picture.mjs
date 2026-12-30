@@ -43,7 +43,8 @@ async function groundFor(data) {
   const canvas = Object.assign(document.createElement('canvas'), { width: picture.naturalWidth, height: picture.naturalHeight });
   const pen = canvas.getContext('2d');
   pen.drawImage(picture, 0, 0);
-  const { data: all } = pen.getImageData(0, 0, canvas.width, canvas.height);
+  // The last row and column can hold half a pixel of a picture made smaller.
+  const { data: all } = pen.getImageData(0, 0, canvas.width - 1 || 1, canvas.height - 1 || 1);
   let clear = 0, seen = 0, light = 0, dark = 0;
   for (let i = 0; i < all.length; i += 4) {
     if (all[i + 3] < 250) clear++;

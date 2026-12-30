@@ -469,9 +469,10 @@ test('a picture is shown once, in its own shape and on a ground it can be seen o
   assert.match(wide.text, /You see a picture for the first time/);
   assert.deepEqual(wide.seen.map(({ width, height, first, last }) => [Math.round(width / height), first, last]), [[5, 'red', 'blue']]);
   assert.match(wide.answer, /^Not judged: fine detail/m);
-  const tall = await lookAt({ 'poster.png': png(170, 1700, [255, 0, 0, 255]) }, 'poster.png');
+  const tall = await lookAt({ 'poster.png': png(171, 1700, [255, 0, 0, 255]) }, 'poster.png');
   assert.deepEqual(tall.seen.map(({ width, height, first, last }) => [Math.round(height / width), first, last]), [[10, 'red', 'red']]);
   assert.match(tall.answer, /^Not judged: fine detail/m);
+  assert.doesNotMatch(tall.answer, /transparent/, 'half a pixel at its edge lets nothing through');
   const small = await lookAt({ 'photo.png': png(80, 60, [255, 0, 0, 255]) }, 'photo.png');
   assert.deepEqual(small.seen.map(({ width, height }) => [width, height]), [[80, 60]]);
   assert.doesNotMatch(small.answer, /^Not judged/m);

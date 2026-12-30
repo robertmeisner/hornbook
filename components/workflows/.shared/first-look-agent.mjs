@@ -15,6 +15,7 @@ const ACCOUNT = {
 };
 // A cloud's own settings are the account only where the review is switched to that cloud. Elsewhere they belong to other work
 // on this machine and stay out.
+// shortcut: a cloud switched on only in Claude Code's own settings file is not seen; read that file when one is met.
 const CLOUDS = [[/^AWS_\w+$/i, /^CLAUDE_CODE_USE_\w*(?:BEDROCK|AWS|MANTLE)/i], [/^(?:GOOGLE_\w+|GCLOUD_\w+|CLOUD_ML_REGION|VERTEX_\w+)$/i, /^CLAUDE_CODE_USE_\w*VERTEX/i]];
 const accountOf = (provider, env) => {
   const on = Object.entries(env).filter(([, value]) => value && !/^(?:0|false|no|off)$/i.test(value)).map(([name]) => name);

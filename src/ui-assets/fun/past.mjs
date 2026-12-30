@@ -58,8 +58,15 @@ function track(id, events, info) {
     } else if (e.step === 'po-decision') { if (approved(i)) go(READY, e); }
     // DH-3104: a task is built from the time somebody took it, on whichever computer. Where its run begins at once, the run tells it.
     else if (e.step === 'claim') { if (place !== BUILD && !events.some((o) => o.kind === 'run-started' && speaksOf(o) === BUILD && time(o.at) >= time(e.at) && time(o.at) - time(e.at) <= OWN_RUN)) { run = null; go(BUILD, e); } }
-    // A claim also ends with the work done; the task was given back only where it stands no further than Build afterwards.
-    else if (e.step === 'release') { const { at } = follows(i); if ([null, BUILD].includes(place) && at >= 0 && at <= PLACES.indexOf(BUILD)) go(READY, e, BUILD); }
+    // DH-3105: a task given back or sent back by a new scope waits for a new approval, so it goes to Refinement.
+    else if (e.step === 'scope-change') { if ([READY, BUILD, WAITING, ACCEPT].includes(place)) go(REFINEMENT, e); }
+    // A claim also ends with the work done; the task was given back only where it is closed or stands no further than Build
+    // afterwards. An owner decides on finished work alone, so a decision that comes next tells that it was finished.
+    else if (e.step === 'release' && [null, READY, BUILD].includes(place)) {
+      const { stage, at } = follows(i), next = events.slice(i + 1).find((o) => o.step === 'owner-decision' || speaksOf(o));
+      if (next?.step === 'owner-decision') go(WAITING, e, BUILD);
+      else if (at < 0 ? stage && info?.stage === 'CLOSED' : at <= PLACES.indexOf(BUILD)) go(REFINEMENT, e, BUILD);
+    }
     else if (e.kind === 'run-ended') {
       if (to === BUILD && (run === e.id || (run === null && !begun.has(e.id))) && [null, BUILD].includes(place)) go(e.verdict === 'passed' ? WAITING : READY, e, BUILD);
     } else if (e.kind === 'landing-started') { landing = e.id; go(LANDING, e); }

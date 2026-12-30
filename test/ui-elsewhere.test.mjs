@@ -156,7 +156,7 @@ test('other ways to stand on the project', async (t) => {
   });
   await row('of a report of an older task script, which names no last record, the time of the claim counts', () => {
     const { ledger, claims: [{ id, actor, at }] } = task(there, ['report', '--json'], fresh), project = page(early, { remote: true, ledger, claims: [{ id, actor, at }] });
-    const quiet = (hours) => elsewhereReader({ projects: [project], now: () => new Date(Date.parse(at) + hours * 60 * MIN) })(project, [project]).map((b) => b.quiet ?? null);
+    const quiet = (hours) => { const ms = Date.parse(at) + hours * 60 * MIN; readAt(early, ms); return elsewhereReader({ projects: [project], now: () => new Date(ms) })(project, [project]).map((b) => b.quiet ?? null); };
     assert.deepEqual([quiet(6), quiet(7)], [[null], [420]]);
   });
   await row('a report of an older task script, which names no claims, gives no build', () => {

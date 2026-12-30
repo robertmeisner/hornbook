@@ -73,10 +73,15 @@ function checkAttributes(cwd, conversions) {
     return opened.get(folder);
   };
   const parent = name => name.slice(0, Math.max(0, name.lastIndexOf('/')));
+  // Nothing lies behind a link that points at itself, so it is like a folder that is gone (DH-3105).
+  const isFolder = dir => {
+    try { return Boolean(fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()); }
+    catch (e) { if (e.code === 'ELOOP') return false; throw e; }
+  };
   const search = folder => {
     const bytes = Buffer.from(folder, 'latin1'), name = bytes.toString(), unreadable = name.includes('\ufffd');
     const dir = unreadable ? Buffer.concat([Buffer.from(root + '/'), bytes]) : path.join(root, name);
-    if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!isFolder(dir)) return false;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!/^\.gitattributes$/i.test(entry.name) || !(entry.isFile() || entry.isSymbolicLink())) continue;
       if (unreadable) throw new Error();

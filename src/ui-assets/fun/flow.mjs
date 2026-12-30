@@ -2,7 +2,7 @@
 // that fills with the tasks standing there; a way between two stations is a bed as wide as what went it in the last day,
 // with dots that run closer and faster the more went it in the last hour. The page is given `view`: the history, the
 // time shown (null is now), the way whose tasks are listed and whether the replay plays.
-import { STATIONS, allRemote, landingNow, stations, working, worthTelling } from './now.mjs';
+import { STATIONS, allRemote, landingNow, stations, unreadOf, working, worthTelling } from './now.mjs';
 import { escape, folded, landingPage, minutes, page, part, rest, several, taskPage, thing, unbroken } from './draw.mjs';
 import { DAY, HOUR, PLACES, amount, ways } from './past.mjs';
 
@@ -16,7 +16,7 @@ export const nowOf = ({ history }) => Date.parse(history.at);
 const MEANS = {
   'Idea:Refinement': 'Somebody began to work out their goal, limits and checks.', 'Refinement:Ready': 'They were approved.', 'Ready:Build': 'An agent began to build them.', 'Build:Waiting to land': 'Their build passed.',
   'Waiting to land:Landing': 'A landing took them in.', 'Landing:To accept': 'They are in the project.', 'To accept:Done': 'Their result was accepted.', 'Idea:Ready': 'Small repairs that needed no refinement.',
-  'Build:Ready': 'Their build ended without passing or was given back, so they wait for another one.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
+  'Build:Ready': 'Their build ended without passing, so they wait for another one.', 'Build:Refinement': 'They were given back or their scope was changed, so they wait for a new approval.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
 };
 
 // The ways that pass stations by run as bridges, those forward above the stations and those back below, each in the
@@ -65,7 +65,9 @@ export function flow(state, view) {
   const one = several(state) ? null : state.projects[0];
   // The landings of a project in remote mode are not known, so an empty way into or out of one is no zero (DH-3071).
   const unseen = allRemote(state) ? rest(state) : null;
-  const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to), dark: [w.from, w.to].includes('Landing') && unseen })) : [];
+  // DH-3105: the backlog tells most moves, so where one cannot be read only those on another record are known.
+  const lost = unreadOf(state), blind = lost && `Not every move is known, as ${lost} cannot be read.`;
+  const list = view.history ? ways(view.history, Date.parse(state.at)).map((w) => ({ ...w, a: PLACES.indexOf(w.from), b: PLACES.indexOf(w.to), dark: ([w.from, w.to].includes('Landing') && unseen) || blind })) : [];
   const far = list.filter((w) => Math.abs(w.a - w.b) > 1), above = bridges(far.filter((w) => w.b > w.a)), below = bridges(far.filter((w) => w.b < w.a));
   const pile = one?.facts?.pile, piles = (stages) => pile && stages.includes(pile.stage);
   const net = (place) => list.reduce((n, w) => n + (w.to === place ? w.hour.length : 0) - (w.from === place ? w.hour.length : 0), 0);
@@ -75,7 +77,7 @@ export function flow(state, view) {
       `${title ? `${title}. ` : ''}A task${several(state) ? ` of ${project.name}` : ''} at the station ${name}: ${what}.${priority ? ` Its priority is ${priority}.` : ''}${wait ? ` It ${wait.replace(/\.$/, '')}.` : holder ? ` ${holder} holds it.` : ''} Next, ${next}.`,
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
-    const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
+    const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${name === 'Done' && blind ? ` ${blind}` : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
     const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${piles(stages) ? '<span class="fun-piles">piles up here</span>' : ''}${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
     return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
   };
@@ -86,7 +88,7 @@ export function flow(state, view) {
     const landing = s.name === 'Landing' && state.projects.find(landingNow);
     return station(s.name, i, s, tasks, told.length ? tasks.length : null, landing ? landingPage(landing.key, landing.landing.id) : board(s));
   });
-  const done = view.history ? list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0) : null;
+  const finished = list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0), done = view.history && (finished || !blind) ? finished : null;
   rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, board({ stages: ['DONE'] })));
   const chosen = list.find((w) => w.key === view.way);
   return part('way', 'The way of a task', `<p class="fun-quiet fun-key">${view.history ? 'On each way: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>

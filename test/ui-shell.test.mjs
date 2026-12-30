@@ -54,6 +54,18 @@ test('the top bar running counter shows the dot while something runs and not whe
   assert.match(page({ count: 2, unreadBacklogs: ['Shop'] }), /2 runs <span class="dash" title="Builds on another computer are not counted: the backlog of Shop cannot be read">partial<\/span>/);
 });
 
+// DH-3105: what waits for a person is in the backlog, so without it no zero stands there either.
+test('need you is not known without the backlog, and partial beside a project whose backlog can be read', () => {
+  const lost = { key: 'lost', name: 'Lost <a>', error: 'it is gone' }, needs = (projects, all = true) => /<a class="counter-link" href="[^"]*#part-first">([\s\S]*?)<\/a>/.exec(shell(projects, projects[0], 'live', '', { views: [], pagePort: 4000, running: 0, all }))[1];
+  const why = 'What waits for a person is not known: the backlog of Lost &lt;a&gt; cannot be read', dark = `<span class="counter unread" title="${why}">need you not known</span>`;
+  assert.equal(needs([lost], false), dark);
+  assert.equal(needs([lost]), dark, 'all projects, and none can be read');
+  const partial = (n) => `<span class="counter${n ? ' amber' : ''}">${n} need you <span class="dash" title="${why}">partial</span></span>`;
+  assert.equal(needs([lost, project]), partial(0));
+  assert.equal(needs([lost, { ...project, needsYou: [{ id: 'DH-1' }] }]), partial(1));
+  assert.equal(needs([project]), '<span class="counter">0 need you</span>');
+});
+
 test('the menu marks Workflows as off for a project in remote mode, with the reason as its title', () => {
   const off = { off: 'Landings are switched off' };
   const mark = navCues(project, off).workflows;
@@ -194,8 +206,8 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
   const preload = 'globalThis.ahead = 0; const now = Date.now; Date.now = () => now() + ahead;';
   // How far the counters stand from the menu button: under 0 they lie beneath it.
   const clear = `Math.min(...[...document.querySelectorAll('.counter')].map((e) => e.getBoundingClientRect().left)) - document.querySelector('.menu-button').getBoundingClientRect().right`;
-  const seen = (width, { needsYou, ...more }, later = 0, read = words) => {
-    const p = { ...project, needsYou };
+  const seen = (width, { needsYou, error, ...more }, later = 0, read = words) => {
+    const p = { ...project, needsYou, error };
     fs.writeFileSync(file, shell([p], p, 'live', '<div data-live="x"></div>', { views: [], pagePort: 4000, ...more }));
     return withPage(browser, pathToFileURL(file).href, { width, features, preload }, ({ evaluate }) => evaluate(`(async () => { ahead = ${later * 1000}; for (const end = Date.now() + 9000; Date.now() < end && !(parseInt(/\\d+/.exec(document.getElementById('live-status').textContent)) >= ${later});) await new Promise((ok) => setTimeout(ok, 20)); return ${read}; })()`));
   };
@@ -210,7 +222,8 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
   }
   // Without the counter of an old backlog, which lets the row wrap by itself.
   const landing = { ...few, needsYou: needs(3), running: { count: 2, paused: 1, landings: 1 } };
-  for (const width of [390, 360]) for (const [name, state] of Object.entries({ few, many, landing })) {
+  const lost = { ...few, error: 'gone', needsYou: [], running: { count: 0, unreadBacklogs: ['Shop'] } };
+  for (const width of [390, 360]) for (const [name, state] of Object.entries({ few, many, landing, lost })) {
     const gap = await seen(width, { ...state, backlog: undefined }, 0, clear);
     assert.ok(gap >= 0, `${width}, ${name}: the counters stay clear of the menu button: ${gap}`);
   }

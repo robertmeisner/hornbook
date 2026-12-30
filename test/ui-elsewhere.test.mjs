@@ -9,6 +9,8 @@ import test from 'node:test';
 import { clone, git, makeReady, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 import { recordRun } from './ui-remote-fixture.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
+import { commonDir, recordFetch } from '../components/backlog/lib/cache.mjs';
+import { runRoute } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
@@ -33,19 +35,28 @@ const page = (dir, more) => ({ key: path.basename(dir), name: path.basename(dir)
 // When the task was claimed, as the backlog has it.
 const at = (dir, id) => Date.parse(task(dir, ['report', '--json'], fresh).claims.find((c) => c.id === id).at);
 // A page of these projects, asked again and again as hb ui is: what it says of a task `minutes` after its claim. It fetches
-// the backlog of the first project and reads the report at what came.
+// the backlog of the first project and reads the report at what came. `last` is when, in minutes after the claim, that
+// backlog was last read; it is read at the time of the look unless a row says otherwise.
 function looks(...projects) {
   assert.equal(typeof elsewhereReader, 'function', 'hb ui tells which tasks are built on another computer');
   let ms;
   const read = elsewhereReader({ projects, now: () => new Date(ms) });
-  return (id, minutes, claimed) => {
+  return (id, minutes, claimed, last = minutes) => {
     fetchLedger(projects[0].dir);
     const told = task(projects[0].dir, ['report', '--no-fetch', '--json']);
-    ms = (claimed ?? Date.parse(told.claims.find((c) => c.id === id)?.at)) + minutes * MIN;
+    const from = claimed ?? Date.parse(told.claims.find((c) => c.id === id)?.at);
+    ms = from + minutes * MIN;
+    for (const { dir } of projects) if (from) readAt(dir, from + last * MIN);
     for (const p of projects) Object.assign(p, { ledger: told.ledger, claims: told.claims });
     const says = projects.map((p) => read(p, projects).filter((b) => b.task === id).map((b) => `${b.holder} ${b.minutes}${b.quiet === undefined ? '' : `, nothing heard for ${b.quiet}`}`));
     return says.length > 1 ? says : says[0];
   };
+}
+// The backlog of this checkout counts as read at `ms`.
+function readAt(dir, ms) {
+  const { now } = Date;
+  Date.now = () => ms;
+  try { recordFetch(commonDir(dir), runRoute(dir).key); } finally { Date.now = now; }
 }
 const look = (dir, id, minutes) => looks(page(dir))(id, minutes);
 const ran = (dir, id, ms) => {
@@ -67,6 +78,12 @@ test('two computers of one project', async (t) => {
     const renewed = Date.parse(task(there, ['report', '--json'], fresh).claims.find((c) => c.id === 'DH-1').seen);
     assert.ok(renewed > claimed, 'the report gives the time of the last record');
     assert.deepEqual([seen('DH-1', 360, renewed), seen('DH-1', 361, renewed)], [SHOWN(360), ['codex:w1 361, nothing heard for 361']]);
+  });
+  // DH-3105: while the remote does not answer nothing can be heard, so the hours count to the last reading.
+  await row('a claim of 30 minutes stays at work while the backlog cannot be read again', () => {
+    claims(there, 'DH-2');
+    assert.deepEqual(seen('DH-2', 400, undefined, 30), SHOWN(400), 'the last reading came right after it');
+    assert.deepEqual(seen('DH-2', 400, undefined, 399), ['codex:w1 400, nothing heard for 399'], 'a newer reading brought no sign');
   });
   await row('a claim newer than the last run here shows', () => { ran(here, 'DH-1', claimed - MIN); assert.deepEqual(seen('DH-1', 6), SHOWN(6)); });
   await row('two checkouts of one backlog show it once', () => assert.deepEqual(looks(page(here), page(clone(root, remote, 'second')))('DH-1', 6), [SHOWN(6), NONE]));

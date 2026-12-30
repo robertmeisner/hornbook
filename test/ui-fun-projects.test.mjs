@@ -96,12 +96,24 @@ test('a list, a backlog and a report that cannot be read are named, and never a 
   assert.match(lines('lost')[1], /<a href="\/p\/lost\/tasks">/);
   assert.deepEqual(JSON.parse((await page.get('/hb-ui/fun/history.json')).body).projects.find((p) => p.key === 'lost').unknown, ['its backlog cannot be read'], 'the history says the same, so the page asks for all of it again once it can be read');
   assert.match(of(html, 'torn', 'running').says, /not known$/);
-  for (const at of ['/live', '/p/torn/live', '/p/lost/live']) {
-    const { body } = await page.get(at);
-    assert.match(said(body), /No workflow is running that hb ui knows of[^.]*; builds of (torn|lost|torn and lost) on another computer are not known/, at);
-    assert.match(said(partOf(body, 'agents')), /No agent is at work that hb ui knows of\. Builds on another computer are not known until (the|every) backlog is read\./, at);
+  // DH-3105: with several projects the sentence counts those that are not known, and the part Agents at work names them.
+  const top = (body) => said(/<header[\s\S]*?<\/header>/.exec(body)[0]);
+  for (const [at, sentence, agents] of [
+    ['/live', /No workflow is running that hb ui knows of[^.;]*; 3 projects are not fully known\./, 'the backlogs of torn and lost are read'],
+    ['/p/torn/live', /No workflow is running that hb ui knows of[^.]*; builds of torn on another computer are not known\./, 'the backlog is read'],
+    ['/p/lost/live', /No workflow is running that hb ui knows of[^.]*; builds of lost on another computer are not known\./, 'the backlog is read'],
+  ]) {
+    const { body } = await page.get(at), alone = at !== '/live';
+    assert.match(said(body), sentence, at);
+    assert.ok(said(partOf(body, 'agents')).includes(`No agent is at work that hb ui knows of. Builds on another computer are not known until ${agents}.`), at);
+    // What moved and what is done is in the backlog too, so nothing says zero there.
+    assert.match(top(body), alone ? /^(?!.*\b0 (runs|need you)).*runs not known.*need you not known/ : /^(?!.*\b0 runs).*\b0 need you partial/, at);
+    for (const key of ['way:Ready:Build', 'way:Build:Refinement', 'way:To accept:Done', 'station:Done'].filter((k) => body.includes(`data-key="${k}"`))) {
+      assert.match(thingIn(body, key).says, /^(\D*)$/, `${at}: ${key} has no number`);
+      assert.match(new RegExp(`data-key="${key}"[^>]*aria-description="([^"]*)"`).exec(body)?.[1] ?? '', /not known: the backlogs? of (torn|lost|torn and lost) cannot be read/, `${at}: ${key}`);
+    }
+    assert.ok(body.includes('data-key="way:Ready:Build"'), at);
   }
-  assert.match(said(/<header[\s\S]*?<\/header>/.exec((await page.get('/p/lost/live')).body)[0]), /^(?!.*\b0 runs).*runs/, 'nor does the counter say zero');
 });
 
 test('a list of reports that cannot be used is named, and without one nothing speaks of other systems', async (t) => {

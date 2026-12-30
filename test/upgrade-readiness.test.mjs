@@ -211,7 +211,16 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
   git(dir, 'config', `url.${other}.insteadOf`, local);
   const fetched = await upgrade(dir, pass);
   assert.equal(fetched.upToDate, true);
-  for (const row of [pushed, rewritten, fetched]) {
+
+  // An address that is not UTF-8: in a UTF-8 locale a pattern over the whole name skips that rule, which Git still follows.
+  git(dir, 'config', '--unset', `url.${other}.insteadOf`);
+  fs.appendFileSync(path.join(dir, '.git/config'), Buffer.from(`[url "/caf\xe9/other.git"]\n\tpushInsteadOf = ${JSON.stringify(local)}\n`, 'latin1'));
+  const locale = process.env.LC_ALL;
+  process.env.LC_ALL = 'C.UTF-8';
+  let foreign;
+  try { foreign = await upgrade(dir, pass); } finally { if (locale === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = locale; }
+  assert.match(formatUpgrade(foreign), /rewrites a push away from the local bare repository; nothing was pushed/);
+  for (const row of [pushed, rewritten, fetched, foreign]) {
     assert.match(formatUpgrade(row), /nothing was pushed.*verify the integration branch.*before pushing/s);
     assert.doesNotMatch(formatUpgrade(row), /git push /);
   }

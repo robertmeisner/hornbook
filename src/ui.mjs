@@ -18,7 +18,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { readActive } from './project.mjs';
+import { printedArg, readActive } from './project.mjs';
 import { activeFacts, archonEnv, consoleChild, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs, taskTitles } from './ui-backlog.mjs';
@@ -36,7 +36,7 @@ import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
 import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { liveConsole } from './ui-console.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
-import { arg, ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
+import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { remoteModeReader } from './ui-remote-mode.mjs';
 import { runSources } from './ui-run-sources.mjs';
@@ -582,7 +582,7 @@ export async function openUi(named = [], options = {}) {
           if (signIn.has(project)) return;
           if ((await ask(project))?.signIn) {
             signIn.add(project);
-            throw new Error(`its remote asks for a sign-in; run hb --project ${arg(project.dir)} task list in a terminal and answer it there`);
+            throw new Error(`its remote asks for a sign-in; run hb --project ${printedArg(project.dir)} task list in a terminal and answer it there`);
           }
         }
       }
@@ -644,7 +644,7 @@ export async function openUi(named = [], options = {}) {
       if (!got?.signIn) return newest(project);
       missed();
       signIn.add(project);
-      if (!ended) note(`hb: ui: ${project.key} shows the backlog fetched last, because its remote asks for a sign-in; run hb --project ${arg(project.dir)} task list in another terminal and answer it there, then this page shows the newest`);
+      if (!ended) note(`hb: ui: ${project.key} shows the backlog fetched last, because its remote asks for a sign-in; run hb --project ${printedArg(project.dir)} task list in another terminal and answer it there, then this page shows the newest`);
       return undefined;
     }, (e) => {
       missed();

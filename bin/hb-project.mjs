@@ -7,7 +7,7 @@ import { builderRoot, startEnv } from '../src/identity.mjs';
 import { hbOrigin } from '../src/cli-origin.mjs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readActive, verify } from '../src/project.mjs';
+import { printedArg, readActive, verify } from '../src/project.mjs';
 import { hostPath, hostRelease, verifyHost } from '../src/host.mjs';
 import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs';
 import { exists } from '../src/util.mjs';
@@ -99,7 +99,7 @@ export function checkWorkflow(project, command, writesRefs) {
   guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
   // The task script works from the checkout root on a private route; a project below it would get another state folder.
   if (config.alias !== 'origin' && fs.realpathSync(project) !== fs.realpathSync(config.checkout)) {
-    throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${config.checkout}`);
+    throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${printedArg(config.checkout)}`);
   }
   if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
   return config;

@@ -669,7 +669,7 @@ function cloneUpdate(clone, tag, last = (quote) => `. Check with node ${quote(pa
 export function sharedUpdate(clone, tag) {
   // Status 1 alone says that HEAD names no branch; a folder Git cannot read keeps the pull.
   const detached = git(clone, 'symbolic-ref', '--quiet', 'HEAD').status === 1;
-  return detached ? cloneUpdate(clone, tag, (quote) => `, then npm install -g ${quote(clone)}`) : `git -C ${clone} pull, then npm install -g ${clone}`;
+  return detached ? cloneUpdate(clone, tag, (quote) => `, then npm install -g ${quote(clone)}`) : `git -C ${printedArg(clone)} pull, then npm install -g ${printedArg(clone)}`;
 }
 
 export function activate(project, id, { force = false, action = 'activate', ignoreUnreadableRuns = false, onSwitch = () => {}, expectedActive } = {}) {

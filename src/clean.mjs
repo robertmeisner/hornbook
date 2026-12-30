@@ -28,6 +28,7 @@ import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { REFUSALS } from './integrate.mjs';
 import { routeIntegration } from './app-worktrees.mjs';
 import { integrationBranch } from './session.mjs';
+import { printedArg } from './project.mjs';
 import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
@@ -393,7 +394,7 @@ export function journal(project, id) {
 
 // The Git command a person runs to remove worktree dir; Windows needs long paths allowed for a run's deep worktrees.
 export function worktreeRemoveCommand(dir, { force = false, platform = process.platform } = {}) {
-  return `git ${platform === 'win32' ? '-c core.longpaths=true ' : ''}worktree remove ${force ? '--force ' : ''}${dir}`;
+  return `git ${platform === 'win32' ? '-c core.longpaths=true ' : ''}worktree remove ${force ? '--force ' : ''}${printedArg(dir, platform)}`;
 }
 
 // DH-2562: what the private workflow route proves about landings: target(branch) is { ref } or { problem }, receipts() is
@@ -439,7 +440,7 @@ function landedCheck(project, dir) {
   try { route = runRoute(project); } catch { return ''; }
   const branch = routeIntegration(project, route) ?? integrationBranch(project);
   if (!branch) return '';
-  const at = `git -C ${/\s/.test(dir) ? `"${dir}"` : dir}`;
+  const at = `git -C ${printedArg(dir)}`;
   return `; to check it yourself, run \`${at} fetch ${route.alias} ${branch}\`, then \`${at} log --oneline FETCH_HEAD..HEAD\`: no output of the second means that ${branch} on ${route.alias} holds every commit of this folder`;
 }
 

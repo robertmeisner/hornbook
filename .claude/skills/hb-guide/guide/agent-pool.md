@@ -37,7 +37,7 @@ Each agent step takes a place under one role, read from its workflow and step na
 | `small-fix` | the same build steps when the task is on the [fast lane](tasks.md) |
 | `review` | hornbook-task `review`, hornbook-recheck `review`, hornbook-adjudicate `propose`, hornbook-judge `judge`, hornbook-tryout `choose`, `search-1` to `search-3` and `refute` |
 | `refine` | every agent step of hornbook-groom |
-| `other` | every other agent step; it waits only on `total` |
+| `other` | every other agent step, and the one agent of a [first look](first-look.md); it waits only on `total` |
 
 A loop step gives its place back at the end of each iteration and takes one again for the next.
 
@@ -45,7 +45,7 @@ A loop step gives its place back at the end of each iteration and takes one agai
 
 - Pi steps: only the Claude Code and Codex executables are wrapped.
 - Protected runs started with `--require-step-boundary`.
-- Helper calls that start no agent session run at once, without taking a place and without a line in `agent-pool.jsonl`: Claude Code's `plugin`, `mcp`, `config`, `doctor` and `update` commands, Codex's `version`, `help`, `login` and `mcp` commands, and any call with `--version`, `--help` or `-h`. Archon runs `claude plugin list --json` before every Claude step, so this probe never waits behind a full role.
+- Helper calls that start no agent session run at once, without taking a place and without a line in `agent-pool.jsonl`: Claude Code's `plugin`, `mcp`, `config`, `doctor` and `update` commands, Codex's `version`, `help`, `login`, `mcp` and `features` commands, and any call with `--version`, `--help` or `-h`. Archon runs `claude plugin list --json` before every Claude step, so this probe never waits behind a full role.
 - Windows: turning the pool on prints one warning line naming the platform, and the pool stays off for that run. The pool works on Linux and macOS. Codex steps on Windows still get the wrapper that [keeps their sessions out of the chat list](codex-chat-list.md).
 
 ## Where places live
@@ -67,7 +67,7 @@ With the pool on, hb gives Archon the largest first-output limit a timer takes a
 
 ## The record of each place
 
-Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs`, `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`) and `start` (`fresh`, `resumed` or `carried`, see [continuing an idle Codex conversation](agent-pool-continue.md#the-record-of-each-place)). A launch whose workspace folder does not exist yet writes no line.
+Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs`, `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`) and `start` (`fresh`, `resumed` or `carried`, see [continuing an idle Codex conversation](agent-pool-continue.md#the-record-of-each-place)). A launch whose workspace folder does not exist yet writes no line, and neither does a [first look](first-look.md), whose agent is told nothing about the run.
 
 ## Seeing the waits and what fresh starts cost
 

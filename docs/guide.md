@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.875.
+Applies to builder 0.12.876.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, the [Live page of hb ui](../site/img/live-dark.webp) after the value points, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg), and the [task board](../site/img/board-dark.webp) and the [steps of a build](../site/img/steps-dark.webp) in hb ui. Each of these except the logo and the hero is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) and [before-and-after](assets/readme-before-after-narrow.svg) drawings. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all six diagrams, the four wide ones and the two narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -662,6 +662,16 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Read the list](guide/tryout.md#read-the-list)
   - [Hand the faults to the next repair](guide/tryout.md#hand-the-faults-to-the-next-repair)
   - [What it costs](guide/tryout.md#what-it-costs)
+- [`guide/first-look.md`](guide/first-look.md): When a task makes a page, a picture, a video, a text or a program people read or use, one agent that knows nothing about your project can see the finished result and say how it understands it. The review reads that answer beside the task and reports where the two differ.
+  - [Ask for one](guide/first-look.md#ask-for-one)
+  - [What the agent sees](guide/first-look.md#what-the-agent-sees)
+    - [How a page is shown](guide/first-look.md#how-a-page-is-shown)
+    - [What the command and the agent can reach](guide/first-look.md#what-the-command-and-the-agent-can-reach)
+  - [What becomes of the answer](guide/first-look.md#what-becomes-of-the-answer)
+  - [When there is no answer](guide/first-look.md#when-there-is-no-answer)
+  - [What it costs](guide/first-look.md#what-it-costs)
+  - [What it cannot replace](guide/first-look.md#what-it-cannot-replace)
+  - [Keeping the step](guide/first-look.md#keeping-the-step)
 
 ## Subscription quota
 

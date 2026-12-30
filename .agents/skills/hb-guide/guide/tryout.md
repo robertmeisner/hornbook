@@ -2,7 +2,7 @@
 
 `hb run hornbook-tryout` sends two or three agents to use a reviewed change the way its users will, lets another agent try to refute every fault they report, and gives you a short list of those that held up.
 
-A review reads a change; a user uses it. Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it. The run itself records nothing on the ledger; one command of the coordinator hands the faults and the tried repairs to the task's next build.
+A review reads a change; a user uses it. ([A first look](first-look.md) is smaller: one agent sees the finished result during the build and uses nothing.) Some faults only show when somebody follows the instructions, types the wrong thing or opens the page. The list is advice: no build, acceptance or landing waits for it. The run itself records nothing on the ledger; one command of the coordinator hands the faults and the tried repairs to the task's next build.
 
 ## When it is worth it
 
@@ -67,7 +67,7 @@ hb run --check <run-id> --digest <sha256> --as <coordinator> --set-aside "2-1: t
 - The task goes back to repair (REVIEW), from VERIFY and from ACCEPTANCE. The agent that holds its claim starts the next build with `hb run hornbook-task --task <id> --as <you>`, or with `hb deliver <id> --as <you>` when that is also its coordinator or PO. When nobody holds the claim, an agent who may build claims the task first with `hb task claim <id> --as <you>` and then starts the same build. The confirmation, `hb task next-step <id>`, `hb start` and `hb brief` name that step, and `hb task next` offers a task nobody holds. The build gets each fault with its steps and each tried repair as a [protected reference](runs.md#protected-references), and decides itself how much of a repair to use.
 - When you set every fault aside, or the list is empty, the task stays where it is, and the ledger keeps that somebody tried it out.
 
-Giving the command again adds nothing, and finishes one that stopped halfway. When you set a fault aside only in the repeat, its tried repair, which the stopped try had already kept, does not reach the build either; it stays only when somebody protected the same file by hand. hb records nothing, and says why, in these cases:
+Once the confirmation is recorded, `hb run --check <run-id>` names the receipt that holds it, under `adjudicated` with `--json`, and no longer prints the command, also after `hb clean` gave the run's worktree back. Giving the command again adds nothing, and finishes one that stopped halfway. When you set a fault aside only in the repeat, its tried repair, which the stopped try had already kept, does not reach the build either; it stays only when somebody protected the same file by hand. hb records nothing, and says why, in these cases:
 
 | Refusal | What to do |
 |---|---|

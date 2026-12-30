@@ -762,7 +762,7 @@ export default {
     done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      if (d.claim && d.condition !== 'PAUSED' && ['IMPLEMENTING', 'REVIEW'].includes(d.stage)) claims.push({ id: t.id, actor: d.claim.actor.id, at: d.claim.at, seen: model.lease(t.id)?.lastActivity });
+      if (d.claim && d.condition !== 'PAUSED' && ['IMPLEMENTING', 'REVIEW'].includes(d.stage)) claims.push({ id: t.id, title: t.meta.title, actor: d.claim.actor.id, at: d.claim.at, seen: model.lease(t.id)?.lastActivity });
     }
     // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
     const picked = [];

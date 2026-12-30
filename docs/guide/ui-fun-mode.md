@@ -31,9 +31,9 @@ When somebody takes a task on another computer, **Agents at work** shows it as a
 
 hb reads this from the shared backlog alone, so the card names no step, model or sign of life. It says that a task is taken and in work, also while it is in review and when an agent builds it without a workflow. These limits follow from that:
 
-- **When it comes.** In an installed project a card comes five minutes after the task was taken, since your own work is on record that late. Work that this computer took or started is never shown as somebody else's. In a project opened by its address the card comes at once, also for a build that runs on your own computer, as nothing of this computer is read for it.
+- **When it comes.** In an installed project a card comes five minutes after the task was taken, since your own work is on record that late. Work that this copy of the project took or started is not shown as somebody else's, on whichever of its worktrees. Another copy of the project on this computer counts as another computer until the same page shows it too. In a project opened by its address the card comes at once, also for a build that runs on your own computer, as nothing of this computer is read for it.
 - **When it goes.** The card goes once the backlog holds the end of the build, or when the task is paused, given back or moves on. A build that broke off without a record stays until somebody gives the task back. A second run after a recorded end shows only when the task is taken again.
-- **When it failed.** In a project opened by its address a failed build then stands under **Look here first**. In an installed project the card only goes; the task's page tells how it stands.
+- **When it failed.** In a project opened by its address a failed build then stands under **Look here first** until the task is taken again. In an installed project the card only goes; the task's page tells how it stands.
 - **An earlier time.** The replay of the last day does not show these cards.
 
 The backlog of an installed project is read again each minute while you look at it, and at once when you come back after a rest, so news from another computer shows within about two minutes. After five minutes without a look the readings rest. When the remote does not answer, the last state stays and the top bar [says how old it is](silent-remote.md).

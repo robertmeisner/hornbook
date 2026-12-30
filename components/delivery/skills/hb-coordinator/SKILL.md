@@ -144,7 +144,7 @@ Advice only: nothing is refused for it; review and every required check stay.
 
 When a flaw in accepted work, found at the acceptance look or later, gets a repair task of its own, link it when you file it: `hb task fixes <repair id> <repaired id> "<what was found>" --as <you>`. Only this record counts, never a line typed by hand; `hb metrics` reads it.
 
-Keep a large file worth keeping that is no deliverable, such as a render Git ignores, with `hb store put <file>`, then write the hash it prints in a tracked file or on the task.
+Keep a large file worth keeping that is no deliverable, such as a render Git ignores, with `hb store put <file>`, then write the hash it prints in a tracked file or on the task. A delivered result that must stay outside Git is reviewed and accepted by that hash: `hb guide results-outside-git`.
 
 ### Checks
 

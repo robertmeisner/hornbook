@@ -46,9 +46,9 @@ Pair it with `lfs.needs`, or `"lfs": { "runs": "pointers" }`, in `hornbook.json`
 
 ## Artifact store
 
-Keeping every generated attempt in the repository makes every clone heavier. The artifact store keeps a large file once, under its SHA-256, beside the repository instead, so the repository needs only to hold that hash, for example in an attempt's receipt (see [Keeping evidence citable](#keeping-evidence-citable)).
+Keeping every generated attempt in the repository makes every clone heavier. The artifact store keeps a large file once, under its SHA-256, beside the repository instead, so the repository needs only to hold that hash, for example in an attempt's receipt (see [Keeping evidence citable](#keeping-evidence-citable)). To review, accept and hand over a finished result that stays outside Git, follow [Results that stay outside Git](results-outside-git.md).
 
-- `hb store put <file>` copies the file into the store and prints `sha256:<hex>`, its hash, alone on standard output. Putting the same content again keeps the one copy and marks it as freshly used.
+- `hb store put <file>` copies the file into the store and prints `sha256:<hex>`, its hash, alone on standard output. Putting the same content again keeps the one copy and marks it as freshly used; a stored copy that is damaged is replaced by the good file.
 - `hb store get <hash> <dest>` writes the stored file to `<dest>`. It checks the content against the hash first and refuses a damaged copy, leaving `<dest>` as it was.
 - `hb store verify [<hash>...]` checks the named files, or every stored file, against their hashes and exits non-zero naming each one that does not match.
 

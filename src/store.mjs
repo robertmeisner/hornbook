@@ -21,12 +21,14 @@ export function hashFile(file) {
 const tempBeside = (file) => path.join(path.dirname(file), `.${path.basename(file)}.hb-tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
 
 // Copies src to a temporary file beside dest, checks its hash and renames it onto dest; dest is untouched on a mismatch.
-function copyChecked(src, dest, hex, mismatch) {
+// With `unlock` an existing dest is made writable just before the rename, which Windows refuses onto a read-only file.
+function copyChecked(src, dest, hex, mismatch, unlock = false) {
   const tmp = tempBeside(dest);
   try {
     fs.copyFileSync(src, tmp);
     const got = hashFile(tmp);
     if (got !== hex) throw new Error(mismatch(got));
+    if (unlock) fs.chmodSync(dest, 0o600);
     fs.renameSync(tmp, dest);
   } finally { fs.rmSync(tmp, { force: true }); }
 }
@@ -46,18 +48,19 @@ export function parseHash(text) {
 
 const objectPath = (root, hex) => path.join(root, hex.slice(0, 2), hex);
 
-// Returns the hex hash. An existing object is kept and its modification time set to now, so the prune sees a fresh put.
+// Returns the hex hash. An existing object is kept when its content still matches the hash; a damaged one is replaced by the
+// good file (DH-3121). Its modification time becomes now either way, so the prune sees a fresh put.
 export function storePut(project, file) {
   const root = storeRoot(project);
   const hex = hashFile(file);
   const object = objectPath(root, hex);
-  if (fs.existsSync(object)) {
-    const now = new Date();
-    fs.utimesSync(object, now, now);
-    return hex;
+  const exists = fs.existsSync(object);
+  if (!exists || hashFile(object) !== hex) {
+    fs.mkdirSync(path.dirname(object), { recursive: true });
+    copyChecked(file, object, hex, (got) => `${file} changed while it was being stored (sha256:${hex}, then sha256:${got}); nothing was stored`, exists);
   }
-  fs.mkdirSync(path.dirname(object), { recursive: true });
-  copyChecked(file, object, hex, (got) => `${file} changed while it was being stored (sha256:${hex}, then sha256:${got}); nothing was stored`);
+  const now = new Date();
+  fs.utimesSync(object, now, now); // also after a copy: Windows gives a copy the modification time of its original
   return hex;
 }
 

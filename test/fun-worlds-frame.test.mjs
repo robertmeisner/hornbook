@@ -115,11 +115,17 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
     const apart = await openBrowser(lookup.binary, { software3d: true, isolateSites: true, commandMs: 120000 });
     try {
       const seen = await inFrame({ world: 'hangs', patience: 3000 }, async (arg, { until }) => {
+        const pick = document.getElementById('world'), shown = () => fun.worlds.includes('hangs');
+        const open = (id, patience) => { fun.failed.length = fun.worlds.length = 0; fun.patience = patience; pick.value = id; pick.onchange({ target: pick }); };
+        // The patience counts from the making of the frame. One given up before its world was on show was slow, not hanging: it is opened again with more.
+        await until(() => shown() || fun.failed.length);
+        while (!shown() && fun.patience < 10000) { open('hangs', fun.patience * 3); await until(() => shown() || fun.failed.length); }
         let turns = 0; const count = setInterval(() => { turns++; }, 10); await until(() => fun.failed.length); clearInterval(count);
-        const failed = [...fun.failed], frames = document.querySelectorAll('iframe').length, pick = document.getElementById('world');
-        fun.failed.length = 0; fun.patience = 90000; pick.value = 'second'; pick.onchange({ target: pick });
-        await until(() => fun.stage.current?.id === 'second' || fun.failed.length); return { failed, frames, turns, again: fun.failed };
+        const failed = [...fun.failed], worlds = [...fun.worlds], frames = document.querySelectorAll('iframe').length;
+        open('second', 90000);
+        await until(() => fun.stage.current?.id === 'second' || fun.failed.length); return { failed, worlds, frames, turns, again: fun.failed };
       }, { at: apart });
+      assert.deepEqual(seen.worlds, ['hangs', null], 'the world was on show, and then it was gone');
       const [{ reason, ...gone }, ...more] = seen.failed;
       assert.deepEqual([gone, more, seen.frames], [{ id: 'hangs', name: 'Test: a world that hangs' }, [], 0], 'the world is taken away, once');
       // On a busy computer the last sign of life can come long after the last picture; watch.js then calls the same world 'empty'.

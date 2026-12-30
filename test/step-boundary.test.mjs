@@ -194,7 +194,7 @@ const { execFileSync } = require('node:child_process');
 if (process.argv.includes('--version')) { console.log('codex-cli 0.167.0 (offline fixture)'); process.exit(); }
 if (process.argv.includes('login')) { console.log('Logged in (offline fixture)'); process.exit(); }
 const send = (message) => console.log(JSON.stringify({jsonrpc: '2.0', ...message}));
-let cwd;
+let cwd, threads = 0;
 rl.createInterface({input: process.stdin}).on('line', (line) => {
   const {id, method, params} = JSON.parse(line);
   const answer = (result) => send({id, result});
@@ -205,7 +205,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
   if (method === 'plugin/installed') return answer({plugins:[]});
   if (method === 'thread/start') {
     cwd = params.cwd;
-    return answer({thread:{id:'offline-thread'}, model:'${model}', modelProvider:'openai'});
+    return answer({thread:{id:'offline-thread-' + ++threads}, model:'${model}', modelProvider:'openai'});
   }
   if (method === 'turn/start') {
     const turn = {id: 'offline-turn', status:'inProgress', items:[], error:null};
@@ -250,7 +250,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
       selected: selection.findings.map(({receipt,finding}) => ({receipt,finding,unresolved:false,note:'read in offline proof'})),
       newFindings: [], wholeChangeRead: inventory.selectedRead && inventory.mergeRead
     });
-    const scope = {threadId:'offline-thread', turnId:turn.id, itemId:'offline-message'};
+    const scope = {threadId:params.threadId, turnId:turn.id, itemId:'offline-message'};
     if (${metered}) {
       const usage = {totalTokens:32, inputTokens:25, cachedInputTokens:0, cacheWriteInputTokens:0, outputTokens:7, reasoningOutputTokens:0};
       send({method:'thread/tokenUsage/updated', params:{threadId:scope.threadId, turnId:scope.turnId,

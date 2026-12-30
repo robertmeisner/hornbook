@@ -543,7 +543,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   note({ in: m.type, subtype: m.request?.subtype });
   if (m.type === 'control_request') {
-    send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], output_style: 'default', available_output_styles: ['default'], models: [], account: { apiKeySource: 'ANTHROPIC_API_KEY' } } } });
+    send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { settings_applied: true, commands: [], output_style: 'default', available_output_styles: ['default'], models: [], account: { apiKeySource: 'ANTHROPIC_API_KEY' } } } });
   } else if (m.type === 'user') {
     const call = http.request(process.env.ANTHROPIC_BASE_URL + '/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' } }, (res) => {
       res.resume();

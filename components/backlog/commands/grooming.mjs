@@ -20,6 +20,7 @@ import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '..
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
+import { resumeText } from './reading.mjs';
 import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -938,7 +939,7 @@ export default {
         return null;
       }
       const d = model.derived(id);
-      const misfit = tryoutMisfit(d, { id, head: list.head, file, actor: actor.id });
+      const misfit = tryoutMisfit(d, { id, head: list.head, file, actor: actor.id, resume: () => resumeText(model, id) });
       if (misfit) throw new Error(misfit);
       const at = Date.now();
       const review = newReceipt('review', id, { base: d.batchBaseline, head: list.head, verdict, findings, run, proposalDigest: digest, confirmedBy: actor.id }, reviewer, 'reviewer', new Date(at).toISOString());

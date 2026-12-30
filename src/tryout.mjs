@@ -29,7 +29,7 @@ export function tryoutHint(project, { status, show, journal, ref, actor }) {
     let why = ['L', 'XL'].includes(size?.class) && `${id} is a large task (size ${size.class})`;
     const paths = readJson(manifestPath(project), {}).tryout?.paths ?? [];
     if (!why && paths.length) {
-      const changed = run('git', ['diff', '--name-only', '-z', `${ref(show.liveIntegration || meta?.integration || 'main')}...${head}`], { cwd: project }).stdout.split('\0').filter(Boolean);
+      const changed = run('git', ['diff', '--name-only', '--no-renames', '-z', `${ref(show.liveIntegration || meta?.integration || 'main')}...${head}`], { cwd: project }).stdout.split('\0').filter(Boolean);
       const hit = changed.find((file) => paths.some((p) => within(file, p)));
       why = hit && `${id} changes ${hit}, which tryout.paths names`;
     }
@@ -58,7 +58,7 @@ export function tryoutLines(r) {
   if (r.recorded?.receipt) {
     const { receipt, stage, setAside, unchanged } = r.recorded;
     const aside = `${count(setAside, 'fault')} set aside`;
-    return [`Tryout of ${task}, ${flat(title)}: ${unchanged ? 'already recorded' : 'recorded'} in ${receipt}, ${count(faults.length - setAside, 'fault')} confirmed and ${aside}. ${task} is at ${stage}.${stage === 'REVIEW' ? ` Next: whoever holds its claim repairs it with hb deliver ${task} --as <you>` : ''}`];
+    return [`Tryout of ${task}, ${flat(title)}: ${unchanged ? 'already recorded' : 'recorded'} in ${receipt}, ${count(faults.length - setAside, 'fault')} confirmed and ${aside}. ${task} is at ${stage}.${stage === 'REVIEW' ? ` Next: whoever holds its claim repairs it with hb run hornbook-task --task ${task} --as <you>, or with hb deliver ${task} --as <you> when that is also its coordinator or PO` : ''}`];
   }
   const lines = [`Tryout of ${task}, ${flat(title)}: ${count(counts.listed, 'fault')} held up, ${count(leftOut.length, 'finding')} left out. This is advice; only your confirmation records it.`];
   faults.forEach((f, i) => {

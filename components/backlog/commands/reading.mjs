@@ -181,7 +181,7 @@ function chatResume(model, id) {
 }
 
 // What to do when the reason of a pause has ended: who may resume the task, and the command that records their decision.
-function resumeText(model, id) {
+export function resumeText(model, id) {
   const t = task(model, id);
   const roles = effectiveRoles(model, t);
   const resumers = resumeOwners(model, t);

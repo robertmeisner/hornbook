@@ -11,11 +11,14 @@ const holds = (file, digest) => exists(file) && sha256(fs.readFileSync(file)) ==
 
 // `<fault>: <reason>`, once per fault that is set aside, as a map.
 function reasons(given = []) {
-  return Object.fromEntries(given.map((text) => {
+  const aside = new Map();
+  for (const text of given) {
     const [, id, reason] = /^\s*([^\s:]+)\s*:\s*(\S.*)$/s.exec(text) ?? [];
     if (!id) throw new Error(`--set-aside "${text}" needs the fault's number and a reason, as in --set-aside "2-1: the page wants it so"; nothing recorded`);
-    return [id, reason.trim()];
-  }));
+    if (aside.has(id)) throw new Error(`--set-aside names fault ${id} twice; give each fault once, with one reason; nothing recorded`);
+    aside.set(id, reason.trim());
+  }
+  return Object.fromEntries(aside);
 }
 
 // `id` comes from Archon's record of the run, not from a file inside it; `task` runs the task script and `reviewer` is the

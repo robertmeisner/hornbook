@@ -76,9 +76,12 @@ test('the skill names each duty with its reason and the tools for it', () => {
     'keep `hb watch --all`', 'start the watch again after any RESULT line other than `RESULT: settled`',
   ]) assert.ok(skill.includes(phrase), phrase);
   // Commands that other changes add are named only as "where ... exists", so the skill is true with or without them.
-  const later = [...skill.matchAll(/`hb (?:pump|lane|task close)\b[^`]*`/g)];
+  // The one exception is the command that starts a stopped pump, which has to be runnable as it stands (DH-3132).
+  const parts = skill.split('`hb pump --as <you> --land --continuous --detach`');
+  assert.equal(parts.length, 2, 'the skill names the start of a stopped pump once');
+  const later = [...parts.join('').matchAll(/`hb (?:pump|lane|task close)\b[^`]*`/g)];
   assert.equal(later.length, 3);
-  for (const m of later) assert.equal(skill.slice(m.index - 6, m.index).toLowerCase(), 'where ', m[0]);
+  for (const m of later) assert.equal(parts.join('').slice(m.index - 6, m.index).toLowerCase(), 'where ', m[0]);
 });
 
 test('the skill has the coordinator tell the person which gaps it filled, and go on', () => {

@@ -55,8 +55,9 @@ test('a task approved three hours ago is among the three printed moves, with its
 });
 
 test('a due landing stays in front of the wait', () => {
+  // By hand on a private route; elsewhere the landing starts the pump, which builds too (DH-3132, brief-moves-pump.test.mjs).
   const tasks = [ready('DH-7', 3), { id: 'DH-4', stage: 'VERIFY', condition: null, children: [] }];
-  const moves = nextMoves(parts({ tasks, parallel: ['DH-7'] }), { age });
+  const moves = nextMoves(parts({ tasks, parallel: ['DH-7'], privateRoute: true }), { age });
   assert.equal(moves[0].command, 'hb lane prep DH-4');
   assert.match(moves[1].reason, /^DH-7 has waited 3h 00m/);
 });

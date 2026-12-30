@@ -1,11 +1,14 @@
 // hb start names the planned provider profile and the model and effort of each role, from the active release alone
-// (DH-2608). The projects are synthetic: no provider, network or real account is used.
+// (DH-2608), and tells the coordinator how to start a stopped pump (DH-3132). The projects are synthetic: no provider, network or real account is used.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { modelPlanLines } from '../src/start-models.mjs';
+import { monitorDir, pumpLockAddress } from '../src/pump-status.mjs';
+import { routeOf } from '../src/release-target.mjs';
+import * as startLines from '../src/start-models.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { fixtures, git, importCommits } from './backlog-helpers.mjs';
 import { variant } from './profile-run-fixture.mjs';
@@ -16,6 +19,7 @@ const GUIDE = path.resolve(import.meta.dirname, '../docs/agent-guide.md');
 const ASTRA = { provider: 'codex', model: 'gpt-6.3-astra', effort: 'low' };
 const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
 const FOLDER = path.join(TEST_TMP, 'private-claude-folder');
+const { modelPlanLines } = startLines;
 // The generic manifest values, which the plan must never show in place of a step's own.
 const STALE = { provider: 'codex', model: 'stale-generic', effort: 'xhigh' };
 
@@ -160,4 +164,26 @@ test('every unreadable case is one plain line that names no folder and never the
     assert.match(lines[0], why);
     assert.ok(!lines[0].includes(TEST_TMP) && !lines[0].includes('stale-generic'), lines[0]);
   }
+});
+
+test('hb start tells who coordinates open tasks to start a stopped pump, and nobody else (DH-3132)', async () => {
+  const project = released();
+  const line = 'pump: stopped (no pump has run); start it with hb pump --as claude:coord --land --continuous --detach';
+  const { stdout } = start(project, '--as', 'claude:coord');
+  assert.equal(stdout.split('\n').filter((l) => l === line).length, 1, stdout);
+  assert.doesNotMatch(start(project, '--as', 'codex:w1').stdout, /^pump: /m);
+  assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), line);
+
+  // Silent while a pump holds the lock, and on a private route, where the pump lands nothing.
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(monitorDir(project), 'pump-status.json'), JSON.stringify({ schema: 1, pid: 4242, phase: 'sleeping', phaseAt: at, startedAt: at, lastCycleAt: at, intervalMs: 60000, held: [] }));
+  const pump = net.createServer((s) => { s.on('error', () => {}); s.end('4242\n'); });
+  await new Promise((resolve, reject) => { pump.once('error', reject); pump.listen(pumpLockAddress(project, { bind: true }), resolve); });
+  try { assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null); } finally { await new Promise((resolve) => pump.close(resolve)); }
+  const own = path.join(project, '../own.git');
+  git(project, 'init', '-q', '--bare', own);
+  git(project, 'remote', 'add', 'hb-private', own);
+  writeJson(path.join(project, 'harness.json'), { workflowRemote: 'hb-private' });
+  assert.equal(routeOf(project).route?.alias, 'hb-private');
+  assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null);
 });

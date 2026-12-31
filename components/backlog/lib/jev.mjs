@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { FOLDER_FLAGS, folderPattern, knownFolders, spaced } from './known-folders.mjs';
 import { DETACHED, endTree, runTimed, scriptEnv, whenReady } from './process-tree.mjs';
 import { spawnGit } from './ledger.mjs';
 import { statePath } from './names.mjs';
@@ -649,11 +650,15 @@ const PATHS = [
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
-// Every line of text, with secrets, absolute paths and e-mail addresses replaced.
+// Every line of text, with secrets, absolute paths and e-mail addresses replaced. A folder hb knows is one word to the rules
+// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end. A folder
+// without a space needs that only with its slashes written \/.
 export function scrub(text) {
-  let out = String(text ?? '');
+  const folders = knownFolders(), nested = folders.filter((folder) => folder.split(/[\\/]+/).length > 2);
+  const known = new RegExp(`${folderPattern(folders.filter(spaced))}|${folderPattern(nested, '\\\\{1,2}/')}`, FOLDER_FLAGS);
+  let out = String(text ?? '').replace(known, (folder) => `${/^(?:[A-Za-z]:)?[\\/]*/.exec(folder)[0]}\uffff`);
   for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
-  return out.replace(EMAIL, '<email>');
+  return out.replace(/(?:\\{0,2}\/|\\{1,4})?\uffff[^\s'"`]*/g, '<path>').replace(EMAIL, '<email>');
 }
 
 // The first line of scrubbed text, one line with single spaces and at most max characters: the form evidence takes.

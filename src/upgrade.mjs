@@ -483,7 +483,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (restorationAttempted) throw err;
     // hb apply --force would build the taken version again and refuse too, so the refusal names the steps that work.
     if (!switched && probed && /\n {2}modified: /.test(err.message) && forceTaken(project, probed)) {
-      const files = [...err.message.matchAll(/\n {2}modified: (\S+) was edited/g)].map((m) => m[1]).join(', ');
+      const files = [...err.message.matchAll(/\n {2}modified: (.+) was edited/g)].map((m) => m[1]).join(', ');
       err = new Error(`${err.message}\n  ${bumpThenForce(files, stateRel(project, 'replaced'), probed.id)}`, { cause: err });
     }
     // The activation speaks for the project's files only; the backlog already holds the acceptance.

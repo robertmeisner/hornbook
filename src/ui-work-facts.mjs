@@ -124,7 +124,7 @@ export function endedAttempts(p, { journal, listed, active }, now, readRecord = 
 }
 export const failedAttempts = (p, run, now) => endedAttempts(p, run, now).map(({ row, record, ...a }) => ({
   ...a, step: stoppedStep(record), started: Date.parse(record?.startedAt),
-  reason: runReason({ row, record, dir: typeof row.artifacts === 'string' ? path.resolve(p.dir, row.artifacts) : null }),
+  reason: runReason({ row, record, dir: typeof row.artifacts === 'string' ? path.resolve(p.dir, row.artifacts) : null, project: p.dir }),
 }));
 // An attempt nothing followed is settled too once its task is done or closed, or was taken after it on another computer:
 // `tasks` is the whole list, finished ones too, and `away` the builds elsewhere (src/ui-elsewhere.mjs).

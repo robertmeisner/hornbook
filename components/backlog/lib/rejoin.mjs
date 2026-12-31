@@ -31,9 +31,12 @@ function accepted(model, id, branch) {
 export function compare(base, source, shared, files, report, authorized) {
   const changes = new Map(), expected = new Map();
   const { branch, blocked, omitted, retained, transfer } = report;
-  const incoming = new Map(), memo = new Map();
+  const incoming = new Map();
   // Read from the evidence: an older release may have set the card of a finished task back in the common history (DH-3153).
-  const finished = id => base.tasks.has(id) && deriveTask(base, id, { repo: base.root, memo, historical: true }).stage === 'DONE';
+  const finishedIn = (model, memo = new Map()) => id => model.tasks.has(id) && deriveTask(model, id, { repo: model.root, memo, historical: true }).stage === 'DONE';
+  const finished = finishedIn(base), finishedInCopy = finishedIn(source);
+  // A parent has no acceptance of its own. Its children prove it, and each of them is judged below (DH-3164).
+  const finishedParent = id => source.children.has(id) && shared.children.has(id) && finishedInCopy(id);
   for (const [file, text] of source.files) {
     if (base.files.get(file) === text) continue;
     if (file.startsWith('receipts/') && !file.startsWith('receipts/_global/')) {
@@ -44,8 +47,10 @@ export function compare(base, source, shared, files, report, authorized) {
   }
   for (const [id, task] of source.tasks) {
     const old = base.tasks.get(id);
-    if (!incoming.has(id) && old?.raw !== task.raw && task.meta.status === 'DONE' && !finished(id))
-      blocked.push(`${id}: completed card without acceptance evidence`);
+    if (!incoming.has(id) && old?.raw !== task.raw && task.meta.status === 'DONE' && !finished(id)) {
+      if (finishedParent(id)) omitted.push(`${id}: finished parent, its stage follows its children`);
+      else blocked.push(`${id}: completed card without acceptance evidence`);
+    }
     if (task.sections.notes && task.sections.notes !== old?.sections.notes) omitted.push(`${id}: isolated notes`);
     if (!incoming.has(id) && old?.version !== task.version) omitted.push(`${id}: isolated task text`);
   }
@@ -58,7 +63,7 @@ export function compare(base, source, shared, files, report, authorized) {
       const added = receipts.filter(r => paths.includes(r.file));
       requireThat(added.length === paths.length, 'invalid receipt or task identity');
       const old = base.tasks.get(id);
-      if (old?.version === s.version && s.meta.status === 'DONE' && finished(id)
+      if (old?.version === s.version && s.meta.status === 'DONE' && (finished(id) || finishedParent(id))
         && added.every(r => ['handover', 'delegation', 'appointment'].includes(r.type))) {
         omitted.push(`${id}: isolated role grants`);
         continue;

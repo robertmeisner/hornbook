@@ -161,7 +161,7 @@ test('a listed check that names no test takes the first failing test from the ot
 });
 
 // DH-2897: hb keeps the end of a check's output, which can begin after the line that names the test.
-test('a failed check names its test file and the first line of the error where the kept output holds them', () => {
+test('a failed check names its test file and the first line of the error where the kept output holds them', (t) => {
   const said = (output) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', verdict: 'blocked', nodes: { checks: 'failed' }, failedChecks: [unread('test')], problems: [output] } }).sentence;
   const error = 'AssertionError [ERR_ASSERTION]: the total is 3, not 4';
   const stack = (file) => `\n      at TestContext.<anonymous> (${file}:33:10)\n      at Test.runInAsyncScope (node:async_hooks:214:14)`;
@@ -170,6 +170,46 @@ test('a failed check names its test file and the first line of the error where t
   assert.equal(said(`FAIL test (npm test) the total follows (1335.76ms) ${error}${stack('C:\\work\\shop\\test\\cart.test.mjs').replace(/\s+/g, ' ')}`),
     `The check test failed in test/cart.test.mjs: ${error}.`, 'the same on one line, from Windows');
   assert.equal(said(`FAIL test (npm test)\n  ${error}`), `The check test failed: ${error}.`, 'the error alone');
+  // DH-3141: a folder or a file with a space in its name is read whole, and a file in a folder hb knows goes by its name.
+  for (const [file, shown] of [['/work/shop/test/my cart/cart.test.mjs', 'test/my cart/cart.test.mjs'], ['/work/shop/test/my cart.test.mjs', 'test/my cart.test.mjs']]) {
+    for (const flat of [(s) => s, (s) => s.replace(/\s+/g, ' ')]) {
+      assert.equal(said(flat(`FAIL test (npm test)\n the total follows (1335.76ms)\n  ${error}\n      at check (/work/shop/src/total.mjs:3:1)${stack(file)}`)), `The check test failed in ${shown}: ${error}.`, 'from a stack line');
+      assert.equal(said(flat(`FAIL test (npm test)\n✔ looks at night (2ms)\n\ntest at ${file}:31:3\n✖ counts each item (2ms)\n  ${error}`)),
+        `The check test failed; first failing test: counts each item (${shown}): ${error}.`, 'from the line of the failing test');
+    }
+    for (const frame of [`\n    at ${file}:33:10`, `\n    at async ${file}:33:10`, ` at check (/work/shop/src/total.mjs:3:1) at ${file}:33:10`])
+      assert.equal(said(`FAIL test (npm test)\n  ${error}${frame}`), `The check test failed in ${shown}: ${error}.`, 'from a stack line without a function');
+  }
+  // Node names the file of a failing test from the project's folder, so its first folder or the file itself can hold the space.
+  for (const [file, shown] of [['my cart.test.mjs', 'my cart.test.mjs'], ['My App/test/cart.test.mjs', 'test/cart.test.mjs'], ['My App\\test\\cart.test.mjs', 'test/cart.test.mjs'],
+    ['look at me/cart.test.mjs', 'cart.test.mjs'], ['app/node.js tests/cart.test.mjs', 'cart.test.mjs']]) {
+    const output = `FAIL test (npm test)\n✖ counts each item (2ms)\n✖ failing tests:\n\ntest at ${file}:31:3\n✖ counts each item (2ms)\n  ${error}`;
+    for (const text of [output, output.replace(/\s+/g, ' '), output.replace('✖ failing tests:\n\n', '').replace(/\s+/g, ' ')])
+      assert.equal(said(text), `The check test failed; first failing test: counts each item (${shown}): ${error}.`, text);
+  }
+  // A name with a space never runs on over the end of one file into the next.
+  for (const between of ['.json ❯', ' ❯', '.json, see', '.json in']) {
+    for (const lead of ['no price table at ', '\n    at ', '(']) assert.match(said(`FAIL test/cart.test.ts > cart > opens Error: no total ${lead}/srv/shop/src/prices${between} test/cart.test.ts:12:3`),
+      /^The check test failed in test\/cart\.test\.ts: /, `${lead}${between}`);
+    assert.doesNotMatch(said(`FAIL test (npm test)\n  Error: no test at /srv/shop/src/prices${between} test/cart.test.ts:12:3\n✖ counts each item (2ms)`), /src\/prices/, between);
+  }
+  for (const words of ['(see the file test/cart.test.ts:12:3)', 'no test at all in test/cart.test.ts:12:3\n✖ counts each item (2ms)'])
+    assert.match(said(`FAIL test (npm test)\n  Error: ${words}`), /^The check test failed in test\/cart\.test\.ts: /, words);
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  process.env.HOME = process.env.USERPROFILE = ['', 'home', 'J. Zoe Quill'].join('/');
+  for (const folder of [process.env.HOME, '/srv/my shop']) {
+    const reason = runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { implement: 'failed' },
+      nodeErrors: { implement: `Bash node 'implement' failed [exit 1]: ENOENT: no such file or directory, open '${folder}/shop/data/list.json'` } }, project: '/srv/my shop' });
+    assert.equal(reason.sentence, "The step implement failed: ENOENT: no such file or directory, open 'list.json'.");
+    assert.ok(reason.full.includes(`${folder}/shop/data/list.json`), 'the whole message keeps the path');
+  }
+  // Text joined to such a path stays, as it does in a folder without a space.
+  const told = (message) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { implement: 'failed' }, nodeErrors: { implement: message } }, project: '/srv/my shop' }).sentence;
+  for (const [message, shown] of [
+    ['both changed @/a.json,@/lib/b.json', 'both changed a.json,@/lib/b.json'], ['bad @/a.json:3:1:bad/value in the list', 'bad a.json:3:1:bad/value in the list'],
+    ['moved @/a.json->@/lib/b.json', 'moved a.json->@/lib/b.json'], ['see (@/lib/b.json) and "@/a.json"', 'see (b.json) and "a.json"'],
+  ]) for (const folder of ['/srv/shop', '/srv/my shop']) assert.equal(told(message.replaceAll('@', folder)), `The step implement failed: ${shown.replaceAll('@', folder)}.`, folder);
   const silent = 'C:\\work\\my shop\\logs\\unit.log';
   assert.equal(runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { checks: 'failed' }, failedChecks: [`check unit failed (log: ${silent}): stood still for 900 s; picture ${silent}.quiet.txt; output ${silent}`] } }).sentence,
     'The check unit failed: stood still for 900 s; picture unit.log.quiet.txt; output unit.log.', 'a log and its picture by their names, also from folders with a space');

@@ -548,7 +548,7 @@ function fpScratch(t, prefix, files = {}) {
   return { ...s, suites: () => fs.readFileSync(singles + '-suite', 'utf8'), reruns, seed, entry, go, record, entries: () => JSON.parse(fs.readFileSync(record, 'utf8')).entries };
 }
 
-test('failure fingerprints ignore ANSI, durations and temporary paths and change with the error line', () => {
+test('failure fingerprints ignore ANSI, durations and temporary paths and change with the error line', (t) => {
   const same = [report(), report({ ansi: true, ms: 987, tmp: '/var/folders/zz/other' })].map((x) => fpOf(x));
   assert.match(same[0], /^[0-9a-f]{64}$/);
   assert.equal(same[0], same[1]);
@@ -559,6 +559,27 @@ test('failure fingerprints ignore ANSI, durations and temporary paths and change
   assert.equal(failureLine(`${ID}\n✖ x\n  at y\n`, ID), null);
   assert.equal(fingerprintOf('full', ID, null), null);
   assert.ok(failureLine(report({ line: 'x'.repeat(500) }), ID).length <= 200);
+  // DH-3141: a folder with a space counts as one path where hb knows the folder or Node itself quotes the file.
+  const saved = Object.fromEntries(['TMPDIR', 'TMP', 'TEMP'].map((key) => [key, process.env[key]]));
+  t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  const drive = process.platform === 'win32' ? 'C:' : '';
+  const known = ['run a1', 'run b2'].map((name) => {
+    const tmp = `${drive}/srv/${name}`;
+    Object.assign(process.env, { TMPDIR: tmp, TMP: tmp, TEMP: tmp });
+    return fpOf(report({ tmp }));
+  });
+  assert.equal(known[0], known[1], 'two temporary folders with a space');
+  const lines = (...texts) => new Set(texts.map((line) => fpOf(report({ line })))).size;
+  for (const quoted of [(f) => `ENOENT: no such file or directory, open '${f}/list.json'`, (f) => `EXDEV: cross-device link not permitted, rename '${f}/a' -> '${f}/b'`, (f) => `Cannot find module '${f}/list.mjs'`])
+    assert.equal(lines(quoted('/work/run a1'), quoted('/work/run b2')), 1, quoted('/work/run a1'));
+  // The search for Node's wording has an end, so a long log line stays quick to read.
+  const far = (f) => `ENOENT: no such file${' '.repeat(300)}or directory, open '${f}/list.json'`;
+  assert.equal(lines(far('/work/run a1'), far('/work/run b2')), 2, 'a file named far behind the error code');
+  // What was recorded for a path without a space stays valid, and a quoted command or message is not a path.
+  assert.equal(failureLine(report(), ID), `${ID}:3:1 | Error: boom after <duration> in <path>`);
+  assert.equal(failureLine(report({ line: "ENOENT: no such file or directory, open '/work/a(1)/list.json'" }), ID), `${ID}:3:1 | Error: ENOENT: no such file or directory, open '<path>(1)<path>' after <duration> in <path>`);
+  for (const pair of [["'/usr/bin/git push origin' exited 1", "'/usr/bin/git status --short' exited 1"], ['"/api/cart returned 500"', '"/api/cart returned 404"'],
+    ["E2E: failed, run '/usr/bin/git push origin'", "E2E: failed, run '/usr/bin/git status --short'"]]) assert.equal(lines(...pair), 2, pair[0]);
 });
 
 test('the gate records a new failure fingerprint as load-sensitive, once, and never the raw output', (t) => {

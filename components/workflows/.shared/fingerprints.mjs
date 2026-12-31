@@ -1,9 +1,11 @@
 // Failure fingerprints (DH-1245): a failing test's check, identity and normalised first failure line, hashed, and the project's
-// record of the fingerprints already classified. Node built-ins and ./names.mjs only; shipped byte-identical in the backlog
-// library and the workflows' .shared folder, so keep both copies equal.
+// record of the fingerprints already classified. Node built-ins, ./names.mjs and ./known-folders.mjs only; shipped
+// byte-identical in the backlog library and the workflows' .shared folder, so keep both copies equal.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { FOLDER_FLAGS, folderPattern, knownFolders, spaced } from './known-folders.mjs';
 import { statePath } from './names.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -22,7 +24,17 @@ const NORMAL = [
   [/\b[0-9a-f]{8,}\b/gi, '<hex>'],
   [/\s+/g, ' '],
 ];
-const normalise = (line) => NORMAL.reduce((s, [re, to]) => s.replace(re, to), line).trim();
+// DH-3141: a path with a space counts as one path in a folder hb knows, and where Node itself names a file in single quotes: in
+// a system error (open '<path>', rename '<path>' -> '<path>') and in Cannot find module '<path>'. Any other quoted text can be
+// a command or a message, and two of those must keep two fingerprints. The words between the code and the path have a greatest
+// length: a long line that repeats a code would else be read to its end from each of them.
+const NODE_NAMES = new RegExp(`\\b(?:(?:${[...Object.keys(os.constants.errno), 'UNKNOWN'].join('|')}): [^',]{1,200}, \\w{1,40}|Cannot find module) '[^']*'(?: -> '[^']*')?`, 'g');
+const SPACED_NAME = /'(?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^'\s]*\s[^']*'/g;
+function wholePaths(line) {
+  const known = new RegExp(`(?<![\\w.])(?:file://)?${folderPattern(knownFolders().filter(spaced))}[^\\s'"\`()<>:]*`, FOLDER_FLAGS);
+  return line.replace(known, '<path>').replace(NODE_NAMES, (named) => named.replace(SPACED_NAME, "'<path>'"));
+}
+const normalise = (line) => NORMAL.reduce((s, [re, to]) => s.replace(re, to), wholePaths(line)).trim();
 
 // The first line that names the identity and is not markup, joined with the first non-markup line after it; null when there is
 // no such pair. Only the hash of this line is kept, never the line itself.

@@ -1133,7 +1133,7 @@ async function runView(project, ctx, id, q, query, titles) {
   const own = first ? sources : evidence;
   const ended = Boolean(runState) && !SETTLED_OK.has(runState) && !inProgressState(runState);
   const verdict = { ...(first ? verdictRow(journal, id) : { cancelledBy: journal.cancels.get(id) }), verdict: runState };
-  const why = ended ? runReason({ row: verdict, record: own?.record ?? null, dir: own?.dir ?? null, node: endNode(summary?.graph.nodes ?? []) ?? null }) : null;
+  const why = ended ? runReason({ row: verdict, record: own?.record ?? null, dir: own?.dir ?? null, node: endNode(summary?.graph.nodes ?? []) ?? null, project: project.dir }) : null;
   const newer = ended ? newerRun(project, { journal, readRecord, active }, id, task) : null;
   const head = first && !project.remote && !inProgressState(runState) ? await settledFacts(project, { sources, workflow, git: ctx.changedFiles }) : [];
   // A finishing run is still in motion, so its badge takes the running sign.

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { stepCause } from '../components/backlog/lib/continuation.mjs';
+import { FOLDER_FLAGS, folderPattern, knownFolders, spaced } from '../components/backlog/lib/known-folders.mjs';
 import { stopCause } from './runs.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 
@@ -79,20 +80,11 @@ export function newestReview(dir) {
 const LONGEST = 200;
 const plain = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replaceAll('`', '').replace(/\s+/g, ' ').trim();
 const ABBREVIATION = /\b(?:e\.g|i\.e|vs|cf|approx)\.$/i;
-function firstSentence(text) {
-  const line = plain(text);
-  for (const m of line.matchAll(/[.!?](?=\s|$)/g)) {
-    const said = line.slice(0, m.index + 1);
-    if (!ABBREVIATION.test(said)) return said;
-  }
-  return line;
-}
-const firstLine = (text) => firstSentence(text.split(/\r?\n/).find((line) => line.trim()) ?? '');
-const firstParagraph = (text) => firstSentence(text.trim().split(/\r?\n\s*\r?\n/)[0]);
 // A whole path outside the project says less than its file name; the fold keeps it.
-// After its label a log or a picture path may hold spaces: it ends at its own ending, elsewhere a space ends a path.
+// After its label a log or a picture path may hold spaces: it ends at its own ending; elsewhere a space ends a
+// path, but for the folders hb knows (wording, below).
 const LOG_PATH = /\b(picture |output |log: )(?:[A-Za-z]:|~|\.{1,2})?[\\/][^;\r\n]*?[\\/]([^\\/;\r\n]+?\.(?:log|quiet\.txt))(?!\.?[\w\\/])/g;
-const shortPaths = (s) => s.replace(LOG_PATH, '$1$2').replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
+const shortened = (s) => s.replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
 // A long text ends after a whole word.
 function cutWords(s, most = LONGEST) {
   if (s.length <= most) return s;
@@ -101,7 +93,29 @@ function cutWords(s, most = LONGEST) {
 }
 const ended = (s) => (/[.!?…]$/.test(s) ? s : `${s.replace(/[\s,;:]+$/, '')}.`);
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const say = (lead, message) => ended(cutWords(shortPaths(message ? (lead ? `${lead}: ${message}` : capital(message)) : lead)));
+// How the texts of one run are shortened. `project`, the folder of the run's project, counts as a folder hb knows, and in those a
+// space does not end a path (DH-3141); one process serves several projects, so nothing of it is kept here.
+function wording(project) {
+  const folder = folderPattern(knownFolders(project).filter(spaced)), whole = new RegExp(folder, FOLDER_FLAGS);
+  // Behind the folder a path is read as `shortened` reads it, so text joined to it stays.
+  const inFolder = new RegExp(`(^|[\\s("'=])(?:file://)?${folder}[\\\\/]+(?:[\\w.@~-]+[\\\\/]+)*([\\w.@~-]+)`, FOLDER_FLAGS);
+  const shortPaths = (s) => shortened(s.replace(LOG_PATH, '$1$2').replace(inFolder, '$1$2'));
+  function firstSentence(text) {
+    const line = plain(text);
+    // A full stop in such a folder's name ends no sentence.
+    for (const m of line.replace(whole, (name) => name.replace(/[.!?]/g, '_')).matchAll(/[.!?](?=\s|$)/g)) {
+      const said = line.slice(0, m.index + 1);
+      if (!ABBREVIATION.test(said)) return said;
+    }
+    return line;
+  }
+  return {
+    shortPaths,
+    firstLine: (text) => firstSentence(text.split(/\r?\n/).find((line) => line.trim()) ?? ''),
+    firstParagraph: (text) => firstSentence(text.trim().split(/\r?\n\s*\r?\n/)[0]),
+    say: (lead, message) => ended(cutWords(shortPaths(message ? (lead ? `${lead}: ${message}` : capital(message)) : lead))),
+  };
+}
 
 // The flattened log can start inside a passed test's name or its duration.
 function passedOnly(text) {
@@ -135,24 +149,33 @@ const FAST_LANE = /^review not started: fast lane check failed/;
 // A test's file from the project's own test or source folder on, else its name alone.
 const testFile = (file) => { const f = file.replaceAll('\\', '/'); return /(?:^|\/)((?:tests?|spec|src|__tests__)\/.+)$/.exec(f)?.[1] ?? f.split('/').at(-1); };
 
+// The line and column end a file's name, so it can hold a space (DH-3141), but only where a stack line or a `test at` line
+// surely begins: elsewhere " at " can be a word of a message. A name begins with a folder without a space and never runs on over
+// a colon, the next " at ", vitest's ❯ or the end of one file into the next. Its greatest length keeps a long text quick to read.
+const spacedFile = (start, not = '') => String.raw`(?:file:\/\/\/?)?(?:[A-Za-z]:)?${start}[\\/](?:(?!\sat\s|\.[A-Za-z]\w*[,;'"]?\s)[^\r\n:❯${not}]){1,500}?`;
+const TEST_FILE = String.raw`\.(?:test|spec)\.[cm]?[jt]sx?`;
+// Node's own `test at` line, also after the line before it on one line of text, holds nothing but the name: any relative path is whole.
+const TEST_LINE = String.raw`(?:(?:^|[\r\n…])[ \t]*|(?:ms\)|failing tests:) )test at ((?:file:\/\/\/?)?(?:[A-Za-z]:)?[^\r\n:❯✔✖]{1,500}?)`;
+const FAILING_TEST = new RegExp(String.raw`(?:${TEST_LINE}|(?:^|\s)at (\S+?)|(?:(?:^|[\r\n…])[ \t]*|\btest )at (${spacedFile(String.raw`[^\s:\\/]{0,100}`)})):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)`);
+const STACK_FILE = new RegExp(String.raw`\((${spacedFile('', '()')}${TEST_FILE}):\d+:\d+\)|(?<=(?:^|[\r\n…])[ \t]*|:\d+\)?\s)at (?:async )?(${spacedFile('', '()')}${TEST_FILE}):\d+:\d+|([^\s()]+${TEST_FILE}):\d+:\d+`);
 // The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
 // output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
-function checkFailure(text) {
+function checkFailure(text, { firstLine, shortPaths }) {
   const listed = /^check (.+?) failed \(log: .+?\): (.*)$/s.exec(text);
   if (listed) return { name: listed[1], test: /^failing test: (.+)/.exec(listed[2])?.[1], cause: firstLine(listed[2].replace(/;\s*output unavailable$/, '')) };
   // A cut step error can lack the first word of `test at <file>`.
-  const at = /(?:^|\s)at (\S+?):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/.exec(text);
+  const at = FAILING_TEST.exec(text);
   // Of several failed checks, a test belongs to the one named last before it.
   const from = text.slice(at?.index ?? 0);
-  const thrown = /(?:^|\s)(\w*Error(?: \[\w+\])?: [^\r\n]+)/.exec(from), stack = /([^\s()]+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/.exec(from);
+  const thrown = /(?:^|\s)(\w*Error(?: \[\w+\])?: [^\r\n]+)/.exec(from), stack = STACK_FILE.exec(from);
   const names = [...text.slice(0, at?.index ?? thrown?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
-  const file = at?.[1] ?? stack?.[1];
+  const file = at?.slice(1, 4).find(Boolean) ?? stack?.slice(1).find(Boolean);
   // On one line the error runs on into its stack.
   const error = thrown && plain(shortPaths(thrown[1].split(/\s+at (?:async |new )?(?:\S+ (?:\[as \S+\] )?\(|file:|node:|[\\/]|[A-Za-z]:\\)/)[0]));
   const name = at || thrown ? names.at(-1) : names[0];
-  return name || at || error || file ? { name, test: at?.[2], file: file && testFile(file), error } : null;
+  return name || at || error || file ? { name, test: at?.[4], file: file && testFile(file), error } : null;
 }
-function checkSentence({ name, test, file, error, cause }) {
+function checkSentence({ name, test, file, error, cause }, say) {
   const lead = name ? `The check ${name} failed` : 'A check failed';
   if (!test) return say(file ? `${lead} in ${file}` : lead, error || cause);
   const first = `${lead}; first failing test: `, where = file ? ` (${file})` : '';
@@ -161,7 +184,7 @@ function checkSentence({ name, test, file, error, cause }) {
   return ended(cutWords(`${first}${named}${where}${error ? `: ${error}` : ''}`));
 }
 
-function reviewSentence(review, failed) {
+function reviewSentence(review, failed, { firstParagraph, say }) {
   // A later review that failed itself is why the run stopped, not the findings of the one before.
   const later = failed.some((step) => Number(/^review-r(\d+)$/.exec(step)?.[1]) > review?.round);
   if (!review || later || review.verdict === 'approve' || !review.findings.length) return null;
@@ -175,9 +198,11 @@ function reviewSentence(review, failed) {
 // Why an unsuccessful run stopped: `sentence`, one plain sentence; `messages`, every message the run recorded of it, and
 // `full`, the same as one text with the findings of a review that stopped it.
 // `row`: its verdict row in the run journal; `record`: its run record, or null; `dir`: its artifacts folder, or null;
-// `node`: the failed or stopped step a live step graph shows, for a run whose record names none.
-export function runReason({ row, record, dir = null, node = null }) {
+// `node`: the failed or stopped step a live step graph shows, for a run whose record names none; `project`: the folder of the
+// run's project.
+export function runReason({ row, record, dir = null, node = null, project }) {
   if (row?.refusal) return { sentence: row.refusal.reason, messages: [], full: row.refusal.reason };
+  const words = wording(project), { firstLine, say } = words;
   const has = object(record), diagnostic = dir && readObject(path.join(dir, 'implement-diagnostic.json'));
   const problems = texts(has.problems), own = problems.filter((p) => !GATE_SUMMARY.test(p) && !GONE.test(p) && !NOTE.test(p));
   const step = stoppedStep(has) ?? node?.id ?? null, state = has.nodes?.[step] ?? node?.state;
@@ -206,21 +231,21 @@ export function runReason({ row, record, dir = null, node = null }) {
     return item ? say('The run waits for an answer', firstLine(item.replace(/^\s*coordinator:\s*/i, ''))) : null;
   };
   const failedCheck = () => {
-    const listed = checks.map((c) => checkFailure(c) ?? { cause: firstLine(c) });
+    const listed = checks.map((c) => checkFailure(c, words) ?? { cause: firstLine(c) });
     const start = !listed.length && (told(diagnostic?.cannotStart) ?? own.map((p) => /^checks cannot start at .*?\): (.*)$/s.exec(p)?.[1]).find(Boolean));
     if (start) return say('The checks could not start', firstLine(start));
-    const others = [diagnostic?.ok === true ? null : told(diagnostic?.message), error?.text, ...own, message].map((t) => t && checkFailure(t))
+    const others = [diagnostic?.ok === true ? null : told(diagnostic?.message), error?.text, ...own, message].map((t) => t && checkFailure(t, words))
       // An error alone is a check's only where the record lists a failed check.
       .filter((c) => c && (c.name || c.test || listed.length));
     const all = [...listed, ...others];
     const found = all.find((c) => c.test) ?? all.find((c) => c.file || c.error) ?? all[0];
     // A message cut before the check's name still speaks of the only check that failed.
-    const named = found && checkSentence({ ...found, name: found.name ?? (listed.length === 1 ? listed[0].name : undefined) });
+    const named = found && checkSentence({ ...found, name: found.name ?? (listed.length === 1 ? listed[0].name : undefined) }, say);
     return named || (own.some((p) => FAST_LANE.test(p)) ? 'A check of the fast lane failed, so the review did not start.' : null);
   };
 
   const kinds = {
-    findings: () => reviewSentence(review, failed),
+    findings: () => reviewSentence(review, failed, words),
     checks: failedCheck,
     limit: () => stopped && say('hb stopped the run at a limit', firstLine(stopped.split(/;\s/)[0])),
     question: asks,

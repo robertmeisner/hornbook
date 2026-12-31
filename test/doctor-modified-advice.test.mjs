@@ -24,10 +24,16 @@ process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const dir = path.join(TEST_TMP, 'project');
 const manifest = (extra = {}) => ({
   name: 'a', version: '0.1.0', agents: ['claude'], checks: { test: 'true' },
-  components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } } },
+  components: {
+    policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
+    notes: { kind: 'skills', source: { type: 'local', path: 'own-skills' } },
+  },
   ...extra,
 });
-fs.mkdirSync(dir, { recursive: true });
+fs.mkdirSync(path.join(dir, 'own-skills/notes'), { recursive: true });
+fs.writeFileSync(path.join(dir, 'own-skills/notes/SKILL.md'), '---\nname: notes\ndescription: Use when you take notes.\n---\n\nNotes.\n');
+// An installed file whose name has a space (DH-3141).
+fs.writeFileSync(path.join(dir, 'own-skills/notes/my notes.md'), 'mine\n');
 git(TEST_TMP, 'init', '-q', '--bare', 'origin.git');
 git(dir, 'init', '-q', '-b', 'main');
 git(dir, 'config', 'user.name', 'Test');
@@ -52,9 +58,12 @@ test('a definition changed since the active release: the refusal and doctor name
   commit('activate');
   const active = readActive(dir).release;
   // An installed file edited and committed, as in the issue.
-  edited = Object.keys(readJson(statePath(dir, 'ledger.json')).files).find((rel) => rel.endsWith('/SKILL.md'));
+  const installed = Object.keys(readJson(statePath(dir, 'ledger.json')).files);
+  edited = installed.find((rel) => rel.endsWith('/SKILL.md'));
   assert.ok(edited, 'the release installs a skill');
-  fs.appendFileSync(path.join(dir, edited), '\nlocal edit\n');
+  const spaced = installed.find((rel) => rel.endsWith('/my notes.md'));
+  assert.ok(spaced, 'the release installs the file with a space in its name');
+  for (const rel of [edited, spaced]) fs.appendFileSync(path.join(dir, rel), '\nlocal edit\n');
   commit('edit');
   // The definition changes (an appended policy rule), so a build under the active version makes other content.
   writeJson(path.join(dir, 'hornbook.json'), { ...readJson(path.join(dir, 'hornbook.json')), policy: { append: ['- Local rule.'] } });
@@ -62,7 +71,7 @@ test('a definition changed since the active release: the refusal and doctor name
 
   const refusal = await upgrade(dir, { ...pass, bump: 'patch' }).then(() => null, (e) => e.message);
   assert.match(refusal ?? '', new RegExp(`modified: ${edited} was edited after activation`));
-  assert.match(refusal, new RegExp(`\\n  hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${edited} in place, keeping your versions under \\.hornbook/replaced/ \\(hb apply --force alone refuses: ${active} is already built with other content\\)$`));
+  assert.match(refusal, new RegExp(`\\n  hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${installed.filter((rel) => [edited, spaced].includes(rel)).join(', ')} in place, keeping your versions under \\.hornbook/replaced/ \\(hb apply --force alone refuses: ${active} is already built with other content\\)$`));
   assert.equal(readActive(dir).release, active);
 
   const next = await doctorNext();

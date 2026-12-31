@@ -251,7 +251,7 @@ function failedRow(project, failed, broken) {
   const { file, task, uncertain } = failed;
   const link = !task ? 'No single change can be named' : uncertain ? `May point to ${taskLink(project.key, task)}, but the link is uncertain` : `Points to ${taskLink(project.key, task)}`;
   const first = `${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}`, others = (broken?.files ?? []).filter((x) => x.file !== file);
-  const notes = [others.length && broken.searched && 'Only the first file was traced to a task.', broken?.limit && `${word(limitLine(broken.limit))}.`].filter(Boolean).map((note) => `<br><span class="muted">${esc(note)}</span>`).join('');
+  const notes = [others.length && broken.searched && 'The guilty task was searched for the first file only.', broken?.limit && `${word(limitLine(broken.limit))}.`].filter(Boolean).map((note) => `<br><span class="muted">${esc(note)}</span>`).join('');
   if (!others.length) return `<dt>Failed test</dt><dd>${first}${notes}</dd>`;
   return `<dt>Failed tests</dt><dd><ul class="ld-later">${[first, ...others.map((x) => `<code>${esc(x.file)}</code>`)].map((x) => `<li>${x}</li>`).join('')}</ul>${notes.replace('<br>', '')}</dd>`;
 }

@@ -863,6 +863,7 @@ function hostChecks(project, at, candidate, execution) {
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
     // DH-1420: each file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
     // file the target lacks, a target that cannot run it or a pass there gives no failure; the verdict never reads it.
+    // One that runs out of time ends these runs: the next file could take the whole time limit again.
     const atTarget = (id, results, retryEnv) => {
       if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return null;
       if (target.wt === undefined) {
@@ -879,6 +880,7 @@ function hostChecks(project, at, candidate, execution) {
       }
       if (!target.ready) return null;
       const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: retryEnv });
+      if (r.timedOut) target.ready = false;
       return r.passed || r.timedOut ? null : { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 };
     };
     return Object.entries(j.checks).map(([name, command], index) => {

@@ -57,7 +57,7 @@ import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { endLeftCheck } from './left-check.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, failsAlone, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { brokenLines } from './rerun-alone.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
@@ -2123,7 +2123,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.
       const repairs = (check.lines ?? []).filter((l) => l.startsWith(flaky ? 'possibly flaky: ' : 'repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
-      const late = check.timedOut ? `${timeLimitLine(check.timedOut)}. To try the same tasks again, run ${rebuild}. Otherwise ` : '';
+      const late = check.timedOut ? `${timeLimitLine(check.timedOut)}${failsAlone(check)}. To try the same tasks again, run ${rebuild}. Otherwise ` : '';
       needOnce([...held], `land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${late}${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${late ? '' : repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
     }
     if (early && !checkedNow) {

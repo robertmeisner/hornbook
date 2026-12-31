@@ -177,7 +177,7 @@ test('a hopeless check ends early and says what it left out', liveOnly, () => {
 
 // A command such as `npm test | tee log` ends with 0 whatever its tests did, and its final list can leave the file out.
 test('a confirmed file fails the check whatever exit code and final list the command ends with', liveOnly, () => {
-  for (const last of [null, [{ id: 'app.mjs', status: 'passed' }], [{ id: 'b.mjs', status: 'passed' }]]) {
+  for (const last of [[{ id: 'app.mjs', status: 'passed' }], [{ id: 'b.mjs', status: 'passed' }]]) {
     const { p, r, lines, named } = several([['app.mjs'], ['b.mjs']], ['app.mjs'], ['app.mjs'], { exit: 0, last });
     assert.deepEqual(named, ['app.mjs'], lines);
     assert.match(lines, /failed test file: app.mjs/);

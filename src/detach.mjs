@@ -16,8 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVE, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, goneAnswer, ownerGone, RUN_ID, runHomeFor, STATUS_READ_MS } from './archon.mjs';
 import { pausedAnswer, statusAsker } from './run-wait.mjs';
 import { checkSpend, liveLimits } from './run-costs.mjs';
-import { ABANDON_EFFECT, appendAdvice, cancelRun, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, leftoversIn, taskOf, unconfirmedCleanup } from './run-cancel.mjs';
-import { giveUpInstead, prepareRecovery } from './run-resume.mjs';
+import { ABANDON_EFFECT, appendAdvice, cancelRun, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, leftoversIn, stillStopping, taskOf, unconfirmedCleanup } from './run-cancel.mjs';
+import { endedHold } from './ended-hold.mjs';
+import { giveUpInstead, prepareRecovery, TERMINAL_RUN } from './run-resume.mjs';
 import { resolveTaskLaunch } from './run-start.mjs';
 import { otherEngineTaskRows, checkBuildCapacity, continuedSignInStop, prepareRun } from './run-prepare.mjs';
 import { prepareMessage, removeMessageFile, removeTempDir, restoreMessageFile, runMessageRoute } from './run-preflight.mjs';
@@ -91,8 +92,12 @@ async function giveUpUnwatched(project, run, launch, actor, reason) {
     env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
   } catch { return answer(); }
   const cancelled = journalLines(project).some((r) => r.run === run && r.cancelLaunch === launch);
+  const read = () => archonTry(bin, project, ['workflow', 'get', run, '--json'], STATUS_READ_MS, env);
+  // Archon was still stopping it when an earlier cancel gave up waiting, and it has ended since (DH-3135).
+  const { status: now } = (cancelled && read()) || {};
+  if (TERMINAL_RUN.includes(now)) return cancelOutcome(run, now, cleanupResult(bin, project, run, env, STATUS_READ_MS));
   const ours = () => {
-    const detail = archonTry(bin, project, ['workflow', 'get', run, '--json'], STATUS_READ_MS, env);
+    const detail = read();
     if (cancelled && ACTIVE.includes(detail?.status) && !ownerGone(detail)) return detail;
     return detail?.status === 'paused' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(detail.workflow_name)) ? detail : null;
   };
@@ -104,10 +109,10 @@ async function giveUpUnwatched(project, run, launch, actor, reason) {
     // A build of an older task version is retired as well, so that route goes first.
     const cleared = detail.status === 'paused' ? answer() : null;
     if (cleared && !(cleared instanceof Error)) return cleared;
-    const { status, text, starting } = cancelRun(bin, project, run, env, STATUS_READ_MS, { explicit: true });
-    if (status === 'paused') return new Error(`${pausedAnswer(project, run, detail, found, actor, `${reason}; hb did not give the run up`)} ${text.replace(ABANDON_EFFECT, '')}`.trim());
+    const { status, text, starting, stopping } = cancelRun(bin, project, run, env, STATUS_READ_MS, { explicit: true });
+    if (status === 'paused' && !stopping) return new Error(`${pausedAnswer(project, run, detail, found, actor, `${reason}; hb did not give the run up`)} ${text.replace(ABANDON_EFFECT, '')}`.trim());
     if (status === 'cancelled' && !cancelled) appendRunsLine(project, { run, cancelLaunch: launch, cancelledBy: actor && actor !== '<you>' ? actor : 'name not supplied', at: new Date().toISOString() });
-    return cancelOutcome(run, status, cleanupResult(bin, project, run, env, STATUS_READ_MS), text, false, starting);
+    return cancelOutcome(run, status, cleanupResult(bin, project, run, env, STATUS_READ_MS), text, false, starting, stopping);
   });
 }
 const unsupervised = (answer) => { if (answer instanceof Error) throw answer; return answer; };
@@ -148,7 +153,7 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
         if (stopped && result.cancelProof !== cancelProof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
         // The text, like the cleanup line, is the supervisor's own words: kept only as a string of a bounded size.
         resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined,
-          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined, stopped, result.starting === true));
+          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined, stopped, result.starting === true, result.stopping === true));
       } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
@@ -160,8 +165,9 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
 // text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing. A
 // confirmed cancellation carries the delivery note of the commits its run branch held, when the supervisor gave one.
 // A proven `stopped` mark on a `failed` answer is the cancel's own stop mid-step (DH-2165): it says so, and still fails.
-// `starting` is a run Archon had not begun when the cancel gave up asking (DH-2857).
-export function cancelOutcome(run, status, result, text, stopped = false, starting = false) {
+// `starting` is a run Archon had not begun when the cancel gave up asking (DH-2857); `stopping` is one it was still
+// stopping when the cancel gave up waiting (DH-3135).
+export function cancelOutcome(run, status, result, text, stopped = false, starting = false, stopping = false) {
   const cleanup = result ?? unconfirmedCleanup();
   if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown', ...(text ? { text } : {}) };
   if (stopped && status === 'failed') {
@@ -170,6 +176,7 @@ export function cancelOutcome(run, status, result, text, stopped = false, starti
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }
+  if (stopping) throw Object.assign(new Error(text || stillStopping(run)), { ended: true });
   if (starting) throw Object.assign(new Error(`run ${run} is still being started, so nothing was changed; the same command works in a moment`), { ended: true });
   throw new Error(appendAdvice(`Archon reports ${status ?? 'no status'}; ${cleanup}; check run ${run}`, text));
 }
@@ -440,6 +447,12 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         ? heldCheckout(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', guardedTaskLaunch.rows) : null;
       if (held) {
         removeUnowned();
+        if (TERMINAL_RUN.includes(held.status)) {
+          let at;
+          try { at = runHomeFor(project, held.run); } catch { /* the engine that refused the start holds the run */ }
+          at ??= { bin: prep.bin, home: prep.plain?.ARCHON_HOME };
+          return { error: endedHold(held, `${opts.task}'s checkout`, at.bin, at.home), supervisorPid: supervisorPidIn(log) };
+        }
         const cleared = clearOldPausedRun(project, held.run, { task: opts.task, actor: opts.actor });
         if (!cleared.refused) return { clearedHolder: cleared };
         return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
@@ -1036,7 +1049,7 @@ export async function supervise() {
     await ending;
     let status = null;
     let text = '';
-    let starting;
+    let starting, stopping;
     let cleanup;
     if (boundary) {
       if ((limited || clients.length) && runId) {
@@ -1060,7 +1073,7 @@ export async function supervise() {
       });
       if (!authErased && cleanup) cleanup += '; staged sign-in cleanup failed';
     } else if ((limited || clients.length) && runId) {
-      ({ status, text, starting } = cancelRun(bin, project, runId, plain, timing.readMs, { explicit: clients.length > 0 }));
+      ({ status, text, starting, stopping } = cancelRun(bin, project, runId, plain, timing.readMs, { explicit: clients.length > 0 }));
       if (status !== null) cleanup = cleanupResult(bin, project, runId, plain, timing.readMs);
     }
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
@@ -1087,7 +1100,7 @@ export async function supervise() {
     server.close();
     // Answer a cancel caller before a recording that may take minutes.
     await Promise.race([
-      Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, starting, proof: proof(token, challenge, status),
+      Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, starting, stopping, proof: proof(token, challenge, status),
         ...(stoppedByCancel && { stoppedByCancel, cancelProof: cancelProof(token, challenge, status) }) }), resolve)))),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ]);

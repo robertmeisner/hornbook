@@ -1,5 +1,6 @@
 // Starts a run and follows it until Archon has it.
-import { operatorCli, STORAGE_HINT } from './archon-cli.mjs';
+import { EFFORT_HINT, operatorCli, STORAGE_HINT } from './archon-cli.mjs';
+import { HOLD_ADVICE } from './ended-hold.mjs';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,11 +158,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         out.write(d);
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
-        carry[name] = text.slice(-Math.max(120, STORAGE_HINT.length));
+        carry[name] = text.slice(-2000);
         // An accepted receipt can outlive the naming bound while its host holds it.
         if (operatorCli(prep.engine) && name === 'stdout' && /^hb archon pending$/m.test(text)) clearTimeout(namingBound);
         if (operatorCli(prep.engine)) {
           refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
+          // A refused effort and an ended run's hold are told whole: what to do needs the level or the command.
+          const told = text.match(/^Archon refused: .+$/m)?.[0];
+          if (told && [EFFORT_HINT, HOLD_ADVICE].some((advice) => told.includes(advice))) refused = told;
           // Only repeat the fixed advice. The rest of the diagnostic can contain private paths.
           if (name === 'stderr' && text.includes(STORAGE_HINT)) splitStorage = true;
         }

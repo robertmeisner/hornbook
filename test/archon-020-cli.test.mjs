@@ -382,7 +382,8 @@ test('a folder an ended run still holds is answered with the command that withdr
   const opts = startOptions();
   const slot = "The start of workflow 'demo' was refused: its slot is full, and --no-queue refuses to queue it. Its queued request r-1 was withdrawn.";
   const words = 'Archon refused: not_permitted: ' + slot.slice(0, -1);
-  const command = `ARCHON_HOME="${process.env.ARCHON_HOME}" "${bin}" hold withdraw --run ${id}`;
+  const commandIn = home => `ARCHON_HOME="${home}" "${bin}" hold withdraw --run ${id}`;
+  const command = commandIn(archonEnv(engine).ARCHON_HOME);
   put(t, 'refuse', slot);
   put(t, 'holds', JSON.stringify([id]));
   const detached = async () => (await launchDetached(project, 'demo', 'hello world', opts)).error;
@@ -402,7 +403,7 @@ test('a folder an ended run still holds is answered with the command that withdr
   put(t, 'refuse.holder', id);
   const { code, output } = await launch('resume', id);
   assert.equal(code, 2, output);
-  assert.ok(output.includes(command), output);
+  assert.ok(output.includes(commandIn(process.env.ARCHON_HOME)), output);
 });
 
 test('a foreground integration keeps its pending journal and recovery command with the storage remedy', async t => {

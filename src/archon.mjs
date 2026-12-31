@@ -469,10 +469,11 @@ export function activeRuns(project, engine, home) {
 export { ACTIVE, RUN_ID };
 
 // A stop at the naming bound (DH-938) carries a reason in place of the received signal.
-export function stopMessage({ signal, id, status, reason }, bin, log) {
+export function stopMessage({ signal, id, status, reason, stopping }, bin, log) {
   if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
   const after = reason ?? signal;
   if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
+  if (stopping) return `hb: Archon is still stopping run ${id} after ${after}`;
   if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
   if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
@@ -562,6 +563,8 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   const childEnv = { ...(env ?? archonEnv(release)) };
   // Archon answers every website open in the browser when this is unset, empty or *, so the console names its own address (DH-3106).
   if (['', '*'].includes(childEnv.WEB_UI_ORIGIN ?? '')) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
+  // With another form the console refuses its own page, so nothing is started (DH-3135).
+  if (!/^https?:\/\//i.test(childEnv.WEB_UI_ORIGIN)) throw new Error(`WEB_UI_ORIGIN is "${childEnv.WEB_UI_ORIGIN}", which does not begin with http:// or https://, so the console was not started; set it to the address with its scheme, such as https://${childEnv.WEB_UI_ORIGIN.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`);
   childEnv.BUN_OPTIONS = withConsoleGuard(childEnv.BUN_OPTIONS, childEnv.HOST, childEnv.WEB_UI_ORIGIN);
   const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
   // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this

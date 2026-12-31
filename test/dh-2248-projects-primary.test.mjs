@@ -103,3 +103,20 @@ test('two projects whose origins lie below one folder with a space are both list
   for (const dir of projects) assert.equal(touchProject(dir, { env, me }), null);
   assert.deepEqual(projectsList({ env, me }).map((p) => p.path), projects);
 });
+
+// DH-3175: Git reads such an address from the project's folder, so the same words name another repository in each project.
+test('two projects whose origins are the same relative address are both listed, each also from a linked worktree', () => {
+  const root = tmp('hb-projects-relative');
+  const env = { HB_HOME: path.join(root, 'home') };
+  const projects = ['a', 'b'].map((parent) => {
+    const dir = path.join(root, parent, 'web');
+    fs.mkdirSync(path.dirname(dir));
+    git(root, 'init', '-q', dir);
+    git(dir, 'remote', 'add', 'origin', '../app.git');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'start');
+    git(dir, 'worktree', 'add', '-q', '--detach', path.join(root, `linked-${parent}`));
+    return activate(dir, `${parent}-1`);
+  });
+  for (const dir of [...projects, path.join(root, 'linked-a')]) assert.equal(touchProject(dir, { env, me }), null);
+  assert.deepEqual(projectsList({ env, me }).map((p) => [p.path, p.identity]), projects.map((dir) => [dir, path.join(path.dirname(dir), 'app.git')]));
+});

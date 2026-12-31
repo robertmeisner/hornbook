@@ -7,7 +7,7 @@ show(state, { work, flows, since, moments, past, fast, instant })
 ```
 
 You need nothing else, and you never work a fact out yourself. How a world is written is told in [WORLD.md](WORLD.md). [sample.js](sample.js) holds an invented bakery
-in exactly this form: eight standing moments and one day.
+in exactly this form: nine standing moments and one day.
 
 | Handed to `show` | What it is |
 | --- | --- |
@@ -109,6 +109,11 @@ The second column says what a fact can be:
 | `kind` | `failed`, `stopped`, `needs` | A test failed in the landing, an agent stopped with an error, or something waits for the person |
 | `target` | `landing`, `agent:…`, `needs` | The thing it is about |
 | `words` | text | One sentence |
+| `task` | text, or null | The number of the task that waits for the person. `null` for a failed test and a stopped agent, and so are the next two |
+| `title` | text, or null | What that task is about, when it is known |
+| `action` | `Accept`, `Answer`, `Approve`, `Check`, `Look at`, or null | What the person can do: accept a result, answer a question, approve a task, check something after a landing, or look at it |
+
+Each thing that waits has an alarm of its own.
 
 ### A task
 

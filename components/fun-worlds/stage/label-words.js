@@ -31,13 +31,22 @@ function station(s, narrow) {
   return { head: narrow && s.key === 'waiting' ? 'To land' : s.name, text: s.known ? number(s.count ?? 0) : '' };
 }
 
+const LONG = 40;                                                     // letters of a name that a label still has room for
+const short = (name) => (name.length <= LONG ? name : `${name.slice(0, LONG).replace(/\W+\w*$/, '')}…`);
+/** One thing that waits says what to do with it; several say how many they are. */
+function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
+  if (!n) return null; const [it, more] = alarms.filter((a) => a.kind === 'needs' && a.task), one = n === 1 && it && !more;
+  return { head: `${number(n)} for you`, tone: 'wait',
+    text: !one ? '' : narrow || !it.title ? `· ${it.action} ${it.task}` : `· ${it.action}: ${short(it.title)}` };
+}
+
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */
 export function labelWords(id, { state, finished, flows = [] }, narrow = false) {
   const [kind, key] = [id.slice(0, (id.indexOf(':') + 1 || id.length + 1) - 1), id.slice(id.indexOf(':') + 1)];
   if (kind === 'agent') { const a = state.agents.find((x) => x.id === id); return a ? agent(a, narrow) : null; }
   if (kind === 'landing') return landing(state.landing, narrow);
   if (kind === 'station') return station(state.stations.find((x) => x.id === id), narrow);
-  if (kind === 'needs') return state.project.needsYou ? { head: `${number(state.project.needsYou)} for you`, text: '', tone: 'wait' } : null;
+  if (kind === 'needs') return needs(state, narrow);
   if (kind === 'task') {
     const open = state.tasks.find((t) => t.id === id), done = finished?.get(key);
     if (open) return { head: key, text: '', tone: open.stopped ? 'bad' : null };
@@ -53,7 +62,8 @@ export function labelWords(id, { state, finished, flows = [] }, narrow = false) 
     const p = state.others.find((x) => x.key === key);
     if (!p) return null;
     const bad = p.failed + p.stopped;
-    const wish = list(bad && 'needs a look', p.needsYou && `${p.needsYou} for you`), rest = p.agents ? `${p.agents} at work` : 'quiet';
+    const wish = list(p.failed && `${p.failed} ${p.failed === 1 ? 'test' : 'tests'} failed`, p.stopped && `${p.stopped} ${p.stopped === 1 ? 'agent' : 'agents'} stopped`,
+      p.needsYou && `${p.needsYou} for you`), rest = p.agents ? `${p.agents} at work` : bad ? '' : 'quiet';
     // two projects side by side have no room for more on a phone
     return { head: p.name, text: narrow ? wish : list(wish, rest), tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
   }

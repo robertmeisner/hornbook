@@ -43,7 +43,7 @@ For a folder with several worlds in it, each in a folder of its own, `hb world l
 | Word in the address | What it does |
 | --- | --- |
 | `world` | The name of the folder, where there are several worlds |
-| `moment` | `quiet`, `usual` or `busy`; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `several`: two projects as one picture, with several hundred open tasks; `day`: one day that plays by itself |
+| `moment` | `quiet`, `usual` or `busy`; `needed`: one thing waits for the person and nothing went wrong; `failed`: things went wrong; `begun`: one task and nothing finished; `past`: an hour that has passed; `pile`: far more open tasks than in the busy hour; `several`: two projects as one picture, with several hundred open tasks; `day`: one day that plays by itself |
 | `look` | `dark` or `light` |
 | `calm` | `calm=1`: the eye does not go for a flight by itself, good for pictures |
 | `still` | `still=1`: as for a person who wants less motion |

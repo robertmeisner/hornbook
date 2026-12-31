@@ -86,11 +86,13 @@ function landingOf(l) {
 
 // The alarms are lines of what the page says must be seen first; one a world has no place for stands on the page alone.
 // Of the past the page lists none (attention() in draw.mjs), so a world gets none.
+// DH-3176: what waits for a person names its task, the title when it is known, and what to do.
 const ALARMS = { failed: (x) => x.landing && ['failed', 'landing'], stopped: (x) => ['stopped', `agent:${x.run}`], waits: () => ['needs', 'needs'], unknown: () => null };
+const asked = (projects, { project, task, action }, name) => ({ task: name(project, task), title: projects.find((p) => p.key === project).tasks?.find((t) => t.id === task)?.title ?? null, action: action ?? 'Look at' });
 function alarmsOf(projects, landing, name = (key, id) => id) {
   return first({ projects }).flatMap((x) => {
     const [kind, target] = ALARMS[x.kind]({ ...x, run: x.run && name(x.project, x.run) }) || [];
-    return kind && (target !== 'landing' || name(x.project, x.landing) === landing?.key) ? [{ kind, target, words: x.text }] : [];
+    return kind && (target !== 'landing' || name(x.project, x.landing) === landing?.key) ? [{ kind, target, words: x.text, ...(kind === 'needs' ? asked(projects, x, name) : { task: null, title: null, action: null }) }] : [];
   });
 }
 

@@ -174,6 +174,14 @@ async function cutOff(t) {
       fs.writeFileSync(a.at('db.json'), JSON.stringify({ n: 1, kept: detail, runs: status ? [{ ...db.runs[0], status }] : [], details: status ? { ...details, [run]: { ...detail, status } } : details }));
     },
     say: (...args) => hb(a.p, ['run', ...args]),
+    // The run's own record, as the stand-in writes it or, with `cut`, as a stopped write leaves it.
+    record(cut = false) {
+      const { release, lockFingerprint, builder } = JSON.parse(fs.readFileSync(path.join(a.p.project, '.harness/active.json'), 'utf8'));
+      const { message, target } = JSON.parse(saved), dir = a.at(`arch/artifacts/runs/${run}`);
+      const text = JSON.stringify({ run, workflow: 'hornbook-integrate', task: message, release, lockFingerprint, builder, baseline: target });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'provenance.json'), cut ? text.slice(0, 40) : text);
+    },
     // The journal as another moment left it, with its base branch.
     journalAt(change) {
       fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), ...change }));
@@ -194,8 +202,26 @@ const FORGOTTEN = /no engine home knows run 00000000-0000-4000-8000-000000000001
 const closing = (run) => `hb run --check ${run} --close --as ${COORD}`;
 
 test('an interrupted landing whose run ended without its own record is finished by the command hb names', async (t) => {
-  for (const [args, status, code] of [[['--check'], 1, 'run-failed'], [['--wait'], 1, 'run-failed'], [['--check', '--close'], 0, 'closed']]) await t.test(args.join(' '), async (t) => {
+  const check = [['--check'], 1, 'run-failed'], wait = [['--wait'], 1, 'run-failed'], close = [['--check', '--close'], 0, 'closed'];
+  // The commit the landing was pinned to is gone, or the hb of the release it started on is not here.
+  const gone = (a) => a.journalAt({ target: 'd'.repeat(40) });
+  const otherHb = (a) => {
+    const { project } = a.p, active = path.join(project, '.harness/active.json');
+    git(project, 'checkout', '-q', '--detach');
+    fs.writeFileSync(active, JSON.stringify({ ...JSON.parse(fs.readFileSync(active, 'utf8')), builder: { revision: 'e'.repeat(40), fingerprint: 'e'.repeat(64) } }));
+    git(project, 'commit', '-qam', 'an activation by another hb');
+    const target = git(project, 'rev-parse', 'HEAD');
+    git(project, 'checkout', '-q', 'main');
+    a.journalAt({ target });
+  };
+  for (const [[args, status, code], why, set] of [
+    [check], [wait], [close],
+    [check, 'its record was cut off', (a) => a.record(true)], [wait, 'its record was cut off', (a) => a.record(true)],
+    [check, 'its target commit is gone', gone], [wait, 'its target commit is gone', gone], [close, 'its target commit is gone', gone],
+    [check, 'the hb of its release is not here', otherHb], [close, 'the hb of its release is not here', otherHb],
+  ]) await t.test([args.join(' '), why].filter(Boolean).join(': '), async (t) => {
     const a = await cutOff(t);
+    set?.(a);
     a.engine('failed');
     const r = a.say(args[0], a.run, ...args.slice(1), '--as', COORD);
     assert.deepEqual([r.status, journal(a.p, a.run).refusal?.code], [status, code], said(r));
@@ -213,6 +239,24 @@ test('an interrupted landing whose run ended without its own record is finished 
       a.unchanged(before, JSON.stringify(change));
     }
   });
+});
+
+test('a refused landing whose run is paused names the command that ends the run', async (t) => {
+  const a = await cutOff(t);
+  a.engine('paused');
+  const ends = `hb run --cancel ${a.run} --as ${COORD}`;
+  for (const record of [false, true]) for (const args of [['--check'], ['--wait'], ['--check', '--close']]) await t.test(`${args.join(' ')}, ${record ? 'with' : 'without'} its own record`, () => {
+    if (record) a.record();
+    a.journalAt({ phase: 'refused', refusal: { code: 'wrong-actor', kind: 'retry', from: 'running' } });
+    const r = a.say(args[0], a.run, ...args.slice(1), '--as', COORD);
+    assert.equal(r.status, 1, said(r));
+    assert.ok(said(r).includes(ends), said(r));
+    assert.deepEqual(bases(a.p), [a.base]);
+  });
+  // That command does not send the person back to the check: it names Archon's own way to give the run up.
+  const cancel = a.say('--cancel', a.run, '--as', COORD);
+  assert.match(said(cancel), new RegExp(`workflow abandon .*${a.run}`));
+  assert.ok(!said(cancel).includes(`hb run --check ${a.run} --as`), said(cancel));
 });
 
 test('a landing whose run no engine home knows is closed by the command hb names, and only by that', async (t) => {
@@ -274,6 +318,11 @@ test('an engine home that gives no answer keeps a landing no other home knows', 
       without(elsewhere);
       fs.appendFileSync(log, `${JSON.stringify({ launch: 'later', run: a.run, archonHome: elsewhere })}\n`);
     }],
+    // The line runWorkflow writes for a landing hb deliver starts names no launch.
+    ['the home a foreground launch recorded holds a database and its engine is not installed', elsewhere, () => {
+      without(elsewhere);
+      fs.appendFileSync(log, `${JSON.stringify({ run: a.run, workflow: 'hornbook-integrate', task: 'DH-1', quotaDomain: null, archonHome: elsewhere })}\n`);
+    }],
   ]) await t.test(why, () => {
     set();
     try {
@@ -295,6 +344,7 @@ test('an upgrade closes a refused landing with its base branch, unless its run m
     ['its run ended', 'failed', refused, false, false],
     ['no engine home knows its run', null, refused, false, false],
     ['its run goes on', 'running', refused, true, true],
+    ['its run is paused', 'paused', refused, true, true],
     ['Archon gives no answer', 'silent', refused, false, true],
     ['it names no run', 'failed', { ...refused, run: undefined }, false, true],
   ]) await t.test(why, () => {
@@ -307,5 +357,28 @@ test('an upgrade closes a refused landing with its base branch, unless its run m
     assert.deepEqual(bases(a.p), left ? [a.base] : []);
     assert.equal(lines[0].includes(`hb run --check ${a.run} --as ${COORD}`), open, lines[0]);
     assert.equal(lines[0].includes(`git branch -D ${a.base}`), left && !open, lines[0]);
+    assert.equal(lines[0].includes(`hb run --cancel ${a.run} --as ${COORD}`), status === 'paused', lines[0]);
+  });
+
+  // Two landings of one home that gives no answer: it is asked once, and only for a short time.
+  const second = { ...refused, run: '00000000-0000-4000-8000-000000000002', launch: 'second', base: 'hb/integrate-base/second' };
+  const sweep = (options) => {
+    a.engine('failed');
+    const other = a.journalAt(second);
+    fs.writeFileSync(path.join(journalDir(a.p), `${second.run}.json`), other);
+    git(a.p.project, 'branch', '-f', second.base, 'main');
+    a.journalAt(refused);
+    const asked = () => a.archon.argv().filter(([sub]) => sub === 'get').length, before = asked();
+    assert.equal(readyIntegrations(a.p.project, options).length, 2);
+    assert.deepEqual(bases(a.p).sort(), [a.base, second.base].sort(), 'a home without an answer proves nothing');
+    return asked() - before;
+  };
+  await t.test('a home that gives no answer is asked once in a sweep', () => {
+    a.silence(true);
+    try { assert.equal(sweep(), 1); } finally { a.silence(false); }
+  });
+  await t.test('a home that hangs is left after the limit of the sweep', () => {
+    fs.writeFileSync(a.at('slow'), '');
+    try { sweep({ timeout: 300 }); } finally { fs.rmSync(a.at('slow')); }
   });
 });

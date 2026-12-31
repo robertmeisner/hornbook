@@ -6,6 +6,7 @@
 // held does so too, fetches the base as Archon does, cuts exactly the branch hb named and runs on until the test writes end.go.
 // adrift is late with a run listed as running under the process owner.json names; started again as late, the same run ends.
 // While the file silent exists, Archon gives no run's status, in the one home the file names or, when it is empty, in any.
+// While the file slow exists, an answer about a run takes five seconds.
 // A run it does not hold gets Archon's own not_found answer.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -41,6 +42,7 @@ const save = () => {
   }
 };
 
+if (sub === 'get' && fs.existsSync(at('slow'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_000);
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
 else if (sub === 'status') out({ runs: [] });

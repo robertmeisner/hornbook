@@ -210,7 +210,8 @@ export default {
     { sign: '◍', means: 'The wide ring is a landing: one blade of glass for each test file, lit when it passed. Red: a test failed.' },
     { sign: '✦', means: 'Every star is a finished task, the newest nearest to the prism. The golden star over the prism is the version in use.' },
     { sign: '◌', means: 'The small dotted ring keeps a place free for the next round number of finished tasks.' },
-    { sign: '●', means: 'Amber rings in front wait for you; for something new, in the dark look, all else gets dark for a moment. Red pillar: something stopped or failed.' },
+    { sign: '●',
+      means: 'Amber rings in front wait for you. In the dark look, something new darkens all else for a moment. Red pillar: something stopped or failed.' },
   ],
   create: (given) => new FirstLight(given),
 };

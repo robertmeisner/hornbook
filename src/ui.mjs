@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { printedArg, readActive } from './project.mjs';
-import { activeFacts, archonEnv, consoleChild, readUiHealth, uiLine } from './archon.mjs';
+import { activeFacts, archonEnv, consoleChild, gone, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs, taskTitles } from './ui-backlog.mjs';
 import { allArgs } from './ui-tasks.mjs';
@@ -738,24 +738,31 @@ export async function openUi(named = [], options = {}) {
         const owner = own ? project.dir : local[0].dir;
         const engine = own ? own.engine : legacyConsole ? LEGACY_ENGINE : pin;
         // A 0.14.0 console, however it was selected, is never read for live data; its health version is checked again per read.
-        const entry = { url: null, legacy: own ? isLegacyEngine(own.engine) : legacyConsole || isLegacyEngine(pin) };
+        // DH-3162: the address is forgotten once its console has ended, so no page links a dead one and the next click starts
+        // one. A console the page only linked is asked by its process, because a living one can miss an answer.
+        let url = null, ended = () => false;
+        const linked = (live) => { ended = () => gone(live.observation.configured.pid); return at(live); };
+        const entry = { get url() { if (url && ended()) url = null; return url; }, legacy: own ? isLegacyEngine(own.engine) : legacyConsole || isLegacyEngine(pin) };
         byHome.set(home, entry);
         const probe = () => liveConsole(owner, { health, archonHome: home, legacyHome: base, note, told, check: consoleCheck });
         const reused = await probe();
         if (reused?.observation.restartRequired) note(uiLine(reused.observation));
-        if (reused) entry.url = at(reused);
+        if (reused) url = linked(reused);
         // The console this page started, and since when its program files are known to be there.
         let launched = null, since = null;
         const there = () => { if (since === null && consoleThere(home, engine)) since = consoleClock(); return since !== null; };
         entry.target = openTarget({
           name: 'Archon console', started: consoles, note,
           current: () => entry.url,
-          ready: (address) => { entry.url = address; },
-          found: async () => { const live = await probe(); return live && at(live); },
+          ready: (address) => { url = address; },
+          found: async () => { const live = await probe(); return live && linked(live); },
           spawn: async () => {
             const port = await consolePort();
             const env = { ...(consoleEnv ?? archonEnv()), ARCHON_HOME: home };
             const child = consoleChild(owner, port, { spawnImpl: consoleSpawn, env, detached: DETACHED, engine });
+            let over = false;
+            child.once('exit', () => { over = true; });
+            ended = () => over;
             launched = { port, address: consoleHost(env.HOST), pid: child.pid };
             since = null;
             return { address: at(launched), child };

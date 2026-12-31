@@ -21,6 +21,26 @@ export const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.lo
 export const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
 export const repeatFailure = result => result.listed === 'failed' && !result.timedOut && result.exitCode !== 0;
 export const MAX_ALONE = 20;
+// DH-3142: a failed check runs its failed files alone until this many failed there too. In nearly every failed landing
+// check fewer files fail than that, so it leaves out only what a check with one broken helper would list.
+export const MAX_BROKEN = 5;
+// The files of a record or a lane's result that failed in the check and again alone, { files: [{ file, output }], limit,
+// searched }: `limit` is what a check that stopped at the limit left out ({ finished, left }, without `finished` when it
+// had ended by itself) and `searched` the file the guilty task was searched for. An older one names one file; null when none.
+export function brokenOf(r) {
+  if (r?.broken) return r.broken;
+  const file = r?.failedAlone ?? r?.failedTest?.file;
+  return file ? { files: [{ file, ...(r.failedOutput && { output: r.failedOutput }) }] } : null;
+}
+export const limitLine = ({ finished, left }) => {
+  if (finished === undefined) return `${left} failed test file${left === 1 ? '' : 's'} did not run again alone`;
+  return `the check ended early: ${finished} test files had finished, ${left ? `${left} failed one${left === 1 ? '' : 's'} did not run again alone` : 'and every failed one ran again alone'}`;
+};
+export const searchedLine = ({ files, searched }) => searched && files.length > 1 ? `the guilty task was searched for ${searched} only; the other files are not shown to be its fault` : null;
+export const brokenLines = (broken) => !broken ? [] : [
+  ...broken.files.map(({ file, output }) => `failed test file: ${file}${output ? ` (output ${output})` : ''}`),
+  broken.limit && limitLine(broken.limit), searchedLine(broken),
+].filter(Boolean);
 // The leak attribution lives in the module the build gate ships too (DH-1810), so the lane and the build keep one rule.
 export { directLeakOwners, LEAK_GUARD, realpathOrNull, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 
@@ -84,7 +104,7 @@ export async function soloRunAsync({ argv, options, finish }, signal, state, { g
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
-// time limit; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass, every
+// time limit, until MAX_BROKEN of them failed there too; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass, every
 // guard hook failure to have a usable owner and a results list that stands for the whole failure (partialFailure).
 export function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, keepOutput, env = process.env, progress }) {
   if (!singleTest) return record;
@@ -96,39 +116,46 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   }
   for (const [id, result] of early) observe(id, result);
   if (early.size) record = { ...record, reruns };
-  // DH-2693: the failed files of a check ended at its limit are not why it failed, so none runs alone or is named.
-  if (record.timedOut) return record;
-  if (progress?.interrupted || progress?.cleanupConfirmed === false) return record;
-  if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed, failedOutput: early.get(progress.confirmed)?.output };
+  // DH-1420: failedAlone names the first file that failed again alone, and DH-2977: failedOutput is where that run's output
+  // lies, which says why it failed. DH-3142: `broken` holds them all.
+  const files = [...new Set([progress?.confirmed, ...[...early].filter(([, x]) => repeatFailure(x)).map(([id]) => id)])]
+    .filter(Boolean).map((file) => ({ file, output: early.get(file)?.output }));
+  const named = (limit) => (files.length ? { ...record, failedAlone: files[0].file, failedOutput: files[0].output, broken: { files, ...(limit && { limit }) } } : record);
+  // DH-2693: the other failed files of a check that hb ended, or whose processes may still be there, do not run alone.
+  if (record.timedOut || progress?.interrupted || progress?.cleanupConfirmed === false || progress?.limit) return named(progress?.limit);
   const list = resultsList(results), partial = partialFailure(record.exitCode, results, list);
   if (partial) notes.push(`  ${partial.reason}; this check stays failed`);
-  if (partial?.killed || !list) return record;
+  if (partial?.killed || !list) return named();
   let failed = list.filter((x) => x.status === 'failed').map((x) => x.id);
-  let complete = !partial;
+  let complete = !partial && !files.length;
   if (failed.includes(LEAK_GUARD)) {
     const attribution = leakOwners(log, cwd, list);
     if (attribution.descendant) {
       notes.push('  an after-suite descendant leak keeps this check failed');
-      return record;
+      return named();
     }
     complete &&= attribution.complete;
     if (!attribution.complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
     failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))]
       .filter((id) => !attribution.rejected.has(id));
   }
-  if (!failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
-  if (new Set([...early.keys(), ...failed]).size > MAX_ALONE) return record;
+  const done = new Set(early.keys());
+  const rest = () => { const left = failed.filter((id) => !done.has(id)).length; return left ? { left } : undefined; };
+  if (!failed.length || failed.some(unrunnable) || new Set([...done, ...failed]).size > MAX_ALONE) return named(rest());
   const loadSensitive = [];
   for (const id of failed) {
+    if (files.length >= MAX_BROKEN) break;
     const result = early.get(id) ?? soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env });
     if (!early.has(id)) observe(id, result);
+    done.add(id);
     const { passed, durationMs, output, outputSha256 } = result;
+    if (passed) { loadSensitive.push({ id, durationMs, output, outputSha256 }); continue; }
+    complete = false;
     // An inconclusive lane retry cannot identify a breaking merge.
-    if (progress && !passed && !repeatFailure(result)) return { ...record, reruns };
-    // DH-1420: failedAlone names the file, so the integrate host check can run it once more at the target.
-    // DH-2977: failedOutput is where that run's output lies, which says why it failed.
-    if (!passed) return { ...record, reruns, failedAlone: id, failedOutput: output };
-    loadSensitive.push({ id, durationMs, output, outputSha256 });
+    if ((!progress || repeatFailure(result)) && !files.some((x) => x.file === id)) files.push({ file: id, output });
+    // The next file could take the whole time limit again.
+    if (result.timedOut) break;
   }
-  return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive, reruns } : { ...record, reruns };
+  record = { ...record, reruns };
+  return complete ? { ...record, exitCode: 0, suiteExitCode: record.exitCode, loadSensitive } : named(rest());
 }

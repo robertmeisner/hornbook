@@ -103,7 +103,3 @@ The look uses the provider, the model and the account of the review, at low effo
 - **A test with real people.** The agent is no visitor, reader or customer. It shows where a text or a page can be misunderstood, not how many people do so.
 - **Trying it out.** Nobody clicks or types. The agent says which control it would use and what it expects, and the answer says that this was not tried. A [tryout](tryout.md) uses a reviewed change.
 - **Listening and watching.** The sound and the timing of a video are not judged, and the answer says so.
-
-## Keeping the step
-
-The step stays in the workflow only while it earns its time. After the first twenty looks the coordinator compares the misunderstandings that were repaired with the minutes the looks took, and takes the step out when fewer than two looks led to a repair.

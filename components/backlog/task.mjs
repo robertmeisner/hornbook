@@ -12,7 +12,7 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, shellArg
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refinementLeft, refuse, runningGrooms, runningTasks } from './lib/groom.mjs';
-import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, landed, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -435,6 +435,13 @@ export function write(opts, actor, prepare, saved, fetched) {
     }
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
+    // An open copy of a task that has landed, or of its parent, may come from an older release that let a dependency hold it
+    // back (DH-3136). The names of the receipts tell the few that can have landed; every other copy stays as it is, also
+    // in a shallow clone, which may read another stage.
+    for (const t of after.tasks.values()) {
+      if (landed(t.meta.status) || ended(t.meta.status) || !after.receipts.marks(t.id).some(([file]) => /-(?:verify|direct)-[^/]*$/.test(file))) continue;
+      for (let id = t.id; id && landed(after.derived(id).stage); id = after.parents.get(id)) touched.add(id);
+    }
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
     // The status field is not part of a task's version, so the copies written below do not change what it compares.
     const input = guardInput(model, after, changes);

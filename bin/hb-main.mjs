@@ -63,7 +63,8 @@ import { setupStep } from '../src/setup-saved.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
-import { modelPlanLines, stoppedPumpLine } from '../src/start-models.mjs';
+import { landPump } from '../src/brief-moves.mjs';
+import { modelPlanLines, startWithPump, stoppedPumpLine } from '../src/start-models.mjs';
 import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { noteWarnings } from '../src/doctor-warnings.mjs';
@@ -198,7 +199,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // printed: how many characters stand above the card, for the limit on the whole output (OUTPUT_LIMIT, DH-2871).
   // guest: the screen above was the guest's (src/guest-start.mjs), who holds no role, so no role is asked for or shown.
   // Who coordinates open tasks, by field or delegation, first reads how to start a stopped pump (DH-3132).
-  async function roleCard(script, write, plan, mark, printed, guest) {
+  // named: the screen above gives that command already (DH-3136).
+  async function roleCard(script, write, plan, mark, printed, guest, named) {
     const active = readActive(project);
     let required = ['hb-guide'], held;
     const lines = [];
@@ -206,7 +208,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const env = { ...process.env, HB_PROJECT: project };
       const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
       try { ({ required = required, roles: held } = JSON.parse(start.stdout)); } catch { /* the screen above names them */ }
-      const pump = held?.coordinator > 0 || held?.delegations?.includes('coordinator') ? await stoppedPumpLine(project, opts.as) : null;
+      const pump = held?.coordinator > 0 || held?.delegations?.includes('coordinator') ? await stoppedPumpLine(project, opts.as, named) : null;
       if (pump) lines.push(pump);
     }
     // The copy of a skill the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
@@ -1743,8 +1745,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (opts.as) await roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed, true);
         return;
       }
-      process.stdout.write(res.stdout ?? '');
-      printed += `${res.stdout ?? ''}${res.stderr ?? ''}`.length;
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      const screen = opts.json || res.status !== 0 ? res.stdout ?? '' : await startWithPump(project, res.stdout, actor);
+      process.stdout.write(screen);
+      printed += `${screen}${res.stderr ?? ''}`.length;
       if (!opts.json && res.status === 0) {
         const active = readActive(project).release;
         if (active) say(comparisonLine({ ...releaseComparison(project, active), setup: setupStep(project) }));
@@ -1764,7 +1768,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.stderr.write(res.stderr ?? '');
       if (res.status !== 0) process.exitCode = res.status ?? 1;
       if (!opts.as) return;
-      if (res.status === 0) await roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed);
+      if (res.status === 0) await roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark, printed, false, !opts.json && screen.includes(landPump(actor)));
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${startWayOut(res.stderr ?? '')}`);
     },
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),

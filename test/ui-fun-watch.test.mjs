@@ -83,6 +83,12 @@ test('a test file run again alone counts once, with its own result', async (t) =
   shop.results('lane-1', 'results-cc.json.live', { 'test/b.test.mjs': 'passed' });
   const next = (await page.project('shop')).landing;
   assert.deepEqual([next.done, next.failures], [2, []]);
+  // DH-3142: once the check has failed, every file its record names is there, and not only the first.
+  time.forward(2);
+  const [file, other] = ['test/a.test.mjs', 'test/b.test.mjs'], head = 'a'.repeat(40);
+  shop.landing('lane-1', ['DH-2'], { checking: undefined, result: { head, at: time.iso(), checks: { test: 'test' }, records: [{ name: 'test', exitCode: 1 }], failedTest: { file, task: null, uncertain: false }, broken: { files: [{ file }, { file: other }] } } });
+  const ended = (await page.project('shop')).landing;
+  assert.deepEqual([ended.failed, ended.failures], [true, [file, other]]);
 });
 
 // DH-2959: the same holds with a failed run, a pile-up, a late agent and a report of another system in the folder.

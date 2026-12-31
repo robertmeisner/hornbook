@@ -16,7 +16,7 @@ export const deriver = (state, model, repo, memo, ask = (id, read) => read()) =>
 // once they are finished.
 function waitsOf(derive, id) {
   const reasons = derive(id).gates?.find((g) => !g.ok)?.reasons ?? [];
-  const waits = reasons.map((r) => /^(?:direct record \S+: )?dependency ([\w-]+) is ([A-Z]+)(?=$|,)/.exec(r)).filter(Boolean).map(([, dependency, stage]) => ({ task: id, dependency, stage }));
+  const waits = reasons.map((r) => /^(?:direct record \S+: )?dependency (\S+) is ([A-Z]+)(?=$|,)/.exec(r)).filter(Boolean).map(([, dependency, stage]) => ({ task: id, dependency, stage }));
   return waits.length ? { waits, only: waits.length === reasons.length, then: derive(id, waits.map((w) => w.dependency)).stage } : null;
 }
 
@@ -29,7 +29,8 @@ export function heldMoves(active, candidate, moves) {
     if (!m?.active || ended(m.active) || m.candidate !== 'DONE' || seen.has(id)) return false;
     seen.add(id);
     const { children } = active(id);
-    if (children?.length) return children.every((c) => (moved.has(c.id) ? covered(c.id, seen) : ended(c.stage)));
+    // A parent whose children had all finished before is held back by something else than their dependencies.
+    if (children?.length) return children.some((c) => moved.has(c.id)) && children.every((c) => (moved.has(c.id) ? covered(c.id, seen) : ended(c.stage)));
     const held = waitsOf(active, id);
     return !!held?.only && held.then === 'DONE';
   };

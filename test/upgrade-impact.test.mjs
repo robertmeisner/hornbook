@@ -14,6 +14,7 @@ import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { formatImpact, previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
+import { heldMoves } from '../src/upgrade-held.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { previewGit } from '../src/upgrade-preview-git.mjs';
 import { runRoute } from '../src/task-branch.mjs';
@@ -559,7 +560,7 @@ test('a preview refuses a finished task only for more than a dependency, and the
     const why = reasons ?? (waits.length ? [...waits, ...more] : more);
     const d = { id, stage: why.length || (reasons && deps.length) ? 'READY' : stage, claim: null, inputs: {}, open: { task: [], code: [], owed: [] },
       gates: why.length ? [{ into: 'IMPLEMENTING', ok: false, reasons: why }] : [], ...(kids && { children: kids.map((kid) => ({ id: kid, stage: this.deriveTask(model, kid, { memo }).stage })) }) };
-    if (kids) Object.assign(d, { stage: d.children.every((c) => c.stage === 'DONE') ? 'DONE' : 'READY', gates: [] });
+    if (kids) Object.assign(d, { stage: !more.length && d.children.every((c) => c.stage === 'DONE') ? 'DONE' : 'READY', gates: [] });
     memo.set(id, d);
     return d;
   } }, { tasks: new Map(Object.keys(rows).map((id) => [id, {}])), ask: {} }, root, false);
@@ -576,6 +577,7 @@ test('a preview refuses a finished task only for more than a dependency, and the
     ['behind one sent back, and in a chain', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': on('DH-2') }, { 'DH-1': sent, 'DH-2': done, 'DH-3': done }, usual],
     ['behind a closed one', { 'DH-1': closed, 'DH-2': on('DH-1') }, { 'DH-1': closed, 'DH-2': done }, usual],
     ['the parent of such a task', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': { kids: ['DH-2'] } }, { 'DH-1': sent, 'DH-2': done, 'DH-3': { kids: ['DH-2'] } }, usual],
+    ['a parent whose children had all finished', { 'DH-2': done, 'DH-3': { kids: ['DH-2'], more: ['held'] } }, { 'DH-2': done, 'DH-3': { kids: ['DH-2'] } }, [never('DH-3')]],
     ['another reason too', { 'DH-1': sent, 'DH-2': { ...on('DH-1'), more: ['no active claim'] } }, { 'DH-1': sent, 'DH-2': done }, [never('DH-2'), settle('DH-2', 'DH-1', 'REFINING')]],
     ['no acceptance once the wait ends', { 'DH-1': closed, 'DH-2': { stage: 'ACCEPTANCE', deps: ['DH-1'] } }, { 'DH-1': closed, 'DH-2': done }, [never('DH-2'), settle('DH-2', 'DH-1', 'CLOSED')]],
     ['a chain of which only the end is refused', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': { ...on('DH-2'), more: ['no active claim'] } }, { 'DH-1': sent, 'DH-2': done, 'DH-3': done }, [never('DH-3'), settle('DH-2', 'DH-1', 'REFINING')]],
@@ -587,6 +589,9 @@ test('a preview refuses a finished task only for more than a dependency, and the
     assert.equal(got.length, lines.length, name + ': ' + got.join('\n'));
     lines.forEach((line, i) => assert.match(got[i], line, name));
   }
+  // The upgrade itself also reads a dependency whose id has a dot.
+  const waits = { stage: 'READY', gates: [{ into: 'IMPLEMENTING', ok: false, reasons: ['dependency DH-1.1 is REFINING'] }] };
+  assert.deepEqual(heldMoves((id, finished) => (finished ? done : waits), () => done, [{ id: 'DH-2', active: 'READY', candidate: 'DONE' }]).get('DH-2'), { covered: true });
 });
 
 test('recursive evidence stays with the dependency or start hold target in either traversal order', () => {

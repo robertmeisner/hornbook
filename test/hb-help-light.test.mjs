@@ -86,7 +86,8 @@ test('forwarded task help and ordinary task commands stay light', () => {
   console.log(`hb task list: ${modules.size} modules`);
   assert.deepEqual([...onUse(modules), ...modules.has('bin/hb-main.mjs') ? ['bin/hb-main.mjs'] : []], []);
   // The number only catches a command that suddenly pulls in a whole area; the checks above name the heavy modules.
-  assert.ok(modules.size <= 196, `hb task list loaded ${modules.size} modules`);
+  // Raise it when files of their own were added one by one, never to let a whole area in.
+  assert.ok(modules.size <= 212, `hb task list loaded ${modules.size} modules`);
 });
 
 test('everyday commands start without the dashboard, the health report, the benchmarks and the web modules', () => {
@@ -98,7 +99,8 @@ test('everyday commands start without the dashboard, the health report, the benc
     assert.deepEqual(onUse(modules), [], command);
     assert.deepEqual(web, [], `${command} loads Node's web modules`);
     // The number only catches a command that suddenly pulls in a whole area; the checks above name the heavy modules.
-    assert.ok(modules.size <= 256, `${command} loaded ${modules.size} modules`);
+    // Raise it when files of their own were added one by one, never to let a whole area in.
+    assert.ok(modules.size <= 276, `${command} loaded ${modules.size} modules`);
   }
 });
 

@@ -22,6 +22,7 @@ import { releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
 import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
+import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
 import { launchLine } from './verdict-recording.mjs';
 import { runRoute } from './task-branch.mjs';
@@ -396,10 +397,10 @@ function realProject(project) {
 
 // One short read of Archon's console health endpoint. It reports the version an endpoint serves; it never proves
 // which process owns the port, so a caller must not treat this answer as service ownership.
-export async function readUiHealth(port, { fetchImpl = globalThis.fetch, timeout = 800 } = {}) {
+export async function readUiHealth(port, { address = '127.0.0.1', fetchImpl = globalThis.fetch, timeout = 800 } = {}) {
   if (!Number.isInteger(Number(port)) || Number(port) <= 0) return null;
   try {
-    const res = await fetchImpl(`http://127.0.0.1:${Number(port)}/api/health`, { signal: AbortSignal.timeout(timeout) });
+    const res = await fetchImpl(`http://${address}:${Number(port)}/api/health`, { signal: AbortSignal.timeout(timeout) });
     if (!res.ok) return null;
     const body = await res.json();
     return typeof body?.version === 'string' && body.version ? { version: body.version } : null;
@@ -433,8 +434,8 @@ export async function observeUi(project, { health = readUiHealth } = {}) {
   if (gone(pid)) return { ...next, state: 'unavailable', detail: `the recorded hb ui process pid ${pid} is no longer running` };
   next.owned = true;
   let answer = null;
-  try { answer = await health(port); } catch { answer = null; }
-  if (typeof answer?.version === 'string' && answer.version) next.observed = { version: answer.version };
+  try { answer = await askConsole(port, { health, address: record.address, home: next.home }); } catch { answer = null; }
+  if (typeof answer?.version === 'string') Object.assign(next, { observed: { version: answer.version }, address: answer.address });
   if (next.observed) {
     if (!pin) return { ...next, state: 'unknown', detail: `running Archon ${next.observed.version}, but the project has no active release pin; console state unknown` };
     if (next.observed.version !== pin) return { ...next, state: 'restart-required', restartRequired: true, advisory: false, detail: `running Archon ${next.observed.version}, pinned ${pin}; restart required` };
@@ -561,15 +562,16 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   if (!bin) throw new Error(`Archon ${version} is not installed; install it with hb tools, then open its console`);
   const file = statePath(project, 'ui.json');
   const childEnv = { ...(env ?? archonEnv(release)) };
+  const address = consoleHost(childEnv.HOST);
   // Archon answers every website open in the browser when this is unset, empty or *, so the console names its own address (DH-3106).
   childEnv.WEB_UI_ORIGIN = (childEnv.WEB_UI_ORIGIN ?? '').trim();
-  if (['', '*'].includes(childEnv.WEB_UI_ORIGIN)) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
+  if (['', '*'].includes(childEnv.WEB_UI_ORIGIN)) childEnv.WEB_UI_ORIGIN = `http://${address}:${port || 3090}`;
   // With another form the console refuses its own page, so nothing is started (DH-3135).
   if (!/^https?:\/\//i.test(childEnv.WEB_UI_ORIGIN)) {
-    const address = childEnv.WEB_UI_ORIGIN.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const origin = childEnv.WEB_UI_ORIGIN.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
     // Only a host with an optional port gives an address to advise; put before anything else, a scheme makes another wrong value.
-    const isHost = /^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?$/i.test(address) && URL.canParse(`http://${address}`);
-    const form = isHost ? `the address with its scheme: https://${address}, or http://${address}`
+    const isHost = /^(?:[\w.-]+|\[[\da-f:.]+\])(?::\d+)?$/i.test(origin) && URL.canParse(`http://${origin}`);
+    const form = isHost ? `the address with its scheme: https://${origin}, or http://${origin}`
       : 'the whole address with its scheme, such as https://console.example.org, or http://desk.example.org:8080';
     throw new Error(`WEB_UI_ORIGIN is "${childEnv.WEB_UI_ORIGIN}", which does not begin with http:// or https://, so the console was not started; set it to ${form} when it is opened without encryption`);
   }
@@ -580,6 +582,8 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   child.once('spawn', () => writeJson(file, {
     pid: child.pid,
     port: Number(port ?? 3090),
+    // Where it is asked and linked; `host` below is the name of this computer.
+    address,
     project: realProject(project),
     host: os.hostname(),
     release: release.id ?? null,

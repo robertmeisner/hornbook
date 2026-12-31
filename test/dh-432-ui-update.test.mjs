@@ -40,9 +40,9 @@ function writeRelease(dir, id, pin) {
   writeFile(toolPath('archon', archonTool(pin)), 'fake archon');
 }
 
-function recordUi(dir, { pid = process.pid, port = 3090, release = 'fixture-1.0.0', pin = '0.13.2', legacy = false } = {}) {
+function recordUi(dir, { pid = process.pid, port = 3090, release = 'fixture-1.0.0', pin = '0.13.2', legacy = false, address } = {}) {
   const record = legacy ? { pid, port } : {
-    pid, port, project: fs.realpathSync(dir), host: os.hostname(), release, pin, startedAt: '2026-11-10T00:00:00.000Z',
+    pid, port, project: fs.realpathSync(dir), host: os.hostname(), release, pin, address, startedAt: '2026-11-10T00:00:00.000Z',
   };
   writeJson(uiFile(dir), record);
   return record;
@@ -200,6 +200,7 @@ test('a foreground hb ui start records identity, and a simulated restart selects
   assert.equal(record.host, os.hostname());
   assert.equal(record.release, 'shop-0.1.0');
   assert.equal(record.pin, '0.13.2');
+  assert.equal(record.address, '127.0.0.1');
   assert.match(record.startedAt, /^\d{4}-\d\d-\d\dT/);
   assert.equal(calls[0].cmd, toolPath('archon', archonTool('0.13.2')));
   assert.deepEqual(calls[0].args, ['serve', '--port', '3099']);
@@ -269,6 +270,11 @@ test('an up-to-date release with an older running console is restart-required, n
   assert.match(text, /pinned Archon CLI: 0\.14\.0/);
   assert.match(text, /ui: restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/);
   assert.match(text, /nothing newer/);
+
+  // DH-3137: a console that listens at another address of this computer is asked there.
+  recordUi(p, { release: active.release, pin: '0.13.2', address: '127.0.0.2' });
+  const elsewhere = await upgrade(p, { validate: () => { throw new Error('must not validate'); }, health: async (_port, { address } = {}) => (address === '127.0.0.2' ? { version: '0.13.2' } : null) });
+  assert.match(formatUpgrade(elsewhere), /ui: restart-required .*running Archon 0\.13\.2, pinned 0\.14\.0; restart required/);
 });
 
 test('hb update JSON labels a different lock-only Archon pin planned, never activated or running', async () => {

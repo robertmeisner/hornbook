@@ -20,7 +20,7 @@ import { writeJson } from '../src/util.mjs';
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const PIN = '0.17.1', PORT = 6673, NEXT = 6674;
 const START = Date.parse('2026-12-29T08:00:00Z');
-const at = (port) => `http://127.0.0.1:${port}/`;
+const at = (port, address = '127.0.0.1') => `http://${address}:${port}/`;
 
 // The number of a process that runs as long as this test does; it only stands in the records and is never signalled.
 const PID = process.ppid, CHILD = 71;
@@ -39,19 +39,19 @@ function recorded(record = {}, server = {}) {
   return { b, dir, home };
 }
 
-// Opens the page there. `read` is what the system says of the recorded process, `others` of further ones by pid, `guard`
+// Opens the page there. `address` is the only one the running console answers at. `read` is what the system says of the recorded process, `others` of further ones by pid, `guard`
 // what the console answers about its guard, `runs` the run list, `ends` whether the process obeys. The console link is
 // opened once.
-async function opened(t, { record, server, read = LIVE, others = {}, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
+async function opened(t, { record, server, address = '127.0.0.1', read = LIVE, others = {}, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
   const { b, dir } = recorded(record, server);
   const out = output(), cons = fakeConsole(), ended = [];
   let up = true;
   const answers = [...last];
   const extra = {
-    health: async (port) => (port === PORT ? up : port === NEXT && cons.calls.length > 0) ? { version: PIN } : null,
+    health: async (port, { address: asked = '127.0.0.1' } = {}) => (port === PORT ? up && asked === address : port === NEXT && cons.calls.length > 0) ? { version: PIN } : null,
     consoleSpawn: cons.spawn, consolePort: async () => NEXT,
     consoleCheck: {
-      guard: async (port) => port !== PORT ? 'current' : up ? guard : answers.shift() ?? null,
+      guard: async (port, asked = '127.0.0.1') => port !== PORT ? 'current' : asked !== address ? null : up ? guard : answers.shift() ?? null,
       process: (pid) => pid !== PID ? others[pid] ?? { state: 'dead' } : up ? read : last.length ? { ...read, status: 'Z' } : { state: 'dead' },
       processes: () => new Map([[PID, { parent: 1, group: PID }], [CHILD, { parent: PID, group: CHILD }], [72, { parent: 1, group: 72 }]]),
       runs: async () => runs,
@@ -72,6 +72,7 @@ for (const [name, given] of [
   ['a record that keeps the identity of its process', { record: { identity: LIVE.identity }, runs: [owner(72), owner(PID, 'another-computer'), { status: 'paused' }] }],
   ['an older record with only the time of its start', { record: ONLY_START }],
   ['an older record on Windows', { record: ONLY_START, read: WINDOWS }],
+  ['one that answers only at an address Archon names', { record: { identity: LIVE.identity }, server: { host: '127.0.0.2' }, address: '127.0.0.2' }],
   ['a process nobody collects, whose server answers once more', { record: { identity: LIVE.identity }, last: ['old'] }],
 ]) {
   test(`hb ends its own console without the current guard and opens a new one: ${name}`, async (t) => {
@@ -88,6 +89,7 @@ for (const [name, given] of [
 for (const [name, given, why, tried = [], named = PID] of [
   ['it gives no answer about its guard', { record: { identity: LIVE.identity }, guard: null }, /cannot tell/],
   ['this project has no record of it', { record: null }, /no record/],
+  ['this project has no record of it, and it answers only at an address Archon names', { record: null, server: { host: '127.0.0.2' }, address: '127.0.0.2' }, /no record/],
   ['the recorded process started at another time', { record: ONLY_START, read: { ...LIVE, startedAt: START - 60000 } }, /cannot prove/],
   ['another process has the recorded number', { record: { identity: 'linux:boot:2' } }, /cannot prove/],
   ['the start of the process cannot be read', { record: ONLY_START, read: { platform: 'linux', state: 'live', identity: null } }, /cannot prove/, [], null],
@@ -120,6 +122,18 @@ for (const [name, given, why, tried = [], named = PID] of [
   });
 }
 
+// DH-3137: hb finds the console at the address in its own record, else at the one Archon names, and without HOST set.
+for (const [name, record, server, address] of [
+  ['the address hb recorded', { address: '127.0.0.2' }, {}, '127.0.0.2'],
+  ['the address Archon names, where none answers at the recorded one', { address: '127.0.0.1' }, { host: '127.0.0.2' }, '127.0.0.2'],
+  ['127.0.0.1, where Archon says that it listens at every address', {}, { host: '0.0.0.0' }, '127.0.0.1'],
+]) {
+  test(`a console with the current guard is linked again after a restart of hb ui, at ${name}`, async (t) => {
+    const { link, starts, all } = await opened(t, { record, server, address, guard: 'current' });
+    assert.deepEqual([link, starts, all], [at(PORT, address), 0, []]);
+  });
+}
+
 test('the record hb writes today is the proof with which hb ends that very process', async (t) => {
   const { b, dir, home } = recorded(null);
   let child;
@@ -137,20 +151,24 @@ test('the record hb writes today is the proof with which hb ends that very proce
 });
 
 // A server on a free port that answers as Archon does, with the guard of the console hb starts, or with none.
-async function served(t, preload) {
+let loads = 0;
+async function served(t, preload, address) {
   const before = globalThis.Bun;
   globalThis.Bun = { serve: (options) => options };
   let answer;
   try {
-    if (preload) await import(`${preload}#served`);
-    answer = globalThis.Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ version: PIN }) }).fetch;
+    // Node runs a module once per address, so each server loads the guard under one of its own.
+    if (preload) await import(`${preload}#served-${loads += 1}`);
+    answer = globalThis.Bun.serve({ hostname: address, port: 0, fetch: () => Response.json({ version: PIN }) }).fetch;
   } finally { globalThis.Bun = before; }
   const server = http.createServer(async (req, res) => {
     const said = await answer(new Request(`http://${req.headers.host}${req.url}`, { headers: req.headers }));
     res.writeHead(said.status, Object.fromEntries(said.headers));
     res.end(await said.text());
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, address, resolve); });
+  } catch (e) { t.skip(`this computer cannot listen at ${address} (${e.code})`); return null; }
   t.after(() => { server.closeAllConnections(); server.close(); });
   return server.address().port;
 }
@@ -163,8 +181,10 @@ test('the console itself tells hb whether it has the current guard', async (t) =
   const text = Buffer.from(preload.split('base64,')[1], 'base64').toString(), MARK = /(?<="x-hb-console-guard":")\d+(?=")/;
   const own = Number(text.match(MARK)[0]);
   const marked = (mark) => `data:text/javascript;base64,${Buffer.from(text.replace(MARK, mark)).toString('base64')}`;
-  for (const [name, guard, linked] of [
+  for (const [name, guard, linked, address = '127.0.0.1'] of [
     ['the guard of this hb', preload, true],
+    ['the guard of this hb at another address', preload, true, '127.0.0.2'],
+    ['no guard at another address', null, false, '127.0.0.2'],
     ['no guard', null, false],
     ['a mark one higher', marked(own + 1), true],
     ['the mark 10', marked('10'), true],
@@ -172,11 +192,12 @@ test('the console itself tells hb whether it has the current guard', async (t) =
     ['a mark that is no number', marked(`${own + 1}x`), false],
     ['a mark that is no whole number', marked(`${own + 1}.5`), false],
   ]) await t.test(name, async (t) => {
-    const port = await served(t, guard), out = output(), ended = [];
-    writeJson(path.join(home, 'server.json'), { pid: PID, port, startedAt: new Date().toISOString() });
-    const health = async (asked) => (asked === port ? readUiHealth(port) : { version: PIN });
+    const port = await served(t, guard, address), out = output(), ended = [];
+    if (port === null) return;
+    writeJson(path.join(home, 'server.json'), { pid: PID, port, host: address, startedAt: new Date().toISOString() });
+    const health = async (asked, options) => (asked === port ? readUiHealth(port, options) : { version: PIN });
     const url = await (startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), extra: { health, consolePort: async () => NEXT, consoleCheck: { end: (target) => ended.push(target.pid) } } })), pageUrl(out));
-    assert.equal(await openConsole(url), at(linked ? port : NEXT));
+    assert.equal(await openConsole(url), linked ? at(port, address) : at(NEXT));
     assert.equal(out.noted.filter((line) => /without the current protection/.test(line)).length, linked ? 0 : 1, out.noted.join('\n'));
     assert.deepEqual(ended, []);
   });

@@ -146,11 +146,11 @@ export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSp
         }
       },
       answers: async (address) => {
-        if (await probe(address)) return true;
+        if (await probe(address)) return address;
         const there = await look();
-        if (there === false) return false;
+        if (there === false) return null;
         const limit = there ? waitMs : UNKNOWN_MS;
-        if (now() - (there ? since : began) < limit) return false;
+        if (now() - (there ? since : began) < limit) return null;
         const silent = child;
         if (started.includes(silent)) started.splice(started.indexOf(silent), 1);
         await endImpl(silent);

@@ -56,11 +56,11 @@ function guard(host, origin, marked) {
 // has one.
 export const withConsoleGuard = (options, host, origin) => [options, `--preload=data:text/javascript;base64,${Buffer.from(`(${guard})(...${JSON.stringify([host || '127.0.0.1', origin, { [MARKED]: MARK }])})`).toString('base64')}`].filter(Boolean).join(' ');
 
-// What the console on `port` says about its guard: 'current' for this mark or a higher one, 'old' for any other answer, and
-// null when it gives none. It is asked as another website would ask, which a guard refuses.
-export async function readConsoleGuard(port) {
+// What the console on `port` of `address` says about its guard: 'current' for this mark or a higher one, 'old' for any
+// other answer, and null when it gives none. It is asked as another website would ask, which a guard refuses.
+export async function readConsoleGuard(port, address = '127.0.0.1') {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { origin: 'https://website.invalid' }, redirect: 'manual', signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`http://${address}:${port}/api/health`, { headers: { origin: 'https://website.invalid' }, redirect: 'manual', signal: AbortSignal.timeout(2000) });
     await res.body?.cancel();
     const mark = res.headers.get(MARKED);
     return /^\d+$/.test(mark) && Number(mark) >= Number(MARK) ? 'current' : 'old';

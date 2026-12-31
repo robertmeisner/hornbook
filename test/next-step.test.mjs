@@ -281,21 +281,18 @@ test('after a passed build whose delivery was refused, that delivery is tried ag
   }
 });
 
-test('a build of a repaired merge stopped by its own review only leaves its findings to decide what comes next', () => {
-  for (const disposition of ['accepted', 'rejected']) {
+test('a build of a repaired merge stopped by its own review only leaves its findings to decide what comes next, unless a check stopped a later build', () => {
+  // The newest build decides: one that a check stopped before the findings were weighed leaves the build owed.
+  for (const [disposition, later] of [['accepted'], ['rejected'], ['rejected', { run: 'build-later', verdict: 'blocked' }]]) {
     const r = repairedMerge();
     r.failing();
     r.record();
     recordReviewed(r, { stopCause: 'findings', findings: [{ id: 'F1', severity: 'blocker', text: 'a wrong bound' }] });
     const receipt = JSON.parse(run(r.project, ['history', '--task', 'DH-1', '--json']).stdout).history.filter((e) => e.type === 'review').at(-1).receipt;
+    if (later) recordReviewed(r, { run: later.run, stopCause: 'checks' });
     task(r.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(path.dirname(r.project), 'a.json', { subject: 'code', dispositions: [{ receipt, finding: 'F1', disposition, ...(disposition === 'rejected' && { reason: 'the bound is right' }) }] })], { as: 'claude:coord' });
-    assert.equal(repairOwed(r.project), undefined, disposition);
-    assert.equal(stageOf(r.project, 'DH-1'), disposition === 'accepted' ? 'REVIEW' : 'VERIFY');
+    assert.deepEqual([repairOwed(r.project)?.build, stageOf(r.project, 'DH-1')], [later, disposition === 'accepted' || later ? 'REVIEW' : 'VERIFY'], disposition);
     if (disposition === 'accepted') assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1$/);
-    if (disposition === 'accepted') continue;
-    // The newest build decides: a further one on the same commit that a check stopped owes the build again.
-    recordReviewed(r, { run: 'build-later', stopCause: 'checks' });
-    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project)?.build], ['REVIEW', { run: 'build-later', verdict: 'blocked' }]);
   }
 });
 

@@ -2059,7 +2059,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // until a build has settled it or its work has landed since. Only a branch that can be read shows where it stands, so the
   // readings from receipts alone leave it out.
   // DH-3161: only a delivered build that contains the merge settles it, when it passed or when nothing but its own review
-  // findings stopped it, because its checks had passed by then. The commits of one that a check stopped take the merge's place.
+  // findings stopped it, because its checks had passed by then. The newest build that passed or that findings or a check
+  // stopped decides. The commits of one that a check stopped take the merge's place.
   const branchHead = ledgerOnly || historical ? null : gitSha(model, branchRef);
   const containsCommit = (head, commit) => head === commit || (!!head && ask().isAncestor(commit, head));
   const passedRun = (r) => ['pass', 'passed'].includes(r.verdict);
@@ -2073,8 +2074,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     return heads.some((h) => follows(h, branchHead));
   };
   const failedMerge = review && branchHead && !verify && !of('direct').length ? last(of('repair-owed', standsAt)) : null;
+  const deciding = failedMerge && buildsOf(failedMerge).findLast((r) => !undeliveredRun(r) && (passedRun(r) || ['findings', 'checks'].includes(r.stopCause)));
   const settledSince = failedMerge && (recordedAfter(failedMerge).some((r) => r.type === 'verify' || r.type === 'direct')
-    || buildsOf(failedMerge).some((r) => !undeliveredRun(r) && (passedRun(r) || r.stopCause === 'findings')));
+    || (!!deciding && deciding.stopCause !== 'checks'));
   const laterBuild = failedMerge && !settledSince ? buildsOf(failedMerge).at(-1) : null;
   const undelivered = !!laterBuild && passedRun(laterBuild) && undeliveredRun(laterBuild);
   const repairOwed = failedMerge && !settledSince

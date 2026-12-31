@@ -63,8 +63,9 @@ export const waitLine = (w) => `landing waits until ${w.until.slice(0, 16).repla
 // another. A row without a coordinator leaves the name to the reader.
 export const yesCommand = (rows) => [...Map.groupBy(rows, (r) => r.coordinator ?? '<coordinator>')]
   .map(([who, own]) => `hb task land-yes ${own.map((r) => `${r.id}@${r.reviewedHead}`).join(' ')} --as ${who}`).join('; ');
-export const yesMissing = (rows) => `only the yes is missing for ${rows.map((r) => r.id).join(' ')}: ${yesCommand(rows)}${
-  rows.length > 1 ? ' (give all of them at once, because a yes for only some can end this landing and repeat its check)' : ''}`;
+// What stands after the command when it names more than one task; hb deliver leaves it out of the command it prints.
+export const YES_TOGETHER = ' (give all of them at once, because a yes for only some can end this landing and repeat its check)';
+export const yesMissing = (rows) => `only the yes is missing for ${rows.map((r) => r.id).join(' ')}: ${yesCommand(rows)}${rows.length > 1 ? YES_TOGETHER : ''}`;
 
 // The tasks an early landing holds, [{ task, reviewedHead }], against the rows of the tasks at VERIFY: `gone` says why the
 // landing cannot go on as it is, else null; `missing` holds the rows without a yes to exactly the commit it checks.

@@ -22,11 +22,11 @@ On a busy machine the recording can take a minute or more. Before, a pump that l
 
 ## While a conflict repair is not recorded
 
-A finished conflict repair (`hornbook-conflict`) can leave a merge that needs a code recheck, or one that still fails a check and needs a build. Only the recorded run says which. So while the newest finished repair of a task is not recorded, because its recording still runs or was refused, the pump:
+A finished conflict repair (`hornbook-conflict`) can leave a merge that needs a code recheck, or one that still fails a check and needs a build. Only the recorded run says which. So while the newest finished repair of a task is not recorded, because its recording still runs or was refused, or because its merge could not be delivered to the task branch, the pump:
 
 - takes the task into no landing, so no landing check is spent on a merge that may fail;
 - asks nobody to review the merge.
 
 Once the run is recorded, the pump goes on by itself with the recheck, the build or the landing. The hold also ends when a newer build or recheck of the task has started, or when the repair ended more than 24 hours ago, since the pump records no older runs.
 
-After three refused recordings the pump asks the coordinator to record the run. When that is done, the same pump goes on in its next cycle, and [the request goes away](pump-handled.md#where-an-open-request-stays-in-view).
+A refused delivery, for example because the branch moved or the claim is gone, counts like a refused recording. After three refusals the pump asks the coordinator to record the run, and names the cause. When that is done, the same pump goes on in its next cycle, and [the request goes away](pump-handled.md#where-an-open-request-stays-in-view).

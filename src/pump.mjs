@@ -569,13 +569,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // A check that failed while the lock was taken between the look above and the check counts no try.
     if (out?.status === null && !out.recorded?.refused && beingRecorded(r)) { memo.tried.delete(`check:${r.id}`); continue; }
     // hb run --check prints a verdict also when nothing reached the ledger: its receipts write was refused, or the
-    // check threw and hb printed its error summary, the only answer whose status is null.
-    const cause = out?.recorded?.refused ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
+    // check threw and hb printed its error summary, the only answer whose status is null. A conflict repair whose merge
+    // did not reach the task branch stays unrecorded as well (DH-3161).
+    const delivery = r.workflow === CONFLICT_RUN && out?.recorded?.delivery?.outcome === 'refused' ? `its merge did not reach the task branch: ${String(out.recorded.delivery.reason).split('; fix the cause and retry')[0]}` : null;
+    const cause = out?.recorded?.refused ?? delivery ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
     if (cause && olderRoute(r, cause)) continue;
     if (cause) {
       const n = (refused.get(r.id) ?? 0) + 1, why = String(cause).slice(0, 200);
       refused.set(r.id, n);
-      say(`not recorded ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out.verdict ?? 'no verdict'}; ${out.recorded?.refused ? 'its recording was refused' : 'its check failed'} (${why})${n < RECORD_CHECKS ? '; this pump checks it again next cycle' : ''}`);
+      say(`not recorded ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out.verdict ?? 'no verdict'}; ${out.recorded?.refused ? 'its recording was refused' : delivery ? 'its delivery was refused' : 'its check failed'} (${why})${n < RECORD_CHECKS ? '; this pump checks it again next cycle' : ''}`);
       if (n < RECORD_CHECKS) memo.tried.delete(`check:${r.id}`);
       else needOnce([r.task], `refused:${r.id}`, `run ${r.id}${of(r)} was not recorded in ${RECORD_CHECKS} checks (${why}); fix the cause, then run hb run --check ${r.id} --as ${actor}`);
       continue;

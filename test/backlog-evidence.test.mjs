@@ -80,6 +80,18 @@ test('sensitive evidence is refused without its value', () => {
   assert.ok(!`${res.stdout}${res.stderr}`.includes(token), 'the refusal printed the token');
 });
 
+// DH-3155: the rules for an address do not try every character of a long word, and hide what they hid.
+test('a mail address and a sign-in in a web address are hidden whole, also next to a very long word', () => {
+  const longest = `${'z'.repeat(64)}@${`${'d'.repeat(62)}.`.repeat(4)}com`;
+  for (const word of ['x'.repeat(5000), 'x.'.repeat(2500), 'x-'.repeat(2500)]) {
+    for (const mail of ['zoe@example.com', longest]) assert.equal(scrub(`${word} ${mail} ${word}/${mail},${mail}`), `${word} <email> ${word}/<email>,<email>`);
+    assert.equal(scrub(`${word}zoe@example.com`), '<email>', 'joined to the word');
+    assert.equal(scrub(`${word}://zoe:pw@example.com/a`), `${word}://<secret>@example.com/a`);
+  }
+  assert.equal(scrub('zoe@example.com_quill@example.org'), '<email><email>', 'an address joined to the one before it');
+  for (const kept of ['zoe@example', '@example.com', 'https://example.com/@zoe']) assert.equal(scrub(kept), kept);
+});
+
 // DH-2823: a slash behind an alias, a variable or a bracket goes on a relative path; a home folder or a drive never does.
 test('ordinary code is kept', () => {
   const lines = [

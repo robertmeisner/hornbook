@@ -193,7 +193,7 @@ test('a failed check names its test file and the first line of the error where t
       /^The check test failed in test\/cart\.test\.ts: /, `${lead}${between}`);
     assert.doesNotMatch(said(`FAIL test (npm test)\n  Error: no test at /srv/shop/src/prices${between} test/cart.test.ts:12:3\n✖ counts each item (2ms)`), /src\/prices/, between);
   }
-  for (const words of ['(see the file test/cart.test.ts:12:3)', 'no test at all in test/cart.test.ts:12:3\n✖ counts each item (2ms)'])
+  for (const words of ['(see the file test/cart.test.ts:12:3)', `${'x'.repeat(2000)}/test/cart.test.ts:12:3`, 'no test at all in test/cart.test.ts:12:3\n✖ counts each item (2ms)'])
     assert.match(said(`FAIL test (npm test)\n  Error: ${words}`), /^The check test failed in test\/cart\.test\.ts: /, words);
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
@@ -210,6 +210,13 @@ test('a failed check names its test file and the first line of the error where t
     ['both changed @/a.json,@/lib/b.json', 'both changed a.json,@/lib/b.json'], ['bad @/a.json:3:1:bad/value in the list', 'bad a.json:3:1:bad/value in the list'],
     ['moved @/a.json->@/lib/b.json', 'moved a.json->@/lib/b.json'], ['see (@/lib/b.json) and "@/a.json"', 'see (b.json) and "a.json"'],
   ]) for (const folder of ['/srv/shop', '/srv/my shop']) assert.equal(told(message.replaceAll('@', folder)), `The step implement failed: ${shown.replaceAll('@', folder)}.`, folder);
+  // DH-3155: the words between two paths stay, and a path with a space still goes by its file name.
+  for (const [message, shown] of [
+    ['output /srv/a/one.txt differs from /srv/b/two.log', 'output one.txt differs from two.log'], ['output /srv/a/one.txt differs from b/two.log', 'output one.txt differs from b/two.log'],
+    ['output /srv/a/run differs from "/srv/b/two.log"', 'output run differs from "two.log"'], ['output /srv/a/one.txt, b/two.log differ', 'output one.txt, b/two.log differ'],
+    ['output /srv/our old shop/one.log differs from /srv/b/two.log', 'output one.log differs from two.log'],
+    ['log: /srv/acme.com shop/logs (old)/unit one.log ended', 'log: unit one.log ended'],
+  ]) assert.equal(told(message), `The step implement failed: ${shown}.`, message);
   const silent = 'C:\\work\\my shop\\logs\\unit.log';
   assert.equal(runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { checks: 'failed' }, failedChecks: [`check unit failed (log: ${silent}): stood still for 900 s; picture ${silent}.quiet.txt; output ${silent}`] } }).sentence,
     'The check unit failed: stood still for 900 s; picture unit.log.quiet.txt; output unit.log.', 'a log and its picture by their names, also from folders with a space');

@@ -13,21 +13,22 @@ const FLAKY = 'test/flaky.test.mjs', OTHER = 'test/other.test.mjs';
 const OWN = 'src/dh-1/DH-1.txt'; // the task's change: present at the candidate, absent at the target
 delete process.env.HB_TEST_RESULTS;
 
-// The fake suite reports FAKE_SUITE's results and writes each `flaky` file into the checked worktree, then exits 1.
+// The fake suite reports FAKE_SUITE's results and writes each `flaky` file into the checked worktree, then ends with its `exit`, 1 by default.
 const SUITE = `const fs = require('fs'), path = require('path');
-const { results, flaky = [] } = JSON.parse(process.env.FAKE_SUITE || '{}');
+const { results, flaky = [], exit = 1 } = JSON.parse(process.env.FAKE_SUITE || '{}');
 for (const id of flaky) { fs.mkdirSync(path.dirname(id), { recursive: true }); fs.writeFileSync(id, process.env.FAKE_FLAKY_TEXT); }
 if (results && process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify(results));
 console.log('suite says: Error: the suite is red');
 console.log('suite probe', Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER'));
-process.exit(1);
+process.exit(exit);
 `;
 // A file that, run alone, logs its run and, where FAKE_TARGET_HANGS names a file and the task's change is absent, writes
-// that file, which starts the time limit, and hangs. Else it fails when FAKE_ALONE_FAIL is 1 or names it, or is any other text and the task's change is present.
+// that file, which starts the time limit, and hangs; where FAKE_TARGET_CRASHES names it, it crashes there. Else it fails when FAKE_ALONE_FAIL is 1 or names it, or is any other text and the task's change is present.
 const FLAKY_TEXT = `import fs from 'node:fs';
 const id = process.argv[1].replaceAll('\\\\', '/').split('/').slice(-2).join('/'), mode = process.env.FAKE_ALONE_FAIL;
 const status = mode === '1' || mode === id || (mode && fs.existsSync(${JSON.stringify(OWN)})) ? 'failed' : 'passed';
 fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ id, cwd: process.cwd(), probe: Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER') }) + '\\n');
+if (process.env.FAKE_TARGET_CRASHES === id && !fs.existsSync(${JSON.stringify(OWN)})) process.kill(process.pid, 'SIGKILL');
 const hangs = process.env.FAKE_TARGET_HANGS;
 if (hangs && !fs.existsSync(${JSON.stringify(OWN)})) {
   fs.writeFileSync(hangs, '');
@@ -56,9 +57,9 @@ function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv, checkLimit } 
   return p;
 }
 const alone = () => (fs.existsSync(process.env.FAKE_ALONE_LOG) ? fs.readFileSync(process.env.FAKE_ALONE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-async function refused(p, mode, flaky = [], failed = [FLAKY]) {
+async function refused(p, mode, flaky = [], failed = [FLAKY], exit = 1) {
   const before = originMain(p);
-  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: failed.map((id) => ({ id, status: 'failed' })), flaky }), FAKE_ALONE_FAIL: mode });
+  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: failed.map((id) => ({ id, status: 'failed' })), flaky, exit }), FAKE_ALONE_FAIL: mode });
   let said = '';
   try { await assert.rejects(integrate(p), (e) => { said = e.message; return e.code === 'check-failed'; }); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE_FAIL; }
   const [name] = journalFiles(p);
@@ -133,6 +134,33 @@ test('two files that fail alone, one of them also on the target', async () => {
   assert.ok(result.said.includes(`hb run --check ${j.run} --as ${COORD}`), `a landing with a fault of its own is not sent to repair the target only: ${result.said}`);
   assert.ok(record.broken.files.every((x) => result.said.includes(x.output)), result.said);
   assert.deepEqual(tmpWorktrees(p), []);
+});
+
+// DH-3148: a crash is an answer, unlike a run that hb ended: the file fails there, and the next one is still asked.
+test('a file that crashes on the target counts as failing there, and the next one still runs', async () => {
+  const p = prepared();
+  process.env.FAKE_TARGET_CRASHES = FLAKY;
+  let result;
+  try { result = await refused(p, '1', [], [FLAKY, OTHER]); } finally { delete process.env.FAKE_TARGET_CRASHES; }
+  assert.deepEqual(alone().map((x) => x.id), [FLAKY, OTHER, FLAKY, OTHER]);
+  const there = `also fails alone on main at ${result.target.slice(0, 12)}, so the target needs the fix`;
+  assert.equal(result.j.refusal.message, `check test exited 1${atLoad(result.record.loadAverage)}; ${FLAKY} ${there}; ${OTHER} ${there}`);
+});
+
+// DH-3148: nothing watches this check, as on macOS and Windows: only its results list tells what `npm test | tee log` hides.
+test('a check that reports success while its list names a failed file', async () => {
+  const broken = prepared(), { j, record, said } = await refused(broken, 'candidate', [], [FLAKY], 0);
+  assert.equal(j.refusal.message, `check test reported success (exit code 0) although ${FLAKY} failed in it (to accept a known failure: hb guide checks#accept-a-known-failure)${atLoad(record.loadAverage)}; ${FLAKY} fails alone too`);
+  assert.deepEqual([record.exitCode, record.suiteExitCode], [1, 0]);
+  assert.ok(said.includes(j.refusal.message), said);
+  // A file that passes alone still lands, and is named.
+  const steady = prepared();
+  process.env.FAKE_SUITE = JSON.stringify({ results: [{ id: FLAKY, status: 'failed' }], exit: 0 });
+  let r;
+  try { r = await integrate(steady); } finally { delete process.env.FAKE_SUITE; }
+  assert.deepEqual([r.verdict, r.recorded.loadSensitive], ['passed', [FLAKY]]);
+  const [kept] = journal(steady, r.run).hostChecks;
+  assert.deepEqual([kept.exitCode, kept.suiteExitCode, kept.loadSensitive.map((x) => x.id)], [0, 0, [FLAKY]]);
 });
 
 // DH-3142: each further file could take the whole time limit again. The limit starts with the ready file (Linux only).

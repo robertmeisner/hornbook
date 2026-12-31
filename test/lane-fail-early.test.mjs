@@ -91,23 +91,30 @@ test('repeat failure lets the slow file finish and then bisects', liveOnly, () =
 
 // DH-3142: a suite whose files end in `groups`: the next group starts once every failed file of the one before ran alone.
 // `failed` fail in the suite and `alone` also run alone, there only with DH-2's change. The suite ends with `exit` and the
-// results in `last`, by default those it had written while it ran.
-function several(groups, failed, alone, { exit = 1, last = null } = {}) {
+// results in `last`, by default those it had written while it ran. `solo` is how a file that fails alone ends there: with
+// its failure listed and exit 1, or 'exits 0', 'no list' or 'hangs'. The last waits for the suite's end, then starts the time limit.
+function several(groups, failed, alone, { exit = 1, last = null, solo = null } = {}) {
   const p = fixture();
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
-  const script = path.join(rel, 'several.cjs'), events = path.join(p.root, 'events');
+  const script = path.join(rel, 'several.cjs'), events = path.join(p.root, 'events'), ready = path.join(p.root, 'ready');
   fs.writeFileSync(script, `
-    const fs = require('fs'), path = require('path'), events = ${JSON.stringify(events)};
+    const fs = require('fs'), path = require('path'), events = ${JSON.stringify(events)}, solo = ${JSON.stringify(solo)};
     const [groups, failed, alone, last] = ${JSON.stringify([groups, failed, alone, last])}, result = process.env.HB_TEST_RESULTS, file = process.argv[2];
     if (file) {
       const fail = alone.includes(file) && fs.existsSync('src/dh-2/DH-2.txt');
-      fs.writeFileSync(result, JSON.stringify([{ id: file, status: fail ? 'failed' : 'passed' }]));
+      if (!fail || solo === null || solo === 'exits 0') fs.writeFileSync(result, JSON.stringify([{ id: file, status: fail ? 'failed' : 'passed' }]));
       fs.appendFileSync(events, 'retry ' + file + '\\n');
-      process.exit(fail ? 1 : 0);
+      if (fail && solo === 'hangs') {
+        const suite = Number(fs.readFileSync(events + '.pid', 'utf8'));
+        setInterval(() => { try { process.kill(suite, 0); } catch { fs.writeFileSync(${JSON.stringify(ready)}, ''); } }, 20);
+        return;
+      }
+      process.exit(fail && solo !== 'exits 0' ? 1 : 0);
     }
+    fs.writeFileSync(events + '.pid', String(process.pid));
     const list = [];
     fs.writeFileSync(events, '');
-    const retried = () => !fs.readdirSync(path.dirname(result)).some(name => name.endsWith('.json.log'))
+    const retried = () => (solo === 'hangs' || !fs.readdirSync(path.dirname(result)).some(name => name.endsWith('.json.log')))
       && list.every(x => x.status === 'passed' || fs.readFileSync(events, 'utf8').includes('retry ' + x.id + '\\n'));
     const next = () => {
       if (list.length && process.platform === 'linux' && !retried()) return;
@@ -127,9 +134,12 @@ function several(groups, failed, alone, { exit = 1, last = null } = {}) {
   const full = { test: `"${process.execPath}" "${script}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
+  if (solo === 'hangs') fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: 1 }));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
-  const r = laneCheck(p.project);
+  if (solo === 'hangs') process.env.HB_TEST_READY_FILE = ready;
+  let r;
+  try { r = laneCheck(p.project); } finally { delete process.env.HB_TEST_READY_FILE; }
   assert.equal(r.ok, false, r.lines.join('\n'));
   return { p, r, lines: r.lines.join('\n'), named: r.checks[0].broken?.files.map(x => x.file), limit: r.checks[0].broken?.limit, events: fs.readFileSync(events, 'utf8').trim().split('\n') };
 }
@@ -189,6 +199,42 @@ test('a confirmed file fails the check whatever exit code and final list the com
   }
 });
 
+// DH-3148: such a command also reports success when the failed file's run alone does not pass in another way than hb counted.
+for (const solo of ['exits 0', 'no list', 'hangs']) test(`a check that reports success fails when the failed file did not pass alone: ${solo}`, liveOnly, () => {
+  const { p, r, lines, named } = several([['app.mjs']], ['app.mjs'], ['app.mjs'], { exit: 0, solo });
+  const confirmed = solo === 'exits 0';
+  assert.deepEqual(named, confirmed ? ['app.mjs'] : undefined, lines);
+  assert.match(lines, /test reported success \(exit code 0\) although app\.mjs failed in it.*hb guide checks#accept-a-known-failure/);
+  assert.deepEqual([r.checks[0].exitCode, r.checks[0].suiteExitCode, r.suspects], [1, 0, confirmed ? ['DH-2'] : []], lines);
+  if (solo === 'hangs') assert.match(lines, /app\.mjs: ended by hb after \d+ s; output/);
+  assert.throws(() => laneLand(p.project, { actor: COORD }), /the checks did not pass/);
+});
+
+// DH-3148: 255 stands for no signal: a program such as PHP ends itself with it, perhaps before it listed every failure.
+test('a check that ended by itself with exit code 255 is not called killed, and its guilty task is searched for', liveOnly, () => {
+  const broken = several([['app.mjs']], ['app.mjs'], ['app.mjs'], { exit: 255 });
+  assert.match(broken.lines, /bisected: app.mjs .*DH-2/);
+  assert.match(broken.lines, /ended with exit code 255/);
+  assert.doesNotMatch(broken.lines, /killed/);
+});
+
+test('a check that a person stops accuses no task whose file the check command names', liveOnly, () => {
+  const p = fixture(), rel = path.join(p.project, '.harness/releases/test'), script = path.join(rel, 'stopped.cjs');
+  // The check's process group is led by hb's own check process, which gets the signal.
+  fs.writeFileSync(script, `
+    const stat = require('fs').readFileSync('/proc/self/stat', 'utf8');
+    process.kill(Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]), 'SIGTERM');
+    setTimeout(() => {}, 15000);
+  `);
+  fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}" \\\n src/dh-2/DH-2.txt` }));
+  assert.ok(lanePrep(p.project, ['DH-1', 'DH-2']).ok);
+  const r = laneCheck(p.project), lines = r.lines.join('\n');
+  assert.equal(r.checks[0].exitCode, 143, lines);
+  assert.match(fs.readFileSync(path.join(p.project, r.checks[0].output), 'utf8'), /received SIGTERM; stopping the check: [^]*DH-2\.txt/);
+  assert.deepEqual(r.suspects, [], lines);
+  assert.doesNotMatch(lines, /repair: /);
+});
+
 test('a check that is killed after a confirmed failure says that no guilty task was searched for and names the file', liveOnly, () => {
   const { p, r, lines, named } = several([['app.mjs']], ['app.mjs'], ['app.mjs'], { exit: 137 });
   assert.deepEqual(named, ['app.mjs'], lines);
@@ -197,7 +243,11 @@ test('a check that is killed after a confirmed failure says that no guilty task 
   assert.equal(skipped.length, 1, lines);
   assert.match(skipped[0], /app\.mjs: the check was killed/);
   assert.doesNotMatch(lines, /No single task is named by the failing output/);
-  for (const next of [r.lines.at(-1), laneState(p.project).next]) assert.match(next, /app\.mjs fails alone too/);
+  for (const next of [r.lines.at(-1), laneState(p.project).next]) {
+    // A split that leaves the guilty task out helps, so the advice to split does not say that every check fails (DH-3148).
+    assert.match(next, /app\.mjs fails alone too, so the same tasks fail again until that is repaired or the task that broke it is left out/);
+    assert.doesNotMatch(next, /another check fails/);
+  }
 });
 
 test('recovery retries once, early where supported', () => {

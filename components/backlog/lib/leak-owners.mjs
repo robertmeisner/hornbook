@@ -3,6 +3,7 @@
 // Shipped byte-identical in components/backlog/lib/ (hb lane check and the integrate host check) and components/workflows/.shared/
 // (the build's checks gate), so the lane and the build keep one rule. Node built-ins only.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -56,10 +57,14 @@ export function leakOwners(log, cwd, results) {
 // The plan a check command may write beside its results list: the names of the tests it means to run.
 export const planOf = (results) => `${results}.expected`;
 
+// Whether an exit code says that a signal ended the command: 128 and the number of a signal this system has (DH-3148).
+export const killedBy = (exitCode) => Object.values(os.constants.signals).includes(exitCode - 128);
+
 // Why the failed entries of a failed check's results `list` (null when it has none) cannot be the whole reason for the failure,
 // as { killed, reason }; null when they can. Such a check never counts as passed, whatever its failed files do alone (DH-2676).
 export function partialFailure(exitCode, results, list) {
-  if (exitCode >= 128) return { killed: true, reason: `the check was killed (exit code ${exitCode}), so its results list may lack failures` };
+  if (killedBy(exitCode)) return { killed: true, reason: `the check was killed (exit code ${exitCode}), so its results list may lack failures` };
+  if (exitCode >= 128) return { killed: false, reason: `the check ended with exit code ${exitCode}, so its results list may lack failures` };
   if (!list) return null;
   let plan;
   try { plan = JSON.parse(fs.readFileSync(planOf(results), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; }

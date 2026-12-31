@@ -13,6 +13,7 @@ import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, loadAverage, processIden
 import { quietPicture } from './quiet-picture.mjs';
 import { landingWorkers } from './landing-workers.mjs';
 import { exitedGroup } from './lane-cleanup.mjs';
+import { killedBy } from './leak-owners.mjs';
 
 const [lockFile, heldJson, handoff, command, watchJson, limitSeconds, quietSeconds] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -192,10 +193,10 @@ function finish(code, ended = false) {
       const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
       fs.writeFileSync(handoff, JSON.stringify({ ...sample, ...watch.state, cleanupConfirmed }));
       // DH-3142: a command may hide its test runner's exit code (`npm test | tee log`); a confirmed file fails the check all
-      // the same. The line names no file, as at the limit below.
-      const hidden = code === 0 && !!watch.state.confirmed;
-      if (hidden) process.stderr.write('heavy checks: the check command ended with exit code 0, but a test file failed in it and again alone, so the check failed\n');
-      process.exit(cleanupConfirmed && !hidden ? code ?? 1 : 1);
+      // the same. The host decides that from the runs alone in the handoff, which keeps the command's own exit code (DH-3148).
+      // The line names no file, as at the limit below.
+      if (code === 0 && watch.state.confirmed) process.stderr.write('heavy checks: the check command ended with exit code 0, but a test file failed in it and again alone, so the check failed\n');
+      process.exit(cleanupConfirmed ? code ?? 1 : 1);
     };
     const wait = () => {
       const left = groupMembers();
@@ -246,7 +247,7 @@ child.on('error', () => { clearLimit(); finish(1); });
 child.on('exit', async (code, signal) => {
   clearLimit();
   if (!finishing && watch) {
-    if (signal || code >= 128) watch.state.interrupted = true;
+    if (signal || killedBy(code)) watch.state.interrupted = true;
     else await watch.close();
   }
   finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1));

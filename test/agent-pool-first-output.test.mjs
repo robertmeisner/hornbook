@@ -2,12 +2,18 @@
 // (ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS). hb gives Archon a limit no wait reaches and hands the real one to the wrapper,
 // which counts it from the agent's start. The fake agents are shell scripts, so their own start is quick; a silent one
 // reports its start through a file. No assertion reads elapsed time.
+// DH-3157: Archon also gives up on a first request (`initialize`) nobody answers and on a step without activity. So a
+// Claude step whose input begins with that request has its program running while it waits: the answer passes at once,
+// the prompt only with the place, and Archon gets a sign of activity, here on an injected clock.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { processStart } from '../components/backlog/lib/heavy-checks.mjs';
+import { placeForClaude } from '../src/agent-pool-wait.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 
 const posixOnly = { skip: process.platform === 'win32' && 'the agent pool is offered on Linux and macOS only' };
@@ -132,7 +138,7 @@ async function waitingClaude(input, { mode = '', limit = 60000 } = {}) {
   s.child.stdin.write(input);
   await s.until('stderr', /hb agent pool: waiting for a refine place/);
   const read = (name) => fs.readFileSync(path.join(files, name), 'utf8');
-  return { holder, env, s, read, answered: () => within(s.until('stdout', /"control_response"/), 10000, 'no answer to the first request while the place was taken') };
+  return { holder, env, s, read, started: () => fs.existsSync(path.join(files, 'pid')), answered: () => within(s.until('stdout', /"control_response"/), 10000, 'no answer to the first request while the place was taken') };
 }
 // The step left the queue and never took a place: the holder's is the only one, and no line says otherwise.
 function assertLeftTheQueue({ env, s }) {
@@ -182,4 +188,55 @@ test('a waiting Claude step whose program never answers is stopped after the fir
   assert.equal(w.s.out.stderr.match(/wrote nothing on its standard output within 1000 ms/g)?.length, 1, w.s.out.stderr);
   assert.ok(gone(Number(w.read('pid'))), 'the program is gone');
   assertLeftTheQueue(w);
+});
+
+test('a Claude call that sends its prompt first starts its program with the place and gets the prompt whole', posixOnly, async () => {
+  const input = `${PROMPT}${line({ type: 'user', message: { role: 'user', content: 'x'.repeat(200000) } })}a last line without its end`;
+  const w = await waitingClaude(input);
+  w.s.child.stdin.end();
+  await within(new Promise((resolve) => w.s.child.stdin.once('finish', resolve)), 10000, 'the wrapper did not read its input');
+  assert.equal(w.started(), false, 'the program waits for the place');
+  w.holder.child.stdin.write('done\n');
+  assert.deepEqual(await within(w.s.closed, WAIT_MS, 'the step did not end'), { code: 7, signal: null });
+  assert.equal(w.read('received'), input);
+});
+
+test('a wait of more than 30 minutes gives Archon a sign of activity, never before the first answer, inside a line or with the place', posixOnly, async () => {
+  const dir = scratch('pool'), record = { version: 1, pid: process.pid, start: processStart(process.pid), role: 'refine' };
+  fs.writeFileSync(path.join(dir, 'place-1.json'), JSON.stringify(record));
+  const stdin = new PassThrough(), program = new PassThrough(), seen = [];
+  let minute = 0, text = '';
+  const launch = ({ output: [output] }) => {
+    program.pipe(output).on('data', (d) => {
+      const lines = (text + d).split('\n');
+      text = lines.pop();
+      for (const l of lines) seen.push({ minute, ...JSON.parse(l) });
+    });
+    return 'the program';
+  };
+  // What happens at each minute of the wait. The signs are due every 5 minutes.
+  const at = {
+    1: () => program.write(line({ type: 'before the answer' })),
+    7: () => program.write(line({ type: 'control_response' })),
+    14: () => program.write('{"type":"written in '),
+    17: () => program.write('two parts"}\n'),
+    34: () => program.write('{"type":"ended with '),
+    36: () => fs.rmSync(path.join(dir, 'place-1.json')),
+  };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const sleep = async () => { minute++; at[minute]?.(); await settle(); };
+  stdin.write(INITIALIZE);
+  await settle();
+  const result = await placeForClaude(dir, { total: 1 }, record, launch, { stdin, sleep, now: () => minute * 60000, stderr: { write() {} } });
+  assert.deepEqual(result, { place: path.join(dir, 'place-1.json'), program: 'the program' });
+  program.write('the place"}\n');
+  await settle();
+  const sign = (when) => [when, 'task_progress'];
+  assert.deepEqual(seen.map((m) => [m.minute, m.subtype ?? m.type]), [
+    [1, 'before the answer'], [7, 'control_response'], [10, 'task_started'], sign(10), [17, 'written in two parts'], sign(17), sign(20), sign(25), sign(30), [36, 'ended with the place'],
+  ]);
+  // Archon's Claude provider counts a progress message as plain activity only for a task announced as ambient.
+  const signs = seen.filter((m) => m.type === 'system');
+  assert.equal(signs[0].ambient, true);
+  assert.ok(signs[0].task_id && signs.every((m) => m.task_id === signs[0].task_id));
 });

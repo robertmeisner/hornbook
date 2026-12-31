@@ -1,9 +1,10 @@
 // The agent pool (DH-2142): a project's fixed number of places in which Claude Code and Codex processes may work at once,
 // with an optional cap per role. hb points CLAUDE_BIN_PATH and CODEX_BIN_PATH of the Archon process at wrapper shims
-// (`hb __agent-pool <provider> <real> ...`); the wrapper takes a place before it starts the real executable and gives it
-// back when that process ends. The places sit under <git common dir>/hb/agent-pool/, so all worktrees share them, and a
-// place or a waiter whose process is gone is reclaimed by the next waiter. Node built-ins and two small helpers only: the
-// wrapper starts once per agent process.
+// (`hb __agent-pool <provider> <real> ...`); the wrapper takes a place before the agent gets any work and gives it back
+// when that process ends. The real executable starts with the place, except a Claude Code whose input begins with
+// Archon's first request: that one starts at once and waits without its prompt (agent-pool-wait.mjs). The places sit
+// under <git common dir>/hb/agent-pool/, so all worktrees share them, and a place or a waiter whose process is gone is
+// reclaimed by the next waiter. Node built-ins and a few small helpers only: the wrapper starts once per agent process.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -124,25 +125,32 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT'];
 const pad = (n, w) => String(n).padStart(w, '0');
 
 // Waits for a place: writes the waiting record, looks again every POLL_MS and reports on stderr at once and every
-// REPORT_MS. Resolves with the place file. A signal while waiting drops the waiting record and ends the process.
-async function waitForPlace(dir, setting, record, { now = Date.now, stderr = process.stderr } = {}) {
+// REPORT_MS. Resolves with the place file, or with null once the step left the queue. `onWait` is called when the first
+// look found no place, with the function that leaves the queue, and `onReport` with each waiting line. A signal while
+// waiting drops the waiting record and ends the process, unless `onSignal` returns true and sees to the end itself.
+export async function waitForPlace(dir, setting, record, { now = Date.now, stderr = process.stderr, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onWait, onReport, onSignal } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const wait = `wait-${pad(now(), 15)}-${pad(process.pid, 10)}.json`;
   writeNew(path.join(dir, wait), record);
-  const drop = (signal) => { fs.rmSync(path.join(dir, wait), { force: true }); process.kill(process.pid, signal); };
+  let left = false, waiting = false;
+  const leave = () => { left = true; fs.rmSync(path.join(dir, wait), { force: true }); };
+  const drop = (signal) => { leave(); if (!onSignal?.()) process.kill(process.pid, signal); };
   const handlers = SIGNALS.map((s) => { const h = () => { for (const [n, f] of handlers) process.off(n, f); drop(s); }; process.on(s, h); return [s, h]; });
   const log = (line) => stderr.write(`hb agent pool: ${line}\n`);
   let reported = -Infinity;
   try {
-    for (;;) {
+    while (!left) {
       const taken = tryTake(dir, setting, { wait, record }, log);
       if (taken) return taken;
+      if (!waiting) { waiting = true; onWait?.(leave); }
       if (now() - reported >= REPORT_MS) {
         reported = now();
         log(`waiting for a ${record.role} place (total ${setting.total}${setting.roles?.[record.role] ? `, ${record.role} ${setting.roles[record.role]}` : ''}), run ${record.run ?? 'unknown'} node ${record.node ?? 'unknown'}`);
+        onReport?.();
       }
-      await new Promise((r) => setTimeout(r, POLL_MS));
+      await sleep(POLL_MS);
     }
+    return null;
   } finally {
     for (const [s, h] of handlers) process.off(s, h);
   }
@@ -168,20 +176,23 @@ function nodeOf(env) {
 // of its start is stopped (SIGTERM, then SIGKILL) with one line on standard error; the result then has `timedOut`.
 // shortcut: the first byte stops the timer, while Archon waits for the first SDK message; upgrade if agents hang between.
 // Standard input and output pass through the streams in `input` and `output`, in that order (a Codex app-server, DH-2265).
-function runReal(real, args, env, { limit = 0, input = [], output = [] } = {}) {
+// `stdin` is read in place of this process's own, and `onEnd` is called as soon as the executable has ended (DH-3157).
+function runReal(real, args, env, { limit = 0, stdin = null, input = [], output = [], onEnd } = {}) {
   return new Promise((resolve) => {
     const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
     const piped = limit || output.length;
-    const child = spawn(cmd, argv, { stdio: [input.length ? 'pipe' : 'inherit', piped ? 'pipe' : 'inherit', 'inherit'], env, windowsHide: true });
-    if (input.length) {
+    const fed = stdin || input.length;
+    const child = spawn(cmd, argv, { stdio: [fed ? 'pipe' : 'inherit', piped ? 'pipe' : 'inherit', 'inherit'], env, windowsHide: true });
+    if (fed) {
       // An agent that stopped reading is no reason to fail the wrapper; its exit says how it ended.
       child.stdin.on('error', () => {});
-      [process.stdin, ...input, child.stdin].reduce((from, to) => from.pipe(to));
+      [stdin ?? process.stdin, ...input, child.stdin].reduce((from, to) => from.pipe(to));
     }
     const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
     const timers = [];
     let timedOut = false;
     const done = (result) => { for (const t of timers) clearTimeout(t); for (const [s, h] of forward) process.off(s, h); resolve({ ...result, ...(timedOut && { timedOut }) }); };
+    if (onEnd) for (const event of ['error', 'exit']) child.once(event, onEnd);
     child.once('error', (e) => done({ error: e }));
     if (!piped) { child.once('exit', (code, signal) => done({ code, signal })); return; }
     if (limit) timers.push(setTimeout(() => {
@@ -245,9 +256,13 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   const role = roleOf(env[POOL_ENV.workflow], node, env[POOL_ENV.fastLane] === '1');
   const record = { version: 1, pid: process.pid, start: processStart(process.pid), run, node, role, provider };
   const asked = Date.now();
-  const place = await waitForPlace(dir, setting, record);
+  const handed = Number(env[POOL_ENV.firstOutput]);
+  const limit = Number.isInteger(handed) && handed > 0 ? Math.min(handed, MAX_TIMER_MS) : 180000;
+  const { place, program } = provider === 'claude'
+    ? await (await import('./agent-pool-wait.mjs')).placeForClaude(dir, setting, record, (io) => runReal(real, args, own, { limit, ...io }))
+    : { place: await waitForPlace(dir, setting, record) };
+  if (!place) return finish(await program ?? {}, real); // it left the queue, so there is no place to give back and no line
   const takenAt = Date.now();
-  const limit = Number(env[POOL_ENV.firstOutput]);
   // DH-2265: a Codex app-server's session request is read (and, with agentPool.continue.codex, may be rewritten into a
   // fork of another run's idle session); every other agent's start is read from its command line.
   const carry = setting.continue?.codex;
@@ -257,11 +272,10 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   const session = appServer
     ? codexSession({ dir, limits: carry, economy: env[POOL_ENV.economy] === '1', key, takenAt })
     : null;
-  const result = await runReal(real, args, own, {
-    limit: provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0,
+  const result = await (program ?? runReal(real, args, own, {
     // Hiding comes last on the way in and first on the way out, so the pool sees Archon's requests and Codex's answers to them.
     ...(session && { input: [session.input, hidden.input], output: [hidden.output, ...(carry ? [session.output] : [])] }),
-  });
+  }));
   fs.rmSync(place, { force: true });
   const givenAt = Date.now();
   if (session && !result.error && !result.timedOut && !result.signal && result.code === 0) session.idle();

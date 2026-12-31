@@ -7,7 +7,7 @@ import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { readRuns } from './evidence.mjs';
-import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
+import { pinnedArchon, pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { hbOrigin } from './cli-origin.mjs';
@@ -35,30 +35,33 @@ export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
+const historyOf = (active) => (Array.isArray(active.history) ? active.history : []);
 // The Archon engine of a release: as the history records it, else as the release folder names it where that is still there.
-// null: the release pins none; undefined: nobody can tell. A recorded name becomes a folder name, so any other is ignored.
+// null: the release pins none, or its Archon component is off; undefined: nobody can tell. A recorded name becomes a folder
+// name, so any other is ignored.
 function engineReader(project, active) {
   const known = new Map();
   const note = (id, engine) => { if (engine === null || bareFileName(engine)) known.set(id, engine); };
-  for (const h of active.history ?? []) { note(h?.release, h?.engine); note(h?.from, h?.fromEngine); }
+  for (const h of historyOf(active)) { note(h?.release, h?.engine); note(h?.from, h?.fromEngine); }
   return (id) => {
     if (known.has(id)) return known.get(id);
-    try { return readJson(path.join(releasePath(project, id), 'release.json')).tools?.archon?.version ?? null; } catch { return undefined; }
+    try { return pinnedArchon(readJson(path.join(releasePath(project, id), 'release.json')))?.version ?? null; } catch { return undefined; }
   };
 }
 
-// The engine of the active release (`current`), and the one the project used before `version` (`before`): the current one,
-// or the last other one in the history when the project is already on `version`. null when it names no other engine, and
-// also when a release whose engine nobody can tell comes first: an older known one is then no proof (DH-3172).
+// The engine of the active release (`current`), and the last one other than `version` that the project used on this computer
+// (`before`): the current one or, going back through the history, the first whose folder is here. One without a folder never
+// ran here, as after a pull that brings two updates at once. null when there is none, and also when a release whose engine
+// nobody can tell comes first: an older known one is then no proof (DH-3172).
 export function projectEngines(project, version) {
   const active = readActive(project);
   const engineOf = engineReader(project, active);
-  const ids = new Set([active.release, ...[...(active.history ?? [])].reverse().flatMap((h) => [h?.release, h?.from])].filter(Boolean));
+  const ids = new Set([active.release, ...[...historyOf(active)].reverse().flatMap((h) => [h?.release, h?.from])].filter(Boolean));
   let before = null;
   for (const id of ids) {
     const engine = engineOf(id);
     if (engine === undefined) break;
-    if (engine && engine !== version) { before = engine; break; }
+    if (engine && engine !== version && exists(engineHome(engine))) { before = engine; break; }
   }
   return { before, current: engineOf(active.release) };
 }
@@ -243,7 +246,7 @@ const nextLedger = (ledger, id, files, { preexisting, reused }) => ({ ...ledger,
 function nextActive(project, active, release, { by, action = 'activate', unreadRuns }) {
   const { id } = release;
   const fromEngine = engineReader(project, active)(active.release);
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), engine: release.tools?.archon?.version ?? null, ...(fromEngine !== undefined && { fromEngine }), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), engine: pinnedArchon(release)?.version ?? null, ...(fromEngine !== undefined && { fromEngine }), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   const providerProfileCaps = release.providerProfiles?.profiles ? Object.fromEntries(release.providerProfiles.profiles.map((p) => [p.id, p.stepCaps])) : null;
   return { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(providerProfileCaps && { providerProfileCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history };
 }
@@ -775,23 +778,24 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
   writeJson(ledgerFile(project), nextLedger(ledger, id, owned, { preexisting, reused }));
-  const next = nextActive(project, active, release, { by, action, unreadRuns });
-  writeJsonAtomic(activeFile(project), next);
+  const { before } = projectEngines(project);
+  writeJsonAtomic(activeFile(project), nextActive(project, active, release, { by, action, unreadRuns }));
   onSwitch(id);
   fs.rmSync(pendingFile(project));
-  noteOtherSettings(next.history.at(-1));
+  noteOtherSettings(before, pinnedArchon(release)?.version);
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
   } finally { releaseLaunch(); }
 }
 
 // Another engine has a folder of its own, so another key or setting may count from this switch on: said on stderr, one line
-// for each file. A folder without a provider is not set up yet; its first setup compares (registerProviders, DH-3172).
-function noteOtherSettings({ engine, fromEngine }) {
-  if (!engine || !fromEngine || engine === fromEngine) return;
+// for each file. `before` is the last engine used on this computer, not always that of the release left just now. A folder
+// without a provider is not set up yet; its first setup compares (registerProviders, DH-3172).
+function noteOtherSettings(before, engine) {
+  if (!engine || !before || engine === before) return;
   let ready = true;
   try { ready = providerReceipts(engineHome(engine)).length > 0; } catch { /* a damaged receipt: the folder is in use */ }
-  if (ready) for (const line of differingSettings(fromEngine, engine)) console.error(line);
+  if (ready) for (const line of differingSettings(before, engine)) console.error(line);
 }
 
 // What --force did to edited harness files, for the person: each path replaced or removed, and where the edits are kept.

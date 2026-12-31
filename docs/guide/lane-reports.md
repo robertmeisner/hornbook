@@ -68,6 +68,8 @@ checks to run: full, because src/app.mjs is not a new report
 
 Short means setup, the required individual tests, the quick checks and the commands named in `checks`. Full means the ordinary lane checks. The line only explains the choice. It changes no check.
 
+The short checks pass only without a failed file. A file that a command [lists as failed](checks.md#accept-a-known-failure) stops the landing whatever exit code the command ends with, even when the file passes alone. On Linux a file that fails while the command still runs also runs alone meanwhile; `hb lane check` names each one with its result and output. That tells you whether the file is unsteady, and searches no task.
+
 - **Before you wait.** `hb lane prep`, `hb lane refresh` and `hb lane split` print it just above the lane head. This is a forecast.
 - **While the checks run and after the landing.** `hb lane check` decides again and saves that decision before its first command. This one counts. `hb lane status` shows it from then on, also for the last closed lane, and `--json` carries it as `selection` (`checks`, `reason`, `head`, `release`), or `last.selection` with no open lane. A lane head that already passed keeps its saved decision.
 - **No check ran.** A lane of [one unchanged task](parallel.md#integrating-several-tasks-in-one-batch) can stand on the passed checks of its build only if no full check requires host omissions. The line then reads `no check ran: the passed checks of build <run> at <commit> are used, because the lane holds exactly its reviewed files`, and the saved decision has `checks: reused`. The lane ran no full checks itself, so it cannot serve as the full pass a later short lane starts from: that lane runs the full checks.

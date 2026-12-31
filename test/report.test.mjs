@@ -287,7 +287,7 @@ test('only an open task counts for a refused landing unless the ledger is unread
   }
   const ids = (data) => data.needsYou.filter((row) => row.outcome === 'Landing refused').map((row) => row.id).sort();
   const data = await panel(project);
-  assert.match(data.status, / 1 need you /);
+  assert.match(data.status, / 1 needs you /);
   assert.deepEqual(ids(data), ['DH-2']);
   fs.rmSync(statePath(project, 'bin/task.mjs'));
   const bare = await panel(project);
@@ -777,7 +777,7 @@ test('waiting: a check whose time still runs is named under Waiting and asks nob
   const plain = (items) => items.map(({ since, ...item }) => { assert.ok(Date.parse(since)); return item; });
   const walk = { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2', waitsOn: 'human:robert', person: true, check: { line: '#2', text: 'walk the export page on staging' } };
   const early = await read(1);
-  assert.match(early.status, / · 1 need you · /, early.status);
+  assert.match(early.status, / · 1 needs you · /, early.status);
   assert.deepEqual(plain(early.needsYou), [walk]);
   assert.deepEqual(plain(early.waiting), [{ id: 'DH-1', outcome: 'Acceptance', result: 'Task 1', line: '#2', until: at(7) }]);
   assert.deepEqual(blocks(render(early)).slice(0, 2), ['Needs you', 'Waiting']);
@@ -827,7 +827,7 @@ test('status: all quiet, the zero line beside an unavailable part, and the count
   // At most twelve words between the markers.
   assert.ok(statusOf({ running: [{ id: 'DH-1', outcome: 'task', result: 'x' }], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', result: 'y' }], next: [{ id: 'DH-3', outcome: 'Task 3', result: 'ordinal 3' }] }).split(/\s+/).length <= 12);
   assert.equal(statusOf({ numbers: [{ id: 'unavailable', outcome: 'Runs', result: 'x' }] }), '0 running · 0 need you · 0 ready');
-  assert.equal(statusOf({ running: [{ id: 'DH-1', outcome: 'task', result: 'x' }], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', result: 'y' }], next: [] }), '1 running · 1 need you · 0 ready');
+  assert.equal(statusOf({ running: [{ id: 'DH-1', outcome: 'task', result: 'x' }], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', result: 'y' }], next: [] }), '1 running · 1 needs you · 0 ready');
 });
 
 test('json: no arguments still uses the default 24-hour window', async () => {
@@ -849,7 +849,7 @@ const agentItem = (id, since) => ({ id, outcome: 'Decision', result: `question o
 test('status: items waiting on agents are not counted as needing you (DH-1317)', () => {
   assert.equal(statusOf({ needsYou: [agentItem('DH-1', AT(0)), agentItem('DH-2', AT(1))], running: [], next: [] }), '0 running · 0 need you · 0 ready · 2 with agents');
   // An item without a person flag counts as needing you.
-  assert.equal(statusOf({ needsYou: [{ id: 'DH-3', outcome: 'Acceptance', result: 'y' }], running: [], next: [] }), '0 running · 1 need you · 0 ready');
+  assert.equal(statusOf({ needsYou: [{ id: 'DH-3', outcome: 'Acceptance', result: 'y' }], running: [], next: [] }), '0 running · 1 needs you · 0 ready');
 });
 
 test('render: person items under Needs you, agent items under With agents with the oldest age (DH-1317)', () => {

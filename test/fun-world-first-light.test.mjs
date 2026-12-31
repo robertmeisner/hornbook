@@ -255,6 +255,8 @@ test('of twelve other projects one leaves and a new one comes: the others keep t
     tell(told([...later, 20, 21, 22])); run(1); const rest = live.things().find((t) => t.id === 'extra:others');
     assert.equal(spots().size, 12); assert.match(`${rest.words.head} ${rest.words.text}`, /\b3\b/, 'the rest stand together and say how many they are');
     assert.ok(apart([...spots().values(), [rest.at.x, rest.at.y, rest.at.z]]) >= LEAST_PROJECTS);
+    const wish = told([...later, 20, 21, 22]); wish.state.others.slice(-3).forEach((p, i) => Object.assign(p, { failed: 0, stopped: i === 0 ? 1 : 0, needsYou: i })); tell(wish);
+    assert.deepEqual([rest.words.head, rest.words.text, rest.words.tone], ['3 more projects', '1 agent stopped, 3 for you', 'bad'], `${shape}: and why they need a look`);
   });
 });
 

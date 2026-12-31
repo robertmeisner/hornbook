@@ -386,7 +386,7 @@ You make no labels and listen to no pointer. `things()` answers with what is the
 | `anchor` | Where its label belongs, if that is not `at`. Give a thing that dances or circles one that rests: a label that must run after its thing blinks |
 | `body` | What labels had better leave visible, as balls `[x, y, z, radius]`: for a whale or a train, which one circle does not cover |
 | `side` | Where the label would like to stand: `left`, `right`, `above` or `below` |
-| `label` | `false`: a label only when it is pointed at, chosen, or needs a look. `true`: whenever there is room. Leave it out, and the stage decides |
+| `label` | `false`: a label only when it is pointed at, chosen, or has an alarm. `true`: whenever there is room. Leave it out, and the stage decides |
 | `rank` | How important the label is. Leave it out: the stage puts what matters first. Agents have 460, the landing 800 |
 | `hidden` | `true` while it is not there |
 | `words` | `{ head, text }`, only for a surprise of your own |
@@ -402,7 +402,11 @@ The stage does the rest. It writes the words, chooses who gets a label when ther
 
 - When more than five tasks are in work at one station, its label speaks for all of them, for example "Building 11 · 11 agents", until the eye is near.
 - Three or more stopped agents at one station share one red label, for example "4 agents stopped". A click on it opens their list.
-- An open task tells its number only from near.
+- One thing that waits for the person says what to do and its name, for example "1 for you · Accept: Opening hours on the start page". On a phone it says the task's number in
+  place of the name. Several say how many they are.
+- Another project says why it needs a look, for example "1 agent stopped, 1 for you".
+- An open task tells its number only from near, or when it is chosen.
+- While your world answers `quiet`, only the alarms, the landing and what is chosen or pointed at keep their labels.
 - While finished work is lit, only the lit things and the alarms have labels.
 
 ## Showing the facts
@@ -411,6 +415,8 @@ The stage does the rest. It writes the words, chooses who gets a label when ther
 - **An agent shows without words that it works** (`life`), at what (`kind`) and how far it is (`step` of `steps`, empty for the past). One that stopped is red and still.
 - **Show a stopped agent at the agent, never at its task.** In the past its task may have moved on.
 - **A failure is seen first**: red, with a `pillar` over it and a `call`. What waits for the person gets a `call` in amber.
+- **What waits and what is chosen are never lost in the crowd.** Every crowd and the kit's lights have a limit, and the first ones drawn keep their place. So draw what waits for
+  the person first, then the chosen task, then the rest.
 - **Each moment gets one small show**, at the place where it happened. `state` is the new one already, and tasks travel by themselves with a cast. While a day plays quickly
   (`fast`) up to 15 moments come in a second. `stamp` and `sparks` can take that. A big show leaves one out while the last still plays.
 - **Many equal moments make one big show.** `nth` counts the moments of one kind at one place within a breath. Show number 1 large and the others small, or eight agents that stop in

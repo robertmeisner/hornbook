@@ -41,7 +41,7 @@ function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
 }
 
 /** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. */
-export const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'test' : 'tests'} failed`,
+const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'test' : 'tests'} failed`,
   stopped && `${number(stopped)} ${stopped === 1 ? 'agent' : 'agents'} stopped`, needsYou && `${number(needsYou)} for you`);
 
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */

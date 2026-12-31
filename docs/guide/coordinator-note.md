@@ -64,12 +64,12 @@ In project `web`:
 hb note send shop "Which export format do you read, CSV or JSON?" --as claude:coordinator
 ```
 
-Name the other project by its folder, or by its name, the last part of its folder in `hb projects`. If two projects have that name, hb sends nothing and lists their folders to choose from.
+Name the other project by its folder, or by its name, the last part of its folder in `hb projects`. If two projects have that name, hb sends nothing and lists their folders to choose from. It also refuses a project from which hb was removed, because nobody would see the note there.
 
-**The first time, the other side agrees.** `hb start` and `hb brief` in `shop` say which folder wants to send notes and print the command to agree. The text stays hidden until then:
+**The first time, the other side agrees.** `hb start` and `hb brief` in `shop` say which folder wants to send notes and print the command to agree. Every line about these notes begins with `for the coordinator:`, because only a coordinator may run the command in it. The text stays hidden until then:
 
 ```text
-the project in the folder /work/web wants to send notes here (1 waiting); to agree: hb note connect n1a2b3c4d --as codex:coordinator
+for the coordinator: the project in the folder /work/web wants to send notes here (1 waiting); to agree: hb note connect n1a2b3c4d --as codex:coordinator
 ```
 
 This is needed once for each pair of projects, and sending counts as the sender's yes. To agree before a first note comes, use `hb note connect <project>`.
@@ -89,7 +89,9 @@ Good to know:
 - **The text shows in one place only.** `hb note read <id>` prints it, to a coordinator. A start screen, a brief and `hb note list` name the other project, the id and the state.
 - **Sending twice is safe.** The same text to the same project is the same note while hb keeps it: you get its id and its state.
 - **One answer for each note**, after it was read. For anything more, send a new note.
-- **A project may move.** hb finds it again by its folder or by its `origin`, so one of the two can change; without an `origin` only the folder counts. A linked worktree is its project. If the folder belongs to one saved project and the `origin` to another, hb sends nothing and says so.
+- **A project may move.** hb finds it again by its folder or by its `origin`, and `hb start`, `hb brief` and the note commands save the one that changed. So both can change one after the other, as when you [move a local remote](local-remote.md#re-adopting-a-moved-local-remote), if you run `hb start` in the project between the two. When both change at once, hb no longer finds the notes. That also happens when you move a project without an `origin`, or one whose `origin` is a relative path such as `../app.git`.
+- **Working copies.** A linked worktree is its project. A second clone with the same `origin` sees the same notes, and the first one stays the saved folder as long as it exists.
+- **When hb cannot tell which project it is.** The folder may belong to one saved project and the `origin` to another, or a new project may stand in the folder that a moved one left. hb then chooses neither, shows and sends nothing, and says so. If a project has only moved, `hb start` in its new folder may settle it and keeps the notes. Otherwise the coordinator of the other project of the pair runs `hb note clear` with the saved folder that the message names, which removes the agreement and the notes of that pair.
 - **Nobody is woken.** A closed chat stays closed, and an open one sees the note at its next `hb start` or `hb brief`. Notes do not reach another computer, nor from Windows into WSL.
 - **The other project needs an hb that knows these notes.** With an older one it cannot agree, and your start screen goes on saying so.
 
@@ -117,7 +119,7 @@ A damaged history stops neither `hb start` nor a save. `hb note list` names it i
 
 The coordinator's note is the file `hb/coordinator-note.json` in the repository's Git common directory (usually `.git`), and the earlier notes are in `hb/coordinator-note-history.json` beside it. Both stay on this computer: Git does not track them, no commit, push or clone carries them, and they leave no backlog entry or event. Where the system has file permissions, only your user account can read them.
 
-Notes to another project are in `project-notes.json` in hb's store, the folder `.hornbook` in your home folder that all your projects share, because both projects need them. They leave no trace in Git, in the backlog or in the event feed of either project, and a third project sees none of them. Any program of your computer account can read and write that file, and hb signs nothing: such a note proves nothing, not even who wrote it. [`hb uninstall --all --yes`](uninstall.md) removes the notes of its project; a plain `hb uninstall` keeps them.
+Notes to another project are in `project-notes.json` in hb's store, the folder `.hornbook` in your home folder that all your projects share (`.dev-harness` in an older installation), because both projects need them. They leave no trace in Git, in the backlog or in the event feed of either project, and a third project sees none of them. Any program of your computer account can read and write that file, and hb signs nothing: such a note proves nothing, not even who wrote it. [`hb uninstall --all --yes`](uninstall.md) removes the notes of its project, unless you run it in a second clone while the first one still uses them; a plain `hb uninstall` keeps them.
 
 The coordinator's notes are still plain text that every agent chat on this repository sees, and hb does not scan them. Never put secrets, private quotes, personal data or raw logs in any of these notes. If it happened, remove a note to another project with `hb note clear <project>`; for the coordinator's note, remove the text with `hb note clear`, or `hb note clear --all` when a later note has already replaced it.
 

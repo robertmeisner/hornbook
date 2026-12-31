@@ -160,7 +160,9 @@ test('refusals: only a coordinator marks a note or removes the history, and neve
   await refused(dir, ['read'], { as: COORD }, /HB_READONLY is set/, { HB_READONLY: 'elsewhere' });
   await refused(dir, ['clear'], { as: OTHER, all: true }, /claude:other is not a coordinator/);
   await refused(dir, ['clear'], { as: COORD, all: true }, /HB_READONLY is set/, { HB_READONLY: 'elsewhere' });
-  for (const [args, opts] of [[['read', 'x'], {}], [['list', 'x'], {}], [['read'], { all: true }], [['list'], { all: true }], [['save', 'x'], { all: true }]]) {
+  // With an id it is about a note of another project (DH-3175).
+  await refused(dir, ['read', 'x'], { as: COORD }, /no note with that id/);
+  for (const [args, opts] of [[['list', 'x'], {}], [['read'], { all: true }], [['list'], { all: true }], [['save', 'x'], { all: true }]]) {
     await refused(dir, args, { as: COORD, ...opts }, /usage: hb note/);
   }
   assert.deepEqual(files(), before);

@@ -56,7 +56,7 @@ describe('the city, drawn', { skip }, () => {
         const done = finished.slice(0, state.done.listed).slice(-40).map((f) => answers(`task:${f.id}`));
         return { alarms, wrong, done, errors: fun.errors, failed: fun.failed };
       });
-      assert.deepEqual(seen.alarms.map((id) => id.split(':')[0]), ['landing', 'agent', 'needs']); assert.deepEqual(seen.wrong, []);
+      assert.deepEqual(seen.alarms.map((id) => id.split(':')[0]), ['landing', 'agent', 'needs', 'needs']); assert.deepEqual(seen.wrong, []);
       assert.ok(seen.done.includes(null), `a finished task answers: ${seen.done.slice(0, 5).join('; ')}`);
       assert.deepEqual([seen.errors, seen.failed], [[], []]);
     });

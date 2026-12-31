@@ -1,6 +1,8 @@
 // DH-1731: a workflow run's temp folder in memory. The process that starts a fresh run's Archon process and waits for it
 // (the foreground hb or the detached supervisor) gives that process TMPDIR, TMP and TEMP in a private folder under
-// /dev/shm/hb-run-<uid> when that tmpfs is usable, and removes the folder once the Archon process has exited.
+// /dev/shm/hb-run-<uid> when that tmpfs is usable, and removes the folder once the Archon process has exited. The detached
+// supervisor leaves it while the run goes on without them and has its owner record name the run's own process (DH-3140);
+// the sweep of a later launch then removes it once that process has ended.
 import fs from 'node:fs';
 import path from 'node:path';
 import { readFree } from './disk-capacity.mjs';

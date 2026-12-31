@@ -25,6 +25,8 @@ For Codex, read the local login and state directory results separately. A signed
 
    Run every later command in the project's folder. This page writes `node ../hornbook/bin/hb.mjs` in full, because an agent's shell reads no aliases.
 
+   The project holds the index of this guide but not its pages. To read one, call the clone: `node ../hornbook/bin/hb.mjs guide models#spend-limits` prints a section, and `node ../hornbook/bin/hb.mjs guide guide` the index.
+
 2. See which task is ready to land. It stands at `VERIFY`, and `show` names its `coordinator`.
 
    ```bash

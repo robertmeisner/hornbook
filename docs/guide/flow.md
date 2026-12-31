@@ -34,7 +34,7 @@ flow
 pump: working (2 runs in flight: 1a2b 3c4d); builds 14, grooms 6, not landing (started without --land)
 pump: idle (no run in flight); builds 14, grooms 6, landing
 pump: working (1 run in flight: 1a2b); builds 14, grooms 6, landing; landing waits until 2026-12-01 12:15 UTC for DH-3: DH-1 DH-2 are ready
-pump: idle (no run in flight); builds 14, grooms 6, landing; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority (see docs/guide/pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it)
+pump: idle (no run in flight); builds 14, grooms 6, landing; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority (see hb guide pump-detach#a-pump-keeps-the-priority-of-the-session-that-starts-it)
 pump: stopped (ended: limit); start it with hb pump --as <you> --land --continuous --detach
 ```
 

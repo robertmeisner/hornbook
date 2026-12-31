@@ -209,11 +209,12 @@ Which checkouts, worktrees, clones and bare repositories share LFS objects, and 
 Run `hb build --dry-run` before the first `hb apply`, or before any later one. It builds the release in a scratch folder, writes nothing in the project and prints a `setup` list with one line per destination: Claude skills, Codex skills, workflows, hb's own scripts, the release copy, the build copy, and the manifest and state files. For example:
 
 ```text
-Claude skills (.claude/skills): add 216 files (2,539,398 bytes); Git saves them
-Build copy (.hornbook/build): add 348 files (5,632,032 bytes); they stay on this computer
+Claude skills (.claude/skills): add 48 files (499,610 bytes); Git saves them
+Build copy (.hornbook/build): add 216 files (4,113,947 bytes); they stay on this computer
 ```
 
 - **What a line says.** It gives the files to add, to change and to remove, with their size: the new size for a file that is added or changed, and the present size for one that goes. A destination where nothing differs has no line.
+- **How many files.** In a new project the lines that end in `Git saves them` and `hornbook.json` came to 432 files, counted on 31 December 2026. The pages of this guide are not among them: `hb guide <page>` prints one, from hb itself. The optional reviewer plugin `egm` adds about 150 more when you switch it on.
 - **What Git saves.** Git saves the copy of the active release, `.hornbook/releases/<id>`, with the setup, because workflow runs work from the files Git tracks. That copy is a large part of the total. The same files under `.hornbook/build/` stay on this computer.
 - **In a project that already runs hb.** The list holds only what differs from the active release, or says `Nothing would change.` Older release copies stay on your disk; when Git still tracks one, `hb apply` lists the command that takes it out of Git, which the preview does not show.
 - **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` leaves your files as they are and does not switch to the release until these are solved, though it may already have written the release copy, the build copy, `.hornbook/.gitignore` and `hornbook.lock.json`. The counts leave the refused files out. When the list itself cannot be made, `setup` says `No list` and `refused` holds the error that would stop `hb apply` too.
@@ -227,8 +228,9 @@ For a new project, commit the following paths.
 - `hornbook.json` (yours to edit) and `hornbook.lock.json` (the exact pin of each component).
 - `.hornbook/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git. The active release's copy in `releases/` is saved in Git all the same: the setup command `hb apply` prints adds it by name.
 - `.archon/workflows/hornbook/`: the workflows and `.shared/checks.json`.
-- `.claude/skills/hb-core/`, `hb-delivery/`, `hb-egm/`, `hb-ponytail/` and `hb-read-guard/`. Claude loads the read guard as `hb-read-guard@skills-dir` and the optional shell guard as `hb-shell-guard@skills-dir`.
+- `.claude/skills/hb-core/`, `hb-delivery/`, `hb-ponytail/` and `hb-read-guard/`. Claude loads the read guard as `hb-read-guard@skills-dir` and the optional shell guard as `hb-shell-guard@skills-dir`.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
+- With the optional reviewer plugin `egm` on (`hb component enable egm`, then `hb upgrade`), `.claude/skills/hb-egm/` with its own commands and skills. `hb init` writes it as off in a new project; the workflows use its ten reviewer texts either way, from their own copy.
 - With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
 Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the block at its top, with the policy and the setting that makes Codex show agents when to use each skill) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)). On a private workflow route hb also sets one Git setting in the clone's `.git/config`, `remote.origin.pushurl`, unless it is already set, so that a push to `origin` by name goes nowhere ([Pushing to origin on a private route](origin-push.md)).

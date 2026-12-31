@@ -151,7 +151,7 @@ export function statusOf({ needsYou = [], done = [], running = [], next = [], nu
   // An item waiting on an agent is counted apart; an item without a person flag needs you (DH-1317).
   const agentCount = live(needsYou.filter((i) => i.person === false));
   const [runningCount, needsCount, readyCount] = [live(running.filter((i) => !String(i.outcome ?? '').startsWith('claim '))), live(needsYou) - agentCount, live(next)];
-  if (runningCount || needsCount || readyCount || agentCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready${agentCount ? ` · ${agentCount} with agents` : ''}`;
+  if (runningCount || needsCount || readyCount || agentCount) return `${runningCount} running · ${needsCount} need${needsCount === 1 ? 's' : ''} you · ${readyCount} ready${agentCount ? ` · ${agentCount} with agents` : ''}`;
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }
 

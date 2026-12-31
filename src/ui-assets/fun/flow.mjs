@@ -92,7 +92,7 @@ export function flow(state, view) {
   const finished = list.filter((w) => w.to === 'Done').reduce((n, w) => n + w.day.length, 0), done = view.history && (finished || !blind) ? finished : null;
   rows.push(station('Done', STATIONS.length, { what: 'its result was accepted in the last day', next: '', stages: ['DONE'] }, [], done, board({ stages: ['DONE'] })));
   const chosen = list.find((w) => w.key === view.way);
-  return part('way', 'The way of a task', `<p class="fun-quiet fun-key">${view.history ? 'On each way: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>
+  return part('way', 'From idea to done', `<p class="fun-quiet fun-key">${view.history ? 'On each arrow: tasks in the <b>last hour</b> · in the last day' : 'What moved between the stations is still being read.'}</p>
 <ol class="fun-stations" style="--above:${above};--below:${below};--rows:${'30px '.repeat(above)}92px ${'30px '.repeat(below)}auto">${rows.join('')}</ol>${one ? pace(one, pile) : ''}${chosen ? went(state, chosen) : ''}`);
 }
 

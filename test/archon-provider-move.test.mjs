@@ -20,6 +20,7 @@ import { homeDay, updateCostRecord } from '../src/run-costs.mjs';
 import { retireSettledRun } from '../src/run-cancel.mjs';
 import { allRunsJson, engineListings, runsReader } from '../src/run-listings.mjs';
 import { builderIdentity } from '../src/build.mjs';
+import { engineCommand } from '../src/engine-command.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { archonBase, engineHome, engineHomes, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
@@ -250,7 +251,7 @@ test('a stale run in another engine home is released there, and the command name
   writeFile(path.join(f.root, 'detail-0.17.1.json'), JSON.stringify(detail));
   try {
     const report = staleReport(f.project, run, detail);
-    assert.ok(report.includes(`ARCHON_HOME="${newHome}"`), report);
+    assert.ok(report.includes(`${engineCommand(newBin, newHome)} workflow abandon ${run}`), report);
     assert.ok(report.includes(path.join('tools', 'archon', '0.17.1', EXE)), report);
   } finally { f.restore(); }
 });

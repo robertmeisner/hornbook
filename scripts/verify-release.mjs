@@ -129,7 +129,7 @@ export function verify(args, execute = execFileSync) {
   tip();
 
   const notes = [
-    `New here? Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land; [the README](${site}#readme) shows how to start.`,
+    `New here? Hornbook has one AI agent build what you ask for, and another one, which did not build it, look for faults. Then your project's own checks run, and what passes goes into your project. [The README](${site}#readme) shows how to start.`,
     entry,
     `[Tested in full on Linux, Windows and macOS](${site}/actions/runs/${run})${previous ? ` · [All changes since ${previous}](${site}/compare/${previous}...${tag})` : ''}`,
   ].join('\n\n');

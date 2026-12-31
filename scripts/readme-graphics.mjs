@@ -5,14 +5,8 @@ import { writeFileSync } from 'node:fs';
 // Chromatic Motion (docs/guide/ui-look.md). An opaque lilac ground keeps diagrams legible on light and dark pages.
 const INK = '#1a1430', GROUND = '#f6f2fb', GLASS = '#ffffff', LILAC = '#f2ecf9', EDGE = '#a78acb', ACCENT = '#6b2bd9';
 const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const text = (x, y, lines, attrs = '', lead = 15) => `<text x="${x}" y="${y}"${attrs}>${lines
-  .map((line, i) => `<tspan x="${x}" dy="${i ? lead : 0}">${esc(line)}</tspan>`).join('')}</text>`;
-// Rewraps lines into lines of at most `max` characters, for the narrow drawings (DH-1652).
-const wrap = (lines, max) => lines.join(' ').split(' ').reduce((out, word) => {
-  if (out.length && `${out.at(-1)} ${word}`.length <= max) out[out.length - 1] += ` ${word}`;
-  else out.push(word);
-  return out;
-}, []);
+const text = (x, y, lines, attrs = '') => `<text x="${x}" y="${y}"${attrs}>${lines
+  .map((line, i) => `<tspan x="${x}" dy="${i ? 15 : 0}">${esc(line)}</tspan>`).join('')}</text>`;
 const box = (x, y, w, h, cls) => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="8"/>`;
 const arrow = (x1, y1, x2, y2) => `<path class="link" d="M${x1} ${y1}L${x2} ${y2}" marker-end="url(#head)"/>`;
 
@@ -109,17 +103,18 @@ const parts = [
 }
 
 // DH-1536: how a task goes from an idea to an accepted change, in four plain steps side by side. It is kept short (no
-// heading or footer of its own) so the README's first screen shows it with the promise and the value points.
-const HOW_TITLE = 'How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent '
-  + 'builds it, an independent reviewer and your own checks test it, and a person accepts the result.';
+// heading or footer of its own), so it reads at a glance on the README.
+const HOW_TITLE = 'How a task gets done in four steps: an idea becomes a small task that another agent checks, an AI agent '
+  + 'builds it on its own branch, an independent reviewer and your own checks test it, and once it is in, a person accepts '
+  + 'the result or sends it back.';
 const steps = [
-  { title: '1. Plan', about: ['An idea becomes a', 'small task with clear', 'acceptance criteria.'] },
+  { title: '1. Plan', about: ['An idea becomes a', 'small task. Another', 'agent checks it', 'before the build.'] },
   { title: '2. Build', about: ['An AI agent builds', 'the change on its', 'own branch.'] },
   { title: '3. Check', about: ['An independent', 'reviewer and your', 'own checks test it.'] },
-  { title: '4. Accept', about: ['A person accepts the', 'result, or sends it', 'back.'] },
+  { title: '4. Accept', about: ['Once it is in, a', 'person accepts the', 'result, or sends it', 'back.'] },
 ];
 {
-  const X = 18, BOX_W = 158, GAP = 24, TOP = 14, HEAD = 32, BODY = 60;
+  const X = 18, BOX_W = 158, GAP = 24, TOP = 14, HEAD = 32, BODY = 70;
   const body = [];
   steps.forEach((step, i) => {
     const x = X + i * (BOX_W + GAP);
@@ -130,44 +125,9 @@ const steps = [
   svg('how-it-works', TOP + HEAD + BODY + TOP, HOW_TITLE, body);
 }
 
-// DH-1536: the same coding agent used alone and through Hornbook, one row per part of the work.
-const COMPARE_TITLE = 'Before and after: with a coding agent alone you describe a change in a chat, read its diff yourself, '
-  + 'merge when you choose and keep only the chat. Through Hornbook the change starts as an approved task with acceptance '
-  + 'criteria, an independent reviewer and your checks test it, a person accepts it, every decision is kept in your Git, and '
-  + 'time, tokens and cost are counted per task within spend limits.';
-const compare = [
-  { part: 'The work', alone: ['You describe a change in a chat,', 'and the agent starts.'],
-    hornbook: ['A small task with acceptance criteria,', 'approved by a person before it is built.'] },
-  { part: 'The check', alone: ["You read the agent's diff yourself."],
-    hornbook: ['An independent reviewer and your', "project's own checks test the change."] },
-  { part: 'Landing', alone: ['The change lands when you merge it.'],
-    hornbook: ['It lands after the checks pass, and a', 'person accepts the result.'] },
-  { part: 'The record', alone: ['What happened stays in the chat.'],
-    hornbook: ['Every decision is kept on the', 'hb/backlog branch of your Git.'] },
-  { part: 'Spend', alone: ["You see the cost on the provider's bill."],
-    hornbook: ['Time, tokens and cost per task, with', 'spend limits per run, step and day.'] },
-];
-{
-  const X = 16, LABEL_W = 110, COL = X + LABEL_W + 8, COL_W = 290, GAP = 8;
-  const body = [
-    text(X, 34, ['Before and after: one coding agent, alone and through Hornbook'], ' class="heading"'),
-    text(COL + 12, 62, ['A coding agent alone'], ' class="tag"'),
-    text(COL + COL_W + GAP + 12, 62, ['The same agent through Hornbook'], ' class="tag"'),
-  ];
-  let y = 74;
-  for (const row of compare) {
-    const h = 20 + 15 * Math.max(row.alone.length, row.hornbook.length);
-    body.push(box(X, y, LABEL_W, h, 'stage'), text(X + LABEL_W / 2, y + h / 2 + 4.5, [row.part], ' class="stage-label"'));
-    body.push(box(COL, y, COL_W, h, 'fast'), text(COL + 12, y + 22, row.alone));
-    body.push(box(COL + COL_W + GAP, y, COL_W, h, 'full'), text(COL + COL_W + GAP + 12, y + 22, row.hornbook));
-    y += h + GAP;
-  }
-  svg('before-after', y + 14, COMPARE_TITLE, body);
-}
-
-// DH-1652: narrow drawings of the two README diagrams for a phone column of about 341 px, where GitHub would shrink a
-// 740 px drawing and its 12 px text to under half size. The README shows them through <picture> on a window up to 700 px.
-const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
+// DH-1652: a narrow drawing of the README's diagram for a phone column of about 341 px, where GitHub would shrink a
+// 740 px drawing and its 12 px text to under half size. The README shows it through <picture> on a window up to 700 px.
+const NW = 340, NX = 14, NBOX = NW - 2 * NX;
 {
   const LABEL_W = 96, GAP = 22;
   const body = [];
@@ -181,26 +141,4 @@ const NW = 340, NX = 14, NBOX = NW - 2 * NX, LEAD = 21;
     if (i < steps.length - 1) y += GAP;
   });
   svg('how-it-works-narrow', y + NX, HOW_TITLE, body, '', NW);
-}
-{
-  const MAX = 40, BAR = 26, GAP = 6;
-  const body = [text(NX, 32, ['Before and after:', 'one coding agent, alone and', 'through Hornbook'], ' class="heading"', LEAD)];
-  let y = 32 + 2 * LEAD + 30;
-  // The column headings of the wide drawing become a legend: a dashed box is the agent alone, a solid one Hornbook.
-  [['fast', 'A coding agent alone'], ['full', 'The same agent through Hornbook']].forEach(([cls, label]) => {
-    body.push(box(NX, y - 12, 26, 16, cls).replace('rx="8"', 'rx="4"'), text(NX + 36, y + 1, [label], ' class="tag"'));
-    y += 22;
-  });
-  y += 4;
-  for (const row of compare) {
-    body.push(box(NX, y, NBOX, BAR, 'stage'), text(NW / 2, y + BAR / 2 + 4.5, [row.part], ' class="stage-label"'));
-    y += BAR + GAP;
-    for (const [cls, lines] of [['fast', wrap(row.alone, MAX)], ['full', wrap(row.hornbook, MAX)]]) {
-      const h = 20 + 15 * lines.length;
-      body.push(box(NX, y, NBOX, h, cls), text(NX + 12, y + 22, lines));
-      y += h + GAP;
-    }
-    y += 10;
-  }
-  svg('before-after-narrow', y + NX - 16, COMPARE_TITLE, body, '', NW);
 }

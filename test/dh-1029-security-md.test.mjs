@@ -7,7 +7,7 @@ import test from 'node:test';
 const file = path.resolve(import.meta.dirname, '..', 'SECURITY.md');
 const text = () => fs.readFileSync(file, 'utf8');
 
-test('SECURITY.md is at the repository root with the four sections', () => {
+test('SECURITY.md is at the repository root with the five sections', () => {
   assert.ok(fs.existsSync(file), 'SECURITY.md is at the repository root');
   const body = text();
   assert.match(body, /^# Security Policy$/m);
@@ -15,6 +15,7 @@ test('SECURITY.md is at the repository root with the four sections', () => {
     '## What counts as a security vulnerability',
     '## Reporting a vulnerability',
     '## Supported versions',
+    '## Dependencies',
     '## Response expectations',
   ]);
 });

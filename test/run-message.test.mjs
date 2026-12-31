@@ -52,7 +52,7 @@ fs.mkdirSync(path.dirname(BIN), { recursive: true });
 placeStandIn(BIN);
 
 const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'TMPDIR', 'TMP', 'TEMP', 'HB59_STATE', 'HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES',
-  'HB59_USER_MESSAGE_BASE64', 'HB59_GATE_FILE', 'HB59_RUN_EXIT', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'].map((k) => [k, process.env[k]]));
+  'HB59_USER_MESSAGE_BASE64', 'HB59_GATE_FILE', 'HB59_CRASH_FILE', 'HB59_RUN_EXIT', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'].map((k) => [k, process.env[k]]));
 const restore = () => {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 };
@@ -120,6 +120,10 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
     process.exit(Number(process.env.HB59_RUN_EXIT || 0));
   }
   process.exit(0);
+}
+// Ends the supervisor by an uncaught error, which runs its exit handlers as a signal would not.
+if (process.argv.includes('--supervise') && process.env.HB59_CRASH_FILE) {
+  setInterval(() => { if (require('fs').existsSync(process.env.HB59_CRASH_FILE)) throw new Error('an error outside a look'); }, 25).unref();
 }`);
 process.env.NODE_OPTIONS = `--require="${SHIM.replaceAll('\\', '/')}"`;
 
@@ -360,6 +364,43 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   assert.equal(supervisor.status, 1, supervisor.stderr);
   assert.match(supervisor.stdout, /hb: cannot start Archon:/);
   assert.equal(fs.existsSync(dir), false, 'the supervisor removes the folder when Archon cannot start');
+});
+
+// DH-3140: the engine goes on when hb's supervisor ends, so its later steps must still get the assignment.
+test('a later step reads the assignment from the artifacts copy when the supervisor has ended and the message file is gone', async (t) => {
+  resetState();
+  const p = project('copy', { workflow: ['hornbook-task'], task: true });
+  const [gateFile, crashFile] = ['copy-go', 'copy-crash'].map((name) => path.join(ROOT, name));
+  process.env.HB59_GATE_FILE = gateFile;
+  process.env.HB59_CRASH_FILE = crashFile;
+  const result = await launchDetached(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
+  const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+  t.after(async () => {
+    fs.writeFileSync(gateFile, 'go');
+    fs.writeFileSync(crashFile, '');
+    await waitFor(() => !alive());
+    delete process.env.HB59_GATE_FILE;
+    delete process.env.HB59_CRASH_FILE;
+  });
+  assert.ok(result.started, JSON.stringify(result));
+  const [call] = stateRuns();
+  // What the run's first gate leaves in the artifacts while the message file exists.
+  const out = path.join(ROOT, 'copy-artifacts');
+  const first = runGate(['run-message', out, call.message]);
+  assert.equal(first.status, 0, first.stderr);
+  const [, source, digest] = Buffer.from(call.bytes, 'base64').toString('utf8').match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./m);
+  fs.copyFileSync(JSON.parse(source), path.join(out, 'task-context.json'));
+  assert.equal(sha(fs.readFileSync(path.join(out, 'task-context.json'))), digest);
+  fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ task: call.message }));
+
+  fs.writeFileSync(crashFile, '');
+  assert.ok(await waitFor(() => !alive()), 'the supervisor ends while the engine goes on');
+  fs.rmSync(path.dirname(call.pointer.file), { recursive: true, force: true });
+  const later = runGate(['head', out, '1'], { cwd: p });
+  assert.equal(later.status, 0, later.stderr);
+  // The copy was read, not skipped: a context that does not belong to this assignment is still refused.
+  fs.appendFileSync(path.join(out, 'task-context.json'), ' ');
+  assert.match(runGate(['head', out, '2'], { cwd: p }).stderr, /cannot check task context artifact: digest mismatch/);
 });
 
 test('#3 gate run-message copies the named file byte for byte and names its size', () => {

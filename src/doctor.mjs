@@ -921,8 +921,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.localRemote = localRemoteStatus(project);
   // On a private route, whether a push to origin is off in this clone (DH-2683); null on the default route.
   report.originPush = originPushStatus(project);
-  const { available, reason, provider, providers } = protectedAdmission(project, env, admission);
-  report.stepBoundary = { available, ...(reason && { reason }), provider, providers };
+  const { available, reason, note, provider, providers } = protectedAdmission(project, env, admission);
+  report.stepBoundary = { available, ...(reason && { reason }), ...(note && { note }), provider, providers };
   // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
   report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.

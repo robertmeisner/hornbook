@@ -7,7 +7,7 @@ import { engineHome } from './archon-home.mjs';
 import { stateRel, sharedWorkflowFile } from './names.mjs';
 import { toolPath } from './tools.mjs';
 import { PROTECTED_PROFILE_REFUSAL } from './provider-profiles.mjs';
-import { claudeExecutable, claudeKey, claudePin, stopKeyHelper } from './step-boundary-claude.mjs';
+import { CLAUDE_MINIMUM, claudeExecutable, claudeKey, claudePin, claudeVersion, stopKeyHelper } from './step-boundary-claude.mjs';
 import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
@@ -259,8 +259,8 @@ function authFile(env) {
   } catch { throw new Error('HB_STEP_BOUNDARY_CODEX_HOME needs a readable dedicated auth.json distinct from the ordinary Codex profile'); }
 }
 
-export const boundaryLine = ({ available, reason, provider }) =>
-  `step boundary: ${available ? `available for a fresh ${ROUTES[provider]?.name ?? 'Codex'} code recheck` : `unavailable (${reason})`}`;
+export const boundaryLine = ({ available, reason, provider, note }) =>
+  `step boundary: ${available ? `available for a fresh ${ROUTES[provider]?.name ?? 'Codex'} code recheck${note ? `; ${note}` : ''}` : `unavailable (${reason})`}`;
 
 // The pinned Archon executable and the route's installed provider plugin, checked against their recorded receipt and hashes.
 // This is the seam boundaryAdmission lets a test replace; it returns the files the staging copies.
@@ -321,14 +321,15 @@ export function boundaryAdmission({ release, releaseDir, steps, env = process.en
       throw new Error('the installed code recheck must bind its sole review step to Codex or Claude without an environment key');
     }
     const args = { release, releaseDir, env };
-    let approved;
+    let approved, note;
     if (route === 'claude') {
       const key = claudeKey(env, release);
       const claude = claudeExecutable(env);
+      if (!claudeVersion(claude, env)) note = `the version of the Claude program is unknown (${CLAUDE_MINIMUM} or newer is needed)`;
       approved = { route, key, claude, ...pinned('claude', args) };
     } else approved = codexInputs(args, pinned);
     if (!enforce()) throw new Error('the Linux namespace and read-only mount checks failed');
-    decision = { available: true };
+    decision = { available: true, ...(note && { note }) };
     return { ...decision, provider: route, providers: report(decision), approved };
   } catch (error) {
     decision = off(error.code ? 'required boundary files or Linux tools are unreadable' : error.message);

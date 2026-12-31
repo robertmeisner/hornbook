@@ -172,13 +172,16 @@ test('a hopeless check ends early and says what it left out', liveOnly, () => {
   const twelve = ['app.mjs', ...others(11)];
   // One file confirmed and more than twenty failed: a broken helper, not many separate failures.
   const many = ['app.mjs', ...others(21)];
-  for (const [groups, all, names, finished, left] of [
+  // DH-3151: runs alone that end without a list name no file and count all the same.
+  for (const [groups, all, ran, finished, left, solo] of [
     [[twelve.slice(0, 8), twelve.slice(8)], twelve, twelve.slice(0, 5), 8, 3],
+    [[twelve.slice(0, 8), twelve.slice(8)], twelve, twelve.slice(0, 5), 8, 3, 'no list'],
     [[many.slice(0, 1), many.slice(1), ['last.mjs']], [...many, 'last.mjs'], ['app.mjs'], 22, 21],
   ]) {
-    const { lines, named, limit, events } = several(groups, all, all);
-    for (const name of names) assert.ok(lines.includes(`${name}: failed alone`), `${name} did not run alone: ${lines}`);
-    assert.deepEqual(named, names, lines);
+    const { lines, named, limit, events } = several(groups, all, all, { solo });
+    assert.deepEqual(events.filter((e) => e.startsWith('retry ')).slice(0, solo ? undefined : ran.length), ran.map((name) => `retry ${name}`), lines);
+    for (const name of ran) assert.ok(lines.includes(`${name}: failed alone`), `${name} did not run alone: ${lines}`);
+    assert.deepEqual(named, solo ? [] : ran, lines);
     assert.deepEqual(limit, { finished, left }, lines);
     assert.ok(!events.includes(`suite ${groups.at(-1).join(' ')}`), events.join(', '));
     assert.ok(lines.includes(`the check ended early: ${finished} test files had finished, ${left} failed ones did not run again alone`), lines);

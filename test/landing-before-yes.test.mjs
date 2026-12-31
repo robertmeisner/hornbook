@@ -253,6 +253,51 @@ test('an early landing that cannot be rebuilt on the new main is prepared again,
   assert.match(text(found), /failed; nothing was pushed\. DH-2 waits until its reviewed head changes; repair: DH-2 breaks/);
 });
 
+// DH-3151: a check can fail for a cause outside the task, which keeps its reviewed commit when that cause is repaired.
+test('a new yes to the same commit has a landing whose check failed tried once more, and the request names the commands for it', async () => {
+  const asked = (w) => w.lines.filter((l) => l.startsWith('NEEDS COORDINATOR: the checks of the lane'));
+  const again = `hb task land-yes DH-1@${head('DH-1')} --as ${COORD}`, back = `hb task land-yes DH-1 --take-back --reason "<why>" --as ${COORD}`;
+  for (const [what, agreed, needsYes] of [['a check after the yes', true, true], ['a check before the yes', false, true], ['pump.landAfterYes off', true, false]]) {
+    const w = world({ rows: [row('DH-1', agreed ? agreedAt('DH-1', -1) : {})] });
+    Object.assign(w, { fails: true }).io.landAfterYes = () => needsYes;
+    await w.cycle(0);
+    await w.cycle(1);
+    assert.deepEqual([w.took(), asked(w).length], [['prep DH-1', 'check', 'drop'], 1], `${what}\n${text(w)}`);
+    assert.deepEqual([asked(w)[0].includes(back), asked(w)[0].includes(again)], [agreed, true], `${what}\n${asked(w)[0]}`);
+    w.yes('DH-1', 2);
+    await w.cycle(2);
+    assert.deepEqual([w.took(), asked(w).length], [['prep DH-1', 'check', 'drop'], 2], `${what}\n${text(w)}`);
+    // The yes that was tried counts no second time, and neither does taking it back.
+    w.fails = false;
+    await w.cycle(3);
+    w.rows[0].landYes = null;
+    await w.cycle(4);
+    assert.deepEqual(w.took(), [], `${what}\n${text(w)}`);
+    w.yes('DH-1', 5);
+    await w.cycle(5);
+    assert.deepEqual([w.took(), w.landed], [['prep DH-1', 'check', 'land'], [['DH-1']]], `${what}\n${text(w)}`);
+  }
+  // A yes given while the check still runs is no new one after its failure.
+  const during = world({ rows: [row('DH-1')] });
+  Object.assign(during, { hold: true, fails: true });
+  const running = new Promise((resolve) => { during.running = resolve; });
+  const { landing } = await during.begin(0);
+  await running;
+  during.yes('DH-1', 0);
+  during.finish();
+  await landing;
+  await during.cycle(1);
+  assert.deepEqual(during.took(), ['prep DH-1', 'check', 'drop'], text(during));
+  // One given while the failed landing could not be dropped yet is.
+  const stuck = world({ rows: [row('DH-1')] });
+  Object.assign(stuck, { fails: true, refuseDrops: 1 });
+  await stuck.cycle(0);
+  stuck.lane.failure = { suspects: [] };
+  Object.assign(stuck, { fails: false }).yes('DH-1', 1);
+  await stuck.cycle(1);
+  assert.deepEqual([stuck.took(), stuck.landed], [['prep DH-1', 'check', 'drop', 'drop', 'prep DH-1', 'check', 'land'], [['DH-1']]], text(stuck));
+});
+
 test('an early landing says that a refused check is tried again, and what an active release that knows no early landing needs', async () => {
   const table = [
     ['a refused check', { refusesCheck: 'no free place' }, /hb lane check of DH-1 DH-2 was refused: .*no free place.*this pump tries again in its next cycles/, /the lane stays for you/],

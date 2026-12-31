@@ -1939,7 +1939,8 @@ test('repaired without a failing check: a repair its supervisor recorded keeps i
   // The verdict line is written although the ledger refused the record, as hb run --check does it.
   refused.p.io.check = () => ({ verdict: 'passed', recorded: { task: 'DH-5', refused: 'unknown receipt type repair-owed' } });
   await refused.cycle();
-  refused.p.io.recorded = () => new Map([['repair-1', 'passed']]);
+  // As projectIo reads it: the run's own record says that its recording is unfinished (DH-3151).
+  refused.p.io.recorded = () => new Map();
   await refused.cycle();
   assert.equal(refused.rechecks().length, 0, refused.p.lines.join('\n'));
   // A recheck that somebody ran after it is still confirmed.
@@ -1949,7 +1950,7 @@ test('repaired without a failing check: a repair its supervisor recorded keeps i
   assert.deepEqual(refused.p.calls.filter((c) => c.startsWith('confirm ')), ['confirm by-hand sha-by-hand'], refused.p.lines.join('\n'));
 });
 
-test('repaired, its record refused to the run\'s own supervisor: the pump checks the run again, asks after three refusals and starts no recheck', async () => {
+test('repaired, its record refused to the run\'s own supervisor: the pump checks the run again, asks after three refusals and starts its recheck only once a person recorded it', async () => {
   // What the supervisor left, read by the real projectIo: a verdict line, and a run record marked unfinished.
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-repair-refused-'));
   try {
@@ -1958,6 +1959,8 @@ test('repaired, its record refused to the run\'s own supervisor: the pump checks
     fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'repair-1', workflow: 'hornbook-conflict', verdict: 'passed', artifacts: dir })}\n`);
     fs.writeFileSync(record, JSON.stringify({ verdict: 'passed', unfinished: 'delivery or receipts refused' }));
     const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], builds: 1, claims: [['DH-5', ACTOR]] });
+    let open = [];
+    p.io.requests = (list) => { open = list.open.map((e) => e.key); };
     p.io.recorded = projectIo(dir, ACTOR).recorded;
     p.io.check = (id) => { p.calls.push(`check ${id}`); return { verdict: 'passed', recorded: { task: 'DH-5', refused: 'unknown receipt type repair-owed' } }; };
     for (let i = 0; i < 4; i++) await cycle();
@@ -1967,6 +1970,10 @@ test('repaired, its record refused to the run\'s own supervisor: the pump checks
     // Recorded since, its verdict line counts.
     fs.writeFileSync(record, JSON.stringify({ verdict: 'passed' }));
     assert.equal(p.io.recorded().get('repair-1'), 'passed');
+    assert.ok(open.includes('refused:repair-1'), open.join(' '));
+    for (let i = 0; i < 2; i++) await cycle();
+    assert.equal(rechecks().length, 1, p.lines.join('\n'));
+    assert.ok(!open.includes('refused:repair-1'), open.join(' '));
   } finally { removeFolder(dir); }
 });
 

@@ -799,6 +799,7 @@ export function coverageDigest(results) {
 // given, sees the record of a check that failed and returns the final one (DH-1000); the record file is written once.
 // DH-3148: a command that exits 0 failed too when a file's run alone during it did not pass or its results list names a failed
 // file; such a record keeps the command's 0 as suiteExitCode and, when it stays failed, the file as hiddenFailure.
+// DH-3151: without a readable final list, the one written during the run names that file. It never lets the check recover.
 // It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` of a lane's quick
@@ -812,7 +813,7 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
     if (bindResults) timing.coverageDigest = coverageDigest(results);
     let record = hostCheckRecord({ name, command, candidate, execution, exitCode, timedOut, quiet, durationMs, loadAverage, outputSha256, output, setup, timing });
-    const hidden = exitCode === 0 && (progress?.retries?.find(([, x]) => !x.passed)?.[0] ?? resultsList(results)?.find((x) => x.status === 'failed')?.id);
+    const hidden = exitCode === 0 && (progress?.retries?.find(([, x]) => !x.passed)?.[0] ?? (resultsList(results) ?? (results && resultsList(`${results}.live`)))?.find((x) => x.status === 'failed')?.id);
     if (hidden) record = { ...record, exitCode: 1, suiteExitCode: 0 };
     if (record.exitCode !== 0 && settle) record = settle(record, admitted, progress);
     if (hidden && record.exitCode !== 0) record = { ...record, hiddenFailure: hidden };

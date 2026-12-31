@@ -42,9 +42,9 @@ if (process.argv.includes('--supervise')) {
       process.nextTick(() => child.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' })));
       return child;
     }
-    return real.apply(this, arguments);
+    return real.call(this, bin, args, options);
   };
-  require(${JSON.stringify(path.join(import.meta.dirname, 'runtime-fakes.cjs'))}).syncBuiltins();
+  require('node:module').syncBuiltinESMExports();
   setInterval(() => { if (fs.existsSync(at('crash'))) throw new Error('an error outside a look'); }, 25).unref();
 } else if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const [sub] = process.argv.slice(2);

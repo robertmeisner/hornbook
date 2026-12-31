@@ -111,13 +111,24 @@ test('hb metrics counts a stored check of the short route as the tier report', (
   assert.deepEqual([samples.map((c) => [c.tier, c.check, c.durationMs]), gaps], [[['report', 'docs', 4000]], { legacy: 0, invalid: 0 }]);
 });
 
-test('a corrected document lands with the short checks, unless the list changed since the check', () => {
+// A project whose DH-1 landed with the full checks, and whose lane now holds DH-2's edit of a listed document.
+function corrected() {
   const p = fixture({ base: { 'docs/notes/log.md': '# Log\n\nA sentense.\n', 'trace.cjs': `const fs = require('fs'), tier = process.argv[2];
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, JSON.stringify([tier, process.env.HB_CHANGED_BASE ?? null, 'HB_CHANGED_WHOLE_SUITE' in process.env]) + '\\n');
 if (tier === 'quick') {
   fs.writeFileSync(process.env.HB_TEST_RESULTS + '.expected', JSON.stringify(['q']));
   fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'q', status: 'passed' }]));
-}` }, adds: { 'DH-2': { 'docs/notes/log.md': '# Log\n\nA sentence.\n' } } });
+}
+if (tier === 'docs' && process.env.DOCS_CHECK) {
+  // 'fails': the command fails, and the failed file runs again alone meanwhile; 'hides': it lists the failure and exits 0.
+  const results = process.env.HB_TEST_RESULTS, list = JSON.stringify([{ id: 'links.mjs', status: 'failed' }]), dir = require('path').dirname(results);
+  if (process.env.DOCS_CHECK === 'hides') { fs.writeFileSync(results, list); process.exit(0); }
+  fs.writeFileSync(results + '.live', list);
+  const ran = () => fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').includes('links.mjs') && !fs.readdirSync(dir).some((name) => name.endsWith('.json.log'));
+  setInterval(() => ran() && process.exit(1), 20);
+  setTimeout(() => process.exit(3), 15000);
+}
+if (tier === 'links.mjs') fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: tier, status: 'passed' }]));` }, adds: { 'DH-2': { 'docs/notes/log.md': '# Log\n\nA sentence.\n' } } });
   const { project } = p, shared = path.join(project, '.harness/releases/test/archon/hornbook/.shared'), policy = path.join(shared, 'check-tiers.json');
   const tiers = tiersWith({ edits: ['docs/notes'], checks });
   write(policy, tiers);
@@ -139,6 +150,11 @@ if (tier === 'quick') {
   assert.equal(start, first.head);
 
   pass(lanePrep(project, ['DH-2']));
+  return { p, project, policy, tiers, ran, line, lane, start };
+}
+
+test('a corrected document lands with the short checks, unless the list changed since the check', () => {
+  const { p, project, policy, tiers, ran, line, lane, start } = corrected();
   const second = pass(laneCheck(project));
   assert.equal(line(second), `checks to run: short, because every change is an edit of a listed document and ${lane} passed the full checks on the starting commit ${start.slice(0, 12)}`);
   assert.deepEqual(ran(), [['setup', null, false], ['quick', null, true], ['docs', start, false]]);
@@ -151,4 +167,20 @@ if (tier === 'quick') {
   assert.equal(originMain(p), second.head);
   assert.deepEqual(receipts(p, 'DH-2', 'verify')[0].reportBase, { lane, commit: start, release: 'test' });
   assert.equal(selectionLine(read(path.join(project, '.harness/integration/lane', receipts(p, 'DH-2', 'verify')[0].run, 'lane.json')).selection), line(second));
+});
+
+// DH-3148: the short check passes only without a failed file: a run alone never recovers it, and hb names the file it ran.
+test('a short check with a failed file never passes and names the file that ran alone', () => {
+  const { project } = corrected();
+  for (const [mode, said] of [['fails', process.platform === 'linux' ? /links\.mjs: passed alone in \d+ s; output \S+/ : /exit 1/],
+    ['hides', /docs reported success \(exit code 0\) although links\.mjs failed in it/]]) {
+    process.env.DOCS_CHECK = mode;
+    let r;
+    try { r = laneCheck(project); } finally { delete process.env.DOCS_CHECK; }
+    const lines = r.lines.join('\n');
+    assert.match(lines, /checks to run: short/);
+    assert.equal(r.ok, false, `${mode}: ${lines}`);
+    assert.match(lines, said);
+    assert.throws(() => laneLand(project, { actor: COORD }), /checks did not pass/);
+  }
 });

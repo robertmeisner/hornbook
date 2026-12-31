@@ -133,7 +133,7 @@ test('the agent guide says the installed guide.md is the index and hb guide <pag
 });
 
 // DH-2873: a project that uses hb has no docs/guide/, so a message names the command. These files use the path as a path.
-const PATH_USERS = new Set(['src/guide.mjs', 'src/identity.mjs', 'src/pump.mjs', 'src/source-release.mjs', 'src/ui-documents.mjs', 'src/ui-setup.mjs', 'src/journal-damage.mjs', 'components/backlog/lib/documents.mjs']);
+const PATH_USERS = new Set(['src/guide.mjs', 'src/host.mjs', 'src/identity.mjs', 'src/pump.mjs', 'src/source-release.mjs', 'src/ui-documents.mjs', 'src/ui-setup.mjs', 'src/journal-damage.mjs', 'components/backlog/lib/documents.mjs']);
 function* codeLines() {
   for (const dir of ['bin', 'src', 'components/backlog']) {
     for (const name of fs.readdirSync(path.join(ROOT, dir), { recursive: true }).filter((f) => f.endsWith('.mjs')).sort()) {

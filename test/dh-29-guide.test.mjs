@@ -625,9 +625,13 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   assert.deepEqual(ledgerProblems(found.release, found.dir, baseline), []);
   // DH-3173: an older hb installed the pages too, and the release rebuilt by this one holds none. Any other extra file still counts.
   const listing = (...rels) => ({ ...baseline, files: { ...baseline.files, ...Object.fromEntries(rels.map((rel) => [rel, 'f'.repeat(64)])) } });
-  assert.deepEqual(ledgerProblems(found.release, found.dir, listing('.claude/skills/hb-guide/guide/soak.md', '.agents/skills/hb-guide/guide/soak.md')), []);
+  const old = ['checks', 'customising', 'findings', 'getting-started', 'landing', 'maintainers', 'models', 'overview', 'parallel', 'roles', 'runs', 'soak', 'tasks', 'uninstall', 'updating']
+    .flatMap((page) => ['.claude', '.agents'].map((folder) => `${folder}/skills/hb-guide/guide/${page}.md`));
+  assert.deepEqual(ledgerProblems(found.release, found.dir, listing(...old)), []);
+  // A page beside a ledger without that old set was planted.
+  assert.deepEqual(ledgerProblems(found.release, found.dir, listing('.claude/skills/hb-guide/guide/soak.md')), ['.claude/skills/hb-guide/guide/soak.md']);
   const extra = ['.claude/skills/hb-guide/guide/soak.sh', '.claude/skills/hb-guide/extra.md', '.claude/skills/my-skill/guide/soak.md'];
-  assert.deepEqual(ledgerProblems(found.release, found.dir, listing(...extra)), extra);
+  assert.deepEqual(ledgerProblems(found.release, found.dir, listing(...old, ...extra)), extra);
   const changed = { ...baseline, files: { ...baseline.files, '.claude/skills/my-skill/SKILL.md': 'f'.repeat(64) } };
   assert.deepEqual(ledgerProblems(found.release, found.dir, changed), ['.claude/skills/my-skill/SKILL.md']);
 });

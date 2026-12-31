@@ -79,7 +79,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## Where to read more
 
-- `hb guide` prints this skill (use it after activation), `hb task help` the backlog commands and `hb` the top-level ones.
-- `guide.md` beside this file: the index of the full user guide (source document: `docs/guide.md`, harness source repository). `hb guide <page>`, also with `#<section>`, prints a page of the hb you call, and says when another hb built this release.
+- `hb guide` prints this skill (use it after activation).
+- `guide.md` beside this file: the index of the full user guide (source document: `docs/guide.md`, harness source repository). `hb guide <page>`, also with `#<section>`, prints a page of the hb you call, and says when another hb built this release. If a skill names `guide/<page>.md`, `hb guide <page>` prints it.
 - No hb to call (a cloud session): in the project run `git clone https://github.com/robertmeisner/hornbook ../hornbook`, then `node ../hornbook/bin/hb.mjs guide <page>`.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

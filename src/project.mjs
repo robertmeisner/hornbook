@@ -615,7 +615,9 @@ export function readRelease(project, id) {
 
 const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
 // DH-3173: a release built before this holds the guide's pages, and its ledger lists them; rebuilt by this hb, its folder does not.
-const GUIDE_PAGE = /^\.(claude|agents)\/skills\/hb-guide\/guide\/[^/]+\.md$/;
+// Each of those releases held at least these pages, so a page listed without them came from somewhere else.
+export const GUIDE_PAGE = /^(\.(?:claude|agents)\/skills\/hb-guide\/guide\/)[^/]+\.md$/;
+const OLD_PAGES = ['checks', 'customising', 'findings', 'getting-started', 'landing', 'maintainers', 'models', 'overview', 'parallel', 'roles', 'runs', 'tasks', 'uninstall', 'updating'];
 const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
@@ -629,10 +631,15 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
   // with its ledger therefore passes here, as documentation (no gate reads it), and is visible in review as a diff.
   const builtIn = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
   const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
+  const listed = (rel) => Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel);
+  const oldPage = (rel) => {
+    const folder = builtIn && GUIDE_PAGE.exec(rel)?.[1];
+    return !!folder && OLD_PAGES.every((page) => listed(`${folder}${page}.md`));
+  };
   const out = new Set();
   for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
     for (const [rel, h] of Object.entries(map)) {
-      if (want.has(rel) ? !generated(rel) && hashFile(want.get(rel)) !== h : !(builtIn && GUIDE_PAGE.test(rel))) out.add(rel);
+      if (want.has(rel) ? !generated(rel) && hashFile(want.get(rel)) !== h : !oldPage(rel)) out.add(rel);
     }
   }
   const reused = ledger.reused ?? {};
@@ -642,7 +649,7 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
     if (!s?.reuse || !s.surfaces.includes(surface) || treeHash(path.join(dir, 'skills', name)) !== h) out.add(key);
   }
   for (const rel of want.keys()) {
-    if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
+    if (listed(rel)) continue;
     // A copy is reused under the surface that owns its folder, so a codex copy in .agents/skills is codex:<name>.
     const m = rel.match(/^(\.(?:claude|agents)\/skills)\/([^/]+)\//);
     const s = m && Object.hasOwn(release.skills ?? {}, m[2]) ? release.skills[m[2]] : null;
@@ -655,7 +662,7 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
     for (const s of release.skills['hb-guide'].surfaces) {
       for (const f of GUIDE_FILES) {
         const rel = `${s === 'claude' ? '.claude' : '.agents'}/skills/hb-guide/${f}`;
-        if (!Object.hasOwn(ledger.files ?? {}, rel) && !Object.hasOwn(ledger.preexisting ?? {}, rel)) out.add(rel);
+        if (!listed(rel)) out.add(rel);
       }
     }
   }

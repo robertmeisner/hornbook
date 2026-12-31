@@ -14,7 +14,7 @@ import * as doctorModule from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
 import { readActive } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
-import { readJson, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -57,13 +57,18 @@ test('a definition changed since the active release: the refusal and doctor name
   assert.equal(first.activated, true, first.message);
   commit('activate');
   const active = readActive(dir).release;
+  // The guide page of an older release, which no release has now (DH-3173).
+  const ledger = readJson(statePath(dir, 'ledger.json'));
+  const page = '.claude/skills/hb-guide/guide/soak.md';
+  for (const file of [path.join(dir, page), statePath(dir, 'releases', active, 'skills/hb-guide/guide/soak.md')]) writeFile(file, 'The page.\n');
+  writeJson(statePath(dir, 'ledger.json'), { ...ledger, files: { ...ledger.files, [page]: hashFile(path.join(dir, page)) } });
   // An installed file edited and committed, as in the issue.
-  const installed = Object.keys(readJson(statePath(dir, 'ledger.json')).files);
+  const installed = Object.keys(ledger.files);
   edited = installed.find((rel) => rel.endsWith('/SKILL.md'));
   assert.ok(edited, 'the release installs a skill');
   const spaced = installed.find((rel) => rel.endsWith('/my notes.md'));
   assert.ok(spaced, 'the release installs the file with a space in its name');
-  for (const rel of [edited, spaced]) fs.appendFileSync(path.join(dir, rel), '\nlocal edit\n');
+  for (const rel of [edited, spaced, page]) fs.appendFileSync(path.join(dir, rel), '\nlocal edit\n');
   commit('edit');
   // The definition changes (an appended policy rule), so a build under the active version makes other content.
   writeJson(path.join(dir, 'hornbook.json'), { ...readJson(path.join(dir, 'hornbook.json')), policy: { append: ['- Local rule.'] } });
@@ -71,11 +76,14 @@ test('a definition changed since the active release: the refusal and doctor name
 
   const refusal = await upgrade(dir, { ...pass, bump: 'patch' }).then(() => null, (e) => e.message);
   assert.match(refusal ?? '', new RegExp(`modified: ${edited} was edited after activation`));
-  assert.match(refusal, new RegExp(`\\n  hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${installed.filter((rel) => [edited, spaced].includes(rel)).join(', ')} in place, keeping your versions under \\.hornbook/replaced/ \\(hb apply --force alone refuses: ${active} is already built with other content\\)$`));
+  assert.match(refusal, new RegExp(`\\n  hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${installed.filter((rel) => [edited, spaced].includes(rel)).join(', ')} in place, keeping your versions under \\.hornbook/replaced/ \\(hb apply --force alone refuses: ${active} is already built with other content\\);`));
+  const gone = `; the next release has no ${page} (hb guide <page> prints a page), and an edited one is kept under .hornbook/replaced/`;
+  assert.ok(refusal.endsWith(gone), refusal);
   assert.equal(readActive(dir).release, active);
 
   const next = await doctorNext();
   const step = next.find((line) => line.includes(edited));
+  assert.ok(step?.endsWith(`${gone}; then hb doctor again`), next.join('\n'));
   assert.match(step ?? '', /^hb build --bump patch, then hb apply --force: /, next.join('\n'));
   assert.ok(!next.some((line) => line.startsWith('hb apply --force')), next.join('\n'));
 
@@ -86,9 +94,12 @@ test('a definition changed since the active release: the refusal and doctor name
   assert.equal(applied.activated, true);
   assert.equal(readActive(dir).release, built.id);
   const replaced = statePath(dir, 'replaced');
-  const kept = fs.readdirSync(replaced).map((time) => path.join(replaced, time, edited)).filter((file) => fs.existsSync(file));
-  assert.equal(kept.length, 1);
-  assert.match(fs.readFileSync(kept[0], 'utf8'), /local edit/);
+  for (const rel of [edited, page]) {
+    const kept = fs.readdirSync(replaced).map((time) => path.join(replaced, time, rel)).filter((file) => fs.existsSync(file));
+    assert.equal(kept.length, 1, rel);
+    assert.match(fs.readFileSync(kept[0], 'utf8'), /local edit/);
+  }
+  assert.equal(fs.existsSync(path.join(dir, page)), false);
 });
 
 test('an unchanged definition: doctor keeps today\'s hb apply --force line', async () => {

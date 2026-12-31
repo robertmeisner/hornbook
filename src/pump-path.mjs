@@ -43,13 +43,18 @@ export function neededCommands(project) {
 
 const executable = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
 
+// Whether a program given with a folder below the project folder is not there and Git ignores its path. A check setup may install
+// it in the landing's own worktree, so its absence here says nothing (DH-3160). An error of Git is no such answer.
+const ignored = (name, project) => name.includes('/') && !/^(?:~|\.\.)?\//.test(path.normalize(name)) && !fs.existsSync(path.resolve(project, name))
+  && git(project, 'check-ignore', '-q', '--', path.resolve(project, name)).status === 0;
+
 // The names no folder of pathValue holds an executable of, sorted. A program given with a folder is looked for there alone, from
-// the project folder.
+// the project folder, and left out when it is not there and Git ignores its path.
 export function missingCommands(names, pathValue, project) {
   const folders = String(pathValue ?? '').split(path.delimiter).filter(Boolean);
   const found = (name) => (name.includes('/') ? executable(path.resolve(project, name.replace(/^~(?=\/)/, os.homedir())))
     : folders.some((folder) => executable(path.join(folder, name))));
-  return names.filter((name) => !found(name)).sort();
+  return names.filter((name) => !found(name) && !ignored(name, project)).sort();
 }
 
 // What the pump records when it takes its lock: the missing command names, or undefined on Windows, which records none.

@@ -636,7 +636,8 @@ const SECRETS = [
   [/\bAKIA[0-9A-Z]{16}\b/g, '<secret>'],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, '<secret>'],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, '<secret>'],
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<secret>'],
+  // The parts behind the first are optional, so a very long word that is no token is passed over whole (DH-3160).
+  [/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})?/g, (word, rest) => (rest ? '<secret>' : word)],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
   [new RegExp(`\\b(${KEY}\\s*[:=]\\s*)(?:(?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), '$1<secret>'],
   // Read back from the ://, as a very long word would else be read again from each of its parts (DH-3155).

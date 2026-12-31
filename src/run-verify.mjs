@@ -294,7 +294,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const workflow = detail.workflow_name ?? expectedWorkflow;
   const kind = currentWorkflow(workflow);
   const artifacts = runArtifacts(detail, runId);
-  const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  // A record cut off while it was written is a missing one (DH-3159).
+  const provenance = jsonOrNull(path.join(artifacts, 'provenance.json'));
   // A record marked unfinished asks for another recording, so its earlier verdict line does not stand for this one.
   const unfinishedBefore = !!readJson(path.join(artifacts, 'run-record.json'), null)?.unfinished;
   if (recovery && (detail.id !== runId || detail.workflow_name !== expectedWorkflow || detail.status !== (recovery.status ?? 'failed') || provenance?.run !== runId || provenance?.baseline !== detail.checkout_baseline?.commit)) throw new Error('historical run evidence changed before recording');

@@ -577,7 +577,7 @@ async function checkRunBody(project, runId, actor, { digest, setAside, reconcile
 }
 
 // A later naming of the same detached launch supersedes the guess, even for lookups by run ID.
-function effectiveLaunches(lines) {
+export function effectiveLaunches(lines) {
   const last = new Map();
   for (const row of lines) if (row?.launch && row.run) last.set(row.launch, row);
   return lines.filter(row => !row?.launch || !row.run || last.get(row.launch) === row);

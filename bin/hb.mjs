@@ -294,8 +294,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   run --check <run-id> --as host:name [--reconcile | --close]
     integration: finish or retry; --reconcile settles, once, an update
     this clone pushed but the run cannot prove. The candidate is kept
-    at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
-    that has not pushed, so the task can be launched again. See
+    at refs/hb/integrate/<run>; --close ends a landing that has not
+    begun its update, once its run has ended or when no engine home
+    knows the run, so the task can be launched again. The launch
+    actor or the task's coordinator or PO may close. See
     hb guide tasks#recovering-an-integration for the recovery
   lane prep <task>... | check [--detach] | land --as host:name | status [--json] | drop
     integrate several VERIFY tasks as one batch: prep merges them in order on a

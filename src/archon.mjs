@@ -25,7 +25,7 @@ import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
 import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
-import { launchLine } from './verdict-recording.mjs';
+import { effectiveLaunches, journalLines } from './verdict-recording.mjs';
 import { runRoute } from './task-branch.mjs';
 import { pauseMs } from './run-costs.mjs';
 
@@ -204,36 +204,42 @@ export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
 // An engine home by its folder alone, with the engine version that folder names.
 const homeAt = (home) => ({ home, version: path.basename(path.dirname(home)) === ENGINE_DIR ? path.basename(home) : LEGACY_ENGINE });
 
-// Whether the run is gone for good (DH-3159): asks every known engine home, the active release's own and the one the run's
-// launch line records, in turn. Only Archon's own not_found answer for this run says that a home does not hold it, and at
-// least one home must have given it. A home whose engine is not installed is empty only without a database. `silent` is the
-// first home that gave no answer; it proves nothing. A bound route would answer for every home, so none is used here.
-export function forgottenRun(project, runId, { timeout = STATUS_READ_MS } = {}) {
+// Whether the run is gone for good (DH-3159): asks the home the run's line records, every known engine home and the active
+// release's own, in turn. Only Archon's own not_found answer for this run says that a home does not hold it, and at least
+// one home must have given it. A home whose engine is not installed is empty only without a database. `silent` is the first
+// home that gave no answer; it proves nothing. A bound route would answer for every home, so none is used here.
+// `quiet` is for a sweep over many runs: the homes that gave no answer in it, which are not asked again. The sweep goes on
+// past them and learns the run's `status`, as runHomeFor finds it: the recorded home settles it, else one home must hold it.
+export function forgottenRun(project, runId, { timeout = STATUS_READ_MS, quiet } = {}) {
   return withArchonHome(null, () => {
     const homes = engineHomes();
     try { const { version } = activeRelease(project).tools.archon; homes.push({ home: engineHome(version), version }); } catch { /* no active engine */ }
     const recorded = recordedHome(project, runId);
-    if (recorded && exists(recorded)) homes.push(homeAt(recorded));
-    const asked = new Set();
-    let forgotten = false;
+    if (recorded && exists(recorded)) homes.unshift(homeAt(recorded));
+    const asked = new Set(), held = [];
+    let absent = false, silent = null;
     for (const { home, version } of homes) {
-      if (asked.has(path.resolve(home))) continue;
-      asked.add(path.resolve(home));
+      const at = path.resolve(home);
+      if (asked.has(at)) continue;
+      asked.add(at);
       const bin = engineBinFor(project, version);
       if (!bin && !exists(path.join(home, 'archon.db'))) continue;
       let answer = null;
-      try { answer = bin && JSON.parse(run(bin, ['workflow', 'get', runId, '--json'], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }).stdout); } catch { /* no answer */ }
-      if (answer?.id === runId) return { forgotten: false, silent: null };
-      if (answer?.error !== 'not_found' || answer.runId !== runId) return { forgotten: false, silent: home };
-      forgotten = true;
+      try { answer = bin && !quiet?.has(at) && JSON.parse(run(bin, ['workflow', 'get', runId, '--json'], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }).stdout); } catch { /* no answer */ }
+      if (answer?.id === runId) held.push(answer.status);
+      else if (answer?.error === 'not_found' && answer.runId === runId) absent = true;
+      else { silent ??= home; quiet?.add(at); }
+      if (held.length ? !quiet || (recorded && at === path.resolve(recorded)) : silent && !quiet) break;
     }
-    return { forgotten, silent: null };
+    if (held.length) return { forgotten: false, silent: null, status: held.length === 1 ? held[0] : null };
+    return { forgotten: absent && !silent, silent, status: null };
   });
 }
 
-// The Archon home a run's launch line records, or undefined; an unreadable journal leaves discovery to the engines.
+// The Archon home a run's newest line records, or undefined; an unreadable journal leaves discovery to the engines. The line
+// of a foreground run, as hb deliver starts a landing, names no launch (DH-3159).
 export function recordedHome(project, runId) {
-  try { return launchLine(project, row => row.run === runId && row.archonHome)?.archonHome; } catch { return undefined; }
+  try { return effectiveLaunches(journalLines(project)).findLast((row) => row.run === runId && row.archonHome)?.archonHome; } catch { return undefined; }
 }
 
 function runAtHome(project, runId, home, version, timeout) {

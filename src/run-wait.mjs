@@ -9,7 +9,8 @@ import { ACTIVE } from './task-launch.mjs';
 import { checkRun, launchLine, protectedControl, protectedLaunchOf } from './verdict-recording.mjs';
 import { ABANDON_EFFECT, abandonAdvice, appendAdvice, releaseCommand } from './run-cancel.mjs';
 import { archonBin, archonEnv, archonTry, forgottenRun, ownerGone, resumeFirst, runHomeFor } from './archon.mjs';
-import { forgottenAnswer } from './integrate.mjs';
+import { INTEGRATE, forgottenAnswer } from './integrate.mjs';
+import { currentWorkflow } from './names.mjs';
 
 export const SUPERVISED_FRESH_MS = 90000;
 
@@ -122,7 +123,9 @@ export function pausedAnswer(project, runId, detail, found, actor, reason) {
   const bin = found?.bin ?? archonBin(project);
   const env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
   const wt = detail.working_path ? ` ${detail.working_path}` : '';
-  return `${reason}; run ${runId} (${detail.workflow_name}) is paused: hb run --check ${runId} --as ${actor} records the pause and names how it goes on. ` +
+  // The check of a paused landing sends the person here, so this answer does not send them back (DH-3159).
+  const goesOn = currentWorkflow(detail.workflow_name) === INTEGRATE ? '' : `: hb run --check ${runId} --as ${actor} records the pause and names how it goes on`;
+  return `${reason}; run ${runId} (${detail.workflow_name}) is paused${goesOn}. ` +
     `To give it up, copy the uncommitted files and the files Git ignores that you need out of its worktree${wt} first, then run: ${releaseCommand(bin, runId, env)}. ${ABANDON_EFFECT} ` +
     `A run whose task is DONE or CLOSED is settled with hb run --retire ${runId} --as ${actor} --reason "<why>" instead.`;
 }

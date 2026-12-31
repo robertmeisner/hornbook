@@ -44,7 +44,7 @@ import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { taskScript, notStartedLine, runRoute } from '../src/task-branch.mjs';
 import { checkRun, checkTimingLine, recordedHere, journalLines, runBillings, settledRunLine, storedRunVerdict, withRecordLock, conflictAnchor, protectedControl, protectedLaunchOf } from '../src/verdict-recording.mjs';
 import { launchFailureOf, recordLaunchFailure } from '../src/launch-failure.mjs';
-import { INTEGRATE, beforeIntent, forgottenAnswer, landingOf, recoverLaunch } from '../src/integrate.mjs';
+import { INTEGRATE, beforeIntent, endPaused, forgottenAnswer, landingOf, recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
@@ -352,27 +352,36 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     const found = runHomeFor(project, id);
     // The release and baseline a landing's own journal pinned, held against the activation committed at its target (DH-3159).
     const pinned = (j) => hostRelease(project, { baseline: j.target, query: true });
+    // `here` marks what this hb does itself, because the release that started the landing may lack the rule or be gone, as its
+    // target commit may be: a close before the update intent, and the final refusal of a landing without a record whose run
+    // failed or was cancelled. A landing whose run completed is finished by its own release, also without that record.
+    const closing = opts.close && landingOf(project, id);
+    const here = cmd === 'run' && closing && beforeIntent(closing);
     let detail;
     try { detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release); }
     catch (e) {
-      const j = opts.close && landingOf(project, id);
-      if (j) return { bound: pinned(j), detail: { id, workflow_name: INTEGRATE, status: null }, query };
+      if (here) return { here };
+      if (closing) return { bound: pinned(closing), detail: { id, workflow_name: INTEGRATE, status: null }, query };
       throw forgottenRun(project, id).forgotten ? new Error(forgottenAnswer(project, id, opts.as ?? process.env.HB_ACTOR)) : e;
     }
+    if (here && !launchFailureOf(detail)) return { here };
     const artifacts = runArtifactsOf(detail, id);
     const file = artifacts && path.join(artifacts, 'provenance.json');
     let provenance;
     try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch {
-      // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for good.
-      const j = TERMINAL_RUN.includes(detail.status) && !launchFailureOf(detail) && landingOf(project, id);
-      if (j && beforeIntent(j)) {
-        try { const bound = pinned(j); if (bound.release.id === j.release) return { bound, detail, query }; } catch { /* the refusal below stands */ }
+      // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for
+      // good, or finishes it when its run completed.
+      const j = !launchFailureOf(detail) && landingOf(project, id);
+      if (j && beforeIntent(j) && TERMINAL_RUN.includes(detail.status)) {
+        const completed = detail.status === 'completed';
+        try { const bound = pinned(j); if (bound.release.id === j.release) return completed ? { bound, detail, query } : { bound, here: true }; }
+        catch (gone) { if (gone.retirable && !completed) return { gone, here: true }; /* else the refusal below stands */ }
       }
       // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
       // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
       // An ended run's error carries the detail too, so --check and --wait can record a launch failure (DH-1128).
-      throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
+      throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry${j ? endPaused(id, detail.status, opts.as ?? process.env.HB_ACTOR) : ''}`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
     }
     const baseline = detail.checkout_baseline?.commit;
     if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
@@ -590,8 +599,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   const commands = {
     host() {
       if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
-      const { builder } = opts.check ? hostForRun(opts.check).bound : hostRelease(project);
-      show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
+      const { bound, gone } = opts.check ? hostForRun(opts.check) : { bound: hostRelease(project) };
+      if (gone) throw gone;
+      show({ host: importHost(path.resolve(opts.path ?? builderRoot), bound.builder) });
     },
     async metrics() {
       // Loaded before withLocalGit, which puts the environment back as soon as its action awaits.
@@ -1850,6 +1860,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             if (settled) throw Object.assign(err, { recordedResult: { run: runId, status: err.detail.status ?? null, verdict: settled.verdict, problems: [], recorded: { unchanged: true } } });
             throw err;
           }
+          if (selected.here) return await handler();
           retainedDetail = selected.detail;
           snapshot = await verifiedHost(selected.bound);
           // Finished historical grooms, ordinary failed-task checks and ended task runs whose retained host refuses the

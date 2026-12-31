@@ -2,6 +2,8 @@
 // first GET starts the console, whose later GET redirects to it once it answers, and the page ends the console it started
 // when it stops. Spawn and health are fakes, the live reads go to a loopback stub console; no network and no real Archon.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -10,7 +12,7 @@ import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { startUi, until } from './ui-page-helpers.mjs';
-import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon } from './ui-workflow-helpers.mjs';
+import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 import { readUiHealth } from '../src/archon.mjs';
 import { openTarget } from '../src/ui-open.mjs';
 import { statePath } from '../src/names.mjs';
@@ -60,7 +62,7 @@ const homeOf = (b) => path.join(b.root, 'archon-home', 'hornbook-engines', '0.17
 const route = (url) => new URL('/p/shop/open/console', url).toString();
 const topBar = (body) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(body)?.[1] ?? '';
 
-test('the first GET starts the console and says it is starting; once it answers the route redirects without a second start', async (t) => {
+test('the first GET starts the console and says it is starting; once it answers the route redirects without a second start, until it has ended', async (t) => {
   let up = false;
   let home;
   const s = await start(t, { before: (dir, b) => { home = homeOf(b); }, health: async (p) => (up && p === PORT ? { version: '0.17.1' } : null) });
@@ -87,6 +89,12 @@ test('the first GET starts the console and says it is starting; once it answers 
   assert.equal(ready.location, `http://127.0.0.1:${PORT}/`);
   assert.equal((await get(route(s.url))).location, `http://127.0.0.1:${PORT}/`);
   assert.equal(s.cons.calls.length, 1, 'no second console is started');
+  up = false;
+  s.cons.calls[0].child.emit('exit', 0, null);
+  const again = await get(route(s.url));
+  assert.equal(again.status, 200, `the console has ended: ${again.location}`);
+  assert.match(again.body, /Starting the Archon console/);
+  assert.equal(s.cons.calls.length, 2, 'the click after its end starts a new one');
   await s.stop();
 });
 
@@ -126,14 +134,20 @@ test('a cross-site GET and a HEAD start nothing, and a spawn that throws answers
   await broken.stop();
 });
 
-test('a live recorded console is redirected to with no start and left running; a console started on demand is ended once', async (t) => {
+// The record of a console on `port` that hb started for the project before.
+const recordConsole = (dir, { pid, port, pin, home }) => writeJson(statePath(dir, 'ui.json'), { pid, port, project: fs.realpathSync(dir), host: os.hostname(), release: 'rel-1', pin, home, startedAt: '2026-12-01T00:00:00.000Z' });
+
+test('a live recorded console is redirected to with no start and left running, also when it misses an answer; a console started on demand is ended once', async (t) => {
+  let up = true;
   const reused = await start(t, {
-    pin: '0.14.0', port: 6651, health: async (p) => (p === 6651 ? { version: '0.14.0' } : null),
-    before: (dir) => writeJson(statePath(dir, 'ui.json'), { pid: process.pid, port: 6651, project: fs.realpathSync(dir), host: os.hostname(), release: 'rel-1', pin: '0.14.0', startedAt: '2026-12-01T00:00:00.000Z' }),
+    pin: '0.14.0', port: 6651, health: async (p) => (up && p === 6651 ? { version: '0.14.0' } : null),
+    before: (dir) => recordConsole(dir, { pid: process.pid, port: 6651, pin: '0.14.0' }),
   });
   const redirect = await get(route(reused.url));
   assert.equal(redirect.status, 302);
   assert.equal(redirect.location, 'http://127.0.0.1:6651/');
+  up = false;
+  assert.equal((await get(route(reused.url))).location, 'http://127.0.0.1:6651/', 'one missed answer does not unlink it');
   assert.equal(reused.cons.calls.length, 0, 'a live recorded console is not started again');
   await reused.stop();
   assert.deepEqual(reused.ended, [], 'Ctrl+C ends nothing the page did not start');
@@ -144,6 +158,36 @@ test('a live recorded console is redirected to with no start and left running; a
   await fresh.stop();
   assert.deepEqual(fresh.ended, [fresh.cons.calls[0].child], 'the console started on demand is passed to endImpl once');
 });
+
+// DH-3162: `found` says when the page finds the console: at its own start, or at a click, once `up`.
+for (const found of ['at the start of the page', 'at a click']) {
+  test(`a console the page only linked, found ${found}, is forgotten once its process has ended: no page links it and the next click starts one`, async (t) => {
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
+    const exited = once(child, 'exit');
+    t.after(() => { child.kill(); return exited; });
+    let up = found !== 'at a click';
+    const s = await start(t, {
+      port: 6652, health: async (p) => (up && p === 6652 ? { version: '0.17.1' } : null),
+      before: (dir, b) => { recordConsole(dir, { pid: child.pid, port: 6652, pin: '0.17.1', home: homeOf(b) }); writeJournal(dir, b, [{ run: 'run-0002-shop' }]); },
+    });
+    const address = 'http://127.0.0.1:6652/', quiet = 'No console is running';
+    up = true;
+    assert.equal((await get(route(s.url))).location, address);
+    assert.ok((await page(s.url, '/p/shop/workflows')).includes(address), 'Workflows links the console while it runs');
+    assert.ok(!(await page(s.url, '/p/shop/workflows/run/run-0002-shop')).includes(quiet));
+    up = false;
+    child.stdin.end();
+    await exited;
+    assert.ok(!(await page(s.url, '/p/shop/workflows')).includes(address), 'Workflows no longer links it');
+    const run = await page(s.url, '/p/shop/workflows/run/run-0002-shop');
+    assert.ok(run.includes(quiet) && !run.includes(address), 'the page of a run says that no console runs');
+    const next = await get(route(s.url));
+    assert.equal(next.status, 200, `the console has ended: ${next.location}`);
+    assert.match(next.body, /Starting the Archon console/);
+    assert.equal(s.cons.calls.length, 1);
+    await s.stop();
+  });
+}
 
 // DH-3137: a stand-in console that listens at one address of this computer; its port, or null with the reason said to `t`.
 async function listening(t, address) {

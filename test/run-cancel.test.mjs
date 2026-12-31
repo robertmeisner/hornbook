@@ -17,6 +17,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { staleRuns } from '../src/archon.mjs';
+import { engineCommand } from '../src/engine-command.mjs';
 import { releaseCommand, unconfirmedCleanup } from '../src/run-cancel.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -254,7 +255,7 @@ beforeEach(() => {
     const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; ${unconfirmedCleanup()}. ${EFFECT}`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: ${engineCommand(bin)} workflow abandon ${UUID}; ${unconfirmedCleanup()}. ${EFFECT}`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
@@ -274,7 +275,7 @@ beforeEach(() => {
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.status, 'running');
-    assert.ok(r.message.startsWith(`hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup `), r.message);
+    assert.ok(r.message.startsWith(`hb: run ${UUID} is still running after SIGINT; release it with: ${engineCommand(bin)} workflow abandon ${UUID}; process cleanup `), r.message);
     assert.ok(r.message.endsWith(`. The run's message names no task, so hb could not tell which files its claim covers and saved nothing. Uncommitted in the run's worktree ${dir} (1 file): leftover.txt. hb does not save these: copy them out of that worktree, do not commit them by hand, before you run the command, because workflow abandon deletes them with it. ${EFFECT}`), r.message);
     assert.equal(calls('abandon').length, 0);
     assert.equal(fs.readFileSync(path.join(dir, 'leftover.txt'), 'utf8'), 'x\n');
@@ -292,7 +293,7 @@ beforeEach(() => {
     assert.ok(!alive(pid));
     assert.equal(r.status, null);
     assert.equal(r.exitCode, 130);
-    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; ${unconfirmedCleanup()}`);
+    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: ${engineCommand(bin)} workflow get ${UUID}; ${unconfirmedCleanup()}`);
   });
 
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
@@ -541,7 +542,7 @@ describe('stale runs', () => {
     const stale = s.lines(/marked running/);
     // The test engine's home is under the base, so the command names it (DH-1152): the base is not where the run lives.
     const engineHome = path.join(process.env.ARCHON_HOME, 'hornbook-engines', 'test');
-    assert.deepEqual(stale, [{ m: `hb: run run-a (hornbook-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: ARCHON_HOME="${engineHome}" "${bin}" workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
+    assert.deepEqual(stale, [{ m: `hb: run run-a (hornbook-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: ${engineCommand(bin, engineHome)} workflow abandon run-a. ${EFFECT}`, afterRun: false }]);
     s.signals.emit('SIGINT');
     await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -674,7 +675,7 @@ test('cancelling a paused run started on another computer names check, its workt
   const { cancelDetached } = await import('../src/detach.mjs');
   await assert.rejects(cancelDetached(p, UUID, { actor: 'claude:coord' }), (err) => {
     assert.match(err.message, /^supervisor ownership is missing, ambiguous or remote/);
-    for (const part of [`hb run --check ${UUID} --as claude:coord`, wt, `ARCHON_HOME="${engine}" "${bin}" workflow abandon ${UUID}`, `hb run --retire ${UUID}`]) assert.ok(err.message.includes(part), `${part} in: ${err.message}`);
+    for (const part of [`hb run --check ${UUID} --as claude:coord`, wt, `${engineCommand(bin, engine)} workflow abandon ${UUID}`, `hb run --retire ${UUID}`]) assert.ok(err.message.includes(part), `${part} in: ${err.message}`);
     return true;
   });
   assert.equal(calls('abandon').length, 0);

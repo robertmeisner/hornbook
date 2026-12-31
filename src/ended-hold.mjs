@@ -2,17 +2,13 @@
 // frees it, and a person does that once the processes are gone; hb names the run and the command and withdraws nothing.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { shellArg } from '../components/backlog/lib/format.mjs';
-import { quotePs } from './util.mjs';
+import { engineCommand } from './engine-command.mjs';
 
 const ENDED = ['completed', 'failed', 'cancelled'];
 
 export const HOLD_ADVICE = 'stop the processes it left, then withdraw its hold: ';
 export function endedHold({ run, status }, what, bin, home, platform = process.platform) {
-  const engine = platform === 'win32'
-    ? `${home ? `$env:ARCHON_HOME=${quotePs(home)}; ` : ''}& ${quotePs(bin)}`
-    : `${home ? `ARCHON_HOME=${shellArg(home)} ` : ''}${shellArg(bin)}`;
-  return `an ended run (${status}) holds ${what}; ${HOLD_ADVICE}${engine} hold withdraw --run ${run} and start again; hb withdraws no hold itself`;
+  return `an ended run (${status}) holds ${what}; ${HOLD_ADVICE}${engineCommand(bin, home, platform)} hold withdraw --run ${run} and start again; hb withdraws no hold itself`;
 }
 
 // A failure as the pump tells it: its first 300 characters, and on to the end of the command above, which a person copies.

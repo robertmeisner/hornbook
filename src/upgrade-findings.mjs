@@ -4,6 +4,7 @@ import path from 'node:path';
 import { STAGE, ended } from '../components/backlog/lib/state.mjs';
 import { run } from './util.mjs';
 import { isId } from '../components/backlog/lib/cache.mjs';
+import { deriver, heldMoves } from './upgrade-held.mjs';
 
 function checked(value, ok) {
   if (!ok) throw new Error('incompatible backlog evidence');
@@ -134,13 +135,21 @@ export function deriveFacts(state, model, repo, trackPatches, beforeDiff) {
       for (const tip of [d.inputs.taskBranch, d.inputs.integration, d.reviewedHead, d.batchBaseline]) if (isId(tip)) task.commits.add(tip);
     } catch { task.facts = null; }
   }
-  return tasks;
+  // For compareTasks: what this reader asks about a held task counts as that task's evidence too.
+  const derive = deriver(state, model, repo, memo, (id, read) => {
+    current = tasks.get(id);
+    stack = new Set();
+    return read(stack);
+  });
+  return Object.assign(tasks, { derive });
 }
 
 export function compareTasks(project, a, b, patches) {
   const changes = [], gaps = [];
   const ids = [...new Set([...a.keys(), ...b.keys()])]
     .filter(id => !ended(a.get(id)?.stage) || !ended(b.get(id)?.stage)).sort();
+  const moves = ids.map(id => ({ id, active: a.get(id)?.facts?.stage, candidate: b.get(id)?.facts?.stage })).filter(m => m.active !== m.candidate);
+  const held = a.derive && b.derive ? heldMoves(a.derive, b.derive, moves) : new Map();
   const commits = new Set(), denied = new Set();
   for (const id of ids) for (const task of [a.get(id), b.get(id)]) {
     if (!task) continue;
@@ -179,7 +188,7 @@ export function compareTasks(project, a, b, patches) {
     if (!findings.length && same(before) === same(after)) continue;
     const direction = before.stage === after.stage ? 'unchanged' : after.stage === 'CLOSED' ? 'closed' : before.stage === 'CLOSED' ? 'reopened'
       : STAGE[before.stage] < STAGE[after.stage] ? 'advance' : 'regress';
-    changes.push({ id, before, after, direction, advancesWhileClaimed: !!before.claim && direction === 'advance', findings });
+    changes.push({ id, before, after, direction, advancesWhileClaimed: !!before.claim && direction === 'advance', findings, ...(held.has(id) && { held: held.get(id) }) });
   }
   return { changes, gaps };
 }

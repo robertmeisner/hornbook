@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 120" width="740" height="120" role="img" aria-labelledby="title">
-  <title id="title">How Hornbook works in four steps: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 130" width="740" height="130" role="img" aria-labelledby="title">
+  <title id="title">How a task gets done in four steps: an idea becomes a small task that another agent checks, an AI agent builds it on its own branch, an independent reviewer and your own checks test it, and once it is in, a person accepts the result or sends it back.</title>
   <style>
     text { font: 12px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1a1430 }
     .heading { font-size: 17px; font-weight: 700 }
@@ -17,24 +17,24 @@
     <linearGradient id="chroma" x2="100%" y2="100%"><stop stop-color="#ff2e88"/><stop offset="48%" stop-color="#7c5cff"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient>
     <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b2bd9"/></marker>
   </defs>
-  <rect x="1" y="1" width="738" height="118" rx="14" fill="#f6f2fb" stroke="url(#chroma)" stroke-width="2"/>
-  <rect class="shared" x="18" y="14" width="158" height="92" rx="8"/>
+  <rect x="1" y="1" width="738" height="128" rx="14" fill="#f6f2fb" stroke="url(#chroma)" stroke-width="2"/>
+  <rect class="shared" x="18" y="14" width="158" height="102" rx="8"/>
   <rect class="node" x="18" y="14" width="158" height="32" rx="8"/>
   <text x="97" y="35" class="node-label"><tspan x="97" dy="0">1. Plan</tspan></text>
-  <text x="30" y="64"><tspan x="30" dy="0">An idea becomes a</tspan><tspan x="30" dy="15">small task with clear</tspan><tspan x="30" dy="15">acceptance criteria.</tspan></text>
-  <path class="link" d="M179 76L197 76" marker-end="url(#head)"/>
-  <rect class="shared" x="200" y="14" width="158" height="92" rx="8"/>
+  <text x="30" y="64"><tspan x="30" dy="0">An idea becomes a</tspan><tspan x="30" dy="15">small task. Another</tspan><tspan x="30" dy="15">agent checks it</tspan><tspan x="30" dy="15">before the build.</tspan></text>
+  <path class="link" d="M179 81L197 81" marker-end="url(#head)"/>
+  <rect class="shared" x="200" y="14" width="158" height="102" rx="8"/>
   <rect class="node" x="200" y="14" width="158" height="32" rx="8"/>
   <text x="279" y="35" class="node-label"><tspan x="279" dy="0">2. Build</tspan></text>
   <text x="212" y="64"><tspan x="212" dy="0">An AI agent builds</tspan><tspan x="212" dy="15">the change on its</tspan><tspan x="212" dy="15">own branch.</tspan></text>
-  <path class="link" d="M361 76L379 76" marker-end="url(#head)"/>
-  <rect class="shared" x="382" y="14" width="158" height="92" rx="8"/>
+  <path class="link" d="M361 81L379 81" marker-end="url(#head)"/>
+  <rect class="shared" x="382" y="14" width="158" height="102" rx="8"/>
   <rect class="node" x="382" y="14" width="158" height="32" rx="8"/>
   <text x="461" y="35" class="node-label"><tspan x="461" dy="0">3. Check</tspan></text>
   <text x="394" y="64"><tspan x="394" dy="0">An independent</tspan><tspan x="394" dy="15">reviewer and your</tspan><tspan x="394" dy="15">own checks test it.</tspan></text>
-  <path class="link" d="M543 76L561 76" marker-end="url(#head)"/>
-  <rect class="shared" x="564" y="14" width="158" height="92" rx="8"/>
+  <path class="link" d="M543 81L561 81" marker-end="url(#head)"/>
+  <rect class="shared" x="564" y="14" width="158" height="102" rx="8"/>
   <rect class="node" x="564" y="14" width="158" height="32" rx="8"/>
   <text x="643" y="35" class="node-label"><tspan x="643" dy="0">4. Accept</tspan></text>
-  <text x="576" y="64"><tspan x="576" dy="0">A person accepts the</tspan><tspan x="576" dy="15">result, or sends it</tspan><tspan x="576" dy="15">back.</tspan></text>
+  <text x="576" y="64"><tspan x="576" dy="0">Once it is in, a</tspan><tspan x="576" dy="15">person accepts the</tspan><tspan x="576" dy="15">result, or sends it</tspan><tspan x="576" dy="15">back.</tspan></text>
 </svg>

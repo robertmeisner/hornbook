@@ -46,18 +46,18 @@ The first job may only read the repository. The second may only write to Pages. 
 | When this changes | Update this |
 |---|---|
 | The start message or the commands in the README's Quickstart | "Start with one message", word for word |
-| What `hb init` or `hb apply` writes, downloads or prints | "What it changes" (number of files, the files in `.codex`, the entry in Codex's own settings), "Start with one message" (how to commit the files), the list "Know four things before you start" in the README's Quickstart and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
+| What `hb init` or `hb apply` writes, downloads or prints | "What it changes" (number of files, the files in `.codex`, the entry in Codex's own settings), "Start with one message" (how to commit the files), the README's point on several hundred files under "The small print, in large print", the closed part "What the agent does next, and what changes in your project" of its Quickstart, and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
 | The platforms, Node.js or the coding tools it needs | "What it needs" and the small line under the first button |
-| On which systems the whole test suite must pass before a version is published | "What it needs" (Computer), the small line under the first button, and the platform line of the README |
+| On which systems the whole test suite must pass before a version is published | "What it needs" (Computer), the small line under the first button, the first sentence of the README's Quickstart, and the line on platforms in the closed part "Run the commands yourself instead" there |
 | Who approves, reviews or accepts after a normal setup | The first paragraph, "Your part", "The agents' part", and "Finished work arrives by itself" |
 | `hb component`, `hb upgrade`, `hb rollback`, `hb clean` or `hb uninstall` | "Add your own rules, skills and workflows", "What it needs" and "What it changes" (Taking it out) |
-| Whether `hb pump` or `hb monitor` goes on by itself, or which rules hb gives every chat | "What it changes" (Every chat, Taking it out), "Work goes on without you", and the second point of the README's list |
-| What the agents of a workflow may do, or whether they ask before a command | "No clicking “allow” all day", the sentences above the start message, and the second point of the README's list |
-| Spending limits, or how work on a subscription or on Codex counts | "You set the budget" and the third point of the README's list |
-| Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the fourth point of the README's list |
-| How a second, private workflow remote is set up, or what goes there | "Your tasks stay in your Git", step 2 and "Run the commands yourself" in "Start with one message", and the sentence before `apply` in the README's Quickstart |
+| Whether `hb pump` or `hb monitor` goes on by itself, or which rules hb gives every chat | "What it changes" (Every chat, Taking it out), "Work goes on without you", "Your other chats change too" in the README's Quickstart, and its point on several hundred files under "The small print, in large print" |
+| What the agents of a workflow may do, or whether they ask before a command | "No clicking “allow” all day", the sentences above the start message, and the README's point "The agents can do what you can do on this computer" under "The small print, in large print" |
+| Spending limits, or how work on a subscription or on Codex counts | "You set the budget", the README's point "The spending limit may not cover you" under "The small print, in large print", and step 4 of the closed part "What the agent does next, and what changes in your project" of its Quickstart |
+| Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and "Updates need Claude Code" in the README's Quickstart |
+| How a second, private workflow remote is set up, or what goes there | "Your tasks stay in your Git", step 2 and "Run the commands yourself" in "Start with one message", and in the README's Quickstart step 3 of the closed part "What the agent does next, and what changes in your project" and the point on your Git remote below the commands |
 | A heading of the guide that a link points to | The link. `check.py` does not open links to GitHub |
-| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`: run `node scripts/product-pictures.mjs`, as the next part says. The README shows the same files |
+| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`: run `node scripts/product-pictures.mjs`, as the next part says. The README shows the two `live-*` files |
 | How a task is checked, what saves tokens, or the share of the cache | "A thorough process that saves tokens". Its row in `sources.md` says how the share was counted |
 | The colours of the Dark theme, `DARK` in `src/ui-shell.mjs` | The same names in `:root` of `style.css`, which `test/site.test.mjs` compares, then the values in `404.html` and `share.html`, and `share.jpg` |
 | The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.jpg` |

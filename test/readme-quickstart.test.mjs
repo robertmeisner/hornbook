@@ -47,8 +47,7 @@ test('the Quickstart leads with the chat prompt', () => {
 });
 
 test('diagrams regenerate byte for byte', () => {
-  const paths = ['architecture', 'workflow', 'how-it-works', 'before-after',
-    'how-it-works-narrow', 'before-after-narrow'].map(name => new URL(`../docs/assets/readme-${name}.svg`, import.meta.url));
+  const paths = ['architecture', 'workflow', 'how-it-works', 'how-it-works-narrow'].map(name => new URL(`../docs/assets/readme-${name}.svg`, import.meta.url));
   const before = paths.map(path => readFileSync(path, 'utf8'));
   const result = spawnSync(process.execPath, ['scripts/readme-graphics.mjs'], { encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);

@@ -186,7 +186,6 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   const live = inside(await wait('/p/shop/live', (h) => h.includes('Pump:') && h.includes('piles up here')));
   const lines = ['Last 3 days: 1 task started and 1 landed per day. Last 24 hours: 1 started and 0 landed, so landing is behind. At 1 a day, the tasks from READY to VERIFY take about 8 days.', 'Bottleneck: landing. Fewer tasks landed than started 2 days running.', 'Ready: 4 waiting, about 6 days at this pace.'], way = said(partOf(live, 'way'));
   for (const line of [...lines, 'piles up here']) assert.ok(way.includes(line), `From idea to done tells: ${line}\n${way}`);
-  assert.match(way, /^From idea to done On each arrow:/, 'the heading of the stations and the line under it');
   assert.match(thingIn(live, 'station:Ready').says, /piles up here/, 'the mark stands at its station');
   assert.match(said(live), /Pump: running, up to 2 builds and 1 groom/);
   assert.match(thingIn(live, `run:${ID(1)}`).says, /over usual by 30 min/);
@@ -195,6 +194,7 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   const now = await page.now('?project=shop'), history = JSON.parse((await page.get('/hb-ui/fun/history.json?project=shop')).body), at = time.ms() - 20 * 60000;
   const then = said(draw(stateAt(now, history, at), { at, history }));
   assert.match(then, /DH-1/, 'the replay shows that time');
+  assert.match(then, /From idea to done On each arrow: tasks in the last hour/, 'the heading of the stations and the line under it');
   for (const only of [...lines, 'piles up here', 'Pump:', 'over usual', 'Approve']) assert.ok(!then.includes(only), `known for now only: ${only}`);
 });
 

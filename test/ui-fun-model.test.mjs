@@ -232,6 +232,22 @@ test('DH-3081: a 3D world tells a build on another computer as an agent whose ca
   assert.equal(sentence(stateAt(built, story(), Date.parse(at))), 'No workflow is running.');
 });
 
+test('the card of what waits for a person lists each thing with what to do and leads to it, and calls no result an open question', () => {
+  const row = (id, title, stage) => ({ id, title, stage, priority: null, holder: null });
+  const accept = { task: 'DH-7', what: 'Accept result', action: 'Accept' }, answer = { task: 'DH-2', what: 'Answer groom question', action: 'Answer' }, gone = { task: 'DH-9', what: 'the shop is open', action: 'Check' };
+  const own = (waits) => project({ waiting: waits.length, waits, tasks: [row('DH-7', 'Opening hours', 'ACCEPTANCE'), row('DH-2', 'Prices', 'REFINING')] });
+  const mill = project({ key: 'mill', name: 'mill', waiting: 1, waits: [accept], tasks: [row('DH-7', 'Grind rye', 'ACCEPTANCE')] });
+  const card = (answer, key = 'shop') => { const c = aboutThing('needs', { ...facts(answer, { key }), finished: finishedWork([]), project: key }); assert.doesNotMatch(JSON.stringify(c), /question/i); return c; };
+  for (const [what, one, name, href] of [['one project', card(now(own([accept]))), 'DH-7', '/p/shop/task/DH-7'], ['all projects', card(now(own([]), mill), null), 'mill:DH-7', '/p/mill/task/DH-7']])
+    assert.deepEqual([one.name, one.href, one.links, one.lines], ['1 thing for you', href, [], [['Accept', what === 'one project' ? `${name} Opening hours` : `${name} Grind rye`]]], what);
+  const many = card(now(own([accept, answer, gone])));
+  assert.deepEqual([many.name, many.href], ['3 things for you', '/p/shop/live?world=plain#part-first']);
+  assert.deepEqual(many.links, [{ id: 'task:DH-7', words: 'Accept: DH-7 Opening hours' }, { id: 'task:DH-2', words: 'Answer: DH-2 Prices' }], 'each opens the card of its task');
+  assert.deepEqual(many.lines, [['Check', 'DH-9']], 'one whose task has no card here is still told');
+  assert.deepEqual(card(now(own([accept]), mill), null).links.map((l) => l.id), ['task:shop:DH-7', 'task:mill:DH-7'], 'the same number in two projects is two things');
+  const unnamed = card(now(project({ waiting: 2 }))); assert.deepEqual([unnamed.name, unnamed.links, unnamed.lines, unnamed.href], ['2 things for you', [], [], '/p/shop/live?world=plain#part-first']);
+});
+
 test('DH-3112: at every moment of the replay a backlog that cannot be read gives a dash at each station, and the project beside it is counted', () => {
   const lost = { key: 'dark', name: 'dark', tasks: null, waiting: null, unknown: [UNREADABLE] }, tasks = [{ id: 'DH-1', title: 'One', stage: 'READY' }], T = Date.parse('2026-12-20T10:00:00.000Z');
   const record = (key, unknown = []) => ({ key, name: key, events: [], landing: null, tasks: {}, unknown }), built = { ...record('dark', [UNREADABLE]), events: [{ kind: 'run-started', id: 'a', task: 'DH-7', workflow: 'hornbook-task', name: 'Build', at: '2026-12-20T09:00:00.000Z' }] };

@@ -10,8 +10,9 @@ import { withPage } from '../src/ui-inspect.mjs';
 import { moments } from '../components/fun-worlds/sample.js';
 import { worldFacts, worldMoments } from '../src/ui-assets/fun/world-facts.mjs';
 import template from '../components/fun-worlds/worlds/_template/index.js';
-import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
-import { finishedWork } from './fun-world-scene.mjs';
+import { saysWhatItLeavesOut, waiting } from './fun-world-crowd.mjs';
+import { finishedWork, Scene } from './fun-world-scene.mjs';
+import { labelWords } from '../components/fun-worlds/stage/label-words.js';
 import { findBrowser, findFullBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { ID, clock, project, row, serve, worldsFolder } from './ui-fun-fixture.mjs';
 
@@ -49,6 +50,17 @@ for (const world of WORLDS) test(`the world ${world} plays several projects with
   assert.match(out, new RegExp(`shown ${Object.keys(moments).length * 3} moments`), 'every moment of the sample in the three pictures, several projects among them');
   // The time is measured with the real clock, so on a busy computer it says nothing about the world. Every other point counts.
   assert.doesNotMatch(out, /^ {2}- (?!Making the world took )/m);
+});
+
+for (const world of WORLDS) test(`in the world ${world} the label of what waits says what to do when it is one thing, and how many when it is three`, async () => {
+  const def = (await import(`../components/fun-worlds/worlds/${world}/index.js`)).default, [{ key, title }] = moments.usual.state.tasks;
+  for (const tall of [false, true]) for (const [n, says] of [[1, tall ? `1 for you · Accept ${key}` : `1 for you · Accept: ${title}`], [3, '3 for you']]) {
+    const sample = waiting(moments.usual, n), scene = new Scene(def, sample, { tall });
+    try {
+      const thing = scene.things().get('needs'), { head, text } = thing.words ?? labelWords('needs', { state: sample.state }, tall);
+      assert.equal(`${head} ${text}`.trim(), says, `${n} waiting, ${tall ? 'on a phone' : 'on a wide page'}`);
+    } finally { scene.end(); }
+  }
 });
 
 let lookup;

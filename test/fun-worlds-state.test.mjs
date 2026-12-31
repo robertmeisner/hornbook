@@ -53,6 +53,10 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
   }
   const { state } = facts(now(busy));
   assert.deepEqual(state.alarms.map((a) => [a.kind, a.target]), [['failed', 'landing'], ['stopped', 'agent:b'], ['needs', 'needs']], 'the run that failed has no place in a world, so only the page names it');
+  const asked = (waits) => facts(now({ ...busy, waits })).state.alarms.map((a) => [a.kind, a.task, a.title, a.action]).slice(2);
+  assert.deepEqual(state.alarms.slice(0, 2).map((a) => [a.task, a.title, a.action]), [[null, null, null], [null, null, null]], 'only what waits asks for something');
+  assert.deepEqual(asked([{ task: 'DH-7', what: 'Accept result', action: 'Accept' }, { task: 'DH-2', what: 'Answer groom question', action: 'Answer' }, { task: 'DH-99', what: 'look at it' }]),
+    [['needs', 'DH-7', null, 'Accept'], ['needs', 'DH-2', 'The task DH-2', 'Answer'], ['needs', 'DH-99', null, 'Look at']], 'a title nobody knows is not made up');
   assert.deepEqual([state.done.count, state.done.today, count(state, 'done'), count(state, 'version')], [3, 1, 3, null]);
   assert.deepEqual(state.tasks.filter((t) => ['build', 'review'].includes(t.station)).map((t) => [t.key, t.station, t.agent, t.stopped]), [['DH-3', 'build', 'agent:a', false], ['DH-4', 'review', 'agent:b', true], ['DH-8', 'review', null, false]]);
   const seven = state.tasks.find((t) => t.key === 'DH-7');
@@ -168,6 +172,8 @@ test('DH-2949: all projects are one picture with the sums of the plain page, and
   assert.deepEqual(flows.map((f) => [f.id, f.count]), facts(now(busy)).flows.map((f) => [f.id, 2 * f.count]), 'both histories went the same ways');
   assert.deepEqual([state.project.release, all(three({ release: 'rel-2' })).state.project.release], ['rel-1', null], 'one version only where all use it');
   assert.deepEqual(state.alarms.map((a) => a.target), ['landing', 'agent:shop:b', 'needs']);
+  const { alarms } = all(three({}, { waits: [{ task: 'DH-3', what: 'Approve READY', action: 'Approve' }] })).state;
+  assert.deepEqual(alarms.slice(2).map((a) => [a.task, a.title, a.action]), [['shop:DH-2', 'The task DH-2', 'Look at'], ['yard:DH-3', 'The task DH-3', 'Approve']], 'each begins with its project');
 });
 
 test('DH-2949: of several landings the failed one is shown before the oldest, and its words name how many others are under way', () => {

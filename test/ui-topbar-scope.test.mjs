@@ -103,6 +103,8 @@ test('no view, no page not found, no help and no card of a 3D world links an old
   const state = { project: { needsYou: 1, release: 'rel-1' }, stations: [{ key: 'build', name: 'Building', count: 1, known: true, tasks: [] }, { key: 'version', name: 'Versions', tasks: [] }], agents: [], tasks: [], others: [], landing: null };
   const lead = { needs: ['/live?world=plain#part-first', '/p/shop/live?world=plain#part-first'], 'station:build': ['/live?world=plain#part-projects', '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], 'way:build>version': ['/live?world=plain#part-projects', null],
     'station:version': ['/live?world=plain', '/p/shop/setup'], 'version:rel-1': ['/live?world=plain', '/p/shop/setup'], 'day:2026-12-20': ['/live?world=plain#part-done', '/p/shop/tasks?layout=board#stage-DONE'] };
+  // With the thing known, one that waits leads to its own task, which for all projects begins with the project.
+  for (const [key, task] of [[null, 'shop:DH-7'], ['shop', 'DH-7']]) assert.equal(aboutThing('needs', { state: { ...state, alarms: [{ kind: 'needs', target: 'needs', words: '', task, title: null, action: 'Accept' }] }, flows: [], finished: { days: [] }, project: key, world: 'city' }).href, '/p/shop/task/DH-7');
   for (const [id, [all, one]] of Object.entries(lead)) for (const [key, to] of [[null, all], ['shop', one]]) {
     const { href } = aboutThing(id, { state, flows: [], finished: { days: [day] }, project: key, world: 'city' });
     if (to) assert.equal(href, to, `${id} of ${key ?? 'all projects'}`); else assert.deepEqual(old(`href="${href}"`), []);

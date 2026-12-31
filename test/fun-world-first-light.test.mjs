@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
-import { saysWhatItLeavesOut } from './fun-world-crowd.mjs';
+import { crowded, saysWhatItLeavesOut, waiting } from './fun-world-crowd.mjs';
 import { actOf, finishedWork, pageOf, Scene } from './fun-world-scene.mjs';
 
 const SHARED = '../components/fun-worlds/', HOME = `${SHARED}worlds/first-light/`;
@@ -19,7 +19,7 @@ async function play({ tall = false, still = false, look = 'dark', finished }) {
   return { act, live: act.live,
     tell({ state, flows, since = null }, told = [], fast = false) {
       work = state.work; act.tell({ state, flows, since, moments: told.map((m) => ({ ...m, nth: 1 })), fast, instant: !told.length }); },
-    run(seconds, { step = 0.1, each = () => {} } = {}) { for (let i = 0; i < seconds / step; i++) { act.frame(step, { px: 1300, work, pace: 1 }); each(); } } };
+    run(seconds, { step = 0.1, pace = 1, each = () => {} } = {}) { for (let i = 0; i < seconds / step; i++) { act.frame(step, { px: 1300, work, pace }); each(); } } };
 }
 /** Plays `use` once in every shape of page with one book of finished work, and takes the world down. */
 async function onBoth(finished, use, more = {}) {
@@ -102,15 +102,18 @@ test('a landing that failed leaves the way of light in its own colours, for noth
 });
 
 // ----- reduced motion, and finished work that is lit -----
-test('the label of what waits for the person has every one of its gems as something to keep off', async () => {
-  const { Spots } = await import(`${SHARED}stage/spots.js`), sample = structuredClone(moments.failed); sample.state.project.needsYou = 3;
-  await onBoth(book(sample), (p, shape) => {
+test('the label of what waits for the person has every one of its gems as something to keep off, and each of them answers a pointer', async () => {
+  const { Spots } = await import(`${SHARED}stage/spots.js`);
+  for (const n of [1, 3, 5]) { const sample = waiting(moments.usual, n); await onBoth(book(sample), (p, shape) => {
     p.tell(sample); p.run(2); p.act.camera.position.set(0, 0, 90); p.act.camera.updateMatrixWorld();
     const spots = new Spots(), [w, h] = shape === 'phone' ? [390, 844] : [1440, 900];
-    spots.read({ act: p.act, book: null, w, h, names: new Set() }); const others = spots.obstacles().filter(([, , , id]) => id !== 'needs');
-    const gems = p.live.waits.holds().map(([x, y, z]) => spots.project(x, y, z, {})); assert.equal(gems.length, 3, shape);
-    for (const g of gems) assert.ok(others.some(([x, y, r]) => Math.hypot(x - g.x, y - g.y) < 1 && r > 3), `${shape}: a gem that its own label may cover`);
-  });
+    spots.read({ act: p.act, book: book(sample), w, h, names: new Set() }); const others = spots.obstacles().filter(([, , , id]) => id !== 'needs');
+    const gems = p.live.waits.holds().map(([x, y, z]) => spots.project(x, y, z, {})); assert.equal(gems.length, n, shape);
+    for (const g of gems) {
+      assert.ok(others.some(([x, y, r]) => Math.hypot(x - g.x, y - g.y) < 1 && r > 3), `${shape}: a gem that its own label may cover`);
+      for (const [touch, reach] of [[false, 9], [true, 26]]) assert.equal(spots.under(g.x, g.y, { reach, most: 1, touch })[0]?.id, 'needs', `${shape}, ${n}: ${touch ? 'a finger' : 'the mouse'} finds it`);
+    }
+  }); }
 });
 // What the panel's page lays over the picture, measured there at both widths: its buttons, the sentence and the time line.
 const WALLS = {
@@ -124,6 +127,16 @@ test('on the page of the panel the finished count has its place in the free part
     const done = scene.things().get('station:done'), { x, y } = scene.look(null, walls).spot(done.anchor ?? done.at), [l, t, r, b] = scene.free, says = `${shape}, ${name}: ${x}, ${y}`;
     assert.ok(x > l + 30 && x < r - 30 && y > t + 40 && y < b, `${says}: with room for the words over it`);
     for (const [left, top, right, bottom] of walls) assert.ok(x < left || x > right || y - 40 > bottom || y < top, `${says}: not under a part of the page`);
+    scene.end();
+  }
+});
+test('up to five things that wait stand whole inside the first picture, clear of what the page lays over it', async () => {
+  const def = { id: 'first-light', name: 'First Light', ...(await part('index')).default };
+  for (const [shape, tall] of SHAPES) for (const n of [1, 2, 3, 4, 5]) {
+    const scene = new Scene(def, waiting(moments.usual, n), { tall, still: true }), gems = scene.live.waits.holds(); scene.look(null, WALLS[shape]); assert.equal(gems.length, n);
+    const [l, t, r, b] = scene.free;
+    gems.forEach(([x, y, z, size], i) => { const s = scene.spot({ x, y, z }), far = size * s.unit, says = `${shape}, gem ${i + 1} of ${n}: ${s.x}, ${s.y} and ${far} around it, free is ${scene.free}`;
+      assert.ok(s.x - far >= l && s.x + far <= r && s.y - far >= t && s.y + far <= b, says); });
     scene.end();
   }
 });
@@ -283,5 +296,104 @@ test('every finished task has a star of its own, the newest nearest to the prism
 });
 test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', async () => {
   const { default: light } = await part('index'); saysWhatItLeavesOut(light, { most: 420 });
+  saysWhatItLeavesOut(light, { most: 415, asks: 5 });                // what waits for the person is drawn first and takes its places from the crowd
   saysWhatItLeavesOut(light, { station: 'landing', most: 12 });      // in the glass of the prism
+});
+
+// ----- what waits and what is chosen come before the crowd -----
+/** The gems of the last picture as { x, y, z, size, tint }, and the glows as { x, y, z, col }. */
+function drawnGems({ live }) {
+  const { mesh, data } = live.crew.gems, m = mesh.instanceMatrix.array, t = data.aTint.array;
+  return Array.from({ length: mesh.count }, (_, i) => ({ x: m[i * 16 + 12], y: m[i * 16 + 13], z: m[i * 16 + 14], size: Math.hypot(...m.slice(i * 16, i * 16 + 3)), tint: [...t.slice(i * 3, i * 3 + 3)] }));
+}
+const lightsOf = ({ geometry, data }, place, colour) => Array.from({ length: geometry.instanceCount }, (_, i) => { const p = data[place].array, c = data.aCol.array;
+  return { x: p[i * 4], y: p[i * 4 + 1], z: p[i * 4 + 2], ours: Math.hypot(c[i * 4] - colour.r, c[i * 4 + 1] - colour.g, c[i * 4 + 2] - colour.b) < 0.01 }; });
+test('with 450 open tasks everything that waits for the person, its light and the chosen task are drawn', async () => {
+  for (const station of ['ready', 'idea']) for (const n of [1, 5]) { const sample = waiting(crowded(450, station), n); await onBoth(book(sample), (p, shape) => {
+    const { act: { kit }, live, tell, run } = p, id = 'task:MANY-449'; tell(sample); kit.chosen = id; run(3); const when = `${shape}, ${station}, ${n} waiting`;
+    const gems = drawnGems(p), { amber } = kit.ink, { at } = live.crew.tasks.get(id), all = gems.filter((g) => far({ x: g.tint[0], y: g.tint[1], z: g.tint[2] }, { x: amber.r, y: amber.g, z: amber.b }) < 0.01);
+    assert.equal(all.length, n, `${when}: an amber gem for each`); assert.ok(gems.some((g) => far(g, at) < 0.01), `${when}: the chosen gem`);
+    const seen = kit.seen(amber).clone(), glows = lightsOf(kit.lights.glows, 'aPos', seen), pillars = lightsOf(kit.lights.beams, 'aA', seen);
+    for (const g of all) { assert.equal(glows.filter((l) => l.ours && far(l, g) < 0.01).length, 2, `${when}: its rings and its glow`);
+      assert.ok(pillars.some((l) => l.ours && far(l, g) < 0.01), `${when}: its pillar`); }
+    assert.ok(lightsOf(kit.lights.glows, 'aPos', seen).some((l) => far(l, at) < 0.01), `${when}: the light of the chosen gem`);
+  }); }
+});
+test('the chosen task of a big pile is as large as one in work, also on its way, and every other gem keeps its place', async () => {
+  const sample = crowded(370, 'ready'), id = 'task:MANY-200', next = structuredClone(sample); next.state.tasks.find((t) => t.id === id).station = 'build';
+  await onBoth(book(sample), ({ act: { kit }, live, tell, run, act }, shape) => {
+    tell(sample); run(2); const places = () => live.things().filter((t) => t.id.startsWith('task:') && t.id !== id).map((t) => [t.id, t.at.x, t.at.y, t.at.z].join()), before = places();
+    const of = () => { const { at } = live.crew.tasks.get(id); return drawnGems({ live }).find((g) => far(g, at) < 0.01).size; }, small = of(), { t } = kit;
+    kit.chosen = id; run(3); assert.ok(of() >= 0.59 * 1.5, `${shape}: ${of()} beside ${small}`); assert.ok(of() >= small * 2, shape);
+    kit.t = t; act.frame(0, { px: 1300, work: 0, pace: 1 }); assert.deepEqual(places(), before, `${shape}: no other gem moved`);
+    let least = Infinity; tell(next, [{ kind: 'move', target: id, task: id.slice(5), from: 'ready', to: 'build', time: next.state.time }]); run(4, { each: () => { least = Math.min(least, of()); } });
+    assert.ok(least >= 0.59 * 1.5, `${shape}: on its way it is never smaller than ${least}`);
+  });
+});
+
+// ----- one short darkness for what waits -----
+/** A new page: what was played last is forgotten. */
+const forget = async () => (await import(`${HOME}veil.js`).catch(() => ({}))).forget?.();
+const dark = ({ live }) => live.veil?.dark ?? 0, one = waiting(moments.usual, 1);
+/** Plays on and says how dark it was at most and is now, for how long it was, the largest step between two pictures, and for how long other names stood back. */
+function watch(p, seconds = 5, pace = 1) {
+  let most = 0, last = 0, now = 0, step = 0, hushed = 0, was = dark(p);
+  p.run(seconds, { step: 0.05, pace, each: () => { now += 0.05; const d = dark(p); most = Math.max(most, d); step = Math.max(step, Math.abs(d - was)); was = d; if (d > 0) last = now; if (p.live.quiet) hushed += 0.05; } });
+  return { most, last, now: was, step, hushed };
+}
+const later = (sample, seconds, more = {}) => ({ ...sample, state: { ...sample.state, ...more, time: sample.state.time + seconds * 1000 } });
+const alarm = (kind) => ({ ...one, state: { ...one.state, alarms: [{ kind, target: 'landing', words: 'It went wrong', task: null, title: null, action: null }, ...one.state.alarms] } });
+const beside = (more) => ({ ...one, state: { ...one.state, others: one.state.others.map((o) => ({ ...o, ...more })) } });
+const needs = (time) => [{ kind: 'needs', target: 'needs', count: 1, time }];
+const NONE = [
+  ['nothing waits', waiting(moments.usual, 0)], ['nobody knows whether something waits', { ...one, state: { ...one.state, project: { ...one.state.project, needsYou: null }, alarms: [] } }],
+  ['a test failed', alarm('failed')], ['an agent stopped', alarm('stopped')], ['a test failed in another project', beside({ failed: 1 })], ['an agent stopped in another project', beside({ stopped: 1 })],
+  ['a task is chosen', one, { before: (p) => { p.act.kit.chosen = one.state.tasks[0].id; } }], ['finished work is lit', one, { before: (p) => p.live.finished([`task:${one.finished[3].id}`]) }],
+  ['it is the past', { ...one, state: { ...one.state, past: true } }], ['it is the replay', one, { pace: 2.6 }], ['the look is light', one, { look: 'light' }], ['motion is reduced', one, { still: true }],
+];
+test('the world gets dark once around what waits when it opens, only the names of what waits stay, and within about four seconds all is back', async () => {
+  for (const n of [1, 5]) { const sample = waiting(moments.usual, n); for (const [shape, tall] of SHAPES) {
+    await forget(); const p = await play({ tall, finished: book(sample) });
+    try {
+      p.tell(sample); const { most, last, now, step, hushed } = watch(p, 6), when = `${shape}, ${n} waiting`; assert.ok(most > 0.9, `${when}: as dark as ${most}`);
+      assert.ok(last > 2 && last < 4.3 && now === 0, `${when}: over after ${last} seconds`); assert.ok(step < 0.2, `${when}: no jump, ${step}`);
+      assert.ok(hushed > 2 && hushed < 4.3 && !p.live.quiet, `${when}: the other names stood back for ${hushed} seconds`);
+    } finally { p.act.dispose(); }
+  } }
+});
+for (const [why, sample, { before = () => {}, pace = 1, look = 'dark', still = false } = {}] of NONE) test(`it does not get dark when ${why}`, async () => {
+  for (const [shape, tall] of SHAPES) {
+    await forget(); const p = await play({ tall, look, still, finished: book(sample) });
+    try { p.tell(sample); before(p); assert.equal(watch(p, 5, pace).most, 0, `${shape}: when the world opens`);
+      const news = later(sample, 90); p.tell(news, needs(news.state.time)); assert.equal(watch(p, 5, pace).most, 0, `${shape}: when something new waits`); } finally { p.act.dispose(); }
+  }
+});
+test('it gets dark again when something new waits, but not within a minute', async () => {
+  await forget(); const p = await play({ finished: book(one) }), tell = (seconds, moments = []) => { const next = later(one, seconds); p.tell(next, moments.length ? needs(next.state.time) : []); return watch(p).most; };
+  try {
+    assert.ok(tell(0) > 0.9, 'when it opens'); assert.equal(tell(30, ['needs']), 0, 'half a minute later'); assert.equal(tell(70), 0, 'nothing new'); assert.ok(tell(75, ['needs']) > 0.9, 'after the minute');
+    assert.equal(tell(120, ['needs']), 0, 'the minute counts from the last one');
+  } finally { p.act.dispose(); }
+  const back = await play({ finished: book(one) }), late = await play({ finished: book(one) });
+  try { back.tell(later(one, 130)); assert.equal(watch(back).most, 0, 'who comes back to the world within the minute sees none'); back.act.dispose();
+    late.tell(later(one, 200)); assert.ok(watch(late).most > 0.9, 'and later one'); } finally { late.act.dispose(); }
+});
+test('a turned phone gets dark no second time, and a darkness under way goes on in it', async () => {
+  await forget(); const first = await play({ finished: book(one) }); first.tell(one); watch(first);
+  const turned = await play({ tall: true, finished: book(one) }); turned.tell(later(one, 600)); first.act.dispose(); assert.equal(watch(turned).most, 0, 'ten minutes later'); turned.act.dispose();
+  await forget(); const begun = await play({ finished: book(one) }); begun.tell(one); begun.run(1); const was = dark(begun); assert.ok(was > 0.9, `under way, as dark as ${was}`);
+  const on = await play({ tall: true, finished: book(one) }); on.tell(one); begun.act.dispose();
+  try { on.run(0.05, { step: 0.05 }); assert.ok(Math.abs(dark(on) - was) < 0.2, `${dark(on)} after ${was}`); const { last, now } = watch(on); assert.ok(last < 3.2 && now === 0, `over after ${last} more seconds`); } finally { on.act.dispose(); }
+});
+test('a world that nobody saw has played nothing', async () => {
+  await forget(); const unseen = await play({ finished: book(one) }); unseen.tell(one); unseen.act.dispose();
+  const p = await play({ finished: book(one) }); try { p.tell(one); p.tell(one); assert.ok(watch(p).most > 0.9, 'so it plays now'); } finally { p.act.dispose(); }
+});
+test('a darkness under way ends softly and soon when something else counts more', async () => {
+  for (const [why, stop] of [['a task is chosen', (p) => { p.act.kit.chosen = one.state.tasks[0].id; }], ['a test failed', (p) => p.tell(alarm('failed'), [{ kind: 'test-failed', target: 'landing', files: [], time: one.state.time }])],
+    ['nothing waits any more', (p) => p.tell(waiting(moments.usual, 0))]]) {
+    await forget(); const p = await play({ finished: book(one) });
+    try { p.tell(one); p.run(1.2); const was = dark(p); assert.ok(was > 0.9, why); stop(p); const { most, last, now, step } = watch(p, 3);
+      assert.ok(most <= was && last > 0.3 && last < 1.4 && now === 0 && step < 0.2, `${why}: it takes ${last} seconds, with no step over ${step}`); } finally { p.act.dispose(); }
+  }
 });

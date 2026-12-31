@@ -5,13 +5,17 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import test, { after, before, describe } from 'node:test';
 import { servePage } from './fun-stage-page.mjs';
+import { crowded, waiting } from './fun-world-crowd.mjs';
 import { findBrowser, inPage, openBrowser } from './ui-drawn-browser.mjs';
+import { moments } from '../components/fun-worlds/sample.js';
 
-const there = existsSync(new URL('../components/fun-worlds/worlds/first-light/index.js', import.meta.url));
+const HOME = '/components/fun-worlds/worlds/first-light/', there = existsSync(new URL('../components/fun-worlds/worlds/first-light/index.js', import.meta.url));
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null, page = null;
-/** Opens the page with the world and runs `fn(arg, { stage, drawn })` in it; drawn(n) waits until n more pictures came. A page that cannot start says why. */
+/** Opens the page with the world and runs `fn(arg, { stage, drawn, own })` in it; drawn(n) waits until n more pictures came. A page that cannot start says why.
+ * own(): makes the world anew and hands out what only it knows: { live, spot(at, size), go(seconds, shown) }. From then on the test moves the world's clock:
+ * go() plays so many seconds in pictures 50 ms apart; without `shown` the graphics card rests meanwhile, and only the last two are drawn. */
 const inWorld = (address, fn, arg = null, width = 1440) => {
   assert.ok(there, 'the world First Light is there: components/fun-worlds/worlds/first-light/index.js');     // else the page would wait for it
   return inPage(browser, `${page.url}?direct=1&calm=1&look=dark&world=first-light&${address}`, { width, scheme: 'dark', motion: 'no-preference' },
@@ -20,7 +24,17 @@ const inWorld = (address, fn, arg = null, width = 1440) => {
         await new Promise((r) => requestAnimationFrame(r)); } };
       await until(() => window.fun.ready); const { stage } = window.fun;
       const drawn = async (n) => { const from = stage.info().pictures; await until(() => stage.info().pictures >= from + n); };
-      return (${fn})(arg, { stage, drawn });
+      const own = async () => {
+        const def = (await import('${HOME}index.js')).default, make = def.create; let live, given; def.create = (g) => live = make(given = g);
+        await stage.world('_template'); await stage.world('first-light'); def.create = make; const { camera, renderer, kit } = given, { render } = renderer, canvas = document.querySelector('canvas');
+        const ask = window.requestAnimationFrame.bind(window); let step = 0, clock = performance.now(), frame = 0;
+        window.requestAnimationFrame = (fn) => ask((ms) => { if (ms !== frame) { frame = ms; clock += step; } fn(clock); });
+        const pictures = async (n) => { step = 50; await drawn(n); step = 0; };
+        return { live, kit, async go(seconds, shown = false) { const n = Math.max(2, Math.round(seconds * 20)); if (!shown && n > 2) { renderer.render = () => {}; await pictures(n - 2); renderer.render = render; } await pictures(shown ? n : 2); },
+          spot(at, size) { const p = new kit.THREE.Vector3(at.x, at.y, at.z), deep = p.clone().applyMatrix4(camera.matrixWorldInverse).z, s = p.project(camera), { clientWidth: w, clientHeight: h } = canvas;
+            return { x: (s.x + 1) * w / 2, y: (1 - s.y) * h / 2, r: size * h / 2 / -deep / Math.tan(camera.fov * Math.PI / 360) }; } };
+      };
+      return (${fn})(arg, { stage, drawn, own });
     }`, arg);
 };
 
@@ -51,6 +65,70 @@ describe('the world First Light, drawn', { skip: lookup.reason ?? false }, () =>
         assert.equal(chosen, id, `${what} answers when it is pointed at`);
       }
       assert.deepEqual([seen.errors, seen.failed], [[], []]);
+    });
+  }
+
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    test(`each of the gems that wait answers a click and a finger, ${width} pixels wide, one alone and five`, async () => {
+      const seen = await inWorld(`still=1&size=${width}x${height}`, async (samples, { stage, own }) => {
+        const { live, spot, go } = await own(), canvas = document.querySelector('canvas'), out = []; let time = 1000; canvas.setPointerCapture = () => {};
+        const send = (type, pointerType, { x, y }) => { const e = new PointerEvent(type, { pointerId: 1, pointerType, clientX: x, clientY: y, bubbles: true });
+          Object.defineProperty(e, 'timeStamp', { value: time }); canvas.dispatchEvent(e); };
+        for (const sample of samples) {
+          fun.show(sample); await go(0.5);
+          for (const [x, y, z, size] of live.waits.holds()) for (const hand of ['mouse', 'touch']) {
+            const at = spot({ x, y, z }, size); send('pointerdown', hand, at); time += 40; send('pointerup', hand, at); time += 5000; out.push({ of: live.waits.n, hand, ...at, chosen: fun.chosen.at(-1) }); stage.choose(null);
+          }
+        }
+        return { out, errors: fun.errors, failed: fun.failed };
+      }, [1, 5].map((n) => waiting(moments.usual, n)), width);
+      assert.equal(seen.out.length, 12); assert.deepEqual([seen.errors, seen.failed], [[], []]);
+      for (const { of, hand, x, y, r, chosen } of seen.out) { const says = `${hand}, one of ${of} at ${x}, ${y} with ${r} around it`;
+        assert.ok(x - r > 0 && x + r < width && y - r > 0 && y + r < height, `${says}: whole in the picture`); assert.equal(chosen, 'needs', says); }
+    });
+
+    test(`the chosen one of 370 tasks is the largest of its pile, ${width} pixels wide, its label keeps off it, and both stay in sight until the review`, async () => {
+      const sample = crowded(370, 'ready'), id = 'task:MANY-200', at = (station) => { const s = structuredClone(sample); s.state.tasks.find((t) => t.id === id).station = station; return s; };
+      const rows = await inWorld(`still=1&size=${width}x${height}`, async ({ sample, id, steps }, { stage, own }) => {
+        fun.show(sample); const { live, spot, go } = await own(), rows = [];
+        const look = (when) => {
+          const { mesh } = live.crew.gems, m = mesh.instanceMatrix.array, gem = live.crew.tasks.get(id).at, own = spot(gem, 1), sizes = Array.from({ length: mesh.count }, (_, i) => ({ size: m[i * 16], own: Math.hypot(m[i * 16 + 12] - gem.x, m[i * 16 + 13] - gem.y, m[i * 16 + 14] - gem.z) < 0.01 }));
+          const size = sizes.find((g) => g.own)?.size ?? 0; rows.push({ when, size, others: Math.max(...sizes.filter((g) => !g.own).map((g) => g.size)), x: own.x, y: own.y, r: own.r * size, label: stage.info().labels.find((l) => l.id === id) ?? null });
+        };
+        await go(0.5); stage.choose(id); await go(5); look('ready');
+        for (const [to, next] of steps) { fun.show(next, [{ kind: 'move', target: id, task: id.slice(5), to, time: next.state.time }]); await go(5); look(to); }
+        return rows;
+      }, { sample, id, steps: [['build', at('build')], ['review', at('review')]] }, width);
+      assert.equal(rows.length, 3); assert.ok(rows[0].size >= 0.59 * 1.5 && rows[0].size >= rows[0].others * 1.8, `the largest of its pile: ${rows[0].size} beside ${rows[0].others}`);
+      for (const { when, x, y, r, label } of rows) {
+        assert.ok(x - r > 0 && x + r < width && y - r > 0 && y + r < height, `${when}: in sight at ${x}, ${y}`); assert.match(label?.text ?? 'no label', /MANY-200/, when);
+        const [l, t, right, b] = label.box, far = Math.hypot(Math.max(l - x, 0, x - right), Math.max(t - y, 0, y - b)); assert.ok(far >= r * 0.9, `${when}: the label at ${label.box} covers the gem at ${x}, ${y} with ${r} around it`);
+      }
+    });
+
+    test(`the picture gets dark around what waits and light again, ${width} pixels wide, and what waits stays bright`, async () => {
+      const seen = await inWorld(`size=${width}x${height}`, async (sample, { stage, own }) => {
+        const { live, kit, spot, go } = await own(), canvas = document.querySelector('canvas'), small = document.createElement('canvas'), pen = small.getContext('2d', { willReadFrequently: true });
+        const w = small.width = canvas.clientWidth, h = small.height = canvas.clientHeight; fun.show({ ...sample, state: { ...sample.state, project: { ...sample.state.project, needsYou: 0 }, alarms: [] } }); await go(3);
+        // how bright it is at the gem, and in all of the picture that is far from it; the picture is only there until the browser has shown it
+        const measure = (when) => new Promise((done) => {
+          const read = () => {
+            pen.drawImage(canvas, 0, 0, w, h); const d = pen.getImageData(0, 0, w, h).data, [x, y, z] = live.waits.holds()[0] ?? [0, 0, 0], at = spot({ x, y, z }, 1), sum = { gem: [0, 0], beside: [0, 0] };
+            for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const far = Math.hypot(i - at.x, j - at.y), to = far < at.r ? sum.gem : far > at.r * 12 ? sum.beside : null, o = (j * w + i) * 4;
+              if (to) { to[0] += d[o] * 0.3 + d[o + 1] * 0.6 + d[o + 2] * 0.1; to[1]++; } }
+            const [gem, beside] = [sum.gem, sum.beside].map(([a, n]) => a / n);
+            if (beside > 0.5) done({ when, gem, beside, labels: stage.info().labels.map((l) => l.id) }); else requestAnimationFrame(read);
+          };
+          setTimeout(() => requestAnimationFrame(read));
+        });
+        const shot = async (when) => { const wait = measure(when); let over = false; wait.then(() => { over = true; }); while (!over) await go(0.1, true); return wait; };
+        const now = kit.now, before = await shot('before'); fun.show(sample, [{ kind: 'needs', target: 'needs', count: 1, time: sample.state.time }]); const from = kit.now; await go(1.5); const during = await shot('during');
+        await go(from + 4.2 - kit.now); const after = await shot('after'); await go(1); const names = stage.info().labels.map((l) => l.id);
+        return { before, during, after, names, errors: fun.errors, failed: fun.failed };
+      }, waiting(moments.usual, 1), width);
+      const { before, during, after, names } = seen, says = JSON.stringify(seen); assert.deepEqual([seen.errors, seen.failed], [[], []]);
+      assert.ok(during.beside < before.beside * 0.55, `dark beside it: ${says}`); assert.ok(after.beside > before.beside * 0.9, `light again: ${says}`); assert.ok(during.gem > after.gem * 0.8, `what waits stays bright: ${says}`);
+      assert.deepEqual(during.labels.filter((id) => id !== 'needs' && id !== 'landing'), [], 'the other names step back'); assert.ok(during.labels.includes('needs')); assert.ok(names.length > 3, `the names are back: ${names}`);
     });
   }
 

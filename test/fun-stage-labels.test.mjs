@@ -100,6 +100,32 @@ test('what is not on record is not claimed', () => {
   assert.equal(labelWords('task:X-9', { state: state() }), null);
 });
 
+/** What waits for the person as an alarm says it: the action and the task it is about. */
+const asks = (task, title, action = 'Accept') => ({ kind: 'needs', target: 'needs', words: `${task} waits`, task, title, action });
+test('the label of one waiting thing says what to do and names it, the label of several how many they are', () => {
+  const says = (needsYou, alarms, narrow) => { const w = labelWords('needs', { state: state({ project: { needsYou }, alarms }) }, narrow); return w && `${w.head} ${w.text}`.trim(); };
+  const one = [asks('X-12', 'Opening hours on the start page')], stop = { kind: 'stopped', target: 'agent:a', words: 'It stopped', task: null, title: null, action: null };
+  for (const [what, needsYou, alarms, wide, phone] of [
+    ['one', 1, one, '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
+    ['one beside a stopped agent', 1, [stop, ...one], '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
+    ['a long name ends after a word', 1, [asks('X-12', 'Opening hours and the way to the shop on the start page of the bakery')], '1 for you · Accept: Opening hours and the way to the shop…', '1 for you · Accept X-12'],
+    ['a name nobody knows', 1, [asks('X-12', null, 'Look at')], '1 for you · Look at X-12', '1 for you · Look at X-12'],
+    ['three', 3, [...one, asks('X-13', 'Two'), asks('X-14', 'Three')], '3 for you', '3 for you'],
+    ['a number and no thing', 1, [], '1 for you', '1 for you'],
+    ['nothing', 0, [], null, null], ['nobody knows', null, [], null, null],
+  ]) assert.deepEqual([says(needsYou, alarms), says(needsYou, alarms, true)], [wide, phone], what);
+});
+
+test('the label of another project says why it needs a look, and never that a stopped agent is quiet', () => {
+  const says = (more, narrow) => { const other = { key: 'mill', name: 'Mill', agents: 0, stopped: 0, failed: 0, needsYou: 0, ...more }; const w = labelWords('project:mill', { state: state({ others: [other] }) }, narrow); return [w.text, w.tone]; };
+  for (const [more, wide, phone, tone] of [
+    [{ stopped: 1, needsYou: 1 }, '1 agent stopped, 1 for you', '1 agent stopped, 1 for you', 'bad'],
+    [{ stopped: 2, agents: 3 }, '2 agents stopped, 3 at work', '2 agents stopped', 'bad'],
+    [{ failed: 1 }, '1 test failed', '1 test failed', 'bad'], [{ failed: 4, stopped: 1 }, '4 tests failed, 1 agent stopped', '4 tests failed, 1 agent stopped', 'bad'],
+    [{ needsYou: 2 }, '2 for you, quiet', '2 for you', 'wait'], [{ agents: 2 }, '2 at work', '', null], [{}, 'quiet', '', null],
+  ]) assert.deepEqual([says(more), says(more, true)], [[wide, tone], [phone, tone]], JSON.stringify(more));
+});
+
 test('a chosen task speaks for its agents, and a far crowd of agents is quiet', () => {
   const about = { state: state({ agents: [agent('agent:a', 'X-1')], tasks: [{ id: 'task:X-1' }] }) }, near = [spot('agent:a', { r: 12 }), spot('task:X-1')];
   const got = labelItems(near, about, { chosen: 'task:X-1' }); assert.deepEqual(got.map((g) => [g.id, g.words.text]), [['task:X-1', 'Build, 5 min']]);

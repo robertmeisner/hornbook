@@ -81,7 +81,7 @@ const FAULTS = [
 test('the example to copy keeps the rules: the check ends with 0 and says where to look at it', async () => {
   const { code, out } = await check(); assert.equal(code, 0, out);
   assert.match(out, /keeps the rules\. Now look at it in the closed frame: hb world look /);
-  assert.match(out, /It was shown 24 moments/);
+  assert.match(out, new RegExp(`It was shown ${Object.keys(moments).length * 3} moments`));
   assert.doesNotMatch(out, /^ {2}- (?!Making the world took )/m);  // the real clock: on a busy computer it says nothing about the world
 });
 test('a world may take three.js and the scene from the kit and ask Cast.moving without a cast', async () => {

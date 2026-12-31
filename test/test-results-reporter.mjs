@@ -18,7 +18,9 @@ export default async function* testResults(source) {
       fs.writeFileSync(destination.replace(/\.pending$/, '') + '.live', encode(live));
     }
     if (type !== 'test:pass' && type !== 'test:fail') continue;
-    status.set(id, type === 'test:fail' || status.get(id) === 'failed' ? 'failed' : 'passed');
+    // DH-3151: a failure Node marks todo or skipped fails no run, so it fails no file; the mark is true or the test's own text.
+    const failed = type === 'test:fail' && data.todo === undefined && data.skip === undefined;
+    status.set(id, failed || status.get(id) === 'failed' ? 'failed' : 'passed');
   }
   yield encode(status);
 }

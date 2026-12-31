@@ -283,14 +283,15 @@ test('a setup that is cut off leaves no copy of a key, and the next one removes 
     'a file': [{ 'config.yaml': SETTINGS }],
     'a file with a second name': [{ 'config.yaml': SETTINGS }, (dir) => fs.linkSync(config(dir), path.join(dir, 'second'))],
     ...(posix && { 'a link to a file that is not there yet': [{}, (dir) => fs.symlinkSync('mine', config(dir))] }),
+    ...(posix && { 'a link to a file there is no room to make': [{}, (dir) => fs.symlinkSync('mine', config(dir)), 0] }),
   };
   const filesOf = (dir) => Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.existsSync(path.join(dir, name)) ? read(dir, name) : null]));
-  for (const [name, [files, link]] of Object.entries(rows)) {
+  for (const [name, [files, link, room = 12]] of Object.entries(rows)) {
     const s = setup('0.21.2');
     engineFolder(s.home, '0.21.2', files);
     link?.(s.home);
     const as = filesOf(s.home);
-    const cut = (file, data, options) => { write(file, data.subarray(0, 12), options); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+    const cut = (file, data, options) => { if (room) write(file, data.subarray(0, room), options); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
     const mocks = [t.mock.method(fs, 'writeFileSync', (file, data, options) => (/hb-setup/.test(file) ? cut : write)(file, data, options)), t.mock.method(fs, 'appendFileSync', (file, data) => cut(file, data, { flag: 'a' }))];
     try { await assert.rejects(provision(s.p), /ENOSPC/, name); } finally { for (const m of mocks) m.mock.restore(); }
     assert.deepEqual(filesOf(s.home), as, name);

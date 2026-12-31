@@ -119,7 +119,9 @@ for (const [name, expected, method, headers, env] of [
   ['its own page where the set address is no web address', answered, 'POST', { host: OWN, origin: `http://${OWN}`, ...site('same-origin', 'cors', 'empty') }, NO_WEB],
 ]) {
   test(`the console ${expected.arrived ? 'answers' : 'refuses'} ${name}`, async () => {
-    const { ask } = await startServer(consoleEnv(3099, env));
+    // hb starts no console with an address that is no web address (DH-3135), but the project's .env can give the server one.
+    const own = env?.WEB_UI_ORIGIN && !env.WEB_UI_ORIGIN.startsWith('http') ? { WEB_UI_ORIGIN: env.WEB_UI_ORIGIN } : undefined;
+    const { ask } = await startServer({ ...consoleEnv(3099, own ? { ...env, WEB_UI_ORIGIN: undefined } : env), ...own });
     assert.deepEqual(await ask(method, headers), expected);
   });
 }

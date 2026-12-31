@@ -18,7 +18,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, boundaryStartArgs, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
-import { CLAUDE_BIN_VAR, KEY_VAR, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
+import { CLAUDE_BIN_VAR, KEY_VAR, claudeVersion, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
 import { hashFile, sha256, walk } from '../src/util.mjs';
 
 // Synthetic only: no real credential, no provider session and no network beyond loopback.
@@ -34,7 +34,11 @@ const scratch = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
 const file = (dir, name, text, mode = 0o700) => { const f = path.join(dir, name); fs.writeFileSync(f, text, { mode }); return f; };
 
 const bin = scratch('bin');
-const standIn = file(bin, 'claude', '#!/bin/sh\nexit 0\n');
+// A Claude program that reports `version` as the real one does, and keeps the environment it got beside itself.
+const claudeOf = (name, version) => file(bin, name, `#!/bin/sh\nenv > "$0.env"\n${version ? `echo '${version} (Claude Code)'` : 'exit 0'}\n`);
+const standIn = claudeOf('claude', '2.1.327');
+// Windows cannot start these stand-ins, so there the version stays unknown.
+const READY = `step boundary: available for a fresh Claude code recheck${process.platform === 'win32' ? '; the version of the Claude program is unknown (2.1.327 or newer is needed)' : ''}`;
 const pinned = () => ({ bin: file(bin, 'archon', 'archon'), pluginBin: file(bin, 'archon-provider-claude', 'plugin'), receipt: file(bin, 'receipt.json', '{}') });
 const baseEnv = { [KEY_VAR]: KEY, [CLAUDE_BIN_VAR]: standIn };
 const admit = (over = {}) => boundaryAdmission({ release, releaseDir: '/unused', steps, platform: 'linux-x64', enforce: () => true, pinned, ...over, env: { ...baseEnv, ...over.env } });
@@ -124,8 +128,30 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
   assert.equal(ready.approved.claude, standIn);
   assert.equal(ready.providers.claude.available, true);
   assert.match(ready.providers.codex.reason, /installed review step is Claude/);
-  assert.equal(boundaryLine(ready), 'step boundary: available for a fresh Claude code recheck');
+  assert.equal(boundaryLine(ready), READY);
   assert.ok(!JSON.stringify(ready).includes(KEY));
+});
+
+// DH-3135: Archon 0.21.2 needs Claude Code 2.1.327.
+const UNKNOWN = '; the version of the Claude program is unknown (2.1.327 or newer is needed)';
+const OLD = /HB_STEP_BOUNDARY_CLAUDE_BIN is Claude Code 2\.1\.326; the protected recheck needs 2\.1\.327 or newer/;
+test('a Claude program older than the protected recheck needs is refused, and one of unknown version is admitted and said to be', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, () => {
+  const decide = (name, version) => admit({ env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: 'ordinary', [CLAUDE_BIN_VAR]: claudeOf(name, version) } });
+  const old = decide('claude-326', '2.1.326');
+  assert.equal(old.available, false);
+  assert.match(old.reason, OLD);
+  assert.equal(boundaryLine(decide('claude-327', '2.1.327')), READY);
+  const silent = decide('claude-silent');
+  assert.equal(silent.available, true, silent.reason);
+  assert.equal(boundaryLine(silent), READY + UNKNOWN);
+  // The program runs outside the namespace here, so it gets neither the dedicated key nor an ordinary one.
+  assert.doesNotMatch(fs.readFileSync(path.join(bin, 'claude-327.env'), 'utf8'), /ANTHROPIC/);
+});
+
+test('a Claude program that ignores the request to end is ended when its time is up', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, () => {
+  const deaf = file(bin, 'claude-deaf', '#!/bin/sh\ntrap "" TERM\nsleep 3\necho 2.1.327 > "$0.lived"\n');
+  assert.equal(claudeVersion(deaf, process.env, 300), null);
+  assert.equal(fs.existsSync(`${deaf}.lived`), false, 'hb waited until the program ended by itself');
 });
 
 test('only the Claude route says the namespace is a sandbox, and the client token cannot be replaced by it', () => {
@@ -444,11 +470,11 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
     const preflight = preflightReport(project, WORKFLOW, { task: 'DH-1', subject: 'code', requireStepBoundary: true, env: e, admission: seam }).lines;
     return { report: report.stepBoundary, doctor: shown.find((l) => l.startsWith('step boundary:')), preflight: preflight.find((l) => l.startsWith('step boundary:')) };
   };
-  const launch = (e) => {
+  const launch = (e, admission) => {
     const saved = { ...process.env };
     Object.assign(process.env, e);
     for (const name of Object.keys(process.env)) if (!(name in e)) delete process.env[name];
-    try { return prepareRun(project, WORKFLOW, '', { task: 'DH-1', subject: 'code', requireStepBoundary: true, launchId: 'agree' }); }
+    try { return prepareRun(project, WORKFLOW, '', { task: 'DH-1', subject: 'code', requireStepBoundary: true, launchId: 'agree', admission }); }
     catch (error) { return error.message; }
     finally {
       for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
@@ -459,13 +485,23 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
   const ok = lines(ready);
   assert.equal(ok.report.available, true, JSON.stringify(ok.report));
   assert.equal(ok.report.provider, 'claude');
-  assert.equal(ok.doctor, 'step boundary: available for a fresh Claude code recheck');
+  assert.equal(ok.doctor, READY);
   assert.equal(ok.preflight, ok.doctor);
+
+  // A version hb could not read is told at the launch too, which ends here for want of an installed Archon.
+  if (process.platform !== 'win32') {
+    const silent = { ...ready, [CLAUDE_BIN_VAR]: claudeOf('claude-mute') };
+    const said = [];
+    const log = t.mock.method(console, 'error', (line) => said.push(line));
+    try { assert.match(launch(silent, seam), /Archon is not installed/); } finally { log.mock.restore(); }
+    assert.deepEqual([lines(silent).doctor, lines(silent).preflight, said.find((l) => l.startsWith('step boundary:'))], Array(3).fill(READY + UNKNOWN));
+  }
 
   // The real launch checks the host platform before credentials. Only the reports simulate Linux x64.
   const native = process.platform === 'linux' && process.arch === 'x64';
   for (const [name, bad, reason] of [['a missing key', { ...ready, [KEY_VAR]: undefined }, /set HB_STEP_BOUNDARY_ANTHROPIC_API_KEY/],
-    ['an invalid executable', { ...ready, [CLAUDE_BIN_VAR]: 'claude' }, /absolute Claude executable/]]) {
+    ['an invalid executable', { ...ready, [CLAUDE_BIN_VAR]: 'claude' }, /absolute Claude executable/],
+    ...(native ? [['an old Claude program', { ...ready, [CLAUDE_BIN_VAR]: claudeOf('claude-old', '2.1.326') }, OLD]] : [])]) {
     const refused = lines(bad);
     assert.equal(refused.report.available, false, name);
     assert.match(refused.report.reason, reason, name);

@@ -87,7 +87,9 @@ if (process.argv.includes('--supervise')) {
     const reply = (data, code = 0) => { out(data); process.exit(code); };
     // What refuse holds is the refusal's message; what start.fails holds is printed by a start that then exits 1.
     const text = (n) => fs.readFileSync(f(n), 'utf8');
-    const refuse = (code) => reply({ ok: false, refusal: { code, message: (has('refuse') && text('refuse')) || 'refused' } }, 2);
+    // refuse.holder adds the run that holds the checkout, as Archon 0.21.2 names it in the refusal of a resume.
+    const refuse = (code) => reply({ ok: false, refusal: { code, message: (has('refuse') && text('refuse')) || 'refused',
+      ...(has('refuse.holder') && { holderRunId: text('refuse.holder') }) } }, 2);
     const args = process.argv.slice(3);
     const flag = (key) => args[args.indexOf(key) + 1];
     if (group === 'project' && sub === 'list') reply({ ok: true, projects: has('registered') ?
@@ -109,12 +111,26 @@ if (process.argv.includes('--supervise')) {
     fs.appendFileSync(f('operator.jsonl'), JSON.stringify([group, sub, ...args]) + '\\n');
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('held')) {
       fs.unlinkSync(f('held'));
-      reply({ receiptId: id, bindings: [{ disposition: null }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: null }] });
     }
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.refuse'))
-      reply({ receiptId: id, bindings: [{ disposition: { status: 'refused', reason: text('pending.refuse') } }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: { status: 'refused', reason: text('pending.refuse') } }] });
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.withdrawn')) {
+      // Told once: a follower that asks again is given a run, so its case fails at once and not at a time limit.
+      fs.unlinkSync(f('pending.withdrawn'));
+      reply({ id, bindings: [{ receiptId: id, requestStatus: null, disposition: null, withdrawn: true }] });
+    }
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.rejected')) {
+      // The binding of a start whose preparation failed, told once as above.
+      const rejected = JSON.parse(text('pending.rejected'));
+      fs.unlinkSync(f('pending.rejected'));
+      reply({ id, bindings: [{ receiptId: id, requestStatus: null, disposition: null, status: 'rejected', ...rejected }] });
+    }
+    // holds lists the ended runs whose hold Archon keeps because a process of theirs went on.
+    if (group === 'hold' && sub === 'list')
+      reply({ ok: true, holds: (has('holds') ? JSON.parse(text('holds')) : []).map((runId) => ({ target: { scope: 'run', runId }, setBy: 'engine' })), allows: [] });
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
-      reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');
     if (sub === 'run' || sub === 'try') {
       if (has('start.fails')) { fs.writeSync(1, text('start.fails')); process.exit(1); }
@@ -146,10 +162,17 @@ if (process.argv.includes('--supervise')) {
         fs.writeFileSync(f('cancel.codes'), JSON.stringify(codes));
         refuse(code);
       }
+      // cancel.stopping holds how many status reads still find the run active before it ends; null means it never ends.
+      if (sub === 'cancel' && has('cancel.stopping')) reply({ ok: true, runs: [{ runId: uuid, workflowName: 'demo', cleanupWarnings: [], stop: 'stopping' }] });
       if (sub !== 'cancel') set(uuid, sub === 'resume' ? 'running' : 'cancelled');
       reply({ ok: true, runs: [{ runId: uuid, workflowName: 'demo' }] });
     }
     if (!['get', 'runs', 'status'].includes(sub)) refuse('input_invalid');
+    if (sub === 'get' && has('cancel.stopping') && text('operator.jsonl').includes('"cancel"')) {
+      const left = JSON.parse(text('cancel.stopping'));
+      if (left === 0) set(uuid, 'cancelled');
+      else if (left) fs.writeFileSync(f('cancel.stopping'), JSON.stringify(left - 1));
+    }
   }
   if (path.basename(process.argv[1] ?? '') === 'project') { fs.writeSync(1, '{"projects":[]}'); process.exit(0); }
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');

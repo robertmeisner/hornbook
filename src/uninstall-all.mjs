@@ -16,10 +16,9 @@ import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
 import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
 import { ignoredMedia } from './ignored-media.mjs';
-import { quotePs } from './doctor.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
-import { exists, git, storeDir, unlockFolders, walk } from './util.mjs';
+import { exists, git, quotePs, storeDir, unlockFolders, walk } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { key, real, sizeText, workspaceFolders } from './run-records.mjs';
 

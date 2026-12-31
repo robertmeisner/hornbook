@@ -63,7 +63,7 @@ import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTr
 import { ownCheckout, sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
-import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
+import { exists, git, hashFile, quotePs, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
 import { originPushLine, originPushStatus } from './origin-push.mjs';
@@ -463,7 +463,6 @@ export function remoteKey(url) {
   return s.toLowerCase() || null;
 }
 
-export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const movesById = version => ['0.20.2', '0.21.2'].includes(version);
 // The operator command takes an ID. Older engines take a name in a chat command.
 // shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces
@@ -921,8 +920,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.localRemote = localRemoteStatus(project);
   // On a private route, whether a push to origin is off in this clone (DH-2683); null on the default route.
   report.originPush = originPushStatus(project);
-  const { available, reason, provider, providers } = protectedAdmission(project, env, admission);
-  report.stepBoundary = { available, ...(reason && { reason }), provider, providers };
+  const { available, reason, note, provider, providers } = protectedAdmission(project, env, admission);
+  report.stepBoundary = { available, ...(reason && { reason }), ...(note && { note }), provider, providers };
   // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
   report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.

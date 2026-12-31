@@ -7,7 +7,8 @@
 // 0.19.0 prints for a start with --no-wait on a held checkout ("Workflow already active on this path (paused): ..."). The
 // fixture's engine version is `test`, which hb starts without --no-wait, so the stand-in refuses every start while held.
 // A holder is either listed in Archon's run list, where hb's launch check sees it before Archon is asked, or missing from
-// that list (`unlisted`), where only Archon's own refusal names it; both routes are exercised.
+// that list (`unlisted`), where only Archon's own refusal names it; both routes are exercised. A row with endedHold: true
+// has ended and holds the checkout all the same, as Archon 0.21 keeps it for a run that left a process behind (DH-3135).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { settledRunLine } from '../src/verdict-recording.mjs';
+import { endedHold } from '../src/ended-hold.mjs';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { git, task } from './backlog-helpers.mjs';
@@ -51,7 +53,7 @@ function writeShim(shim, dir) {
     process.exit(0);
   }
   if (mode === 'run') {
-    const holder = state.runs.find((r) => r.holds && ['paused', 'running'].includes(r.status));
+    const holder = state.runs.find((r) => r.holds && (r.endedHold || ['paused', 'running'].includes(r.status)));
     if (holder) {
       const stop = holder.status === 'running' ? 'cancel' : 'abandon';
       fs.writeSync(2, 'Workflow already active on this path (' + holder.status + '): ' + holder.workflow_name + ', run ' + holder.id + '. Start again once it ends, or stop it: \`archon workflow ' + stop + ' ' + holder.id + '\`\\n');
@@ -100,7 +102,7 @@ function project() {
 // A paused hornbook-task run of DH-1 in its own linked worktree: started on `version` ('v-old' is an older task version),
 // with one commit hb/task/DH-1 lacks unless commit is false, an uncommitted file when dirty, and a task branch that moved
 // past its start when diverged, so its commit cannot be handed over fast-forward.
-function pausedRun(f, n, { version = 'v-old', commit = true, dirty = false, diverged = false, unlisted = false } = {}) {
+function pausedRun(f, n, { version = 'v-old', commit = true, dirty = false, diverged = false, unlisted = false, ended = false } = {}) {
   const { p, root } = f;
   const id = oldId(n);
   const branch = `hb/hornbook-task-90${n}`;
@@ -123,7 +125,7 @@ function pausedRun(f, n, { version = 'v-old', commit = true, dirty = false, dive
   fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ run: id, workflow: 'hornbook-task', release: 'test',
     deliveryLaunch: { task: 'DH-1', branch, baseline, version } }) + '\n');
   const s = f.state();
-  s.runs.push({ id, workflow_name: 'hornbook-task', status: 'paused', holds: true, ...(unlisted && { unlisted: true }),
+  s.runs.push({ id, workflow_name: 'hornbook-task', status: ended ? 'cancelled' : 'paused', holds: true, ...(ended && { endedHold: true }), ...(unlisted && { unlisted: true }),
     user_message: `Backlog task DH-1 (version ${version}): Test`, working_path: wt,
     metadata: { workflow_source: { origin: p } } });
   f.setState(s);
@@ -220,8 +222,21 @@ test('a held checkout that cannot be cleared names the run', async () => {
   }
 });
 
-test('the pump names the run holding the checkout', async () => {
-  const { old, r: answer } = await heldLaunch('an uncommitted file');
+const endedLaunch = () => launchInto('an ended run', 3, () => ({ ended: true }));
+
+test('a checkout an ended run still holds is answered with the command that withdraws its hold', async () => {
+  const { f, old, r } = await endedLaunch();
+  assert.equal(r.status, 1, r.stdout);
+  const line = lastHb(r.stderr);
+  const engine = process.platform === 'win32' ? "\\$env:ARCHON_HOME='[^']+'; & '[^']+'" : "ARCHON_HOME='?[^'\"]+'? '?[^'\"]+'?";
+  assert.match(line, new RegExp(`^hb: an ended run \\(cancelled\\) holds DH-1's checkout; stop the processes it left, then withdraw its hold: ${engine} hold withdraw --run ${old.id} and start again`));
+  assert.ok(!line.includes('hb run --cancel'), line);
+  assert.deepEqual([f.calls('withdraw'), f.calls('abandon')], [[], []]);
+  assert.ok(!f.journal().some((l) => l.run === old.id && l.retired));
+});
+
+// What the pump tells about a start that gave this answer.
+async function pumpNeed(answer) {
   const lines = [];
   const io = {
     runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }), launches: () => ({ tasks: [] }),
@@ -233,8 +248,28 @@ test('the pump names the run holding the checkout', async () => {
   await turn();
   const needs = lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ') && l.includes('DH-1 did not start'));
   assert.equal(needs.length, 1, lines.join('\n'));
-  assert.ok(needs[0].includes(old.id) && needs[0].includes(`hb run --cancel ${old.id}`), needs[0]);
   assert.ok(!lines.some((l) => l.startsWith('deferred ')), lines.join('\n'));
+  return needs[0];
+}
+
+test('the pump names the run holding the checkout', async () => {
+  const { old, r } = await heldLaunch('an uncommitted file');
+  const need = await pumpNeed(r);
+  assert.ok(need.includes(old.id) && need.includes(`hb run --cancel ${old.id}`), need);
+  // The command that withdraws a hold stands whole, also when hb finds the hold only in Archon's refusal, whose code comes
+  // first, and the two folders are long. No sign in a folder's name reaches the shell of either platform as more than itself.
+  const long = `/srv/${'a-long-folder/'.repeat(8)}`, odd = `${long}Ann's "$HOME" \`x\``;
+  for (const [platform, folder, withdraw] of [
+    ['linux', long, `ARCHON_HOME=${long}home ${long}archon hold withdraw --run ${old.id}`],
+    ['linux', odd, `ARCHON_HOME='${odd.replace("'", "'\\''")}home' '${odd.replace("'", "'\\''")}archon' hold withdraw --run ${old.id}`],
+    ['win32', odd, `$env:ARCHON_HOME='${odd.replace("'", "''")}home'; & '${odd.replace("'", "''")}archon' hold withdraw --run ${old.id}`],
+  ]) {
+    const advice = endedHold({ run: old.id, status: 'cancelled' }, 'this checkout', `${folder}archon`, `${folder}home`, platform);
+    for (const lead of ['', 'Archon refused: checkout_held: ', 'Archon refused: refused: ']) {
+      const told = await pumpNeed({ status: 1, stdout: '', stderr: `hb: ${lead}${advice}\n` });
+      assert.ok(told.includes(`then withdraw its hold: ${withdraw}`), told);
+    }
+  }
 });
 
 test('cancel clears a paused run of an older task version', async () => {

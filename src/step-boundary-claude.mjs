@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { compareVersions } from './identity.mjs';
 
 // The protected route for a Claude review step (DH-2135). The dedicated key never enters the review's namespace: a helper in
 // the supervisor, outside the namespace's file and process reach, adds it to the client's requests, which reach the helper
@@ -48,6 +50,17 @@ export function claudeExecutable(env) {
     fs.accessSync(file, fs.constants.X_OK);
   } catch { throw new Error(`${CLAUDE_BIN_VAR} must name a readable executable file that only its owner can modify`); }
   return file;
+}
+
+// Archon 0.21.2's Claude provider needs this version.
+export const CLAUDE_MINIMUM = '2.1.327';
+// The version the program reports, or null when it cannot be read. It runs outside the review's namespace here, so it gets
+// a search path and no credential.
+export function claudeVersion(file, env, timeout = 5000) {
+  const { stdout } = spawnSync(file, ['--version'], { env: { PATH: env.PATH ?? process.env.PATH ?? '', DISABLE_AUTOUPDATER: '1' }, encoding: 'utf8', timeout, killSignal: 'SIGKILL', windowsHide: true });
+  const version = stdout?.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
+  if (version && compareVersions(version, CLAUDE_MINIMUM) < 0) throw new Error(`${CLAUDE_BIN_VAR} is Claude Code ${version}; the protected recheck needs ${CLAUDE_MINIMUM} or newer`);
+  return version;
 }
 
 // What the confined client needs to reach the helper; the Codex variables are not set for this route.

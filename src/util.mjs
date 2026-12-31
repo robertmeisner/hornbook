@@ -23,6 +23,9 @@ export const hashFile = file => hashBytes(fs.readFileSync(file));
 
 export const exists = (p) => fs.existsSync(p);
 
+// One value of a command a person copies into PowerShell; shellArg is its POSIX partner.
+export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
+
 // Whether Node was started with the script at this import.meta.url. Node resolves links in import.meta.url but not in argv[1],
 // so both are compared resolved; a path that does not resolve is no direct start. A compiled hb asks `compiled` first.
 export const isMain = (url) => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(url)); } catch { return false; } };

@@ -390,6 +390,10 @@ export function cutOffLoss(project, id, { before = false, checked = false } = {}
 // no_owner_answered leads to the abandon only when the run's owner was on this machine and is gone (DH-2699). A run it is
 // still starting is asked for again for START_CANCEL_MS on a person's cancel; one that has not begun then gives `starting`.
 const START_CANCEL_MS = 30000;
+export const stillStopping = (id) => `Archon is still stopping run ${id}; hb left the run and its folder alone; give hb run --cancel ${id} again in a moment`;
+// Whether hb left this run while Archon was still stopping it, and nobody started it again since. The repeated command then
+// asks Archon itself: the supervisor or the foreground command that asked first has ended by then.
+export const leftStopping = (project, id) => journalLines(project).findLast((r) => r.run === id && (r.launch || r.leftStopping))?.leftStopping === true;
 export function cancelRun(bin, project, id, env, timeout, { explicit = false, wait = pauseMs } = {}) {
   let note = '';
   try {
@@ -417,6 +421,18 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   }
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
+  // Archon 0.21 may still be stopping the run in a process that carries another run too. Until it has ended, hb neither
+  // saves its worktree nor abandons it (DH-3135).
+  if (cancel?.runs?.some((run) => run.runId === id && run.stop === 'stopping')) {
+    while (!TERMINAL_RUN.includes(status) && performance.now() < until) {
+      wait(2000);
+      status = read() ?? status;
+    }
+    if (!TERMINAL_RUN.includes(status)) {
+      try { if (!leftStopping(project, id)) appendRunsLine(project, { run: id, leftStopping: true, at: new Date().toISOString() }); } catch { /* the answer below is true all the same */ }
+      return { status, text: appendAdvice(stillStopping(id), note), stopping: true };
+    }
+  }
   const ownerless = cancel?.code === 'no_owner_answered' && ACTIVE.includes(status)
     && ownerGone(archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env));
   // Archon 0.20 refuses to cancel a paused run and points to abandon, so a person's cancel goes on to it.

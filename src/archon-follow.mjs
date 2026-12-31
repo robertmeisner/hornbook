@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
-import { failure, oneLine, registeredProject, refusal, startReason, STORAGE_HINT, workflowArgs } from './archon-cli.mjs';
+import { failure, oneLine, registeredProject, refusal, refusalOf, startReason, STORAGE_HINT, workflowArgs } from './archon-cli.mjs';
+import { endedHold, endedHolder } from './ended-hold.mjs';
 
 delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
@@ -19,7 +20,10 @@ function call(argv, timeout = 120000) {
     if (reply.ok && reply.runId === argv[2] && reply.result === 'deadline') return reply;
   }
   if (result.status !== 0) {
-    const reason = argv[0] === 'workflow' && ['run', 'try'].includes(argv[1]) ? startReason : oneLine;
+    let reason = argv[0] === 'workflow' && ['run', 'try'].includes(argv[1]) ? startReason : oneLine;
+    const read = (words) => { try { return JSON.parse(spawnSync(bin, words, { encoding: 'utf8', windowsHide: true, timeout: 30000 }).stdout); } catch { return null; } };
+    const holder = argv[0] === 'workflow' && endedHolder(read, argv, refusalOf(result), process.cwd());
+    if (holder) reason = () => endedHold(holder, 'this checkout', bin, process.env.ARCHON_HOME);
     const refused = refusal(result, reason);
     // The log keeps the whole error output; the launcher reads the one line after it.
     if (!refused && result.stderr) console.error(result.stderr);
@@ -40,15 +44,24 @@ async function preparedRun(receiptId) {
   let interval = 1000;
   for (;;) {
     const receipt = call(['trigger', 'inspect', receiptId]);
-    if (receipt.receiptId !== receiptId || receipt.bindings?.length !== 1)
+    // Archon 0.21 names the receipt `id`.
+    if ((receipt.receiptId ?? receipt.id) !== receiptId || receipt.bindings?.length !== 1)
       throw new Error('Archon did not confirm the requested start receipt');
-    const { disposition, refusal: rejected } = receipt.bindings[0];
-    if (rejected || disposition?.status === 'refused') {
-      const reason = startReason(rejected?.reason ?? disposition?.reason) || 'unknown';
-      console.error('Archon refused: ' + (reason === STORAGE_HINT ? 'EXDEV: ' + reason : reason));
+    const { status, error, disposition, refusal: rejected, withdrawn, requestStatus } = receipt.bindings[0];
+    if (rejected || status === 'rejected' || disposition?.status === 'refused') {
+      // Archon 0.21.2 keeps the words in the refusal's `problem` or, without one, in `error`, which else repeats a code. The
+      // code comes first, as in any refusal.
+      const reason = startReason(rejected?.problem ?? (error || disposition?.reason));
+      const code = reason === STORAGE_HINT ? 'EXDEV' : rejected?.reason ?? (error ? 'refused' : null);
+      console.error('Archon refused: ' + ([...new Set([code, reason])].filter(Boolean).join(': ') || 'unknown'));
       process.exit(2);
     }
     if (disposition?.status === 'admitted') return disposition.runId;
+    // Archon never decides on a start somebody withdrew (DH-3135); 0.20 said so in the request's status.
+    if (withdrawn === true || requestStatus === 'withdrawn') {
+      console.error('Archon refused: withdrawn: the start was withdrawn while it waited, so no run was started');
+      process.exit(2);
+    }
     await delay(interval);
     interval = Math.min(interval * 2, 15000);
   }

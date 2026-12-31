@@ -26,6 +26,9 @@ const inWorld = (address, fn, arg = null, width = 1440) => {
       await until(() => window.fun.ready); const { stage } = window.fun;
       const drawn = async (n) => { const from = stage.info().pictures; await until(() => stage.info().pictures >= from + n); };
       const own = async () => {
+        // a third of the pixels each way on the same page: every place stays, and a computer without a graphics card is done sooner
+        Object.defineProperty(window, 'devicePixelRatio', { value: 1 / 3 }); const { style } = document.querySelector('canvas'), { width } = style;
+        style.width = 'calc(100% - 2px)'; await until(() => stage.info().ratio < 0.4); style.width = width; await drawn(2);
         const def = (await import('${HOME}index.js')).default, make = def.create; let live, given; def.create = (g) => live = make(given = g);
         await stage.world('_template'); await stage.world('first-light'); def.create = make; const { camera, renderer, kit } = given, { render } = renderer, canvas = document.querySelector('canvas');
         const ask = window.requestAnimationFrame.bind(window); let step = 0, clock = performance.now(), frame = 0;

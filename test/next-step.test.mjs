@@ -108,7 +108,7 @@ function repairedMerge() {
   const read = (args, as) => run(project, args, { as, env: { HB_FETCH_WINDOW: '0' } }).stdout;
   return {
     project, merge,
-    failing: (found = { check: { name: 'changed' }, tests: ['test/a.test.mjs', 'test/b.test.mjs'] }) => writeJsonFile(artifacts, 'conflict-build.json', found),
+    failing: (found = { check: { name: 'changed' }, tests: ['test/a.test.mjs', 'test/b.test.mjs'] }) => fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), typeof found === 'string' ? found : JSON.stringify(found)),
     record: (actor = 'claude:coord') => conflictDelivery(project, { run: REPAIR, verdict: 'passed', artifacts, provenance: { task: 'DH-1', branch } }, 'DH-1', actor),
     next: (as) => read(['next-step', 'DH-1'], as),
     line: () => read(['brief']).split('\n').find((l) => /^ *DH-1 .*(verify|repair|review|claim|run): /.test(l)) ?? '',
@@ -129,6 +129,55 @@ test('a repaired merge that still fails a check is built again before it can lan
   }
   assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1/);
   assert.doesNotMatch(r.line(), /integrate|land/);
+});
+
+const repairOwed = (project) => JSON.parse(run(project, ['status', 'DH-1', '--json']).stdout).repairOwed;
+const owedRecords = (project) => JSON.parse(run(project, ['history', '--task', 'DH-1', '--json']).stdout).history.filter((e) => e.type === 'repair-owed');
+
+test('a repaired merge has one record, whoever records its run again, also when hb cannot read which check failed', () => {
+  const r = repairedMerge();
+  r.failing('{ not JSON');
+  assert.equal(r.record().refused, undefined);
+  const ledger = ledgerTip(r.project);
+  assert.deepEqual([r.record().refused, r.record('codex:w1').refused, ledgerTip(r.project)], [undefined, undefined, ledger]);
+  assert.equal(owedRecords(r.project).length, 1);
+  const { head, check, tests } = repairOwed(r.project);
+  assert.deepEqual({ head, check, tests }, { head: r.merge, check: null, tests: [] });
+  assert.match(r.next('codex:w1'), /a check whose name hb could not read[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/);
+});
+
+for (const [name, change] of [
+  ['a build passed on the same commit', (r) => task(r.project, ['record', 'DH-1', 'run', '--file',
+    writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' })],
+  ['the task branch moved on', (r) => {
+    git(r.project, 'checkout', '-q', 'hb/hornbook-conflict-3149');
+    git(r.project, 'commit', '-q', '--allow-empty', '-m', 'repaired by hand');
+    git(r.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+    git(r.project, 'checkout', '-q', 'main');
+  }],
+]) test(`a repaired merge owes no build any more once ${name}`, () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  assert.equal(repairOwed(r.project).head, r.merge);
+  change(r);
+  assert.equal(repairOwed(r.project), undefined);
+  assert.doesNotMatch(r.next('claude:coord'), /still fails/);
+});
+
+test('a task released while its repaired merge owes a build keeps its review, and the next holder claims it for that build', () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  const ok = (args, as) => { const done = run(r.project, args, { as }); assert.equal(done.status, 0, done.stderr); return done.stdout; };
+  const reviews = () => JSON.parse(ok(['status', 'DH-1', '--json'])).reviewedHead;
+  const reviewed = reviews();
+  ok(['release', 'DH-1', '--reason', 'handed on'], 'codex:w1');
+  assert.match(r.next('codex:w2'), /still fails the check changed \(test files: test\/a\.test\.mjs, test\/b\.test\.mjs\) and no claim; claim it[\s\S]*hb task claim DH-1 --as codex:w2/);
+  assert.match(r.line(), /claim: hb task claim DH-1 --as <you> \(the repaired merge /);
+  ok(['claim', 'DH-1'], 'codex:w2');
+  assert.deepEqual([stageOf(r.project, 'DH-1'), reviews()], ['REVIEW', reviewed]);
+  assert.match(r.next('codex:w2'), /hb run hornbook-task --task DH-1 --as codex:w2/);
 });
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';

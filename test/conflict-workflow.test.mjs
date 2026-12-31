@@ -767,8 +767,10 @@ test('delivery of a passed run refuses a missing, mismatched or rerouted host la
 });
 
 // DH-1789: a passed run that committed a repaired merge still failing a check is delivered as any passed run, and its
-// recorded result names the build that comes next. The task script is a fake answering the claim of hb/task/DH-1.
-test('delivery of a passed run that left conflict-build.json pushes the merge and names the build that comes next', async () => {
+// recorded result names the build that comes next; DH-3149: it is handed to the ledger as one record. The task script is a
+// fake answering the claim of hb/task/DH-1, which keeps what record-batch gets and refuses it while refuse.txt is there;
+// what the real ledger does with it is in test/next-step.test.mjs.
+test('delivery of a passed run that left conflict-build.json pushes the merge, records the failed check and names the build that comes next', async () => {
   const { conflictDelivery } = await import('../src/verdict-recording.mjs');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-build-'));
   const origin = path.join(dir, 'origin.git');
@@ -787,19 +789,34 @@ test('delivery of a passed run that left conflict-build.json pushes the merge an
   const run = '00000000-0000-4000-8000-000000000002';
   fs.mkdirSync(path.join(project, '.hornbook/bin'), { recursive: true });
   fs.writeFileSync(path.join(project, '.hornbook/runs.jsonl'), `${JSON.stringify({ run, workflow: 'hornbook-conflict', deliveryLaunch: { task: 'DH-1', branch } })}\n`);
-  fs.writeFileSync(path.join(project, '.hornbook/bin/task.mjs'), `process.stdout.write(JSON.stringify({ id: 'DH-1', stage: 'REVIEW', claim: { branch: 'hb/task/DH-1', actor: { id: 'claude:builder' } } }));\n`);
+  fs.writeFileSync(path.join(project, '.hornbook/bin/task.mjs'), `import fs from 'node:fs';
+const [cmd, , file, , as] = process.argv.slice(2);
+if (cmd === 'record-batch' && fs.existsSync('refuse.txt')) { process.stderr.write('task: record-batch does not write repair-owed receipts\\n'); process.exit(1); }
+if (cmd === 'record-batch') fs.appendFileSync('batches.jsonl', JSON.stringify({ as, ...JSON.parse(fs.readFileSync(file, 'utf8')) }) + '\\n');
+process.stdout.write(JSON.stringify({ id: 'DH-1', stage: 'REVIEW', claim: { branch: 'hb/task/DH-1', actor: { id: 'claude:builder' } } }));\n`);
   const artifacts = path.join(dir, 'artifacts');
   fs.mkdirSync(artifacts);
   const record = { run, verdict: 'passed', artifacts, provenance: { task: 'DH-1', branch } };
-  const plain = conflictDelivery(project, record, 'DH-1');
+  const batches = () => fs.existsSync(path.join(project, 'batches.jsonl')) ? fs.readFileSync(path.join(project, 'batches.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  const plain = conflictDelivery(project, record, 'DH-1', 'claude:coord');
   assert.equal(plain.delivery.outcome, 'pushed', JSON.stringify(plain.delivery));
   assert.equal(plain.build, undefined, 'a run that left no conflict-build.json names no build');
-  fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed on the merged tree', check: { name: 'changed', command: 'x', log: 'conflict-check-changed.log' }, output: 'suite fails' }));
+  assert.deepEqual(batches(), [], 'and records nothing');
+  fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed on the merged tree', check: { name: 'changed', command: 'x', log: 'conflict-check-changed.log' }, output: 'suite fails', tests: ['test/a.test.mjs', 'test/b.test.mjs'] }));
   gitIn(dir, '--git-dir', origin, 'update-ref', 'refs/heads/hb/task/DH-1', gitIn(project, 'rev-parse', 'HEAD^'));
-  const out = conflictDelivery(project, record, 'DH-1');
+  const out = conflictDelivery(project, record, 'DH-1', 'claude:coord');
   assert.equal(out.delivery.outcome, 'pushed', JSON.stringify(out.delivery));
   assert.equal(gitIn(dir, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/task/DH-1'), head, 'hb/task/DH-1 holds the merge');
   assert.deepEqual(out.build, { check: 'changed', next: 'hb run hornbook-task --task DH-1 --as claude:builder' });
+  // Recorded again by somebody else, the run hands over the same one record of the same merge.
+  assert.equal(conflictDelivery(project, record, 'DH-1', 'human:pat').delivery.outcome, 'unchanged');
+  assert.deepEqual(batches().map(({ as, receipts }) => [as, ...receipts.map(({ actor, ...r }) => [actor.id, r])]), ['claude:coord', 'human:pat'].map((as) => [as, [as,
+    { task: 'DH-1', run, type: 'repair-owed', node: 'run', role: 'coordinator', head, check: 'changed', tests: ['test/a.test.mjs', 'test/b.test.mjs'] }]]));
+  // A ledger that refuses the record is reported as for a build, with the build and the upgrade as the way on.
+  fs.writeFileSync(path.join(project, 'refuse.txt'), '');
+  const { refused, delivery, build } = conflictDelivery(project, record, 'DH-1', 'claude:coord');
+  for (const part of ['record-batch does not write repair-owed receipts', 'the check changed', build.next, 'hb upgrade', `hb run --check ${run} --as claude:coord`]) assert.ok(refused.includes(part), `${part} missing: ${refused}`);
+  assert.equal(delivery.outcome, 'unchanged');
 });
 
 // DH-1701: hb runs the active release's rendered hornbook-conflict on a task branch one release behind, so its provenance

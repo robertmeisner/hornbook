@@ -191,7 +191,11 @@ function finish(code, ended = false) {
     const done = (cleanupConfirmed) => {
       const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
       fs.writeFileSync(handoff, JSON.stringify({ ...sample, ...watch.state, cleanupConfirmed }));
-      process.exit(cleanupConfirmed ? code ?? 1 : 1);
+      // DH-3142: a command may hide its test runner's exit code (`npm test | tee log`); a confirmed file fails the check all
+      // the same. The line names no file, as at the limit below.
+      const hidden = code === 0 && !!watch.state.confirmed;
+      if (hidden) process.stderr.write('heavy checks: the check command ended with exit code 0, but a test file failed in it and again alone, so the check failed\n');
+      process.exit(cleanupConfirmed && !hidden ? code ?? 1 : 1);
     };
     const wait = () => {
       const left = groupMembers();

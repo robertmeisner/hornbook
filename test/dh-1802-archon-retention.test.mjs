@@ -194,7 +194,7 @@ test('the engine the project used until now decides which key moves along', asyn
     'an older entry names no engine, its release folder does': ['0.21.2', [{ release: 'test', from: 'old' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, ENV, ['old', '0.20.2']],
     'an entry nobody can tell comes before a known engine': ['0.21.2', [{ release: 'mid', from: 'old', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, OTHER],
     'a name that is no folder name counts as none': ['0.21.2', moved('0.21.2', '../elsewhere'), { '0.21.0': { '.env': OTHER } }, OTHER],
-    'the last other engine was never set up on this computer': ['0.21.2', [...moved('0.21.0', '0.20.2'), ...moved('0.21.2', '0.21.0')], { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
+    'the last other engine was never set up on this computer': ['0.21.2', [{ release: 'mid', from: 'old', engine: '0.21.0', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2', fromEngine: '0.21.0' }], { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
     'no engine of the history was set up on this computer': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.21.0': { '.env': OTHER } }, OTHER],
     'a history that is no list': ['0.21.2', {}, { '0.21.0': { '.env': OTHER } }, OTHER],
     'the engine used until now is newer': ['0.20.2', moved('0.20.2', '0.21.2'), { '0.21.2': { '.env': ENV }, '0.18.0': { '.env': OTHER } }, null],

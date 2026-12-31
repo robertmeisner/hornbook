@@ -9,6 +9,7 @@ import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, n
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
+import { conflictDelivery } from '../src/verdict-recording.mjs';
 import { advance, fixtures, git, ledgerTip, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noHbPath } from './path-tools.mjs';
@@ -85,6 +86,138 @@ test('next-step names the run, the review step that could not run with its error
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
   git(project, 'fetch', '-q', 'origin');
   assert.doesNotMatch(next(), /--resume/);
+});
+
+// DH-3149: DH-1 at VERIFY, whose passed hornbook-conflict run delivered a clean merge of main that its review still covers.
+// `record(actor)` records that run as hb does; `failing()` leaves the check that still fails on the merge in its artifacts.
+const REPAIR = '00000000-0000-4000-8000-000000003149';
+function repairedMerge() {
+  const { project, root } = fixtures.at('VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  fs.writeFileSync(path.join(project, 'other.txt'), 'later work\n');
+  git(project, 'add', '-A', 'other.txt');
+  git(project, 'commit', '-qm', 'later work on main');
+  git(project, 'push', '-q', 'origin', 'main');
+  const branch = 'hb/hornbook-conflict-3149', artifacts = path.join(root, 'repair');
+  git(project, 'checkout', '-q', '-b', branch, 'origin/hb/task/DH-1');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'Merge main into the task branch', 'origin/main');
+  const merge = git(project, 'rev-parse', 'HEAD');
+  git(project, 'checkout', '-q', 'main');
+  fs.mkdirSync(artifacts);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: REPAIR, workflow: 'hornbook-conflict', deliveryLaunch: { task: 'DH-1', branch } })}\n`);
+  const read = (args, as) => run(project, args, { as, env: { HB_FETCH_WINDOW: '0' } }).stdout;
+  return {
+    project, merge,
+    failing: (found = { check: { name: 'changed' }, tests: ['test/a.test.mjs', 'test/b.test.mjs'] }) => fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), typeof found === 'string' ? found : JSON.stringify(found)),
+    record: (actor = 'claude:coord') => conflictDelivery(project, { run: REPAIR, verdict: 'passed', artifacts, provenance: { task: 'DH-1', branch } }, 'DH-1', actor),
+    next: (as) => read(['next-step', 'DH-1'], as),
+    line: () => read(['brief']).split('\n').find((l) => /^ *DH-1 .*(verify|repair|review|claim|run): /.test(l)) ?? '',
+  };
+}
+
+test('a repaired merge that still fails a check is built again before it can land, though its review covers it', () => {
+  const r = repairedMerge();
+  assert.equal(r.record().delivery.outcome, 'pushed');
+  assert.match(r.next('claude:coord'), /^next: hb lane prep DH-1$/m);
+  assert.match(r.line(), /verify: integrate into main/);
+  r.failing();
+  r.record();
+  for (const as of ['codex:w1', 'claude:coord']) {
+    const next = r.next(as);
+    for (const part of ['changed', 'test/a.test.mjs', 'test/b.test.mjs', 'hb run hornbook-task --task DH-1 --as codex:w1']) assert.ok(next.includes(part), `${as}: ${part} missing: ${next}`);
+    assert.doesNotMatch(next, /hb lane|land-yes/);
+  }
+  assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1/);
+  assert.doesNotMatch(r.line(), /integrate|land/);
+});
+
+const repairOwed = (project) => JSON.parse(run(project, ['status', 'DH-1', '--json']).stdout).repairOwed;
+const owedRecords = (project) => JSON.parse(run(project, ['history', '--task', 'DH-1', '--json']).stdout).history.filter((e) => e.type === 'repair-owed');
+
+test('a repaired merge has one record, whoever records its run again, also when hb cannot read which check failed', () => {
+  const r = repairedMerge();
+  r.failing('{ not JSON');
+  assert.equal(r.record().refused, undefined);
+  const ledger = ledgerTip(r.project);
+  assert.deepEqual([r.record().refused, r.record('codex:w1').refused, ledgerTip(r.project)], [undefined, undefined, ledger]);
+  assert.equal(owedRecords(r.project).length, 1);
+  const { head, check, tests } = repairOwed(r.project);
+  assert.deepEqual({ head, check, tests }, { head: r.merge, check: null, tests: [] });
+  assert.match(r.next('codex:w1'), /a check whose name hb could not read[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/);
+});
+
+// Pushes what `work` leaves on the run's branch to the task branch, as a refresh, a person or a later repair does.
+function moveBranch(r, work) {
+  git(r.project, 'checkout', '-q', 'hb/hornbook-conflict-3149');
+  work();
+  git(r.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(r.project, 'checkout', '-q', 'main');
+}
+// origin's main gets one more commit of `file`, for the next merge into the task branch.
+function mainGets(r, file) {
+  fs.mkdirSync(path.dirname(path.join(r.project, file)), { recursive: true });
+  fs.writeFileSync(path.join(r.project, file), 'main again\n');
+  git(r.project, 'add', '-A', file);
+  git(r.project, 'commit', '-qm', `main changes ${file}`);
+  git(r.project, 'push', '-q', 'origin', 'main');
+}
+const recordBuild = (r, fields = {}) => task(r.project, ['record', 'DH-1', 'run', '--file',
+  writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer', ...fields })], { as: 'codex:w1' });
+
+for (const [name, change] of [
+  ['a build passed on the same commit', (r) => recordBuild(r)],
+  ['the task branch moved on', (r) => moveBranch(r, () => git(r.project, 'commit', '-q', '--allow-empty', '-m', 'repaired by hand'))],
+  ['a later merge of main had a conflict to resolve', (r) => {
+    const file = git(r.project, 'diff', '--name-only', 'origin/main', r.merge).split('\n')[0];
+    mainGets(r, file);
+    moveBranch(r, () => {
+      assert.throws(() => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'), 'the task branch conflicts with main');
+      fs.writeFileSync(path.join(r.project, file), 'both\n');
+      git(r.project, 'commit', '-qam', 'Merge main, resolved by hand');
+    });
+  }],
+]) test(`a repaired merge owes no build any more once ${name}`, () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  assert.equal(repairOwed(r.project)?.head, r.merge);
+  change(r);
+  assert.equal(repairOwed(r.project), undefined);
+  assert.doesNotMatch(r.next('claude:coord'), /still fails/);
+});
+
+test('a repaired merge still owes its build after a clean refresh of the task branch and after a build that was not delivered', () => {
+  const owesBuild = (r, when) => {
+    assert.match(r.next('claude:coord'), /still fails the check changed[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/, when);
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project).head], ['REVIEW', r.merge], when);
+  };
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  for (const file of ['release-1.txt', 'release-2.txt']) {
+    mainGets(r, file);
+    moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
+    owesBuild(r, `after the merge of ${file}`);
+  }
+  recordBuild(r, { delivery: { outcome: 'refused', reason: 'the task branch moved' } });
+  owesBuild(r, 'after a build whose delivery was refused');
+  recordBuild(r, { delivery: { outcome: 'pushed' } });
+  assert.equal(repairOwed(r.project), undefined, 'the same build, delivered');
+});
+
+test('a task released while its repaired merge owes a build keeps its review, and the next holder claims it for that build', () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  const ok = (args, as) => { const done = run(r.project, args, { as }); assert.equal(done.status, 0, done.stderr); return done.stdout; };
+  const reviews = () => JSON.parse(ok(['status', 'DH-1', '--json'])).reviewedHead;
+  const reviewed = reviews();
+  ok(['release', 'DH-1', '--reason', 'handed on'], 'codex:w1');
+  assert.match(r.next('codex:w2'), /still fails the check changed \(test files: test\/a\.test\.mjs, test\/b\.test\.mjs\) and no claim; claim it[\s\S]*hb task claim DH-1 --as codex:w2/);
+  assert.match(r.line(), /claim: hb task claim DH-1 --as <you> \(the repaired merge /);
+  ok(['claim', 'DH-1'], 'codex:w2');
+  assert.deepEqual([stageOf(r.project, 'DH-1'), reviews()], ['REVIEW', reviewed]);
+  assert.match(r.next('codex:w2'), /hb run hornbook-task --task DH-1 --as codex:w2/);
 });
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';

@@ -21,7 +21,7 @@ import { activeDrift } from './host.mjs';
 import { committedState } from './committed-state.mjs';
 import { setupStep } from './setup-saved.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
-import { CLAIMED_LINE, repairBuildOwed } from './verdict-recording.mjs';
+import { CLAIMED_LINE } from './verdict-recording.mjs';
 import { ancestor, checkTaskBranch, checkTaskBranchForRun, fetchBranch, onRoute, refused, runRoute, taskScript } from './task-branch.mjs';
 import { activeRelease } from './archon.mjs';
 import { ADJUDICATE, CONFLICT, RECHECK } from './run-proposal.mjs';
@@ -252,7 +252,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
       ACCEPTANCE: `${task} is at ACCEPTANCE, so its work is integrated and waits for the owner's decision: hb task accept ${task} --as <owner> --channel "<where and when the owner said it>", or hb task reject ${task} --to REVIEW --reason <reason> --as <owner> --channel "<where and when the owner said it>".`,
       DONE: `${task} is DONE; its work is accepted, so there is nothing to build.`,
     }[status?.stage];
-    if (stageRoute && !(status.stage === 'VERIFY' && ((status.open?.owed ?? []).length || repairBuildOwed(project, task)))) throw new Error(stageRoute);
+    if (stageRoute && !(status.stage === 'VERIFY' && (status.open?.owed ?? []).length)) throw new Error(stageRoute);
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     // A task naming the retired branch is built on the project's integration branch (DH-1301).
@@ -296,6 +296,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
+    // The build that a repaired merge still failing a check waits for is told what fails (DH-3149).
+    const merge = status.repairOwed;
+    const mergeNote = merge ? `The repaired merge ${merge.head} on the task branch still fails ${merge.check ? `the check ${merge.check}` : `a check whose name hb could not read (hornbook-conflict run ${merge.run})`}. Fix the cause in this run.${merge.tests?.length ? `\nIts failing test files:\n${merge.tests.join('\n')}` : ''}` : '';
     const rejectionNotes = status.rejection ? rejectionNote(status.rejection) : '';
     const limitNote = status.fastLane?.selected && status.fastLane.limits ? fastLaneLimitNote(status.fastLane.limits) : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined, startedOn: status.startedOn, ...(route.key && { base: route.ref(integration) }) });
@@ -305,7 +308,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\n${taskContext(project, show)}`;
     // Each protected reference follows the task context line, for the provenance gate to verify and copy (DH-1636).
     for (const line of referenceLines(project, task)) message += `\n${line}`;
-    message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes, limitNote].filter(Boolean))}`;
+    message += `\n${runInputLine([originalMessage, repairNotes, mergeNote, rejectionNotes, limitNote].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && kind === 'hornbook-groom') {

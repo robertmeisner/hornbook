@@ -79,6 +79,7 @@ const SAYS = {
   'path-change': 'Planned files changed', interpretation: 'Meaning of the task settled', close: 'Closed', reopen: 'Reopened',
   fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered", landing: 'Later arrival on another branch',
   'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', 'still-waits': 'Reason to wait checked: it still holds', 'land-yes': 'Yes to landing given or taken back', evidence: 'Evidence kept',
+  'repair-owed': 'Repaired merge still fails a check: a build is next',
   redaction: 'Private details removed from the records',
 };
 // The same record type holds the choice of the lane and its reversal; an older task script does not say which it was.

@@ -273,46 +273,6 @@ test('a VERIFY task with an accepted finding still owed keeps its repair run', (
   assert.doesNotThrow(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
 });
 
-// DH-1862: a hornbook-conflict run of the task passed and delivered a merge that still fails a check (conflict-build.json
-// in its artifacts); the build that fixes it starts at VERIFY, until a hornbook-task run of the task passes after it.
-const journal = (project, rows) => fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
-function conflictRepaired(project, { build = true } = {}) {
-  const artifacts = fs.mkdtempSync(path.join(path.dirname(project), 'conflict-artifacts-'));
-  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ verdict: 'passed' }));
-  if (build) fs.writeFileSync(path.join(artifacts, 'conflict-build.json'), JSON.stringify({ reason: 'check changed failed', check: { name: 'changed' } }));
-  journal(project, [
-    { run: 'conflict-1', workflow: 'hornbook-conflict', deliveryLaunch: { task: ID, branch: 'hb/hornbook-conflict-1' } },
-    { run: 'conflict-1', workflow: 'hornbook-conflict', verdict: 'passed', artifacts, at: '2026-12-10T22:20:00Z' },
-  ]);
-}
-const VERIFY_REFUSAL = /is at VERIFY, so its reviewed work is integrated rather than built again/;
-
-test('a VERIFY task whose repaired conflict merge still fails a check gets its build', () => {
-  const { project } = setup({ stage: 'VERIFY', cut: 'b' });
-  conflictRepaired(project);
-  assert.doesNotThrow(() => preflightRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }));
-});
-
-test('a VERIFY task is still refused a build once one passed after the repair, or when the repair left no failing check', () => {
-  const built = setup({ stage: 'VERIFY', cut: 'b' });
-  conflictRepaired(built.project);
-  journal(built.project, [
-    { run: 'build-1', workflow: 'hornbook-task', deliveryLaunch: { task: ID, branch: 'hb/hornbook-task-1' } },
-    { run: 'build-1', workflow: 'hornbook-task', verdict: 'passed', artifacts: null, at: '2026-12-10T22:50:00Z' },
-  ]);
-  assert.match(refusal(() => preflightRun(built.project, 'hornbook-task', '', { task: ID, actor: ACTOR })), VERIFY_REFUSAL);
-
-  const clean = setup({ stage: 'VERIFY', cut: 'b' });
-  conflictRepaired(clean.project, { build: false });
-  assert.match(refusal(() => preflightRun(clean.project, 'hornbook-task', '', { task: ID, actor: ACTOR })), VERIFY_REFUSAL);
-
-  // Another task's repair opens no build of this one.
-  const other = setup({ stage: 'VERIFY', cut: 'b' });
-  conflictRepaired(other.project);
-  journal(other.project, [{ run: 'conflict-1', workflow: 'hornbook-conflict', deliveryLaunch: { task: 'T-other', branch: 'hb/hornbook-conflict-1' } }]);
-  assert.match(refusal(() => preflightRun(other.project, 'hornbook-task', '', { task: ID, actor: ACTOR })), VERIFY_REFUSAL);
-});
-
 test('a task at ACCEPTANCE is refused with the owner decision, and DONE says the work is accepted', () => {
   const acceptance = stageRefusal({ stage: 'ACCEPTANCE', claim: null });
   assert.match(acceptance, /hb task accept/);
@@ -897,6 +857,24 @@ test('a reason over 500 characters is truncated in the run input and the note na
   assert.equal(note.includes('TAIL'), false);
   assert.match(note, /truncated at 500 characters/);
   assert.ok(note.includes(REJECTION.receipt));
+});
+
+// DH-3149: the ledger's record of a repaired merge that still fails a check reaches the build that fixes it.
+test('the build of a repaired merge that still fails a check is told the check and its test files', () => {
+  const { project } = setup({ stage: 'REVIEW', cut: 'b' });
+  const told = (repairOwed) => {
+    const file = path.join(project, '.harness/stub.json');
+    const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+    stub.show.derived.repairOwed = { run: 'conflict-1', head: 'c'.repeat(40), check: null, tests: [], ...repairOwed };
+    fs.writeFileSync(file, JSON.stringify(stub));
+    const notes = runInput(preflightRun(project, 'hornbook-task', 'caller note', { task: ID, actor: ACTOR }).message);
+    assert.deepEqual([notes.length, notes[0]], [2, 'caller note']);
+    return notes[1];
+  };
+  const named = told({ check: 'changed', tests: ['test/ui-diff.test.mjs', 'test/brief.test.mjs'] });
+  assert.match(named, /repaired merge c{40} on the task branch still fails the check changed\./);
+  assert.match(named, /\ntest\/ui-diff\.test\.mjs\ntest\/brief\.test\.mjs$/);
+  assert.match(told({}), /still fails a check whose name hb could not read \(hornbook-conflict run conflict-1\)/);
 });
 
 test('a rejection whose receipt recorded no reason says so in the run input', () => {

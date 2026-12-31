@@ -193,18 +193,24 @@ test('the request about a failed conflict repair stays while nothing is done and
   assert.deepEqual(open(project), []);
 });
 
-test('the two requests after a completed conflict repair go when the task is decided on by hand', async () => {
+// DH-2 at REVIEW, held by `id`, whose repaired merge still fails a check: the ledger's record and the brief's row.
+const owes = (id) => ({
+  verifying: () => [],
+  brief: () => ({ claims: [{ task: 'DH-2', actor: { id: id() } }], settings: {}, decisions: [], next: [{ id: 'DH-2', stage: 'REVIEW', action: `repair: hb run hornbook-task --task DH-2 --as ${id()}` }] }),
+  status: () => ({ stage: 'REVIEW', condition: null, claim: { actor: { id: id() } }, repairOwed: { run: 'repair-1', head: 'a'.repeat(40), check: 'test', tests: [], at: new Date().toISOString() } }),
+});
+
+test('the request after a completed conflict repair goes when it is dealt with by hand', async () => {
+  const hold = (project) => task(project, ['start-hold', 'DH-2', '--reason', 'merged by hand'], { as: COORD });
+  const build = (project, runs) => runs.push({ ...HAND, id: 'build-1', workflow: 'hornbook-task', status: 'running', live: true, started: Date.now(), ended: Date.now() });
   const failedRecheck = { ...HAND, id: 'recheck-1', status: 'failed', started: Date.now() - 30000, ended: Date.now() - 20000 };
-  for (const [more, over, asks] of [
-    [[failedRecheck], {}, /^the recheck recheck-1 of DH-2 after the hornbook-conflict run repair-1 failed/],
-    [[], { repairBuild: () => ({ check: 'test' }), status: () => ({ stage: 'VERIFY', condition: null, claim: { actor: { id: 'codex:w1' } } }) }, /^DH-2: check test fails .* held by codex:w1/],
+  for (const [more, over, asks, act] of [
+    [[failedRecheck], {}, /^the recheck recheck-1 of DH-2 after the hornbook-conflict run repair-1 failed/, hold],
+    [[], owes(() => 'codex:w1'), /^DH-2 is REVIEW, because the repaired merge a{12} still fails the check test: .* --as codex:w1$/, build],
   ]) {
     const { project } = fixture();
-    const seen = [], look = () => { seen.push(open(project).length); };
-    const lines = await pump(project, repaired(project, 'completed', [...more], over), [look, () => {
-      look();
-      task(project, ['start-hold', 'DH-2', '--reason', 'merged by hand'], { as: COORD });
-    }, look]);
+    const runs = [...more], seen = [], look = () => { seen.push(open(project).length); };
+    const lines = await pump(project, repaired(project, 'completed', runs, over), [look, () => { look(); act(project, runs); }, look]);
     assert.match(asked(lines).join('\n'), asks);
     assert.deepEqual(seen, [1, 1, 0], asked(lines).join('\n'));
   }
@@ -443,16 +449,16 @@ test('a restarted pump asks nothing about a failed repair or recheck that was de
 });
 
 test('a repaired task that needs a build is named again to the new holder of its claim', async () => {
-  const claimOf = (id) => ({ receipt: `claim-${id}`, actor: { id } });
-  for (const [first, asks] of [['codex:w1', /its claim is held by codex:w1, not claude:coord/], [COORD, /^the build of DH-2 did not start .*the worktree is locked/]]) {
+  for (const [first, before] of [['codex:w1', [/--as codex:w1$/]], [COORD, [/^the repair build .*of DH-2 did not start.*the worktree is locked/, /--as claude:coord$/]]]) {
     const { project } = fixture();
-    let claim = claimOf(first);
-    const io = repaired(project, 'completed', [], { repairBuild: () => ({ check: 'test' }), status: () => ({ stage: 'VERIFY', condition: null, claim }), start: () => ({ error: 'the worktree is locked' }) });
-    const lines = await pump(project, io, [() => {}, () => { claim = claimOf('codex:w2'); }, () => {}], { builds: 1 });
-    assert.equal(asked(lines).length, 2, lines.join('\n'));
-    assert.match(asked(lines)[0], asks);
-    assert.match(asked(lines)[1], /its claim is held by codex:w2, .* --as codex:w2$/);
-    assert.deepEqual(standing(project), [[['DH-2'], asked(lines)[1]]]);
+    let holder = first;
+    const io = repaired(project, 'completed', [], { ...owes(() => holder), start: () => ({ error: 'the worktree is locked' }) });
+    const lines = await pump(project, io, [() => {}, () => { holder = 'codex:w2'; }, () => {}], { builds: 1 });
+    const expected = [...before, /^DH-2 is REVIEW, because the repaired merge .* still fails the check test: .* --as codex:w2$/];
+    assert.equal(asked(lines).length, expected.length, lines.join('\n'));
+    expected.forEach((words, i) => assert.match(asked(lines)[i], words));
+    assert.ok(standing(project).some(([, text]) => text === asked(lines).at(-1)), 'the new holder is asked');
+    assert.ok(!standing(project).some(([, text]) => /--as (codex:w1|claude:coord)$/.test(text)), 'and the former one no longer');
   }
 });
 

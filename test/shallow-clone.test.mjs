@@ -122,6 +122,18 @@ test('a shallow clone of all branches names the fetch for landed and other work'
   assert.equal(status(dir, 'DH-2').stage, 'VERIFY');
 });
 
+test('a write in a shallow clone leaves the card of a task that was sent back as it is (DH-3136)', () => {
+  const { root, remote, project } = landedPair();
+  task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'look again', '--channel', 'chat: no'], { as: 'human:robert' });
+  commitsOnMain(project, 2);
+  const dir = shallow(root, remote, ['--no-single-branch']);
+  const card = () => /^status: (\w+)$/m.exec(git(remote, 'grep', '-h', '^status:', 'hb/backlog', '--', 'tasks/dh-1 *'))[1];
+  assert.equal(card(), 'REVIEW');
+  assert.equal(status(dir, 'DH-1').stage, 'IMPLEMENTING', 'the shallow clone reads another stage');
+  task(dir, ['new', 'Another task'], { as: COORD });
+  assert.equal(card(), 'REVIEW');
+});
+
 test('on a private route a shallow clone of all branches names the private remote', () => {
   const p = landedPair();
   fs.writeFileSync(path.join(p.project, 'harness.json'), '{}\n');

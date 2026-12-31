@@ -875,6 +875,11 @@ test('the build of a repaired merge that still fails a check is told the check a
   assert.match(named, /repaired merge c{40} on the task branch still fails the check changed\./);
   assert.match(named, /\ntest\/ui-diff\.test\.mjs\ntest\/brief\.test\.mjs$/);
   assert.match(told({}), /still fails a check whose name hb could not read \(hornbook-conflict run conflict-1\)/);
+  // DH-3161: after a build of the merge that did not settle it, its failed check is history.
+  const later = told({ check: 'changed', tests: ['test/brief.test.mjs'], build: { run: 'build-2', verdict: 'blocked' } });
+  assert.match(later, /repaired merge c{40} on the task branch failed the check changed\. Build build-2 ended blocked since; hb run --check build-2 [^\n]*shows why\./);
+  assert.match(later, /\ntest\/brief\.test\.mjs$/);
+  assert.doesNotMatch(later, /still fails/);
 });
 
 test('a rejection whose receipt recorded no reason says so in the run input', () => {

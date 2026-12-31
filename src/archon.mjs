@@ -434,7 +434,8 @@ export async function observeUi(project, { health = readUiHealth } = {}) {
   if (gone(pid)) return { ...next, state: 'unavailable', detail: `the recorded hb ui process pid ${pid} is no longer running` };
   next.owned = true;
   let answer = null;
-  try { answer = await askConsole(port, { health, address: record.address, home: next.home }); } catch { answer = null; }
+  // A record from before hb wrote the address is of a console asked at 127.0.0.1; the host in server.json comes after it (DH-3154).
+  try { answer = await askConsole(port, { health, address: record.address || '127.0.0.1', home: next.home }); } catch { answer = null; }
   if (typeof answer?.version === 'string') Object.assign(next, { observed: { version: answer.version }, address: answer.address });
   if (next.observed) {
     if (!pin) return { ...next, state: 'unknown', detail: `running Archon ${next.observed.version}, but the project has no active release pin; console state unknown` };

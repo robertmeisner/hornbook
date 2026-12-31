@@ -1,6 +1,6 @@
 // The Workflows view of hb ui (DH-1229): the selected project's runs and their step graphs, read-only.
 // Recorded history comes from the project's own run journal (runs.jsonl, either folder name) and the run records its rows
-// name; live status, workflow definitions and events come from the selected loopback Archon console through GETs only:
+// name; live status, workflow definitions and events come from the selected Archon console, at the address it listens at, through GETs only:
 // /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.

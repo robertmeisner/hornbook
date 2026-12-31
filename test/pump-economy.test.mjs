@@ -77,13 +77,13 @@ test('build places: a started build holds its place before it reaches its agent 
 });
 
 test('build places: the build that follows a conflict repair waits for a free build place', async () => {
-  // A delivered conflict repair of VERIFY task T whose merge still fails a check asks for one build of T (DH-1789).
+  // The delivered conflict repair of T still fails a check, so its record asks for one build of T (DH-1789, DH-3149).
   const repaired = { ...run('fix-t', 'conflict', 'T'), status: 'completed', live: false, started: NOW - 60000, ended: NOW - 30000 };
   const more = {
     conflicts: () => [{ task: 'T', at: new Date(NOW - 120000).toISOString() }],
-    verifying: () => [{ id: 'T', condition: null }],
-    repairBuild: () => ({ check: 'changed' }),
-    status: () => ({ stage: 'VERIFY', condition: null, claim: { actor: { id: ACTOR } } }),
+    verifying: () => [],
+    brief: () => ({ claims: [{ task: 'T', actor: { id: ACTOR } }], decisions: [], next: [{ id: 'T', stage: 'REVIEW', action: `repair: hb run hornbook-task --task T --as ${ACTOR}` }] }),
+    status: () => ({ stage: 'REVIEW', condition: null, claim: { actor: { id: ACTOR } }, repairOwed: { run: 'fix-t', head: 'a'.repeat(40), check: 'changed', tests: [], at: new Date(NOW - 20000).toISOString() } }),
   };
   const full = fake({ runs: [run('run-a', 'task', 'A'), run('run-b', 'task', 'B'), repaired], more });
   await full.cycle();

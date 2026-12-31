@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMessage, shownHolder } from '../components/backlog/lib/format.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
+import { laterBuildText } from '../components/backlog/lib/state.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
 import { resolveRunProfile } from './provider-profiles.mjs';
 import { missingFromTree, missingText, releasePath } from './project.mjs';
@@ -298,7 +299,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     // The build that a repaired merge still failing a check waits for is told what fails (DH-3149).
     const merge = status.repairOwed;
-    const mergeNote = merge ? `The repaired merge ${merge.head} on the task branch still fails ${merge.check ? `the check ${merge.check}` : `a check whose name hb could not read (hornbook-conflict run ${merge.run})`}. Fix the cause in this run.${merge.tests?.length ? `\nIts failing test files:\n${merge.tests.join('\n')}` : ''}` : '';
+    const mergeNote = merge ? `The repaired merge ${merge.head} on the task branch ${merge.build ? 'failed' : 'still fails'} ${merge.check ? `the check ${merge.check}` : `a check whose name hb could not read (hornbook-conflict run ${merge.run})`}.${merge.build ? ` B${laterBuildText({ ...merge.build, retry: false }).slice(1)}.` : ''} Fix the cause in this run.${merge.tests?.length ? `\nIts failing test files:\n${merge.tests.join('\n')}` : ''}` : '';
     const rejectionNotes = status.rejection ? rejectionNote(status.rejection) : '';
     const limitNote = status.fastLane?.selected && status.fastLane.limits ? fastLaneLimitNote(status.fastLane.limits) : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined, startedOn: status.startedOn, ...(route.key && { base: route.ref(integration) }) });

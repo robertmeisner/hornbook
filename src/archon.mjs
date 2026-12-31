@@ -11,10 +11,10 @@ import { HB_VAR, claudeConfig, claudeConfigLine, claudeEnv, removedNote } from '
 import { DEEPSEEK, deepseekRelease, keyNeeds } from './models.mjs';
 import { retryRegistration } from './provider-retry.mjs';
 import { clearLeftover, dropEnded, dropRecord, newRecord, recorded } from './registration-record.mjs';
-import { ledgerProblems, readActive, readLedger, readRelease, releasePath } from './project.mjs';
+import { ledgerProblems, projectEngines, readActive, readLedger, readRelease, releasePath } from './project.mjs';
 import { announceDownloads, enabledTools, installTool, providerPlan, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, writeJson } from './util.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, takeOverSettings, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, differingSettings, dropCopies, engineHome, engineHomes, isLegacyEngine, keepRunRecords, providerReceipts, takeOverSettings, withArchonHome } from './archon-home.mjs';
 import { statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess } from './task-launch.mjs';
 import { stillWorking } from './progress.mjs';
@@ -313,11 +313,16 @@ export function registerProviders(project, release, version, bin, exec = run, on
     return plan.add.filter((id) => !done.has(id));
   };
   missing(); // a refusal comes before anything is written
-  const taken = takeOverSettings(home, version);
+  const { before, current } = projectEngines(project, version);
+  const first = !providerReceipts(home).length;
+  const taken = takeOverSettings(home, version, before);
   // Names only: a badly written .env line can hold a secret in the place of a variable name.
   if (taken) announce(`hb: took over ${taken.names.join(' and ')} from ${taken.from} into ${home}, the new engine's folder, so your key and settings there still count`);
   fs.mkdirSync(home, { recursive: true });
+  dropCopies(home, gone);
   keepRunRecords(home, version);
+  // hb apply switches before this folder is set up, so the comparison activate() makes at a switch comes here (DH-3172).
+  if (first && before && current === version) for (const line of differingSettings(before, version)) announce(line);
   const added = (providers) => {
     const record = newRecord(home);
     dropEnded(home);

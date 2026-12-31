@@ -50,9 +50,11 @@ export function toolPath(name, tool, env = process.env) {
 
 export const toolInstalled = (name, tool, env = process.env) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool, env));
 
-// The RTK a release pins, or undefined. The build records a disabled tool in release.tools too, so a disabled rtk
+// The RTK or Archon a release pins, or undefined. The build records a disabled tool in release.tools too, so a disabled
 // component counts as pinning none.
-export const pinnedRtk = (release) => (release?.components?.rtk?.enabled === false ? undefined : release?.tools?.rtk);
+const pinned = (release, name) => (release?.components?.[name]?.enabled === false ? undefined : release?.tools?.[name]);
+export const pinnedRtk = (release) => pinned(release, 'rtk');
+export const pinnedArchon = (release) => pinned(release, 'archon');
 
 // The [name, tool] pairs of a release's tools whose component is enabled: a disabled tool is never downloaded.
 export const enabledTools = (release) => Object.entries(release?.tools ?? {}).filter(([name]) => release.components?.[name]?.enabled !== false);

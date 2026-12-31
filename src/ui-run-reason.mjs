@@ -154,7 +154,9 @@ const testFile = (file) => { const f = file.replaceAll('\\', '/'); return /(?:^|
 // a colon, the next " at ", vitest's ❯ or the end of one file into the next. Its greatest length keeps a long text quick to read.
 const spacedFile = (start, not = '') => String.raw`(?:file:\/\/\/?)?(?:[A-Za-z]:)?${start}[\\/](?:(?!\sat\s|\.[A-Za-z]\w*[,;'"]?\s)[^\r\n:❯${not}]){1,500}?`;
 const TEST_FILE = String.raw`\.(?:test|spec)\.[cm]?[jt]sx?`;
-const FAILING_TEST = new RegExp(String.raw`(?:(?:^|\s)at (\S+?)|(?:(?:^|[\r\n…])[ \t]*|\btest )at (${spacedFile(String.raw`[^\s:\\/]{0,100}`)})):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)`);
+// Node's own `test at` line, also after the line before it on one line of text, holds nothing but the name: any relative path is whole.
+const TEST_LINE = String.raw`(?:(?:^|[\r\n…])[ \t]*|(?:ms\)|failing tests:) )test at ((?:file:\/\/\/?)?(?:[A-Za-z]:)?[^\r\n:❯✔✖]{1,500}?)`;
+const FAILING_TEST = new RegExp(String.raw`(?:${TEST_LINE}|(?:^|\s)at (\S+?)|(?:(?:^|[\r\n…])[ \t]*|\btest )at (${spacedFile(String.raw`[^\s:\\/]{0,100}`)})):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)`);
 const STACK_FILE = new RegExp(String.raw`\((${spacedFile('', '()')}${TEST_FILE}):\d+:\d+\)|(?<=(?:^|[\r\n…])[ \t]*|:\d+\)?\s)at (?:async )?(${spacedFile('', '()')}${TEST_FILE}):\d+:\d+|([^\s()]+${TEST_FILE}):\d+:\d+`);
 // The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
 // output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
@@ -167,11 +169,11 @@ function checkFailure(text, { firstLine, shortPaths }) {
   const from = text.slice(at?.index ?? 0);
   const thrown = /(?:^|\s)(\w*Error(?: \[\w+\])?: [^\r\n]+)/.exec(from), stack = STACK_FILE.exec(from);
   const names = [...text.slice(0, at?.index ?? thrown?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
-  const file = at?.[1] ?? at?.[2] ?? stack?.slice(1).find(Boolean);
+  const file = at?.slice(1, 4).find(Boolean) ?? stack?.slice(1).find(Boolean);
   // On one line the error runs on into its stack.
   const error = thrown && plain(shortPaths(thrown[1].split(/\s+at (?:async |new )?(?:\S+ (?:\[as \S+\] )?\(|file:|node:|[\\/]|[A-Za-z]:\\)/)[0]));
   const name = at || thrown ? names.at(-1) : names[0];
-  return name || at || error || file ? { name, test: at?.[3], file: file && testFile(file), error } : null;
+  return name || at || error || file ? { name, test: at?.[4], file: file && testFile(file), error } : null;
 }
 function checkSentence({ name, test, file, error, cause }, say) {
   const lead = name ? `The check ${name} failed` : 'A check failed';

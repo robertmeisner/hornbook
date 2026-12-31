@@ -180,6 +180,13 @@ test('a failed check names its test file and the first line of the error where t
     for (const frame of [`\n    at ${file}:33:10`, `\n    at async ${file}:33:10`, ` at check (/work/shop/src/total.mjs:3:1) at ${file}:33:10`])
       assert.equal(said(`FAIL test (npm test)\n  ${error}${frame}`), `The check test failed in ${shown}: ${error}.`, 'from a stack line without a function');
   }
+  // Node names the file of a failing test from the project's folder, so its first folder or the file itself can hold the space.
+  for (const [file, shown] of [['my cart.test.mjs', 'my cart.test.mjs'], ['My App/test/cart.test.mjs', 'test/cart.test.mjs'], ['My App\\test\\cart.test.mjs', 'test/cart.test.mjs'],
+    ['look at me/cart.test.mjs', 'cart.test.mjs'], ['app/node.js tests/cart.test.mjs', 'cart.test.mjs']]) {
+    const output = `FAIL test (npm test)\n✖ counts each item (2ms)\n✖ failing tests:\n\ntest at ${file}:31:3\n✖ counts each item (2ms)\n  ${error}`;
+    for (const text of [output, output.replace(/\s+/g, ' '), output.replace('✖ failing tests:\n\n', '').replace(/\s+/g, ' ')])
+      assert.equal(said(text), `The check test failed; first failing test: counts each item (${shown}): ${error}.`, text);
+  }
   // A name with a space never runs on over the end of one file into the next.
   for (const between of ['.json ❯', ' ❯', '.json, see', '.json in']) {
     for (const lead of ['no price table at ', '\n    at ', '(']) assert.match(said(`FAIL test/cart.test.ts > cart > opens Error: no total ${lead}/srv/shop/src/prices${between} test/cart.test.ts:12:3`),

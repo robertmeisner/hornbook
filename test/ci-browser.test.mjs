@@ -59,7 +59,7 @@ if (process.platform === 'linux') {
 
 if (process.platform === 'linux') {
   // A program that stands in for Chrome and adds a line per start to its record. 'late-crash' answers and then ends badly at
-  // every start, 'hang' never answers, and with '-once' only the first start does so.
+  // every start, 'hang' never answers, 'late-hang' answers and never ends, and with '-once' only the first start does so.
   const standIn = (mode) => {
     const executable = path.join(TEST_TMP, mode);
     const record = executable + '.jsonl';
@@ -77,7 +77,7 @@ pipe.on('data', data => {
   if (method === 'Browser.getVersion' && ('${mode}' === 'hang' || !again && '${mode}' === 'hang-once')) return;
   if (method !== 'Browser.getVersion' && method !== 'Browser.close') process.exit(3);
   fs.writeSync(4, JSON.stringify({ id, result: {} }) + '\\0');
-  if (method === 'Browser.close') process.exit(again && '${mode}'.endsWith('-once') ? 0 : 4);
+  if (method === 'Browser.close' && '${mode}' !== 'late-hang') process.exit(again && '${mode}'.endsWith('-once') ? 0 : 4);
 });
 `, { mode: 0o755 });
     return { executable, starts: () => fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
@@ -100,6 +100,7 @@ pipe.on('data', data => {
     ['crash', 'Browser.getVersion failed (launch or pipe failure)', 1],
     ['hang', 'Browser.getVersion failed (deadline exceeded)', 2],
     ['late-crash', 'shutdown failed (abnormal browser exit)', 2],
+    ['late-hang', 'shutdown failed (deadline exceeded)', 1],
   ]) test(`hosted preparation rejects ${mode} without exposing output or leaving a browser`, async () => {
     const { executable, starts } = mode === 'missing' ? { executable: path.join(TEST_TMP, mode) } : standIn(mode);
     const destination = executable + '.env';

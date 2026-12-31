@@ -42,14 +42,25 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
   return { binary: null, reason: `none found: no ${variable}, no ${NAMES.join(', ')} on PATH and no chromium_headless_shell-* under ${cache}` };
 }
 
+// Chrome makes a folder and a socket in it under TMPDIR, and where that path is over the 107 bytes Linux allows a socket the
+// full browser ends with SIGABRT (DH-3180). Returns a short folder for a browser whose path would be, counted with the longest
+// name, that of Chrome for Testing; null where the given one does or no short one can be made.
+function shortTemp(env) {
+  const socket = path.join(env.TMPDIR || '/tmp', '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
+  if (process.platform !== 'linux' || Buffer.byteLength(socket) <= 107) return null;
+  try { return fs.mkdtempSync('/tmp/hb-browser-'); } catch { return null; }
+}
+
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
 // commandMs, ended }. Every command fails at its deadline or when the browser exits, so a hung browser fails instead of
 // hanging; `ended` resolves when it exits.
 // close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
-// (WebGL) on the processor, for who asks for it; without it a page gets no 3D at all. `env` is the browser's environment.
+// (WebGL) on the processor, for who asks for it; without it a page gets no 3D at all. `env` is the browser's environment;
+// a TMPDIR too long for the browser's socket is replaced by a short folder, which close removes with the profile.
 export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false,
   isolateSites = false, env = process.env } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
+  const temp = shortTemp(env);
   // --disable-gpu alone still starts Chrome's software 3D renderer, which loads the system's graphics drivers before the
   // first frame; --disable-software-rasterizer leaves it out (DH-2753). The software 3D is SwiftShader,
   // which comes with the browser and needs no graphics card (DH-2892).
@@ -60,7 +71,7 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
     '--headless', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
     ...drawing, ...processes, '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-default-apps', '--mute-audio', '--hide-scrollbars', '--no-proxy-server', 'about:blank',
-  ], { env, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
+  ], { env: temp ? { ...env, TMPDIR: temp } : env, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
   const pending = new Map();
@@ -126,9 +137,10 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
       process.off('exit', onExit);
       // rm retries busy entries, but cannot detect a late write after success.
       for (let attempt = 0; attempt < 3; attempt++) {
+        if (temp) fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10 });
         fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
         await delay(100);
-        if (!fs.lstatSync(profile, { throwIfNoEntry: false })) break;
+        if (![profile, temp].some((dir) => dir && fs.lstatSync(dir, { throwIfNoEntry: false }))) break;
         if (attempt === 2) throw new Error('browser profile reappeared after cleanup');
       }
     }

@@ -4,7 +4,12 @@ import path from 'node:path';
 const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 
 export function extractArchive(cwd, input, flags = '-xf') {
-  execFileSync(tar, [flags, '-'], { cwd, input, windowsHide: true, stdio: 'pipe' });
+  try {
+    execFileSync(tar, [flags, '-'], { cwd, input, windowsHide: true, stdio: 'pipe' });
+  } catch (error) {
+    // tar stops at the end mark and can be gone before the padding behind it is written (EPIPE), so only its status counts.
+    if (error.status !== 0) throw error;
+  }
 }
 
 export function extractGitTree(cwd, revision, tree, destination) {

@@ -26,30 +26,33 @@ const at = (port) => `http://127.0.0.1:${port}/`;
 const PID = process.ppid, CHILD = 71;
 
 const LIVE = { platform: 'linux', state: 'live', identity: 'linux:boot:1', startedAt: START };
+// The recorded number after a restart of the computer: another program has it, which started later.
+const REUSED = { ...LIVE, identity: 'linux:boot:2', startedAt: START + 60000 };
 const owner = (pid, host = os.hostname()) => ({ status: 'running', metadata: { execution_owner: { host, pid } } });
 
-// A project with a recorded console on PORT; `record: null` leaves only the file Archon itself keeps.
-function recorded(record = {}) {
+// A project with a recorded console on PORT; `record: null` leaves only the file Archon itself keeps, which `server` changes.
+function recorded(record = {}, server = {}) {
   const b = box('console'), dir = install(snapshot('ui-console-shop', () => setup(1)), { pin: PIN });
   const home = path.join(b.root, 'archon-home/hornbook-engines', PIN);
   if (record) writeJson(statePath(dir, 'ui.json'), { pid: PID, port: PORT, project: fs.realpathSync(dir), host: os.hostname(), release: 'rel-1', pin: PIN, home, startedAt: new Date(START + 300).toISOString(), ...record });
-  writeJson(path.join(home, 'server.json'), { pid: PID, port: PORT });
+  writeJson(path.join(home, 'server.json'), { pid: PID, port: PORT, startedAt: new Date(START + 500).toISOString(), ...server });
   return { b, dir, home };
 }
 
-// Opens the page there. `read` is what the system says of the recorded process, `guard` what the console answers about
-// its guard, `runs` the run list, `ends` whether the process obeys. The console link is opened once.
-async function opened(t, { record, read = LIVE, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
-  const { b, dir } = recorded(record);
+// Opens the page there. `read` is what the system says of the recorded process, `others` of further ones by pid, `guard`
+// what the console answers about its guard, `runs` the run list, `ends` whether the process obeys. The console link is
+// opened once.
+async function opened(t, { record, server, read = LIVE, others = {}, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
+  const { b, dir } = recorded(record, server);
   const out = output(), cons = fakeConsole(), ended = [];
   let up = true;
   const answers = [...last];
   const extra = {
-    health: async (port) => (port === PORT ? up : cons.calls.length > 0) ? { version: PIN } : null,
+    health: async (port) => (port === PORT ? up : port === NEXT && cons.calls.length > 0) ? { version: PIN } : null,
     consoleSpawn: cons.spawn, consolePort: async () => NEXT,
     consoleCheck: {
       guard: async (port) => port !== PORT ? 'current' : up ? guard : answers.shift() ?? null,
-      process: (pid) => pid !== PID ? { state: 'dead' } : up ? read : last.length ? { ...read, status: 'Z' } : { state: 'dead' },
+      process: (pid) => pid !== PID ? others[pid] ?? { state: 'dead' } : up ? read : last.length ? { ...read, status: 'Z' } : { state: 'dead' },
       processes: () => new Map([[PID, { parent: 1, group: PID }], [CHILD, { parent: PID, group: CHILD }], [72, { parent: 1, group: 72 }]]),
       runs: async () => runs,
       end: async (target) => { ended.push(target.pid); up = !ends; },
@@ -59,7 +62,7 @@ async function opened(t, { record, read = LIVE, guard = 'old', runs = [], ends =
   const url = await (startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), extra })), pageUrl(out));
   const atStart = [...out.noted];
   const link = await openConsole(url);
-  const about = (lines) => lines.filter((line) => line.includes(`pid ${PID}`) && line.includes(`port ${PORT}`));
+  const about = (lines) => lines.filter((line) => line.includes(`port ${PORT}`));
   return { link, starts: cons.calls.length, ended, atStart: about(atStart), all: about(out.noted) };
 }
 
@@ -81,16 +84,24 @@ for (const [name, given] of [
   });
 }
 
-for (const [name, given, why, tried = []] of [
+// `named` is the pid the sentence gives, or null where nothing proves one.
+for (const [name, given, why, tried = [], named = PID] of [
   ['it gives no answer about its guard', { record: { identity: LIVE.identity }, guard: null }, /cannot tell/],
   ['this project has no record of it', { record: null }, /no record/],
   ['the recorded process started at another time', { record: ONLY_START, read: { ...LIVE, startedAt: START - 60000 } }, /cannot prove/],
   ['another process has the recorded number', { record: { identity: 'linux:boot:2' } }, /cannot prove/],
-  ['the start of the process cannot be read', { record: ONLY_START, read: { platform: 'linux', state: 'live', identity: null } }, /cannot prove/],
+  ['the start of the process cannot be read', { record: ONLY_START, read: { platform: 'linux', state: 'live', identity: null } }, /cannot prove/, [], null],
   ['a run of another project is in progress in it', { record: { identity: LIVE.identity }, runs: [owner(CHILD)] }, /run is in progress/],
   ['a run in progress names no process', { record: { identity: LIVE.identity }, runs: [{ status: 'running', metadata: {} }] }, /run is in progress/],
   ['the run list cannot be read', { record: { identity: LIVE.identity }, runs: null }, /cannot read/],
   ['it does not end', { record: { identity: LIVE.identity }, ends: false, waitMs: 1 }, /still runs/, [PID]],
+  // Archon wrote its time nine seconds before the start the system gives now: within what a corrected clock moves.
+  ['another program has the recorded number, and Archon names the console', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, startedAt: new Date(START - 9000).toISOString() }, others: { 72: LIVE } }, /cannot prove/, [], 72],
+  ['this project has no record of it, on Windows', { record: null, read: WINDOWS }, /no record/],
+  ['another program has the number in both records', { record: { identity: LIVE.identity }, read: REUSED }, /cannot prove/, [], null],
+  ['another program has the recorded number, and Archon names a console on another port', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, port: PORT + 9 }, others: { 72: LIVE } }, /cannot prove/, [], null],
+  ['another program has the recorded number, and Archon gives no time', { record: { identity: LIVE.identity }, read: REUSED, server: { pid: 72, startedAt: undefined }, others: { 72: LIVE } }, /cannot prove/, [], null],
+  ['this project has no record of it, and another program has the number Archon names', { record: null, read: REUSED }, /no record/, [], null],
 ]) {
   test(`hb leaves a console without the current guard, says how to end it and opens another: ${name}`, async (t) => {
     const { link, starts, ended, atStart, all } = await opened(t, given);
@@ -99,7 +110,13 @@ for (const [name, given, why, tried = []] of [
     assert.equal(all.length, 1, 'one sentence for the start and the click');
     assert.deepEqual(atStart, all);
     assert.match(all[0], why);
-    assert.ok(all[0].includes(process.platform === 'win32' ? `taskkill /PID ${PID} /T /F` : `kill ${PID}`), all[0]);
+    if (named) {
+      assert.deepEqual(all[0].match(/\bpid \d+/g), [`pid ${named}`]);
+      assert.ok(all[0].includes(`end it yourself with: ${process.platform === 'win32' ? `taskkill /PID ${named} /T /F` : `kill ${named}`};`), all[0]);
+    } else {
+      assert.doesNotMatch(all[0], new RegExp(`\\bpid\\b|kill|\\b(${PID}|72)\\b`, 'i'));
+      assert.match(all[0], /find the program that listens on port 6673 with: (ss|lsof|netstat) .*\b6673\b.*, and end it only if it is an Archon console;/);
+    }
   });
 }
 
@@ -110,7 +127,7 @@ test('the record hb writes today is the proof with which hb ends that very proce
   consoleChild(dir, PORT, { env: { ARCHON_HOME: home }, spawnImpl: () => (child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { stdio: 'ignore', windowsHide: true })) });
   t.after(() => new Promise((resolve) => { if (!running()) return resolve(); child.once('exit', resolve); child.kill('SIGKILL'); }));
   await new Promise((resolve) => child.once('spawn', resolve));
-  writeJson(path.join(home, 'server.json'), { pid: child.pid, port: PORT });
+  writeJson(path.join(home, 'server.json'), { pid: child.pid, port: PORT, startedAt: new Date().toISOString() });
   const out = output();
   await (startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), port: PORT, version: PIN, extra: {
     consoleCheck: { guard: async (port) => (port === PORT && running() ? 'old' : null), runs: async () => [] },
@@ -142,12 +159,25 @@ test('the console itself tells hb whether it has the current guard', async (t) =
   const { b, dir, home } = recorded(null);
   let preload;
   consoleChild(dir, PORT, { env: {}, spawnImpl: (_bin, _args, { env }) => { preload = env.BUN_OPTIONS.match(/--preload=(\S+)/)[1]; return new EventEmitter(); } });
-  for (const [guard, linked] of [[preload, true], [null, false]]) {
-    const port = await served(t, guard), out = output();
-    writeJson(path.join(home, 'server.json'), { pid: PID, port });
+  // The guard of a console that another release of hb started, which carries `mark`.
+  const text = Buffer.from(preload.split('base64,')[1], 'base64').toString(), MARK = /(?<="x-hb-console-guard":")\d+(?=")/;
+  const own = Number(text.match(MARK)[0]);
+  const marked = (mark) => `data:text/javascript;base64,${Buffer.from(text.replace(MARK, mark)).toString('base64')}`;
+  for (const [name, guard, linked] of [
+    ['the guard of this hb', preload, true],
+    ['no guard', null, false],
+    ['a mark one higher', marked(own + 1), true],
+    ['the mark 10', marked('10'), true],
+    ['a lower mark', marked(own - 1), false],
+    ['a mark that is no number', marked(`${own + 1}x`), false],
+    ['a mark that is no whole number', marked(`${own + 1}.5`), false],
+  ]) await t.test(name, async (t) => {
+    const port = await served(t, guard), out = output(), ended = [];
+    writeJson(path.join(home, 'server.json'), { pid: PID, port, startedAt: new Date().toISOString() });
     const health = async (asked) => (asked === port ? readUiHealth(port) : { version: PIN });
-    const url = await (startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), extra: { health, consolePort: async () => NEXT, consoleCheck: {} } })), pageUrl(out));
+    const url = await (startUi(t, [dir], optionsFor(b, out, { signals: new EventEmitter(), extra: { health, consolePort: async () => NEXT, consoleCheck: { end: (target) => ended.push(target.pid) } } })), pageUrl(out));
     assert.equal(await openConsole(url), at(linked ? port : NEXT));
     assert.equal(out.noted.filter((line) => /without the current protection/.test(line)).length, linked ? 0 : 1, out.noted.join('\n'));
-  }
+    assert.deepEqual(ended, []);
+  });
 });

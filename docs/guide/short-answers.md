@@ -82,17 +82,30 @@ The two `.env` files are:
 - **Archon's own:** the `.env` in the folder of the Archon version your project uses, `~/.archon/hornbook-engines/<version>/.env`. When you set `ARCHON_HOME`, that folder takes the place of `~/.archon`. A `.env` directly in `~/.archon` counts only for a project that still uses Archon 0.14.0 ([engines and their homes](models.md#choosing-the-model-for-each-step)).
 - **The project's:** `.archon/.env` in your project's folder.
 
-**After an update to a newer Archon** the key in Archon's own `.env` still counts. Each Archon version has a folder of its own, so when `hb upgrade`, `hb apply`, `hb sync` or `hb tools` first sets up the folder of a newer version, hb takes over your `.env` and your `config.yaml` (Archon's own settings) from the folder of the newest older version. One line names the files and both folders, and never shows a key or a setting:
+**After an update to a newer Archon** the key in Archon's own `.env` still counts. Each Archon version has a folder of its own, so when `hb upgrade`, `hb apply`, `hb sync` or `hb tools` first sets up the folder of a newer version, hb takes over your `.env` and your `config.yaml` (Archon's own settings) from the folder of the version your project used until then. One line names the files and both folders, and never shows a key or a setting:
 
 ```
 hb: took over .env and config.yaml from ~/.archon/hornbook-engines/0.20.2 into ~/.archon/hornbook-engines/0.21.2, the new engine's folder, so your key and settings there still count
 ```
 
-- hb copies each file as you wrote it and leaves the old one where it is. Only you can read the copy (on Windows, the rights of the folder apply). A file that the new folder already has stays as it is, and a file that holds nothing but comments and the `retention` lines hb writes is not taken over.
-- When hb cannot read one of the old files, the command stops, names the file and changes nothing in the new folder. Make the file readable and run the same command again.
-- This happens once, before the new folder has its first AI provider. After that hb adds nothing to it, because a key can change which account pays. So change a key in the folder of the version your project uses now.
+- **Which folder:** the one of the Archon version your project used until now, which the project's `active.json` names, also after you pulled an update that someone else made. When that folder holds neither file, or that version is newer or is 0.14.0, hb copies nothing. Only when the project names no other version, as in a new project, hb takes the folder of the newest older version on your computer.
+- hb copies each file as you wrote it and leaves the old one where it is. A linked file is copied too: the copy is a file of its own and no longer follows its source. Only you can read the copy (on Windows, the rights of the folder apply). A file that the new folder already has stays as it is, and a file that holds nothing but comments and the `retention` lines hb writes is not taken over.
+- hb does not take over files that lie directly in `~/.archon`, because they can belong to an Archon you use without hb.
+- When hb cannot read one of the old files, because of its rights, because it is no ordinary file or because it is larger than 1 MiB, the command stops, names the file and changes nothing in the new folder. Make the file readable, or move it away, and run the same command again.
+- This happens once, before the new folder has its first AI provider. After that hb adds nothing to it, because a key can change which account pays.
+- **The copy can be made before your project moves:** by `hb upgrade --no-activate`, or by another project on your computer that updates first. If you change or remove a key after that, do the same in the new folder.
 
-If an earlier update left your files behind, copy them by hand, here from 0.20.2 to 0.21.2:
+**When another key counts after the move,** hb says so. At each move of your project to another Archon version, forward or back, it compares the two `.env` files and the two `config.yaml` files and prints one line for each pair that differs, also when one of the two is missing:
+
+```
+hb: ~/.archon/hornbook-engines/0.20.2/.env and ~/.archon/hornbook-engines/0.21.2/.env differ (the old one is missing). Your project moved from Archon 0.20.2 to 0.21.2, so the new folder counts from now on; check the new file before the next run
+```
+
+- Only the file in the new folder counts from then on, and the key in it decides which account pays. Open both files and correct the new one if it is not what you want. hb changes neither, and the move is done all the same.
+- The line never shows a key or a setting. Comments, blank lines and the `retention` lines hb writes make no difference. When hb cannot read one of the files, the line says that it could not compare them.
+- On a computer that gets the update by a pull, no move happens, so `hb sync` prints no such line when the new folder was already set up there. Compare the two files yourself on such a computer.
+
+If an update left your files behind, copy them by hand, here from 0.20.2 to 0.21.2:
 
 1. Copy the key, if the new folder has no `.env` yet, and let only yourself read it: `cp ~/.archon/hornbook-engines/0.20.2/.env ~/.archon/hornbook-engines/0.21.2/.env`, then `chmod 600 ~/.archon/hornbook-engines/0.21.2/.env`. On Windows, copy the file in the Explorer.
 2. Open both `config.yaml` files and add your own settings to the new one. Do not replace the whole file: its `retention` lines keep Archon from deleting the files of your runs after 14 days.

@@ -151,12 +151,14 @@ test('the record hb writes today is the proof with which hb ends that very proce
 });
 
 // A server on a free port that answers as Archon does, with the guard of the console hb starts, or with none.
+let loads = 0;
 async function served(t, preload, address) {
   const before = globalThis.Bun;
   globalThis.Bun = { serve: (options) => options };
   let answer;
   try {
-    if (preload) await import(`${preload}#served`);
+    // Node runs a module once per address, so each server loads the guard under one of its own.
+    if (preload) await import(`${preload}#served-${loads += 1}`);
     answer = globalThis.Bun.serve({ hostname: address, port: 0, fetch: () => Response.json({ version: PIN }) }).fetch;
   } finally { globalThis.Bun = before; }
   const server = http.createServer(async (req, res) => {

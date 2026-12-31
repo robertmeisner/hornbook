@@ -9,8 +9,8 @@
 // removes it when it stops; once a minute it compares each project's local ledger tip with its pinned revision and, while
 // somebody looks at that project, reads a newer one in the background (DH-1399, DH-2798), and once a minute it asks the Updates on GitHub check (src/ui-update-check.mjs,
 // DH-1600) whether it is due. Archon's console and the Backlog.md board are links, not frames, and start only when their
-// link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
-// (DH-1012, DH-1037).
+// link is opened (DH-1335, DH-1336). Every URL of the page and the board stays on
+// 127.0.0.1 (DH-1012, DH-1037); the console's follows the address it listens at (DH-3137).
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -34,7 +34,8 @@ import { FIRST_MS } from './ui-fun-data.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { AGAIN } from '../components/backlog/lib/ref-lock.mjs';
 import { assignKeys, fetchAside, fetchedAt, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
-import { liveConsole } from './ui-console.mjs';
+import { askConsole, consoleHost, consoleHosts } from './console-address.mjs';
+import { howToEnd, liveConsole } from './ui-console.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
@@ -396,6 +397,8 @@ const LATE = 'Its repository has not sent the backlog within a minute. hb ui is 
 // DH-3109: Archon downloads its server and its web files into its home on the first start of a version, and puts each in
 // place only when it is complete. The size is that of the download, the same for nearby versions.
 const CONSOLE_SIZE = '120 MB';
+// DH-3137: how long a console may stay silent once those files are there, as the board (src/ui-open-board.mjs).
+const CONSOLE_WAIT_MS = 120000;
 function consoleThere(home, version) {
   const [system, end] = process.platform === 'win32' ? ['windows', '.exe'] : [process.platform, ''];
   return fs.existsSync(path.join(home, 'server', version, `archon-server-${system}-${process.arch}${end}`)) && fs.existsSync(path.join(home, 'web-dist', version));
@@ -409,7 +412,7 @@ function consoleThere(home, version) {
 export async function openUi(named = [], options = {}) {
   const {
     port = 3090, cwd = process.cwd(), remotes = [], health = readUiHealth,
-    consoleSpawn, consoleEnv, consoleCheck, endImpl = endTree, boardSpawn, boardProbe, boardVersion, boardArchive, boardTmp, boardWaitMs,
+    consoleSpawn, consoleEnv, consoleCheck, consoleClock = () => performance.now(), endImpl = endTree, boardSpawn, boardProbe, boardVersion, boardArchive, boardTmp, boardWaitMs,
     signals = process, say = (line) => console.log(line), note = (line) => console.error(line),
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
@@ -725,7 +728,7 @@ export async function openUi(named = [], options = {}) {
       const base = archonBase({ ...process.env, ARCHON_HOME: archonHome });
       const pin = activeFacts(local[0].dir).pin;
       const consoleHome = legacyConsole ? base : engineHome(pin, { ...process.env, ARCHON_HOME: archonHome });
-      const at = (port) => `http://127.0.0.1:${port}/`;
+      const at = ({ address, port }) => `http://${address}:${port}/`;
       if (consoleHome !== base) note(`hb: the legacy console for ${base} is opened with: hb ui --legacy-console`);
       const byHome = new Map(), told = new Set();
       const consoleFor = async (project) => {
@@ -740,19 +743,34 @@ export async function openUi(named = [], options = {}) {
         const probe = () => liveConsole(owner, { health, archonHome: home, legacyHome: base, note, told, check: consoleCheck });
         const reused = await probe();
         if (reused?.observation.restartRequired) note(uiLine(reused.observation));
-        if (reused) entry.url = at(reused.port);
+        if (reused) entry.url = at(reused);
+        // The console this page started, and since when its program files are known to be there.
+        let launched = null, since = null;
+        const there = () => { if (since === null && consoleThere(home, engine)) since = consoleClock(); return since !== null; };
         entry.target = openTarget({
           name: 'Archon console', started: consoles, note,
           current: () => entry.url,
           ready: (address) => { entry.url = address; },
-          found: async () => { const live = await probe(); return live && at(live.port); },
+          found: async () => { const live = await probe(); return live && at(live); },
           spawn: async () => {
             const port = await consolePort();
-            const child = consoleChild(owner, port, { spawnImpl: consoleSpawn, env: { ...(consoleEnv ?? archonEnv()), ARCHON_HOME: home }, detached: DETACHED, engine });
-            return { address: at(port), child };
+            const env = { ...(consoleEnv ?? archonEnv()), ARCHON_HOME: home };
+            const child = consoleChild(owner, port, { spawnImpl: consoleSpawn, env, detached: DETACHED, engine });
+            launched = { port, address: consoleHost(env.HOST), pid: child.pid };
+            since = null;
+            return { address: at(launched), child };
           },
-          answers: async (address) => Boolean(await health(Number(new URL(address).port))),
-          download: () => (consoleThere(home, engine) ? null : { size: CONSOLE_SIZE, sure: true }),
+          answers: async () => {
+            const { port, address, pid } = launched;
+            const answer = await askConsole(port, { health, address, home });
+            if (answer) return at({ port, address: answer.address });
+            if (!there() || consoleClock() - since < CONSOLE_WAIT_MS) return null;
+            // A further try has the whole time again. hb does not end the console: a person may have opened it by hand.
+            since = null;
+            const asked = consoleHosts(port, { address, home }).map((host) => at({ port, address: host })).join(' and ');
+            throw Object.assign(new Error(`was started but does not answer: hb asked at ${asked} for ${CONSOLE_WAIT_MS / 1000} s. If HOST is set, it may name an address this computer cannot reach. hb leaves the console running, because a workflow run may be in progress in it; ${howToEnd(pid, port)}`), { silent: true });
+          },
+          download: () => (there() ? null : { size: CONSOLE_SIZE, sure: true }),
         });
         return entry;
       };

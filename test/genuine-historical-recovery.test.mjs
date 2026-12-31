@@ -133,7 +133,9 @@ for (const engine of CASE) {
       assert.ok(fs.readFileSync(path.join(project, '.harness/steps.jsonl'), 'utf8').includes(launch.run), 'the step journal lacks the run');
       assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'suggestions.json')))['harness|Improve fixture guidance'].status, 'kept', "the run's suggestion was not kept");
       // A 67-character Windows scratch root leaves 21 characters to reach the proven 88-character base.
-      assert.ok(base.length - process.env.HB_TEST_TMP.length <= 21, `engine base adds ${base.length - process.env.HB_TEST_TMP.length} characters`);
+      // Elsewhere the root's name also tells its process (recoveryRoot), so the root counts here with its name on Windows.
+      const added = path.join(process.env.HB_TEST_TMP, 'r-XXXXXX', path.relative(root, base)).length - process.env.HB_TEST_TMP.length;
+      assert.ok(added <= 21, `engine base adds ${added} characters`);
       assert.equal(path.dirname(root), process.env.HB_TEST_TMP, 'the fixture is not directly under the test root');
       assert.doesNotMatch(fs.readFileSync(costs, 'utf8'), /\nold\n/, 'costs: the old text is still on the page');
     } finally {

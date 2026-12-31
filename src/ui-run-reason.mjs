@@ -150,7 +150,7 @@ const testFile = (file) => { const f = file.replaceAll('\\', '/'); return /(?:^|
 
 // The line and column end a file's name, so it can hold a space (DH-3141); a colon or the next " at " does not belong to it.
 const FAILING_TEST = /(?:^|\s)at (\S+?|(?!async )(?:file:\/\/\/?)?(?:[A-Za-z]:)?(?:(?!\sat\s)[^\r\n:])+?):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/;
-const STACK_FILE = /(?:(?:\(|\bat (?:async )?)((?:file:\/\/\/?)?(?:[A-Za-z]:)?[\\/](?:(?!\sat\s)[^\r\n:])*?\.(?:test|spec)\.[cm]?[jt]sx?)|([^\s()]+\.(?:test|spec)\.[cm]?[jt]sx?)):\d+:\d+/;
+const STACK_FILE = /(?:(?:\(|\bat (?:async )?)((?:file:\/\/\/?)?(?:[A-Za-z]:)?[\\/](?:(?!\sat\s)[^\r\n:()])*?\.(?:test|spec)\.[cm]?[jt]sx?)|([^\s()]+\.(?:test|spec)\.[cm]?[jt]sx?)):\d+:\d+/;
 // The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
 // output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
 function checkFailure(text, { firstLine, shortPaths }) {

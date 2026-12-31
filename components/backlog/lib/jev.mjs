@@ -650,13 +650,22 @@ const PATHS = [
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
+// Finds the folders hb knows. One without a space needs that only with its slashes written \/. They are read at each call, and
+// the pattern is made again only when they changed: a check of the documents cleans each line many times.
+let made = {};
+function knownIn() {
+  const folders = knownFolders(), key = folders.join('\n');
+  if (made.key !== key) {
+    const nested = folders.filter((folder) => folder.split(/[\\/]+/).length > 2);
+    made = { key, pattern: new RegExp(`${folderPattern(folders.filter(spaced))}|${folderPattern(nested, '\\\\{1,2}/')}`, FOLDER_FLAGS) };
+  }
+  return made.pattern;
+}
+
 // Every line of text, with secrets, absolute paths and e-mail addresses replaced. A folder hb knows is one word to the rules
-// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end. A folder
-// without a space needs that only with its slashes written \/.
+// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end.
 export function scrub(text) {
-  const folders = knownFolders(), nested = folders.filter((folder) => folder.split(/[\\/]+/).length > 2);
-  const known = new RegExp(`${folderPattern(folders.filter(spaced))}|${folderPattern(nested, '\\\\{1,2}/')}`, FOLDER_FLAGS);
-  let out = String(text ?? '').replace(known, (folder) => `${/^(?:[A-Za-z]:)?[\\/]*/.exec(folder)[0]}\uffff`);
+  let out = String(text ?? '').replace(knownIn(), (folder) => `${/^(?:[A-Za-z]:)?[\\/]*/.exec(folder)[0]}\uffff`);
   for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
   return out.replace(/(?:\\{0,2}\/|\\{1,4})?\uffff[^\s'"`]*/g, '<path>').replace(EMAIL, '<email>');
 }

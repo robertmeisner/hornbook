@@ -6,7 +6,7 @@ import { moments } from '../components/fun-worlds/sample.js';
 /** The same moment with `n` things that wait for the person, one alarm for each, and nothing that failed or stopped, here or in another project. */
 export function waiting({ state, ...sample }, n) {
   const things = Array.from({ length: n }, (_, i) => state.tasks[i % state.tasks.length]).map((t) => ({ kind: 'needs', target: 'needs', words: `${t.key} waits for a person`, task: t.key, title: t.title, action: 'Accept' }));
-  return { ...sample, state: { ...state, project: { ...state.project, needsYou: n }, alarms: things, others: state.others.filter((p) => !p.failed && !p.stopped) } };
+  return { ...sample, state: { ...state, project: { ...state.project, needsYou: n }, alarms: things, trouble: false, others: state.others.filter((p) => !p.failed && !p.stopped) } };
 }
 /** The busy sample with exactly `n` open tasks, all of them at one station and none with an agent; no other project stands beside it. */
 export function crowded(n, station) {

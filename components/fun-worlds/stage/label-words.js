@@ -31,8 +31,13 @@ function station(s, narrow) {
   return { head: narrow && s.key === 'waiting' ? 'To land' : s.name, text: s.known ? number(s.count ?? 0) : '' };
 }
 
-const LONG = 40;                                                     // letters of a name that a label still has room for
-const short = (name) => (name.length <= LONG ? name : `${name.slice(0, LONG).replace(/\s+\S*$/, '').replace(/[\s\p{P}]+$/u, '')}…`);
+const LONG = 40, SIGNS = new Intl.Segmenter();                        // signs of a name that a label still has room for: a sign can be several letters
+/** A long name ends after a word, or where the room ends when that would leave less than half of it. */
+function short(name) {
+  const room = Array.from(SIGNS.segment(name), (s) => s.segment); if (room.length <= LONG) return name;
+  room.length = LONG; const end = room.findLastIndex((s) => /\s/.test(s));
+  return `${room.slice(0, end < LONG / 2 ? LONG : end).join('').replace(/[\s\p{P}]+$/u, '')}…`;
+}
 /** One thing that waits says what to do with it; several say how many they are. */
 function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
   if (!n) return null; const [it, more] = alarms.filter((a) => a.kind === 'needs' && a.task), one = n === 1 && it && !more;
@@ -40,8 +45,9 @@ function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
     text: !one ? '' : narrow || !it.title ? `· ${it.action} ${it.task}` : `· ${it.action}: ${short(it.title)}` };
 }
 
-/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. */
-const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'test' : 'tests'} failed`,
+/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. A landing can fail without naming a
+ * test, so it speaks of checks. */
+const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'check' : 'checks'} failed`,
   stopped && `${number(stopped)} ${stopped === 1 ? 'agent' : 'agents'} stopped`, needsYou && `${number(needsYou)} for you`);
 
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */

@@ -97,8 +97,10 @@ export class Crew {
       this.lenses.set('aLens', this.lenses.add(S, [r * 2.15, r * 2.15, 1], this.facing), n ? 1 : 0.4, f, kit.marked(`station:${k}`) ? 1 : 0);
     }
   }
+  /** A task at the landing is a light in the glass, but on its way there it is still a gem. */
+  #inside(a) { return a.data.station === 'landing' && !a.trip && !a.leaving; }
   #gem(a, dt) {
-    const { kit } = this, d = a.data, of = this.piles[d.station]?.length ?? 1, inside = d.station === 'landing' && !a.trip && !a.leaving,
+    const { kit } = this, d = a.data, of = this.piles[d.station]?.length ?? 1, inside = this.#inside(a),
       busy = this.helpers.has(d.key), hot = kit.marked(a.id) ? 1 : 0, idea = d.station === 'idea' ? 1 : 0, way = Cast.moving(a),
       tight = busy && this.tight[d.station],
       want = inside ? 0 : kit.chosen === a.id ? SIZE.busy : tight ? SIZE.tight : busy || this.tasks.size < 4 ? SIZE.busy
@@ -127,7 +129,7 @@ export class Crew {
       out.push(e);
     }
     for (const a of this.tasks) if (!a.leaving) {
-      const inside = a.data.station === 'landing', e = this.#entry(a.id, () => ({ at: a.at }), (inside ? SEED : a.size ?? 0.7) + 0.2, a.at);
+      const inside = this.#inside(a), e = this.#entry(a.id, () => ({ at: a.at }), (inside ? SEED : a.size ?? 0.7) + 0.2, a.at);
       e.anchor = e.side = undefined; out.push(e); if (inside || this.kit.chosen !== a.id) continue;
       // the chosen gem is large, so its label stands over it. A label may lie on its own thing, so the body it keeps off is a thing beside it
       const { x, y, z } = a.at; this.over.set(x, y + LARGE, z); e.anchor = this.over; e.side = 'above'; e.size = LARGE;

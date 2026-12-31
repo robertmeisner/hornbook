@@ -221,7 +221,7 @@ test('DH-2949: each project tells its own moments, and of the landings only the 
   assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7' }) }, {}, at))), []);
   assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7', done: 9, step: 'Land' }), tasks: open.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'IMPLEMENTING' } : t)) }, { waiting: 3 }, at))), [['move', 'task:mill:DH-2'], ['needs', 'needs']]);
   const asked = (task) => ({ landing: landing({ id: 'lane-7' }), waiting: 1, waits: [{ task, what: 'Accept result', action: 'Accept' }] });
-  assert.deepEqual(worldMoments(all(three(asked('DH-7'))), all(three(asked('DH-5'), {}, at))).map((m) => [m.kind, m.count]), [['needs', 3]], 'one thing takes the place of another in one project');
+  assert.deepEqual(worldMoments(all(three(asked('DH-7'))), all(three(asked('DH-5'), {}, at))).map((m) => [m.kind, m.count]), [['needs', 4]], 'one thing takes the place of another in one project');
   const accepted = all(three({ landing: landing({ id: 'lane-7' }), tasks: open.filter((t) => t.id !== 'DH-7'), lately: [{ kind: 'accepted', task: 'DH-7', at }] }, {}, at)), told = worldMoments(was, accepted);
   assert.deepEqual([told.map((m) => [m.kind, m.task]), newlyDone(was, told).map((t) => t.id)], [[['done', 'mill:DH-7']], ['mill:DH-7']]);
 });

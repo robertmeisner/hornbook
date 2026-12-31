@@ -25,20 +25,20 @@ const VEIL = {
 export class Veil {
   /** A world made anew takes over what the one on show knows, so that a darkness under way goes on and none begins twice. */
   constructor(kit) {
-    const { known = 0, project = null, asks = false, age = Infinity, amount = 0 } = shown ?? {};
-    Object.assign(this, { kit, known, project, asks, age, amount, dark: 0, calm: false, time: 0 });
+    const { project = null, asks = false, age = Infinity, amount = 0 } = shown ?? {};
+    Object.assign(this, { kit, project, asks, age, amount, dark: 0, calm: false, time: 0 });
     this.uniforms = { uDark: { value: 0 }, uGem: { value: Array.from({ length: MOST }, () => new THREE.Vector4()) } };
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), kit.light(VEIL, this.uniforms, { depthTest: false }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 9; this.mesh.visible = false; kit.scene.add(this.mesh);
   }
   /** gems: the places of what waits, as [x, y, z]. */
   show(state, { moments, gems }) {
-    const n = state.project.needsYou, wrong = state.alarms.some((a) => a.kind !== 'needs') || state.others.some((p) => p.failed + p.stopped);
-    this.time = state.time; this.calm = Boolean(n) && !wrong && !state.past;
+    const { key, needsYou: n } = state.project, bad = state.trouble || moments.some((m) => m.tone === 'bad');
+    this.time = state.time; this.calm = Boolean(n) && !bad && !state.past;
     if (gems.length) this.uniforms.uGem.value.forEach((g, i) => { const at = gems[i]; if (at) g.set(at[0], at[1], at[2], ROOM); else g.w = 0; });
     if (state.past || n === null) return;                            // the past is no news, and neither is a number nobody knows
-    if (state.project.key !== this.project) { this.project = state.project.key; this.known = 0; }
-    this.asks ||= n > this.known || moments.some((m) => m.kind === 'needs'); this.known = n;
+    // The first number of a project asks for one. After that a number can grow because a project is read again, so only the moment tells what is new.
+    this.asks ||= key !== this.project || moments.some((m) => m.kind === 'needs'); this.project = key;
   }
   /** busy: the person looks at one thing or at finished work. It counts as played from the first picture, for nobody saw a world that never drew one. */
   frame(dt, busy) {

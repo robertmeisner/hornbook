@@ -28,7 +28,7 @@ export class Others {
     const n = this.rest.length, sum = (k) => this.rest.reduce((all, p) => all + (p[k] ?? 0), 0),
       failed = sum('failed'), stopped = sum('stopped'), waits = sum('needsYou');
     this.crowd.words = { head: `${n} more ${n === 1 ? 'project' : 'projects'}`, tone: failed + stopped ? 'bad' : waits ? 'wait' : null,
-      text: [failed && `${failed} ${failed === 1 ? 'test' : 'tests'} failed`, stopped && `${stopped} ${stopped === 1 ? 'agent' : 'agents'} stopped`,
+      text: [failed && `${failed} ${failed === 1 ? 'check' : 'checks'} failed`, stopped && `${stopped} ${stopped === 1 ? 'agent' : 'agents'} stopped`,
         waits && `${waits} for you`].filter(Boolean).join(', ') };
   }
   #settle(p) {

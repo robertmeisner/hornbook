@@ -73,10 +73,11 @@ const ABOUT = {
   needs(_, { state, project }) {
     const n = state.project.needsYou, things = (state.alarms ?? []).filter((a) => a.kind === 'needs' && a.task), one = n === 1 && things.length === 1 ? things[0] : null;
     if (!n) return null;
-    const words = (a) => [a.task, a.title].filter(Boolean).join(' '), there = (a) => !one && state.tasks.some((t) => t.key === a.task);
+    const there = (a) => !one && state.tasks.some((t) => t.key === a.task), same = (a) => things.filter((b) => b.task === a.task && b.action === a.action);
+    const words = (a) => [a.task, a.title, same(a).length > 1 && `(${same(a).length} things)`].filter(Boolean).join(' '), told = things.filter((a) => same(a)[0] === a);
     return {
       name: `${count(n, 'thing')} for you`, title: '', href: one ? taskPage(...own(project, one.task)) : live(project, 'first'), status: 'Waits for a person', tone: 'warn',
-      lines: things.filter((a) => !there(a)).map((a) => [a.action, words(a)]), links: things.filter(there).map((a) => ({ id: `task:${a.task}`, words: `${a.action}: ${words(a)}` })),
+      lines: told.filter((a) => !there(a)).map((a) => [a.action, words(a)]), links: told.filter(there).map((a) => ({ id: `task:${a.task}`, words: `${a.action}: ${words(a)}` })),
     };
   },
   version(id, { state, project, parts }) {

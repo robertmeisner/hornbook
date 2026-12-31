@@ -70,7 +70,7 @@ function forgotten(state) {
     model: null, effort: null, words: a.stopped ? `${a.task} stopped: ${a.stopped}` : `${a.task}, ${a.doing}` }));
   const landing = state.landing && { ...state.landing, steps: [], step: null, stepName: null, tests: null, share: null, minutesLeft: null, failed: [],
     words: `A landing of ${many(state.landing.tasks.length, 'task')}` };
-  return { ...state, past: true, project: { ...state.project, needsYou: null }, agents, landing, computer: null, testPlaces: null,
+  return { ...state, past: true, trouble: null, project: { ...state.project, needsYou: null }, agents, landing, computer: null, testPlaces: null,
     sentence: `${many(agents.length, 'agent')} at work.${landing ? ` ${landing.words}.` : ''}`,
     stations: state.stations.map((s) => (s.key === 'review' ? { ...s, known: false } : s)) };
 }
@@ -86,13 +86,14 @@ function stateOf({ time, project = { key: 'bakery', name: 'Quillcrust bakery' },
   const alarms = [
     ...(l?.failed.length ? [{ kind: 'failed', target: 'landing', words: `A test failed in the landing: ${l.failed.join(', ')}`, ...NOTHING }] : []),
     ...people.filter((a) => a.stopped).map((a) => ({ kind: 'stopped', target: a.id, words: a.words, ...NOTHING })), ...waitsOf(open, needsYou)];
+  const trouble = alarms.some((a) => a.kind !== 'needs') || others.some((p) => p.failed + p.stopped > 0);
   const stations = STATIONS.map(([k, name, about]) => { const here = open.filter((t) => t.station === k);
     return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? count : k === 'version' ? null : here.length, tasks: here.map((t) => t.key),
       agents: people.filter((a) => a.station === k).map((a) => a.id), known: true }; });
   const lastHour = moves.filter((m) => m.time <= time && m.time > time - HOUR);
   return { at: iso(time), time, past: false, project: { ...project, release, needsYou },
     work: 0.6 * Math.min(1.5, (busy + (l ? 1 : 0)) / 15) + 0.4 * Math.min(1.5, lastHour.length / 100),
-    sentence: `${busy ? `${many(busy, 'agent')} at work.` : 'Nobody is at work, all is quiet.'}${l ? ` ${l.words}.` : ''}`, alarms, tasks: open, agents: people,
+    sentence: `${busy ? `${many(busy, 'agent')} at work.` : 'Nobody is at work, all is quiet.'}${l ? ` ${l.words}.` : ''}`, alarms, trouble, tasks: open, agents: people,
     landing: l, stations, done: { count, listed: count, today: day?.items.filter((f) => f.time <= time).length ?? 0 },
     computer: { load: busy + 0.5, cores: 8 }, testPlaces: { taken: l ? 1 : 0, total: 3, waiting: 0 }, others };
 }

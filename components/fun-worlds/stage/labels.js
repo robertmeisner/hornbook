@@ -17,7 +17,7 @@ const STYLE = `
 .fun-label b { font-weight: 680; color: #f6f2ff; font-variant-numeric: tabular-nums; } .fun-label span { font-variant-numeric: tabular-nums;
   } .fun-label span:not(:empty) { margin-left: .4em; }
 .fun-label i { display: block; height: 3px; margin: 5px 0 1px; border-radius: 2px; background: linear-gradient(90deg, #ff4fa3, #8b5cff, #36c9ff);
-  transform-origin: 0 50%; }
+  transform-origin: 0 50%; } .fun-label i[hidden] { display: none; }
 .fun-label.plain { padding: 3px 7px 4px; background: rgb(12 9 26 / .5); box-shadow: none; }
 .fun-label.big { font-size: 13px; } .fun-label.big b { font-size: 16px; letter-spacing: -.01em; }
 .fun-label.still { color: #a79fc0; } .fun-label.still b { color: #cfc8e2; }

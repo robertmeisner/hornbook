@@ -164,6 +164,9 @@ function mainGets(r, file) {
 }
 const recordBuild = (r, fields = {}) => task(r.project, ['record', 'DH-1', 'run', '--file',
   writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer', ...fields })], { as: 'codex:w1' });
+// A build whose delivery hb refused: its receipt names the commit it started from and no head or tree of its own.
+const recordUndelivered = (r, fields = {}) => recordBuild(r, { head: null, tree: null, checkout_baseline: r.merge,
+  delivery: { outcome: 'refused', reason: 'the claim could not be read' }, ...fields });
 // One commit of a build on top of the task branch, delivered to it; answers the new head.
 const buildCommits = (r, message = 'work of the build') => {
   moveBranch(r, () => git(r.project, 'commit', '-q', '--allow-empty', '-m', message));
@@ -232,7 +235,10 @@ test('a repaired merge still owes its build after a clean refresh of the task br
   recordBuild(r, { run: 'build-early', head: git(r.project, 'rev-parse', `${r.merge}^1`), delivery: { outcome: 'unchanged' } });
   owesBuild(r, 'after a passed build without the merge');
   assert.doesNotMatch(r.next('codex:w1'), /build-early|hb run --check/);
-  recordBuild(r, { delivery: { outcome: 'refused', reason: 'the task branch moved' } });
+  recordUndelivered(r, { run: 'build-early-2', checkout_baseline: git(r.project, 'rev-parse', `${r.merge}^1`) });
+  owesBuild(r, 'after a passed build that started before the merge and was not delivered');
+  assert.doesNotMatch(r.next('codex:w1'), /build-early|hb run --check/);
+  recordUndelivered(r);
   assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project).head], ['REVIEW', r.merge], 'after a build whose delivery was refused');
   recordBuild(r, { delivery: { outcome: 'pushed' } });
   assert.equal(repairOwed(r.project), undefined, 'the same build, delivered');
@@ -263,16 +269,16 @@ test('after a passed build whose delivery was refused, that delivery is tried ag
   const r = repairedMerge();
   r.failing();
   r.record();
-  // The commit of the build stays on its own branch.
-  git(r.project, 'checkout', '-q', 'hb/hornbook-conflict-3149');
-  git(r.project, 'commit', '-q', '--allow-empty', '-m', 'work of the build');
-  const head = git(r.project, 'rev-parse', 'HEAD');
-  git(r.project, 'checkout', '-q', 'main');
-  recordBuild(r, { head, checkout_baseline: r.merge, delivery: { outcome: 'refused', reason: 'the claim could not be read' } });
+  // A blocked one is told as history and settles nothing either, whatever stopped it.
+  for (const stopCause of ['findings', 'checks']) {
+    recordUndelivered(r, { run: `build-${stopCause}`, verdict: 'blocked', stopCause });
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project)?.head], ['REVIEW', r.merge], stopCause);
+    assert.match(r.next('codex:w1'), new RegExp(`build build-${stopCause} ended blocked since`));
+  }
+  recordUndelivered(r);
   assert.match(r.next('codex:w1'), /build build-3149 passed since[\s\S]*^ *(?:next: )?hb run --check build-3149 --as codex:w1$[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/m);
   assert.match(r.line(), /^ *DH-1 REVIEW repair: .*hb run --check build-3149 .*hb run hornbook-task --task DH-1 --as codex:w1/);
   mainGets(r, 'release-4.txt');
-  git(r.project, 'branch', '-f', 'hb/hornbook-conflict-3149', r.merge);
   moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
   for (const said of [r.next('codex:w1'), r.line()]) {
     assert.match(said, /build build-3149 passed since/);

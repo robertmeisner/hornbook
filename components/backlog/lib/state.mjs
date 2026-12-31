@@ -2061,16 +2061,19 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // DH-3161: only a delivered build that contains the merge settles it, when it passed or when nothing but its own review
   // findings stopped it, because its checks had passed by then. The newest build that passed or that findings or a check
   // stopped decides. The commits of one that a check stopped take the merge's place.
+  // A build whose delivery was refused has no head in its receipt: the commit it started from shows whether it is a build of
+  // the merge, and whether its delivery can still be a fast-forward of the task branch. It settles nothing.
   const branchHead = ledgerOnly || historical ? null : gitSha(model, branchRef);
   const containsCommit = (head, commit) => head === commit || (!!head && ask().isAncestor(commit, head));
   const passedRun = (r) => ['pass', 'passed'].includes(r.verdict);
   const undeliveredRun = (r) => r.delivery?.outcome === 'refused';
   const recordedAfter = (merge) => list.filter((r) => r.order > merge.order && !ignored.some((x) => x.receipt === r.file));
-  const buildsOf = (merge) => recordedAfter(merge).filter((r) => r.type === 'run' && containsCommit(r.head, merge.head));
+  const buildsOf = (merge) => recordedAfter(merge).filter((r) => r.type === 'run'
+    && containsCommit(undeliveredRun(r) ? r.checkout_baseline : r.head, merge.head));
   const follows = (from, head) => !!mergeLine(ask(), { from, head, integrationTip });
   const standsAt = (merge) => {
     const heads = [merge.head];
-    for (const r of buildsOf(merge)) if (r.stopCause === 'checks' && (!r.checkout_baseline || heads.some((h) => follows(h, r.checkout_baseline)))) heads.push(r.head);
+    for (const r of buildsOf(merge)) if (r.stopCause === 'checks' && !undeliveredRun(r) && (!r.checkout_baseline || heads.some((h) => follows(h, r.checkout_baseline)))) heads.push(r.head);
     return heads.some((h) => follows(h, branchHead));
   };
   const failedMerge = review && branchHead && !verify && !of('direct').length ? last(of('repair-owed', standsAt)) : null;
@@ -2082,7 +2085,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const repairOwed = failedMerge && !settledSince
     ? { run: failedMerge.run, head: failedMerge.head, check: failedMerge.check ?? null, tests: failedMerge.tests ?? [], receipt: failedMerge.file, at: failedMerge.at,
       // A refused delivery can be tried again while the task branch can still move forward to that build's commits.
-      ...(laterBuild && { build: { run: laterBuild.run, verdict: laterBuild.verdict, ...(undelivered && { undelivered, retry: containsCommit(laterBuild.head, branchHead) }) } }) } : null;
+      ...(laterBuild && { build: { run: laterBuild.run, verdict: laterBuild.verdict, ...(undelivered && { undelivered, retry: containsCommit(laterBuild.checkout_baseline, branchHead) }) } }) } : null;
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);

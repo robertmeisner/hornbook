@@ -471,24 +471,29 @@ function aheadOf(dir, mine, env, landing) {
 // `hb lane check`, named `lane-<time>-<hex>` (DH-2363).
 const isLanding = (meta) => (meta && 'kind' in meta ? LANDING.has(meta.kind) : typeof meta?.run === 'string' && meta.run.startsWith('lane-'));
 
-// The slots held by landing checks machine-wide, by slot number.
+// The slots held by landing checks machine-wide: slot number to its state.
 function landingsHeld(dir, env) {
-  const held = new Set();
+  const held = new Map();
   for (const file of fs.readdirSync(dir)) {
     const n = Number(/^slot-(\d+)\.lock$/.exec(file)?.[1]);
     if (!n) continue;
     const state = stateOf(path.join(dir, file), n, env);
-    if (state.state === 'held' && isLanding(state.meta)) held.add(n);
+    if (state.state === 'held' && isLanding(state.meta)) held.set(n, state);
   }
   return held;
 }
 
 // One admission pass: the place in line, then a free slot unless the landing cap holds this waiter back; a held-back
-// landing names the long slot it leaves to builds.
+// landing names the long slot it leaves to builds, and ends proven leftovers in the slots that hold it back (DH-3163).
 function admit(dir, mine, me, top, cap, context) {
   const line = aheadOf(dir, mine, context.env, LANDING.has(me.kind));
   const landings = cap ? landingsHeld(dir, context.env) : null;
-  if (landings?.size >= cap) {
+  const capped = landings?.size >= cap, { pending } = context;
+  // A slot is watched only while it holds this waiter back without a break; after one its grace starts anew.
+  for (const n of pending.keys()) if (capped !== context.capped || (capped && !landings.has(n))) pending.delete(n);
+  context.capped = capped;
+  if (capped) {
+    if (process.platform === 'linux') for (const [n, state] of landings) cleanOrphans(path.join(dir, slotName(n)), n, state, context, 0);
     let n = 1;
     while (n < top && landings.has(n)) n++;
     return { ahead: line.ahead, capped: `; slot ${n} is kept for build checks while another landing check runs` };

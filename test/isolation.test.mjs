@@ -92,8 +92,19 @@ test('DH-1726: the start of a run on the RAM root removes day-old scratch and st
   make('isolation-old', old);
   make('run-fresh', fresh);
   for (const kept of ['stall-dumps', 'test-durations', 'stand-ins']) make(kept, old);
+  // DH-3156: a folder goes with the process that made it, whatever its age. The one of a test file that was stopped is fresh
+  // and goes, although the file never removed it; this file's own name is of a process that lives, so it stays at any age.
+  const stopped = spawnSync(process.execPath, ['--input-type=module', '-e', `import { writeSync } from 'node:fs';
+const { TEST_TMP } = await import(${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)});
+writeSync(1, TEST_TMP);
+process.kill(process.pid, 'SIGKILL');`], { env: { ...process.env, HB_TEST_TMP: root, NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
+  assert.equal(path.dirname(stopped.stdout), root, stopped.stderr);
+  assert.ok(fs.existsSync(stopped.stdout), 'the stopped test file left its folder');
+  const living = path.basename(TEST_TMP);
+  make(living, old);
   clearOldScratch(root, now, 'current-key');
-  assert.deepEqual(fs.readdirSync(root).sort(), ['run-fresh', 'stall-dumps', 'stand-ins', 'test-durations']);
+  assert.ok(!fs.existsSync(stopped.stdout), `the folder of an ended process stays: ${stopped.stdout}`);
+  assert.deepEqual(fs.readdirSync(root).sort(), [living, 'run-fresh', 'stall-dumps', 'stand-ins', 'test-durations'].sort());
   assert.deepEqual(fs.readdirSync(path.join(root, 'stand-ins')).sort(), ['current-key', 'fresh-key']);
 });
 
@@ -105,16 +116,19 @@ test('DH-2318: a run clears the memory and disk roots it uses, and never a root 
   assert.deepEqual(scratchRoots({ HB_TEST_TMP: '/scratch' }, '/scratch', home), []);
 });
 
-test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache', () => {
+test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache, and fresh folders whose process is not known to have ended', () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'disk-clear-'));
   const now = Date.parse('2026-12-17T12:00:00Z');
   const old = new Date(now - 25 * 3600000);
-  for (const name of ['backlog-fixtures', 'run-old']) {
+  // DH-3156: the number of a process says nothing in another process table, here the made-up table 1, so age decides.
+  const { pid: ended } = spawnSync(process.execPath, ['-e', ''], { windowsHide: true });
+  const stay = ['run-fresh', `run-p${ended}-1.fresh1`, path.basename(TEST_TMP)];
+  for (const [names, time] of [[stay, new Date(now)], [['backlog-fixtures', 'run-old', `run-p${ended}-1.dayold`], old]]) for (const name of names) {
     fs.mkdirSync(path.join(root, name));
-    fs.utimesSync(path.join(root, name), old, old);
+    fs.utimesSync(path.join(root, name), time, time);
   }
   clearOldScratch(root, now, 'current-key');
-  assert.deepEqual(fs.readdirSync(root), ['backlog-fixtures']);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['backlog-fixtures', ...stay].sort());
 });
 
 test('isolatedEnv puts the home, XDG and hb folders and a global Git config with maintenance, gc and https off under the folder it is given', () => {
@@ -233,6 +247,7 @@ test('the process runs isolated', () => {
   for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
   assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
   assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);
+  assert.match(path.basename(path.dirname(process.env.HOME)), /^run-p\\d+(-\\d+)?\\.\\w{6}$/, 'the run folder names its process (DH-3156)');
   // DH-1183: the launcher's hb, Claude and provider settings do not reach this test; the suite protocol does.
   for (const k of ['HB_CLAUDE_CONFIG_DIR', 'HB_ACTOR', 'HB_READONLY', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL',
     'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']) assert.equal(process.env[k], undefined, k);

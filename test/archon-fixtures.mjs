@@ -5,6 +5,7 @@
 // test runner hands the test process as HB_TEST_SOURCE_STORE; a test copies only the same-tag receipt it needs.
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { madeHere } from './test-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
@@ -53,10 +54,11 @@ export function writeProviderReceipt(home, id, tag) {
   fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
 }
 
-// Keep long recovery worktrees shallow without granting cleanup access to other tests' homes.
+// Keep long recovery worktrees shallow without granting cleanup access to other tests' homes. On Windows, where a path may
+// have 260 characters, the name has no room for its process, so a stopped run's folder stays there for a day (DH-3156).
 const recoveryRoots = new Set();
 export function recoveryRoot(t) {
-  const root = fs.mkdtempSync(path.join(path.dirname(TEST_TMP), 'r-'));
+  const root = fs.mkdtempSync(path.join(path.dirname(TEST_TMP), process.platform === 'win32' ? 'r-' : madeHere('r-')));
   recoveryRoots.add(root);
   t.after(() => {
     recoveryRoots.delete(root);

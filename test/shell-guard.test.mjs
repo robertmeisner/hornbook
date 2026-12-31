@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { madeHere } from './test-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { setComponent } from '../src/edit.mjs';
@@ -16,7 +17,7 @@ const GUARD = path.join(repoRoot, 'components/hb-shell-guard/hooks/guard.mjs');
 const WINDOWS = process.platform === 'win32';
 // The system temporary folder of this file has no space, unlike TEST_TMP: an unquoted path with a space is two paths, and
 // the cases below would be refused for that and no longer for the rule they name.
-const plainTmp = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'shell-guard-tmp-'));
+const plainTmp = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, madeHere('shell-guard-tmp-')));
 for (const key of ['TMPDIR', 'TMP', 'TEMP']) process.env[key] = plainTmp;
 process.on('exit', () => removeFolder(plainTmp));
 const realTmp = fs.realpathSync.native(os.tmpdir());

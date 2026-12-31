@@ -82,6 +82,28 @@ function makeDisk(home) {
   return root;
 }
 
+// The table this process has its number in: '' where the system has one, on Linux the number of the PID namespace (a sandbox
+// or a container has one of its own), and null when that cannot be read.
+function processTable() {
+  if (process.platform !== 'linux') return '';
+  try { return /\d+/.exec(fs.readlinkSync('/proc/self/ns/pid'))?.[0] ?? null; } catch { return null; }
+}
+
+// The prefix for fs.mkdtempSync of a folder directly under the root (DH-3156): `<start>p<process id>[-<process table>].`, so the
+// next run can tell whether its maker has ended. No mkdtemp name without it has a dot before its six last characters.
+export function madeHere(start) {
+  const table = processTable();
+  return table === null ? start : `${start}p${process.pid}${table && `-${table}`}.`;
+}
+
+// Whether the process that made the folder of this name has ended; null when the name does not tell, or tells a process of
+// another table. A number another program has taken since counts as its maker, so that folder stays until that program ends.
+// shortcut: two computers that share one home on a network can have equal table numbers; add the computer's name if that occurs.
+export function makerEnded(name) {
+  const [, pid, table = ''] = /[ -]p(\d+)(?:-(\d+))?\.\w{6}$/.exec(name) ?? [];
+  if (!pid || table !== processTable()) return null;
+  try { process.kill(Number(pid), 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+}
 
 // The folder under the root that holds one copy of each stand-in binary (test/stand-in-binary.mjs), and the name of a source's
 // copy there: its real path, size and modification time, so a changed or other binary gets a copy of its own.

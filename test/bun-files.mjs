@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isolatedEnv, testConcurrency } from './run-suite.mjs';
-import { fixturesFolder, prepareTestRoot } from './test-root.mjs';
+import { fixturesFolder, madeHere, prepareTestRoot } from './test-root.mjs';
 import { isMain } from '../src/util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -63,7 +63,7 @@ const running = new Set();
 // One file under Bun: { file, status: 'passed' | 'failed' | 'stopped' | 'missing', ms, output, leftover }.
 async function runFile({ bun, file, root, baseEnv, timeoutMs, capMs }) {
   if (!fs.existsSync(file)) return { file, status: 'missing', ms: 0, output: '', leftover: false };
-  const dir = fs.mkdtempSync(path.join(root, 'bun-'));
+  const dir = fs.mkdtempSync(path.join(root, madeHere('bun-')));
   const started = performance.now();
   try {
     const env = { ...isolatedEnv(baseEnv, dir), ...admittedEnv };

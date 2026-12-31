@@ -1,5 +1,6 @@
 // DH-2918: what a temporary folder that cannot be removed does to a test file that has ended (test/temp-root.mjs).
-// Each case starts a small test file that names its system and makes the removal fail without the waits, so no folder is really held.
+// Each case starts a small test file that names its system and makes the removal fail without the waits, so no folder is really held;
+// with the code 'free' the removal is the real one.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import test from 'node:test';
 import { TEST_TMP } from ${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)};
 const [platform, code, result] = process.argv.slice(2);
 Object.defineProperty(process, 'platform', { value: platform });
-fs.rmSync = (folder) => { throw Object.assign(new Error(code + ', cannot remove ' + folder), { code }); };
+if (code !== 'free') fs.rmSync = (folder) => { throw Object.assign(new Error(code + ', cannot remove ' + folder), { code }); };
 Atomics.wait = () => 'timed-out';
 test('a case', () => { console.log('folder ' + TEST_TMP); if (result === 'fails') throw new Error('the case failed'); });
 `);
@@ -27,6 +28,13 @@ function ended(platform, code, result = 'passes') {
   assert.ok(folder, `the small test file did not run:\n${r.stdout}\n${r.stderr}`);
   return { status: r.status, stderr: r.stderr, folder };
 }
+
+test('a test file works in a folder with a space in its name, which is gone when the file has ended by itself', () => {
+  const r = ended(process.platform, 'free');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(path.basename(r.folder), /^held /);
+  assert.ok(!fs.existsSync(r.folder), r.folder);
+});
 
 test('Windows: a passed test file stays passed when its folder is still held, and one line names the folder', () => {
   for (const code of ['EPERM', 'EBUSY', 'ENOTEMPTY']) {

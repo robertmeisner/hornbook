@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
-import { fixturesFolder, prepareTestRoot, ramRoot, testRoot } from './test-root.mjs';
+import { fixturesFolder, madeHere, prepareTestRoot, ramRoot, testRoot } from './test-root.mjs';
 import { CHAT_NAMES, CODEX_DIRS, isolatedEnv } from './run-suite.mjs';
 
 export { testRoot };
@@ -17,7 +17,7 @@ process.env.HB_TEST_TMP = root;
 // process.argv[1] is the test file under node --test; it is undefined under node -e, where 'eval' names the folder.
 const entry = process.argv[1] ?? 'eval';
 // The space makes a command that hb prints without quotes around a folder fail here too, not only on a real Windows computer.
-export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, path.extname(entry))} `));
+export const TEST_TMP = fs.mkdtempSync(path.join(root, madeHere(`${path.basename(entry, path.extname(entry))} `)));
 // Archon keeps its project registry in its home. A probe or test that starts Archon would otherwise register its folders
 // in the person's own Archon home, where the Archon Web UI shows them; this sends it into TEST_TMP, which is removed.
 process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');

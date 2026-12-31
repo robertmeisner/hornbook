@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { overBudget, readSeconds } from './test-seconds.mjs';
-import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
+import { diskRoot, fixturesFolder, madeHere, makerEnded, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { RUNNER, worldTests } from './world-tests.mjs';
 import { isMain, storeDir } from '../src/util.mjs';
 
@@ -603,9 +603,11 @@ function caseVerdict({ text, files, count, failed }) {
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
 // The start of a run clears what killed runs left on its root, and on the disk root as well when the root is in memory
-// (DH-2318): every entry over a day old, except the suite's own records and the reusable backlog fixture cache, and in the
-// stand-in folder every day-old entry other than the current binary's copy (old copies under other keys and temporary files
-// of interrupted copies). Fresh entries belong to runs still going. A root the caller names in HB_TEST_TMP is never cleared.
+// (DH-2318), except the suite's own records and the reusable backlog fixture cache. A folder whose name tells its process
+// (madeHere, DH-3156) goes when that process has ended, whatever its age, and stays while it lives. Every other entry, also one
+// of another process table (a sandbox or a container), goes when it is over a day old, since a fresh one may belong to a run
+// still going; so does in the stand-in folder every entry other than the current binary's copy (old copies under other keys
+// and temporary files of interrupted copies). A root the caller names in HB_TEST_TMP is never cleared.
 const DAY_MS = 86400000;
 const KEPT = new Set(['stall-dumps', 'test-durations', STAND_INS, 'backlog-fixtures']);
 export const scratchRoots = (env, root, home) => (env.HB_TEST_TMP ? [] : [...new Set([root, diskRoot(home)])]);
@@ -616,7 +618,7 @@ export function clearOldScratch(root, now, current) {
     try { names = fs.readdirSync(dir); } catch { return; }
     for (const name of names) {
       const p = path.join(dir, name);
-      if (!keep(name) && old(p)) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+      if (!keep(name) && (makerEnded(name) ?? old(p))) try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3 }); } catch {}
     }
   };
   clear(root, (name) => KEPT.has(name));
@@ -796,7 +798,7 @@ if (isMain(import.meta.url)) {
   }
   console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, limit, workers }), cores })}`);
   // The test process runs in an isolated environment of its own, in a folder removed when it ends.
-  const runDir = fs.mkdtempSync(path.join(root, 'run-'));
+  const runDir = fs.mkdtempSync(path.join(root, madeHere('run-')));
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);

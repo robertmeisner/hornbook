@@ -9,7 +9,8 @@ import * as shared from '../src/ui-inspect.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-// Chrome adds its own directory and SingletonSocket to TMPDIR on Linux.
+// Chrome adds its own directory and SingletonSocket to TMPDIR on Linux, and a socket path may have 107 bytes there. So the name
+// has no room for its process (madeHere), and what a stopped run leaves, an all but empty folder, stays for a day (DH-3156).
 export const BROWSER_TMP = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'b'));
 process.on('exit', () => removeFolder(BROWSER_TMP));
 

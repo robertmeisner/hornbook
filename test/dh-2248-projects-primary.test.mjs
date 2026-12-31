@@ -89,3 +89,17 @@ test('a folder outside git and a linked worktree of a bare repository record the
   touchProject(activate(bw, 'b-1'), { env, me });
   assert.deepEqual(entries().map((p) => [p.path, p.release]).sort(), [[bw, 'b-1'], [plain, 'n-1']]);
 });
+
+// DH-3175: the address was cut at its first space, so both projects had one identity and the second took the first one's entry.
+test('two projects whose origins lie below one folder with a space are both listed', () => {
+  const root = tmp('hb-projects-space');
+  const env = { HB_HOME: path.join(root, 'home') };
+  const projects = ['shop', 'web'].map((name) => {
+    const dir = path.join(root, name);
+    git(root, 'init', '-q', dir);
+    git(dir, 'remote', 'add', 'origin', path.join(root, 'my remotes', `${name}.git`));
+    return activate(dir, `${name}-1`);
+  });
+  for (const dir of projects) assert.equal(touchProject(dir, { env, me }), null);
+  assert.deepEqual(projectsList({ env, me }).map((p) => p.path), projects);
+});

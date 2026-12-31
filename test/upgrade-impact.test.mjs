@@ -549,6 +549,46 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.equal(compareTasks(root, paused(null), resumed, null).changes.length, 1, 'a resumed task did change');
 });
 
+test('a preview refuses a finished task only for more than a dependency, and then names what settles the wait (DH-3136)', () => {
+  // One release's reader over a small table: a task waits for the dependencies in deps that have not landed, beside
+  // other reasons of its own (more), and has the stage of its row without them.
+  const facts = (rows) => deriveFacts({ deriveTask(model, id, { memo }) {
+    if (memo.has(id)) return memo.get(id);
+    const { stage, deps = [], more = [], reasons, kids } = rows[id];
+    const waits = deps.map((dep) => [dep, this.deriveTask(model, dep, { memo }).stage]).filter(([, s]) => s !== 'DONE').map(([dep, s]) => 'dependency ' + dep + ' is ' + s);
+    const why = reasons ?? (waits.length ? [...waits, ...more] : more);
+    const d = { id, stage: why.length || (reasons && deps.length) ? 'READY' : stage, claim: null, inputs: {}, open: { task: [], code: [], owed: [] },
+      gates: why.length ? [{ into: 'IMPLEMENTING', ok: false, reasons: why }] : [], ...(kids && { children: kids.map((kid) => ({ id: kid, stage: this.deriveTask(model, kid, { memo }).stage })) }) };
+    if (kids) Object.assign(d, { stage: d.children.every((c) => c.stage === 'DONE') ? 'DONE' : 'READY', gates: [] });
+    memo.set(id, d);
+    return d;
+  } }, { tasks: new Map(Object.keys(rows).map((id) => [id, {}])), ask: {} }, root, false);
+  const says = (before, after) => {
+    const { changes, gaps } = compareTasks(root, facts(before), facts(after), null);
+    assert.deepEqual(gaps, []);
+    return formatImpact({ status: 'changes', changes, gaps }).split('\n').filter((l) => /accept|waits for/.test(l));
+  };
+  const usual = [/^hb upgrade stops on a changed stage\. .*--accept <fingerprint>/], done = { stage: 'DONE' };
+  const settle = (id, dep, stage) => new RegExp('^' + id + ' waits for ' + dep + ', which is ' + stage + '\\. Settle that under the active release: hb task override ' + id + ' --dependency ' + dep + ' --reason "<why>" --as <name>$');
+  const never = (ids) => new RegExp('^This cannot be accepted: ' + ids + ' would finish or open again');
+  const [sent, closed] = [{ stage: 'REFINING' }, { stage: 'CLOSED' }], on = (...deps) => ({ stage: 'DONE', deps });
+  for (const [name, before, after, lines] of [
+    ['behind one sent back, and in a chain', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': on('DH-2') }, { 'DH-1': sent, 'DH-2': done, 'DH-3': done }, usual],
+    ['behind a closed one', { 'DH-1': closed, 'DH-2': on('DH-1') }, { 'DH-1': closed, 'DH-2': done }, usual],
+    ['the parent of such a task', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': { kids: ['DH-2'] } }, { 'DH-1': sent, 'DH-2': done, 'DH-3': { kids: ['DH-2'] } }, usual],
+    ['another reason too', { 'DH-1': sent, 'DH-2': { ...on('DH-1'), more: ['no active claim'] } }, { 'DH-1': sent, 'DH-2': done }, [never('DH-2'), settle('DH-2', 'DH-1', 'REFINING')]],
+    ['no acceptance once the wait ends', { 'DH-1': closed, 'DH-2': { stage: 'ACCEPTANCE', deps: ['DH-1'] } }, { 'DH-1': closed, 'DH-2': done }, [never('DH-2'), settle('DH-2', 'DH-1', 'CLOSED')]],
+    ['a chain of which only the end is refused', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': { ...on('DH-2'), more: ['no active claim'] } }, { 'DH-1': sent, 'DH-2': done, 'DH-3': done }, [never('DH-3'), settle('DH-2', 'DH-1', 'REFINING')]],
+    ['no reasons at all', { 'DH-1': sent, 'DH-2': { ...on('DH-1'), reasons: [] } }, { 'DH-1': sent, 'DH-2': done }, [never('DH-2')]],
+    ['no dependency', { 'DH-2': { stage: 'DONE', more: ['no active claim'] } }, { 'DH-2': done }, [never('DH-2')]],
+    ['a finished task that would open again', { 'DH-1': sent, 'DH-2': done }, { 'DH-1': sent, 'DH-2': on('DH-1') }, [never('DH-2'), settle('DH-2', 'DH-1', 'REFINING')]],
+  ]) {
+    const got = says(before, after);
+    assert.equal(got.length, lines.length, name + ': ' + got.join('\n'));
+    lines.forEach((line, i) => assert.match(got[i], line, name));
+  }
+});
+
 test('recursive evidence stays with the dependency or start hold target in either traversal order', () => {
   const { project: p } = fixtures.at('VERIFY');
   const { refs, commit } = ledgerInputs(p);

@@ -1,16 +1,18 @@
 // hb start names the planned provider profile and the model and effort of each role, from the active release alone
 // (DH-2608), and tells the coordinator how to start a stopped pump (DH-3132). The projects are synthetic: no provider, network or real account is used.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { monitorDir, pumpLockAddress } from '../src/pump-status.mjs';
 import { routeOf } from '../src/release-target.mjs';
 import * as startLines from '../src/start-models.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
-import { fixtures, git, importCommits } from './backlog-helpers.mjs';
+import { advance, fixtures, git, importCommits, makeReady, task } from './backlog-helpers.mjs';
+import { privateRoute } from './private-route-fixture.mjs';
 import { variant } from './profile-run-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -24,8 +26,8 @@ const { modelPlanLines } = startLines;
 const STALE = { provider: 'codex', model: 'stale-generic', effort: 'xhigh' };
 
 // The `ready` project with one active release, hashed as a build records it. `change` damages the release afterwards.
-function released({ profiles, runtime = 'profile-selection', models, workflows = {}, change } = {}) {
-  const { project } = fixtures.ready();
+function released({ profiles, runtime = 'profile-selection', models, workflows = {}, change, from = fixtures.ready() } = {}) {
+  const { project } = from;
   const dir = path.join(project, '.harness/releases/fx-1.0.0');
   fs.mkdirSync(dir, { recursive: true });
   let roster;
@@ -48,10 +50,13 @@ function released({ profiles, runtime = 'profile-selection', models, workflows =
   return project;
 }
 
-function start(project, ...args) {
+function startCall(project, args) {
   const env = { ...process.env, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'start-models-home-')) };
   for (const name of ['HB_ACTOR', 'HB_READONLY', 'HB_PROJECT']) delete env[name];
-  const res = spawnSync(process.execPath, [HB, 'start', '--no-fetch', ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
+  return [process.execPath, [HB, 'start', '--no-fetch', ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 }];
+}
+function start(project, ...args) {
+  const res = spawnSync(...startCall(project, args));
   assert.equal(res.status, 0, res.stderr);
   return res;
 }
@@ -166,6 +171,15 @@ test('every unreadable case is one plain line that names no folder and never the
   }
 });
 
+// Calls `body` while a stand-in holds the project's pump lock and its status says the pump sleeps; `started` is how it was started.
+async function whilePumpRuns(project, started, body) {
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(monitorDir(project), 'pump-status.json'), JSON.stringify({ schema: 1, pid: 4242, phase: 'sleeping', phaseAt: at, startedAt: at, lastCycleAt: at, intervalMs: 60000, held: [], ...started }));
+  const pump = net.createServer((s) => { s.on('error', () => {}); s.end('4242\n'); });
+  await new Promise((resolve, reject) => { pump.once('error', reject); pump.listen(pumpLockAddress(project, { bind: true }), resolve); });
+  try { return await body(); } finally { await new Promise((resolve) => pump.close(resolve)); }
+}
+
 test('hb start tells who coordinates open tasks to start a stopped pump, and nobody else (DH-3132)', async () => {
   const project = released();
   const line = 'pump: stopped (no pump has run); start it with hb pump --as claude:coord --land --continuous --detach';
@@ -175,15 +189,47 @@ test('hb start tells who coordinates open tasks to start a stopped pump, and nob
   assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), line);
 
   // Silent while a pump holds the lock, and on a private route, where the pump lands nothing.
-  const at = new Date().toISOString();
-  fs.writeFileSync(path.join(monitorDir(project), 'pump-status.json'), JSON.stringify({ schema: 1, pid: 4242, phase: 'sleeping', phaseAt: at, startedAt: at, lastCycleAt: at, intervalMs: 60000, held: [] }));
-  const pump = net.createServer((s) => { s.on('error', () => {}); s.end('4242\n'); });
-  await new Promise((resolve, reject) => { pump.once('error', reject); pump.listen(pumpLockAddress(project, { bind: true }), resolve); });
-  try { assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null); } finally { await new Promise((resolve) => pump.close(resolve)); }
+  await whilePumpRuns(project, {}, async () => assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null));
   const own = path.join(project, '../own.git');
   git(project, 'init', '-q', '--bare', own);
   git(project, 'remote', 'add', 'hb-private', own);
   writeJson(path.join(project, 'harness.json'), { workflowRemote: 'hb-private' });
   assert.equal(routeOf(project).route?.alias, 'hb-private');
   assert.equal(await startLines.stoppedPumpLine(project, 'claude:coord'), null);
+});
+
+test('hb start begins a finished task with the pump, and names its command once (DH-3136)', async () => {
+  const PUMP = 'hb pump --as claude:coord --land --continuous --detach';
+  // The lines under `next, for DH-1 at VERIFY:`.
+  const next = (stdout) => {
+    const lines = stdout.split('\n'), at = lines.indexOf('next, for DH-1 at VERIFY:');
+    assert.ok(at > 0, stdout);
+    return lines.slice(at + 1, lines.findIndex((l, i) => i > at && !l.startsWith('  '))).map((l) => l.slice(2));
+  };
+  const one = fixtures.at('VERIFY'), two = fixtures.tasks(2);
+  for (const id of ['DH-1', 'DH-2']) {
+    makeReady(two.project, id);
+    task(two.project, ['claim', id], { as: 'codex:w1' });
+    advance(two.project, id, 'VERIFY');
+  }
+  const byHand = (ids) => [`hb lane prep ${ids}`, 'hb lane check', 'hb lane land --as claude:coord'];
+  for (const [from, ids] of [[one, 'DH-1'], [two, 'DH-1 DH-2']]) {
+    const { stdout } = start(released({ from }), '--as', 'claude:coord');
+    assert.deepEqual(next(stdout), [PUMP, 'for a task that has to land now:', ...byHand(ids)]);
+    assert.equal(stdout.split(PUMP).length, 2, stdout);
+    assert.match(stdout, /^pump: stopped \(no pump has run\)$/m);
+  }
+  // hb start runs beside this process, which answers for the pump's lock.
+  const { project } = two;
+  const running = (started) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next((await promisify(execFile)(...startCall(project, ['--as', 'claude:coord']))).stdout));
+  assert.deepEqual(await running({ land: true }), ['the pump lands DH-1 and DH-2; nothing to do by hand']);
+  assert.deepEqual(await running({ land: false }), byHand('DH-1 DH-2'));
+  writeJson(path.join(project, 'harness.json'), { pump: { landAfterYes: true } });
+  assert.deepEqual(await running({ land: true }), ["the pump lands DH-1 and DH-2 after the coordinator's yes; hb brief lists each reviewed commit that still waits for one"]);
+
+  writeJson(path.join(one.project, 'harness.json'), {});
+  git(one.project, 'add', 'harness.json');
+  privateRoute(one);
+  task(one.project, ['list']); // fetches the private remote
+  assert.deepEqual(next(start(one.project, '--as', 'claude:coord').stdout), byHand('DH-1'));
 });

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { flowFacts } from '../src/flow-pace.mjs';
 import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
-import { setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { privateRoute } from './private-route-fixture.mjs';
 import { removeFolder } from './remove-folder.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -130,4 +131,42 @@ test('split move: a groom that waits for its split ranks after the runs to recor
   assert.deepEqual(moves.map((m) => m.action), ['record run aaaaaaaa of DH-9', 'split DH-1 into its 2 children', 'approve DH-2 READY']);
   assert.equal(moves[1].command, `hb task split DH-1 --run ${split} --as <you>`);
   assert.ok(moves[1].reason);
+});
+
+test('the first line for a finished task is the pump: how to start a stopped one, or that a running one lands it (DH-3136)', () => {
+  const PUMP = 'hb pump --as claude:coord --land --continuous --detach';
+  const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
+  const now = new Date().toISOString();
+  const first = (project, state, settings = { builds: 2, grooms: 1, land: true }) => briefText(
+    brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now)
+    .split('\n').find((l) => l.startsWith('  next, for ')).slice('  next, for '.length);
+  const one = fixtures.at('VERIFY');
+  const { project: two } = snapshot('two tasks at VERIFY', () => {
+    const p = fixtures.tasks(2);
+    for (const id of ['DH-1', 'DH-2']) {
+      makeReady(p.project, id);
+      task(p.project, ['claim', id], { as: 'codex:w1' });
+      advance(p.project, id, 'VERIFY');
+    }
+    return p;
+  });
+  for (const [project, ids] of [[one.project, ['DH-1']], [two, ['DH-1', 'DH-2']]]) {
+    const byHand = `DH-1: hb lane prep ${ids.join(' ')}`;
+    assert.equal(first(project, 'stopped', null), `DH-1: ${PUMP}; for a task that has to land now: hb lane prep ${ids.join(' ')}`);
+    for (const state of ['working', 'idle']) assert.equal(first(project, state), `DH-1: the pump lands ${ids.join(' and ')}; nothing to do by hand`);
+    for (const [state, settings] of [['idle', { builds: 2, grooms: 1, land: false }], ['working', null], ['stalled'], ['quota-held'], ['unavailable']]) assert.equal(first(project, state, settings), byHand, state);
+    const manifest = (pump) => writeJsonFile(project, 'harness.json', { pump });
+    manifest({ landAfterYes: true });
+    assert.equal(first(project, 'idle'), `DH-1: the pump lands ${ids.join(' and ')} after the coordinator's yes; hb brief lists each reviewed commit that still waits for one`);
+    // With any other value the pump lands nothing.
+    manifest({ landAfterYes: 'yes' });
+    assert.equal(first(project, 'idle'), byHand);
+    removeFolder(`${project}/harness.json`);
+  }
+  // On a private route a pump lands nothing, whether it runs or not.
+  writeJsonFile(one.project, 'harness.json', {});
+  git(one.project, 'add', 'harness.json');
+  const { project } = privateRoute(one);
+  task(project, ['list']); // fetches the private remote
+  for (const state of ['stopped', 'idle']) assert.equal(first(project, state), 'DH-1: hb lane prep DH-1', state);
 });

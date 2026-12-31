@@ -39,19 +39,20 @@ function recorded(record = {}, server = {}) {
   return { b, dir, home };
 }
 
-// Opens the page there. `address` is the only one the running console answers at. `read` is what the system says of the recorded process, `others` of further ones by pid, `guard`
+// Opens the page there. `address` is the only one the running console answers at;
+// `other` is that of a second console on the same port, which has no guard. `read` is what the system says of the recorded process, `others` of further ones by pid, `guard`
 // what the console answers about its guard, `runs` the run list, `ends` whether the process obeys. The console link is
 // opened once.
-async function opened(t, { record, server, address = '127.0.0.1', read = LIVE, others = {}, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
+async function opened(t, { record, server, address = '127.0.0.1', other, read = LIVE, others = {}, guard = 'old', runs = [], ends = true, waitMs, last = [] }) {
   const { b, dir } = recorded(record, server);
   const out = output(), cons = fakeConsole(), ended = [];
   let up = true;
   const answers = [...last];
   const extra = {
-    health: async (port, { address: asked = '127.0.0.1' } = {}) => (port === PORT ? up && asked === address : port === NEXT && cons.calls.length > 0) ? { version: PIN } : null,
+    health: async (port, { address: asked = '127.0.0.1' } = {}) => (port === PORT ? (up && asked === address) || asked === other : port === NEXT && cons.calls.length > 0) ? { version: PIN } : null,
     consoleSpawn: cons.spawn, consolePort: async () => NEXT,
     consoleCheck: {
-      guard: async (port, asked = '127.0.0.1') => port !== PORT ? 'current' : asked !== address ? null : up ? guard : answers.shift() ?? null,
+      guard: async (port, asked = '127.0.0.1') => port !== PORT ? 'current' : asked === other ? 'old' : asked !== address ? null : up ? guard : answers.shift() ?? null,
       process: (pid) => pid !== PID ? others[pid] ?? { state: 'dead' } : up ? read : last.length ? { ...read, status: 'Z' } : { state: 'dead' },
       processes: () => new Map([[PID, { parent: 1, group: PID }], [CHILD, { parent: PID, group: CHILD }], [72, { parent: 1, group: 72 }]]),
       runs: async () => runs,
@@ -123,14 +124,15 @@ for (const [name, given, why, tried = [], named = PID] of [
 }
 
 // DH-3137: hb finds the console at the address in its own record, else at the one Archon names, and without HOST set.
-for (const [name, record, server, address] of [
+for (const [name, record, server, address, other] of [
   ['the address hb recorded', { address: '127.0.0.2' }, {}, '127.0.0.2'],
   ['the address Archon names, where none answers at the recorded one', { address: '127.0.0.1' }, { host: '127.0.0.2' }, '127.0.0.2'],
   ['127.0.0.1, where Archon says that it listens at every address', {}, { host: '0.0.0.0' }, '127.0.0.1'],
+  ['127.0.0.1, where the record has no address and Archon names that of another console', {}, { host: '127.0.0.2' }, '127.0.0.1', '127.0.0.2'],
 ]) {
   test(`a console with the current guard is linked again after a restart of hb ui, at ${name}`, async (t) => {
-    const { link, starts, all } = await opened(t, { record, server, address, guard: 'current' });
-    assert.deepEqual([link, starts, all], [at(PORT, address), 0, []]);
+    const { link, starts, ended, all } = await opened(t, { record, server, address, other, guard: 'current' });
+    assert.deepEqual([link, starts, ended, all], [at(PORT, address), 0, [], []]);
   });
 }
 

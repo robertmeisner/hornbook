@@ -12,6 +12,7 @@ import test from 'node:test';
 import { parseTask } from '../components/backlog/lib/format.mjs';
 import * as boards from '../src/ui-open-board.mjs';
 import { answerOpen } from '../src/ui-open.mjs';
+import { writeFile } from '../src/util.mjs';
 import { git, refine, setup, snapshot, taskPath } from './backlog-helpers.mjs';
 import { strictHead } from './strict-head.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -229,6 +230,12 @@ test('a download has no limit of hb, a silent board has two minutes from the mom
   }
 });
 
+// The folder npx gives the pinned version: the first 16 hex digits of the SHA-512 of its name with the version.
+function npxHash() {
+  const pin = fs.readFileSync(path.join(import.meta.dirname, '../src/ui-open-board.mjs'), 'utf8').match(/'(backlog\.md@[\d.]+)'/)[1];
+  return createHash('sha512').update(pin).digest('hex').slice(0, 16);
+}
+
 test('an npx that ends or cannot start while hb still looks for the version is reported at once', async () => {
   for (const [event, args, words] of [['exit', [1, null], /it exited \(code 1\)/], ['error', [new Error('spawn npx ENOENT')], /spawn npx ENOENT/]]) {
     const c = clocked({ version: () => new Promise(() => {}) });
@@ -242,13 +249,41 @@ test('an npx that ends or cannot start while hb still looks for the version is r
   }
 });
 
+test('an npx that ends because its folder in npm\'s cache is half filled names that folder to delete; another end keeps its words', async () => {
+  const cache = fs.mkdtempSync(path.join(TEST_TMP, 'board-half-'));
+  const folder = path.join(cache, '_npx', npxHash());
+  const own = path.join(folder, 'package.json');
+  writeFile(path.join(folder, 'node_modules', 'backlog.md', 'package.json'), '{}');
+  // npx ends before npm has named its cache folder.
+  const ends = async (code, named = cache) => {
+    let answer;
+    const cacheOf = new Promise((resolve) => { answer = resolve; });
+    const c = clocked({ version: (where) => boards.boardVersion({ ...where, cacheOf: () => cacheOf }) });
+    const page = c.open();
+    await until(() => c.board.calls.length, 'the start of npx');
+    c.board.calls[0].child.emit('exit', code, null);
+    answer(named);
+    const { status, body } = await page;
+    assert.equal(status, 500);
+    return body;
+  };
+  const half = await ends(254);
+  assert.match(half, /The Backlog board cannot start: it exited \(code 254\)\. /);
+  assert.ok(half.includes(`Delete the whole folder ${folder} and try again`), half);
+  const PLAIN = /cannot start: it exited \(code 254\)<\/p>/;
+  assert.match(await ends(254, null), PLAIN, 'npm names no cache folder');
+  writeFile(own, '{}');
+  assert.match(await ends(254), PLAIN, 'the folder is complete');
+  fs.rmSync(own);
+  fs.rmSync(path.join(folder, 'node_modules', 'backlog.md', 'package.json'));
+  assert.match(await ends(254), PLAIN, 'npx fetches a package without its package.json again by itself');
+});
+
 test('the look for the version finds it in a cache folder that only .npmrc names, and never calls it missing there', async () => {
   assert.equal(typeof boards.boardVersion, 'function', 'hb looks whether the version is there');
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'board-npm-'));
   const cache = path.join(home, 'other-cache');
-  const pin = fs.readFileSync(path.join(import.meta.dirname, '../src/ui-open-board.mjs'), 'utf8').match(/'(backlog\.md@[\d.]+)'/)[1];
-  // The folder npx gives a package: the first 16 hex digits of the SHA-512 of its name with the version.
-  const modules = path.join(cache, '_npx', createHash('sha512').update(pin).digest('hex').slice(0, 16), 'node_modules');
+  const modules = path.join(cache, '_npx', npxHash(), 'node_modules');
   fs.mkdirSync(modules, { recursive: true });
   const lock = path.join(modules, '.package-lock.json');
   fs.writeFileSync(lock, '{}');

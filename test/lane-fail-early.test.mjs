@@ -93,6 +93,91 @@ test('repeat failure stops before the slow file finishes and bisects', liveOnly,
   assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
 });
 
+// DH-3142: a suite whose files end in `groups`: the next group starts once every failed file of the one before ran alone.
+// `failed` fail in the suite and `alone` also run alone, there only with DH-2's change.
+function several(groups, failed, alone) {
+  const p = fixture();
+  const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
+  const script = path.join(rel, 'several.cjs'), events = path.join(p.root, 'events');
+  fs.writeFileSync(script, `
+    const fs = require('fs'), path = require('path'), events = ${JSON.stringify(events)};
+    const [groups, failed, alone] = ${JSON.stringify([groups, failed, alone])}, result = process.env.HB_TEST_RESULTS, file = process.argv[2];
+    if (file) {
+      const fail = alone.includes(file) && fs.existsSync('src/dh-2/DH-2.txt');
+      fs.writeFileSync(result, JSON.stringify([{ id: file, status: fail ? 'failed' : 'passed' }]));
+      fs.appendFileSync(events, 'retry ' + file + '\\n');
+      process.exit(fail ? 1 : 0);
+    }
+    const list = [];
+    fs.writeFileSync(events, '');
+    const retried = () => !fs.readdirSync(path.dirname(result)).some(name => name.endsWith('.json.log'))
+      && list.every(x => x.status === 'passed' || fs.readFileSync(events, 'utf8').includes('retry ' + x.id + '\\n'));
+    const next = () => {
+      if (list.length && process.platform === 'linux' && !retried()) return;
+      const group = groups.shift();
+      if (!group) {
+        fs.writeFileSync(result, JSON.stringify(list));
+        process.exit(1);
+      }
+      fs.appendFileSync(events, 'suite ' + group.join(' ') + '\\n');
+      list.push(...group.map(id => ({ id, status: failed.includes(id) ? 'failed' : 'passed' })));
+      fs.writeFileSync(result + '.new', JSON.stringify(list));
+      fs.renameSync(result + '.new', result + '.live');
+    };
+    setInterval(next, 20);
+    setTimeout(() => process.exit(3), 15000);
+  `);
+  const full = { test: `"${process.execPath}" "${script}"` };
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.ok(prep.ok, prep.lines.join('\n'));
+  const r = laneCheck(p.project);
+  assert.equal(r.ok, false, r.lines.join('\n'));
+  return { r, lines: r.lines.join('\n'), named: r.checks[0].broken?.files.map(x => x.file), limit: r.checks[0].broken?.limit, events: fs.readFileSync(events, 'utf8').trim().split('\n') };
+}
+const others = (count) => Array.from({ length: count }, (_, i) => `other-${i + 1}.mjs`);
+
+test('a check goes on past a confirmed file and names each file that fails alone too, with its output', () => {
+  const { r, lines, named, limit, events } = several([['app.mjs'], ['b.mjs'], ['c.mjs']], ['app.mjs', 'b.mjs', 'c.mjs'], ['app.mjs', 'c.mjs']);
+  assert.ok(events.includes('suite c.mjs') && events.includes('retry b.mjs'), `the check ended at its first failure: ${events.join(', ')}`);
+  assert.deepEqual(named, ['app.mjs', 'c.mjs'], lines);
+  assert.equal(limit, undefined);
+  const outputs = r.checks[0].broken.files.map(x => x.output);
+  assert.ok(outputs.every(Boolean) && outputs[0] !== outputs[1], outputs.join(' '));
+  r.checks[0].broken.files.forEach(({ file, output }) => assert.ok(lines.includes(`failed test file: ${file} (output ${output})`), lines));
+  // The first file keeps its fields for older readers, and only for it the guilty task is searched.
+  assert.deepEqual([r.checks[0].failedAlone, r.checks[0].failedOutput], ['app.mjs', outputs[0]]);
+  assert.match(lines, /bisected: app.mjs .*DH-2/);
+  assert.doesNotMatch(lines, /bisected: c.mjs/);
+  assert.match(lines, /the guilty task was searched for app.mjs only/);
+});
+
+test('a file that passes alone after a confirmed one is not named as failed', () => {
+  const { lines, named, events } = several([['app.mjs'], ['b.mjs']], ['app.mjs', 'b.mjs'], ['app.mjs']);
+  assert.ok(events.includes('suite b.mjs'), `the check ended at its first failure: ${events.join(', ')}`);
+  assert.deepEqual(named, ['app.mjs'], lines);
+  assert.doesNotMatch(lines, /failed test file: b.mjs/);
+});
+
+test('a hopeless check ends early and says what it left out', liveOnly, () => {
+  // Five files confirmed: eight of the twelve had finished and three of those failed ones did not run again.
+  const twelve = ['app.mjs', ...others(11)];
+  // One file confirmed and more than twenty failed: a broken helper, not many separate failures.
+  const many = ['app.mjs', ...others(21)];
+  for (const [groups, all, names, finished, left] of [
+    [[twelve.slice(0, 8), twelve.slice(8)], twelve, twelve.slice(0, 5), 8, 3],
+    [[many.slice(0, 1), many.slice(1), ['last.mjs']], [...many, 'last.mjs'], ['app.mjs'], 22, 21],
+  ]) {
+    const { lines, named, limit, events } = several(groups, all, all);
+    for (const name of names) assert.ok(lines.includes(`${name}: failed alone`), `${name} did not run alone: ${lines}`);
+    assert.deepEqual(named, names, lines);
+    assert.deepEqual(limit, { finished, left }, lines);
+    assert.ok(!events.includes(`suite ${groups.at(-1).join(' ')}`), events.join(', '));
+    assert.ok(lines.includes(`the check ended early: ${finished} test files had finished, ${left} failed ones did not run again alone`), lines);
+  }
+});
+
 test('recovery retries once, early where supported', () => {
   const { r, lines, events } = check('recover');
   assert.ok(r.ok, lines);

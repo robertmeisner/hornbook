@@ -101,7 +101,7 @@ async function giveUpUnwatched(project, run, launch, actor, reason) {
   const ours = () => {
     const detail = read();
     if (cancelled && ACTIVE.includes(detail?.status) && !ownerGone(detail)) return detail;
-    return detail?.status === 'paused' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(detail.workflow_name)) ? detail : null;
+    return detail?.status === 'paused' && (left || ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(detail.workflow_name))) ? detail : null;
   };
   const before = ours();
   if (!before) return answer();

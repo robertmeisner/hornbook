@@ -63,7 +63,7 @@ import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTr
 import { ownCheckout, sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
-import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
+import { exists, git, hashFile, quotePs, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
 import { originPushLine, originPushStatus } from './origin-push.mjs';
@@ -463,7 +463,6 @@ export function remoteKey(url) {
   return s.toLowerCase() || null;
 }
 
-export const quotePs = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const movesById = version => ['0.20.2', '0.21.2'].includes(version);
 // The operator command takes an ID. Older engines take a name in a chat command.
 // shortcut: Windows PowerShell 5.1 strips the inner double quotes of a native argument, so a name or folder with spaces

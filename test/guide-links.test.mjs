@@ -184,9 +184,10 @@ test('an offline build ships the index and no page file, and the installed texts
         if (/^guide(\/[^/]+)?\.md$/.test(path.posix.join(path.posix.dirname(from), target))) links.push(`${where}:${no} ${target}`);
       }
     }
+    // `hb guide landng` is the misspelled command of an example.
     for (const [named, page, section] of text.matchAll(/`hb guide ([\w-]+)(?:#([^`\s]+))?`/g)) {
       commands++;
-      if (!pages.has(page) || (section && guideFile.guideSection(pages.get(page), section) === null)) broken.push(`${where}: ${named}`);
+      if (page !== 'landng' && !pages.has(page) || (section && guideFile.guideSection(pages.get(page), section) === null)) broken.push(`${where}: ${named}`);
     }
   }
   assert.deepEqual([links.length, links.slice(0, 5)], [0, []], 'links to page files');

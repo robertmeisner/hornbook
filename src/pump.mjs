@@ -10,7 +10,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
-import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, stopReason, unreadTasks, waitLine, yesMissing } from './pump-gather.mjs';
+import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, stopReason, unreadTasks, waitLine, yesCommand, yesMissing } from './pump-gather.mjs';
 import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
@@ -471,7 +471,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const stoppedAt = io.interruptedAt?.() ?? new Map();
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
-  for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
+  // DH-3151: so does a conflict repair that io.recorded lists, as it leaves out one whose own record says it is unfinished.
+  for (const id of refused.keys()) {
+    if (recorded.has(id) && runs.find((r) => r.id === id)?.workflow === CONFLICT_RUN) { refused.delete(id); requests.settle([`refused:${id}`]); }
+    else if (recorded.get(id) !== 'retired') recorded.delete(id);
+  }
   const of = (r) => (r.task ? ` of ${r.task}` : '');
   // A run whose record lock is held is still being recorded by the process that ended it (DH-2232): it is neither checked
   // nor released this cycle, and the wait is said once, until this pump has seen the lock held for RECORDING_MS.
@@ -1761,7 +1765,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // reviewed head or its fast-lane state changes, so a recorded diff attestation lets it join the next lane (DH-1519).
     // A task held for a failure already at the lane's base also goes once origin's integration head moves from that
     // base (DH-2350), as a task held for a failure that names no task does from the lane's start (DH-2351); the head is
-    // read at most once per cycle, and an io without it, or a failed read, keeps the hold.
+    // read at most once per cycle, and an io without it, or a failed read, keeps the hold. A task held for a failed check
+    // also goes with a new yes to the commit that failed, once per yes (DH-3151).
     const holds = (memo.landHeld ??= new Map());
     // A task left out for another task's reviewed code also goes once that task's stage has changed (DH-2836); a failed
     // read keeps the hold.
@@ -1774,7 +1779,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        if (!(held.base && movedFrom(held.base, held.integration)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !held.carries?.some(stageChanged)) {
+        const newYes = held.yes !== undefined && row.landYes?.commit === held.head && row.landYes.at !== held.yes;
+        if (!newYes && !(held.base && movedFrom(held.base, held.integration)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !held.carries?.some(stageChanged)) {
           const ready = held.tools?.every(({ tool, entry }) => {
             const release = tool === 'archon' ? readJson(path.join(releasePath(io.project, readActive(io.project).release), 'release.json')) : null;
             return toolReady(io.project, release, tool, entry);
@@ -1934,7 +1940,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       }
       if (step.do === 'drop') return dropEarly(step.why);
       if (lane.checks === 'failed') {
-        if (lane.failure) failed({ ...lane.failure, lines: lane.checkLines }, lane, false);
+        // This pump held the tasks when the check failed; again would take a yes given since then for an old one (DH-3151).
+        if (lane.failure && memo.failedLane !== lane.lane) failed({ ...lane.failure, lines: lane.checkLines }, lane, false);
         return dropEarly('its check failed');
       }
       set = laneTasks(lane);
@@ -2070,6 +2077,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const flaky = !!check.bisect?.possiblyFlaky && suspects.includes(check.bisect.task);
       const start = (!suspects.length && !base) || flaky ? result.steps?.[0]?.base ?? null : null;
       hold(held, base ?? start);
+      // DH-3151: the yes that stands now has had its try, also one given while the check ran; only a later one gives another.
+      memo.failedLane = result.lane;
+      let rows = verifying;
+      try { rows = landingTasksNow().verifying; } catch { /* unread: as this round read them */ }
+      rows = held.map((id) => rows.find((r) => r.id === id && r.reviewedHead === heads.get(id))).filter(Boolean);
+      const agreedTo = rows.filter((r) => r.landYes?.commit === r.reviewedHead);
+      for (const id of held) holds.get(id).yes = agreedTo.find((r) => r.id === id)?.landYes.at ?? null;
+      const tried = held.map((id) => `${id}@${heads.get(id)}${holds.get(id).yes ? `:${holds.get(id).yes}` : ''}`).join(' ');
+      const retry = rows.length ? `. If the cause was repaired elsewhere, a new yes has the same commit${rows.length === 1 ? '' : 's'} checked once more: ${[...agreedTo.map((r) => `hb task land-yes ${r.id} --take-back --reason "<why>" --as ${r.coordinator ?? '<coordinator>'}`), yesCommand(rows)].join('; ')}` : '';
       const rebuild = `hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}`;
       // DH-3142: each file the check names, with its output; one repair can cover them all.
       const named = brokenLines(check.broken).join('; ');
@@ -2078,14 +2094,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         // DH-2802: an unsteady file is no sign of a broken branch; the tasks are held all the same, and a person may retry at once.
         const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run ${rebuild}; if the test stays unsteady, give it a task of its own. Otherwise`
           : `${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named.`;
-        needOnce([...held], `land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${why} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
+        needOnce([...held], `land:failed:${tried}:base:${base}`, `${done} ${why} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes${retry}`);
         return;
       }
       // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.
       const repairs = (check.lines ?? []).filter((l) => l.startsWith(flaky ? 'possibly flaky: ' : 'repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
       const late = check.timedOut ? `${timeLimitLine(check.timedOut)}${failsAlone(check)}. To try the same tasks again, run ${rebuild}. Otherwise ` : '';
-      needOnce([...held], `land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${late}${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${late ? '' : repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
+      needOnce([...held], `land:failed:${tried}${start ? `:base:${start}` : ''}`, `${done} ${late}${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${late ? '' : repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane${retry}`);
     }
     if (early && !checkedNow) {
       // A merge that needs an independent recheck waits for its yes, so no model works on a task nobody agreed to.

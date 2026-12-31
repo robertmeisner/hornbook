@@ -13,11 +13,12 @@ const FLAKY = 'test/flaky.test.mjs', OTHER = 'test/other.test.mjs';
 const OWN = 'src/dh-1/DH-1.txt'; // the task's change: present at the candidate, absent at the target
 delete process.env.HB_TEST_RESULTS;
 
-// The fake suite reports FAKE_SUITE's results and writes each `flaky` file into the checked worktree, then ends with its `exit`, 1 by default.
+// The fake suite reports FAKE_SUITE's results, with `live` only as the list from during the run, and writes each `flaky` file
+// into the checked worktree, then ends with its `exit`, 1 by default.
 const SUITE = `const fs = require('fs'), path = require('path');
-const { results, flaky = [], exit = 1 } = JSON.parse(process.env.FAKE_SUITE || '{}');
+const { results, live, flaky = [], exit = 1 } = JSON.parse(process.env.FAKE_SUITE || '{}');
 for (const id of flaky) { fs.mkdirSync(path.dirname(id), { recursive: true }); fs.writeFileSync(id, process.env.FAKE_FLAKY_TEXT); }
-if (results && process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify(results));
+if (results && process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS + (live ? '.live' : ''), JSON.stringify(results));
 console.log('suite says: Error: the suite is red');
 console.log('suite probe', Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER'));
 process.exit(exit);
@@ -57,9 +58,9 @@ function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv, checkLimit } 
   return p;
 }
 const alone = () => (fs.existsSync(process.env.FAKE_ALONE_LOG) ? fs.readFileSync(process.env.FAKE_ALONE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-async function refused(p, mode, flaky = [], failed = [FLAKY], exit = 1) {
+async function refused(p, mode, flaky = [], failed = [FLAKY], exit = 1, live = false) {
   const before = originMain(p);
-  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: failed.map((id) => ({ id, status: 'failed' })), flaky, exit }), FAKE_ALONE_FAIL: mode });
+  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: failed.map((id) => ({ id, status: 'failed' })), flaky, exit, live }), FAKE_ALONE_FAIL: mode });
   let said = '';
   try { await assert.rejects(integrate(p), (e) => { said = e.message; return e.code === 'check-failed'; }); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE_FAIL; }
   const [name] = journalFiles(p);
@@ -161,6 +162,10 @@ test('a check that reports success while its list names a failed file', async ()
   assert.deepEqual([r.verdict, r.recorded.loadSensitive], ['passed', [FLAKY]]);
   const [kept] = journal(steady, r.run).hostChecks;
   assert.deepEqual([kept.exitCode, kept.suiteExitCode, kept.loadSensitive.map((x) => x.id)], [0, 0, [FLAKY]]);
+  // DH-3151: a command that ended before its final list was written. The list from during the run names the file and lets nothing recover.
+  const cut = await refused(prepared(), '', [], [FLAKY], 0, true);
+  assert.equal(cut.j.refusal.message, `check test reported success (exit code 0) although ${FLAKY} failed in it (to accept a known failure: hb guide checks#accept-a-known-failure)${atLoad(cut.record.loadAverage)}`);
+  assert.deepEqual([cut.record.exitCode, cut.record.suiteExitCode, cut.record.loadSensitive, alone()], [1, 0, undefined, []]);
 });
 
 // DH-3142: each further file could take the whole time limit again. The limit starts with the ready file (Linux only).

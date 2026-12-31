@@ -132,6 +132,11 @@ test('files that fail alone too are all named up to five, and one whose run is u
   const left = setup([], undefined, failing(four[1]));
   const kept = rerunAlone(left.dir, 'run', { exitCode: 1 }, { ...left.opts, progress: { retries: [[four[0], early()]], cleanupConfirmed: true } });
   assert.deepEqual([kept.exitCode, kept.loadSensitive, kept.broken, ids(left.runs)], [1, undefined, undefined, [four[1]]]);
+  // DH-3151: runs that crash name no file, and five of them end the check all the same, which says how many files are left.
+  const eight = files(8), crashing = setup([], undefined, failing(...eight)), single = crashing.opts.singleTest[1];
+  fs.writeFileSync(single, fs.readFileSync(single, 'utf8').replace("fs.writeFileSync(process.env", "process.kill(process.pid, 'SIGKILL');\nfs.writeFileSync(process.env"));
+  const crashed = rerunAlone(crashing.dir, 'run', { exitCode: 1 }, { ...crashing.opts, progress: { retries: [[eight[0], early()]], cleanupConfirmed: true } });
+  assert.deepEqual([crashed.exitCode, crashed.failedAlone, crashed.broken, ids(crashing.runs)], [1, undefined, { files: [], limit: { left: 3 } }, eight.slice(1, 5)]);
   // A run that hb ended says nothing about the file, so its line does not call it failed.
   const ended = setup([], undefined, failing(four[0]));
   rerunAlone(ended.dir, 'run', { exitCode: 1 }, { ...ended.opts, progress: { retries: [[four[0], early({ exitCode: null, timedOut: true, durationMs: 2000 })]], cleanupConfirmed: true } });

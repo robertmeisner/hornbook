@@ -1104,7 +1104,7 @@ export function laneCheck(project, request = null) {
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, timing, at: now(), onOrigin: k > 0 };
       const late = setup?.timedOut ? { ...setup, name: 'setup' } : records.find((r) => r.timedOut);
       if (late) lane.result.timedOut = { name: late.name, seconds: execution.limitSeconds, output: late.output, ...(late.quiet && { quiet: late.quiet }) };
-      const named = ownFailed ? { files: [{ file: ownFailed, output: failureLog }] } : brokenOf(records.find((r) => r.failedAlone));
+      const named = ownFailed ? { files: [{ file: ownFailed, output: failureLog }] } : brokenOf(records.find((r) => r.failedAlone || r.broken));
       const broken = named && { ...named, ...(bisect && { searched: bisect.file }) };
       if (broken) lane.result.broken = broken;
       if (tiers?.reportOnly) lane.result.tierDigest = tierDigest(tiers);

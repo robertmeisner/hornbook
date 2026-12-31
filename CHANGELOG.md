@@ -38,7 +38,7 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 ### A failed landing check names every broken test file
 
 - Before finished work lands, hb runs all your tests. When some fail, the result now names each file that needs a repair, with the place of its output. Before, it named only the first, and you learned of the next one after another repair and another full check. It needs a project that tells hb how to run one test file alone (`singleTest`) and whose tests write the results list.
-- hb still stops a hopeless check early: when a test file fails that the work itself added or changed, and on Linux also once five files have failed again on their own. So one result names five files at most. On macOS and Windows, and wherever one task lands by itself with `hb deliver`, the check runs to its end, and the result names none when more than 20 have failed.
+- hb still stops a hopeless check early: when a test file fails that the work itself added or changed, and on Linux also once five files have failed again on their own. So one result names five files at most. On macOS and Windows the check otherwise runs to its end, and wherever one task lands by itself with `hb deliver` it always does; there the result names none when more than 20 have failed.
 - When the cause lay outside your work, such as a full disk or a fault in somebody else's change, the same commit can be checked once more without a change to it: give your yes to the landing after the failure. If you had already given it, take it back first. The message of the pump, which lands finished work in the background, names both commands.
 - On Linux, a landing no longer waits for test programs that an interrupted check left behind. It ends them after about 15 seconds and starts.
 
@@ -46,7 +46,7 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 
 ### Take back your yes to a landing
 
-- This is mainly for you if `"pump": { "landAfterYes": true }` stands in your `hornbook.json`, so that nothing lands before you have read it. When a doubt comes up after your yes, take it back: `hb task land-yes <task> --take-back --reason "<why>" --as <you>`. Give it again when the doubt is settled. Before, you had to pause the task or send it back. Without that setting, give the yes again soon: the pump then still prepares the task, the landing is refused, and it holds up the others until you do.
+- This is mainly for you if `"pump": { "landAfterYes": true }` stands in your `hornbook.json`, so that nothing lands before you have read it. When a doubt comes up after your yes, take it back: `hb task land-yes <task> --take-back --reason "<why>" --as <you>`. Give it again when the doubt is settled. Before, you had to pause the task or send it back. Without that setting, give the yes again at once: otherwise the pump prepares the task all the same, the landing is refused, and it holds up every other one until you give the yes and run `hb lane land --as <you>` on the computer whose pump lands.
 - If the pump had already prepared a landing with this task, that landing stays open until you decide, and the pump starts no other one meanwhile. On the computer whose pump lands, the answer to the command names both ways on.
 - An older hb still counts a yes that was taken back. First update every computer where you give or take back a yes, and the one whose pump lands.
 

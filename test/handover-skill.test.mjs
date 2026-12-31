@@ -72,14 +72,16 @@ test('every command and guide page it names exists, and it is short enough to be
   // The words of each command, with the option right behind them, as in hb run --wait.
   const named = [...skill().matchAll(/(?:`|^)hb ([a-z][a-z-]*(?: [a-z][a-z-]*)*(?: --[a-z-]+)?)/gm)].map((m) => m[1].split(' '));
   assert.ok(named.length >= 9, `${named.length} commands`);
-  // Its first word starts a usage entry, and that entry's line has the others.
-  for (const words of named) {
+  // hb guide names a page of the guide; of any other command the first word starts a usage entry, whose line has the others.
+  const pages = named.filter(([first, page]) => first === 'guide' && page).map(([, page]) => page);
+  assert.ok(pages.length > 0, 'the skill names a guide page');
+  for (const page of pages) assert.ok(fs.existsSync(path.join(REPO, 'docs/guide', `${page}.md`)), `hb guide ${page}`);
+  for (const words of named.filter(([first]) => first !== 'guide')) {
     const [first, ...others] = words[0] === 'task' ? words.slice(1) : words;
     const lines = (words[0] === 'task' ? tasks : usage).split('\n').filter((l) => new RegExp(`(?:^  |\\| )${first}(?: |$)`).test(l));
     assert.ok(lines.some((l) => others.every((w) => l.match(/(?:--)?[a-z][a-z-]*/g).includes(w))), `hb ${words.join(' ')}`);
   }
   // A draft file for the next build, and every usual command that a limit on landing rules out.
   for (const command of ['hb deliverables protect', 'hb run hornbook-integrate', 'hb lane land', 'hb release']) assert.ok(skill().includes(`\`${command}`), command);
-  for (const [, page] of skill().matchAll(/`(guide\/[a-z-]+\.md)`/g)) assert.ok(fs.existsSync(path.join(REPO, 'docs', page)), page);
   assert.ok(Buffer.byteLength(skill()) <= 6500, `${Buffer.byteLength(skill())} bytes`);
 });

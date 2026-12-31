@@ -5,7 +5,8 @@
 // late names the run while it is pending, as Archon 0.20 does, and cuts its worktree once the test writes late.go.
 // held does so too, fetches the base as Archon does, cuts exactly the branch hb named and runs on until the test writes end.go.
 // adrift is late with a run listed as running under the process owner.json names; started again as late, the same run ends.
-// While the file silent exists, Archon gives no run's status.
+// While the file silent exists, Archon gives no run's status, in the one home the file names or, when it is empty, in any.
+// A run it does not hold gets Archon's own not_found answer.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,8 +44,8 @@ const save = () => {
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
 else if (sub === 'status') out({ runs: [] });
-else if (sub === 'get' && fs.existsSync(at('silent'))) process.exit(1);
-else if (sub === 'get') out(db.details[rest[0]] ?? {});
+else if (sub === 'get' && fs.existsSync(at('silent')) && ['', process.env.ARCHON_HOME].includes(fs.readFileSync(at('silent'), 'utf8'))) process.exit(1);
+else if (sub === 'get' && !db.details[rest[0]]) { out({ ok: false, runId: rest[0], error: 'not_found' }); process.exit(1); } else if (sub === 'get') out(db.details[rest[0]]);
 else if (sub === 'run') {
   const name = rest[0];
   const flag = (f) => rest[rest.indexOf(f) + 1];

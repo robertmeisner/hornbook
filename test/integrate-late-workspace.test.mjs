@@ -8,7 +8,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { git } from './backlog-helpers.mjs';
-import { COORD, archon as archonBin, fixture, hb, integrate, journal, runs, untilSupervisorsEnd, useArchon, verifies } from './integrate-helpers.mjs';
+import { COORD, archon as archonBin, fixture, hb, integrate, journal, journalDir, runs, untilSupervisorsEnd, useArchon, verifies } from './integrate-helpers.mjs';
+import { removeFolder } from './remove-folder.mjs';
+import { readyIntegrations } from '../src/integrate.mjs';
 
 const START = ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD];
 const said = (r) => `${r.stdout}${r.stderr}`;
@@ -149,4 +151,158 @@ test('a landing whose run gives no status at its normal end can be finished once
   a.silence(false);
   assert.deepEqual(a.seen(run), kept(a.p, run, process.pid));
   a.lands(run);
+});
+
+// DH-3159: a landing hb was stopped in, whose run ends without provenance.json or is gone from every Archon home.
+async function cutOff(t) {
+  const a = adrift(t);
+  const signals = new EventEmitter();
+  const { run } = await integrate(a.p, COORD, { signals, onNamed: () => setImmediate(() => signals.emit('SIGTERM')) });
+  const file = path.join(journalDir(a.p), `${run}.json`);
+  const read = () => fs.readFileSync(file, 'utf8');
+  const saved = read(), { base } = journal(a.p, run);
+  assert.deepEqual([JSON.parse(saved).phase, bases(a.p)], ['running', [base]]);
+  return {
+    ...a, run, base, file,
+    // What Archon says of the run from now on: a status, or null once it no longer holds it. The next run gets its own id.
+    engine(status) {
+      const db = JSON.parse(fs.readFileSync(a.at('db.json'), 'utf8'));
+      const { [run]: detail = db.kept, ...details } = db.details;
+      fs.writeFileSync(a.at('db.json'), JSON.stringify({ n: 1, kept: detail, runs: status ? [{ ...db.runs[0], status }] : [], details: status ? { ...details, [run]: { ...detail, status } } : details }));
+    },
+    say: (...args) => hb(a.p, ['run', ...args]),
+    // The journal as another moment left it, with its base branch.
+    journalAt(change) {
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), ...change }));
+      if (!bases(a.p).length) git(a.p.project, 'branch', base, JSON.parse(saved).target);
+      return read();
+    },
+    unchanged(before, why) { assert.equal(read(), before, why); assert.deepEqual(bases(a.p), [base], why); },
+    // The task is free: a new landing starts and lands.
+    async landsAnew() {
+      assert.deepEqual(bases(a.p), []);
+      a.archon.mode('merge');
+      assert.equal((await integrate(a.p)).verdict, 'passed');
+      assert.equal(verifies(a.p).length, 1);
+    },
+  };
+}
+const FORGOTTEN = /no engine home knows run 00000000-0000-4000-8000-000000000001/;
+const closing = (run) => `hb run --check ${run} --close --as ${COORD}`;
+
+test('an interrupted landing whose run ended without its own record is finished by the command hb names', async (t) => {
+  for (const [args, status, code] of [[['--check'], 1, 'run-failed'], [['--wait'], 1, 'run-failed'], [['--check', '--close'], 0, 'closed']]) await t.test(args.join(' '), async (t) => {
+    const a = await cutOff(t);
+    a.engine('failed');
+    const r = a.say(args[0], a.run, ...args.slice(1), '--as', COORD);
+    assert.deepEqual([r.status, journal(a.p, a.run).refusal?.code], [status, code], said(r));
+    await a.landsAnew();
+  });
+
+  await t.test('from its update intent on, or under another release, the missing record keeps its refusal', async (t) => {
+    const a = await cutOff(t);
+    a.engine('failed');
+    for (const change of [{ phase: 'intent' }, { phase: 'refused', refusal: { code: 'push-failed', kind: 'retry', from: 'intent' } }, { release: 'another' }]) {
+      const before = a.journalAt(change);
+      const r = a.say('--check', a.run, '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), /has no readable provenance; restore its recorded artifacts/);
+      a.unchanged(before, JSON.stringify(change));
+    }
+  });
+});
+
+test('a landing whose run no engine home knows is closed by the command hb names, and only by that', async (t) => {
+  await t.test('before its update intent', async (t) => {
+    const a = await cutOff(t);
+    a.engine(null);
+    const before = a.journalAt({});
+    for (const how of ['--check', '--wait']) {
+      const r = a.say(how, a.run, '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), FORGOTTEN);
+      assert.ok(said(r).includes(closing(a.run)), said(r));
+      a.unchanged(before, how);
+    }
+    const other = a.say('--check', a.run, '--close', '--as', 'claude:other');
+    assert.match(said(other), /integrate refused \[wrong-actor\]/);
+    a.unchanged(before, 'another actor');
+    const closed = a.say('--check', a.run, '--close', '--as', COORD);
+    assert.equal(closed.status, 0, said(closed));
+    assert.equal(journal(a.p, a.run).refusal?.code, 'closed');
+    await a.landsAnew();
+  });
+
+  await t.test('from its update intent on hb sends the coordinator to the target branch', async (t) => {
+    const a = await cutOff(t);
+    a.engine(null);
+    const before = a.journalAt({ phase: 'intent', candidate: 'c'.repeat(40) });
+    for (const how of ['--check', '--wait']) {
+      const r = a.say(how, a.run, '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), FORGOTTEN);
+      assert.match(said(r), /main may already hold the landing.*c{40}/);
+      assert.doesNotMatch(said(r), /--close/);
+    }
+    assert.match(said(a.say('--check', a.run, '--close', '--as', COORD)), /integrate refused \[close-refused\]/);
+    a.unchanged(before);
+  });
+});
+
+test('an engine home that gives no answer keeps a landing no other home knows', async (t) => {
+  const a = await cutOff(t);
+  a.engine(null);
+  const before = a.journalAt({});
+  const base = process.env.ARCHON_HOME;
+  const second = path.join(base, 'hornbook-engines/second'), elsewhere = path.join(a.archon.state, 'elsewhere');
+  const engine = path.join(path.dirname(path.dirname(archonBin)), 'second');
+  const log = path.join(a.p.project, '.harness/runs.jsonl'), lines = fs.readFileSync(log, 'utf8');
+  const without = (home) => { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, 'archon.db'), ''); };
+  const undo = () => { for (const dir of [second, engine]) removeFolder(dir); fs.rmSync(path.join(base, 'archon.db'), { force: true }); fs.writeFileSync(log, lines); a.silence(false); };
+  t.after(undo);
+  for (const [why, home, set] of [
+    ['its engine is silent', second, () => {
+      fs.mkdirSync(second, { recursive: true });
+      fs.cpSync(path.dirname(archonBin), engine, { recursive: true });
+      fs.writeFileSync(a.at('silent'), second);
+    }],
+    ['it holds a database and its engine is not installed', base, () => without(base)],
+    ['the home the launch recorded holds a database and its engine is not installed', elsewhere, () => {
+      without(elsewhere);
+      fs.appendFileSync(log, `${JSON.stringify({ launch: 'later', run: a.run, archonHome: elsewhere })}\n`);
+    }],
+  ]) await t.test(why, () => {
+    set();
+    try {
+      for (const args of [['--close'], []]) {
+        const r = a.say('--check', a.run, ...args, '--as', COORD);
+        assert.equal(r.status, 1, said(r));
+        assert.doesNotMatch(said(r), FORGOTTEN);
+        if (args.length) assert.ok(said(r).includes(home), said(r));
+        a.unchanged(before, why);
+      }
+    } finally { undo(); }
+  });
+});
+
+test('an upgrade closes a refused landing with its base branch, unless its run may still go on', async (t) => {
+  const a = await cutOff(t);
+  const refused = { phase: 'refused', refusal: { code: 'wrong-actor', kind: 'retry', from: 'running' } };
+  for (const [why, status, change, open, left] of [
+    ['its run ended', 'failed', refused, false, false],
+    ['no engine home knows its run', null, refused, false, false],
+    ['its run goes on', 'running', refused, true, true],
+    ['Archon gives no answer', 'silent', refused, false, true],
+    ['it names no run', 'failed', { ...refused, run: undefined }, false, true],
+  ]) await t.test(why, () => {
+    a.silence(status === 'silent');
+    a.engine(status === 'silent' ? 'failed' : status);
+    a.journalAt(change);
+    const lines = readyIntegrations(a.p.project);
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.equal(journal(a.p, a.run).refusal.code, open ? 'wrong-actor' : 'closed');
+    assert.deepEqual(bases(a.p), left ? [a.base] : []);
+    assert.equal(lines[0].includes(`hb run --check ${a.run} --as ${COORD}`), open, lines[0]);
+    assert.equal(lines[0].includes(`git branch -D ${a.base}`), left && !open, lines[0]);
+  });
 });

@@ -323,8 +323,9 @@ test('the command hb advises for a run Archon is still stopping works without a 
   const launched = { run: id, launch: 'launch-1', host: os.hostname(), token: 'a'.repeat(24) };
   const stop = () => cancelRun(bin, project, id, process.env, 5000).text;
   const command = () => cancelDetached(project, id, { actor: 'claude:test' }).then(({ status }) => status, error => error.message);
-  const begin = (status, workflow_name, lines) => {
-    writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, workflow_name, status }] });
+  const mine = { host: os.hostname(), pid: process.pid };
+  const begin = (status, workflow_name, lines, owner = mine) => {
+    writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, workflow_name, status, metadata: { ...(owner && { execution_owner: owner }) } }] });
     put(t, 'cancel.stopping', 'null');
     writeFile(log, '');
     writeFile(journal, lines.map(line => JSON.stringify(line) + '\n').join(''));
@@ -352,6 +353,20 @@ test('the command hb advises for a run Archon is still stopping works without a 
     assert.equal(asked('abandon'), 0, name);
     // The journal names a person only for a cancel a person asked for first.
     assert.deepEqual(fs.readFileSync(journal, 'utf8').trim().split('\n').map(line => JSON.parse(line).cancelledBy).filter(Boolean), cancelledBy, name);
+  }
+  // DH-3159: without an answer hb waits on only while something can still be stopping the run.
+  for (const [name, status, workflow, owner, answer] of [
+    ['a paused run whose process is gone', 'paused', 'hornbook-recheck', { ...mine, pid: DEAD_PID }, 'cancelled'],
+    ['a run with no recorded process', 'running', 'demo', null, 'cancelled'],
+    ['a run whose process is on another computer', 'paused', 'hornbook-recheck', { host: 'another-computer', pid: DEAD_PID }, still],
+  ]) {
+    begin(status, workflow, [launched], owner);
+    assert.equal(stop(), still, name);
+    writeFile(log, '');
+    put(t, 'cancel.silent', '');
+    assert.equal(await command(), answer, name);
+    assert.deepEqual([asked('cancel'), asked('abandon')], [1, answer === still ? 0 : 1], name);
+    fs.rmSync(path.join(TEST_TMP, 'cancel.silent'));
   }
   // A run hb never left stopping, or one started again since, still belongs to whoever started it.
   for (const again of [[], [launched]]) {

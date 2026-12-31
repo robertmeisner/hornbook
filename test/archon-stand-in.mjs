@@ -120,6 +120,12 @@ if (process.argv.includes('--supervise')) {
       fs.unlinkSync(f('pending.withdrawn'));
       reply({ id, bindings: [{ receiptId: id, requestStatus: null, disposition: null, withdrawn: true }] });
     }
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.rejected')) {
+      // The binding of a start whose preparation failed, told once as above.
+      const rejected = JSON.parse(text('pending.rejected'));
+      fs.unlinkSync(f('pending.rejected'));
+      reply({ id, bindings: [{ receiptId: id, requestStatus: null, disposition: null, status: 'rejected', ...rejected }] });
+    }
     // holds lists the ended runs whose hold Archon keeps because a process of theirs went on.
     if (group === 'hold' && sub === 'list')
       reply({ ok: true, holds: (has('holds') ? JSON.parse(text('holds')) : []).map((runId) => ({ target: { scope: 'run', runId }, setBy: 'engine' })), allows: [] });

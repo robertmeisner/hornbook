@@ -64,6 +64,7 @@ for (const [name, set, port, expected] of [
   ['its own address with the port it was given', undefined, 3099, 'http://127.0.0.1:3099'],
   ['its own address with the default port', undefined, null, 'http://127.0.0.1:3090'],
   ['an address the person set', 'https://console.example.org', 3099, 'https://console.example.org'],
+  ['an address the person set with white space around it', ' https://console.example.org\n', 3099, 'https://console.example.org'],
   ['its own address in place of *', '*', 3099, 'http://127.0.0.1:3099'],
   ['its own address in place of an empty value, which Archon reads as *', '', 3099, 'http://127.0.0.1:3099'],
 ]) {
@@ -82,13 +83,13 @@ for (const [name, set, port, expected] of [
 }
 
 // DH-3135: an address without its scheme opens a console nobody can use, so hb says the right form and starts nothing.
-for (const [given, right] of [['console.example.org', 'https://console.example.org'], ['app://console.example.org', 'https://console.example.org'], ['localhost:3099', 'https://localhost:3099']]) {
-  test(`the console is not started with the address ${given}`, () => {
+for (const [given, address] of [['console.example.org', 'console.example.org'], ['app://console.example.org', 'console.example.org'], ['localhost:3099', 'localhost:3099'], [' desk.example.org:8080 ', 'desk.example.org:8080']]) {
+  test(`the console is not started with the address "${given}"`, () => {
     const dir = project();
     try {
       let started = false;
       const start = (env) => consoleChild(dir, 3099, { env, spawnImpl: () => { started = true; return new EventEmitter(); } });
-      const said = (error) => error.message.includes(`"${given}"`) && error.message.includes(right);
+      const said = (error) => error.message.includes(`"${given.trim()}"`) && error.message.includes(`https://${address}, or http://${address} when it is opened without encryption`);
       withVar('WEB_UI_ORIGIN', given, () => {
         assert.throws(() => start(), said);
         assert.throws(() => start({ ...archonEnv(), ARCHON_HOME: path.join(TEST_TMP, 'own-home') }), said);

@@ -254,9 +254,14 @@ test('the pump names the run holding the checkout', async () => {
   const { old, r } = await heldLaunch('an uncommitted file');
   const need = await pumpNeed(r);
   assert.ok(need.includes(old.id) && need.includes(`hb run --cancel ${old.id}`), need);
-  // The command that withdraws a hold names two folders, so the words before it leave it 190 of the line's 300 characters.
-  const [lead, command] = (await pumpNeed((await endedLaunch()).r)).split('did not start: ')[1].split('ARCHON_HOME=');
-  assert.ok(lead.length <= 110 && command, lead);
+  // The command that withdraws a hold stands whole, also when hb finds the hold only in Archon's refusal, whose code comes
+  // first, and the two folders are long.
+  const withdraw = `ARCHON_HOME="/srv/${'a-long-folder/'.repeat(8)}home" "/srv/${'a-long-folder/'.repeat(8)}archon" hold withdraw --run ${old.id}`;
+  for (const lead of ['', 'Archon refused: checkout_held: ', 'Archon refused: refused: ']) {
+    const stderr = `hb: ${lead}an ended run (cancelled) holds this checkout; stop the processes it left, then withdraw its hold: ${withdraw} and start again; hb withdraws no hold itself\n`;
+    const told = await pumpNeed({ status: 1, stdout: '', stderr });
+    assert.ok(told.includes(withdraw), told);
+  }
 });
 
 test('cancel clears a paused run of an older task version', async () => {

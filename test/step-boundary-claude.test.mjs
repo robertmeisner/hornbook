@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -18,7 +19,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, boundaryStartArgs, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
-import { CLAUDE_BIN_VAR, KEY_VAR, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
+import { CLAUDE_BIN_VAR, KEY_VAR, claudeVersion, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
 import { hashFile, sha256, walk } from '../src/util.mjs';
 
 // Synthetic only: no real credential, no provider session and no network beyond loopback.
@@ -133,6 +134,7 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
 });
 
 // DH-3135: Archon 0.21.2 needs Claude Code 2.1.327.
+const UNKNOWN = '; the version of the Claude program is unknown (2.1.327 or newer is needed)';
 const OLD = /HB_STEP_BOUNDARY_CLAUDE_BIN is Claude Code 2\.1\.326; the protected recheck needs 2\.1\.327 or newer/;
 test('a Claude program older than the protected recheck needs is refused, and one of unknown version is admitted and said to be', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, () => {
   const decide = (name, version) => admit({ env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: 'ordinary', [CLAUDE_BIN_VAR]: claudeOf(name, version) } });
@@ -142,9 +144,19 @@ test('a Claude program older than the protected recheck needs is refused, and on
   assert.equal(boundaryLine(decide('claude-327', '2.1.327')), READY);
   const silent = decide('claude-silent');
   assert.equal(silent.available, true, silent.reason);
-  assert.equal(boundaryLine(silent), `${READY}; the version of the Claude program is unknown (2.1.327 or newer is needed)`);
+  assert.equal(boundaryLine(silent), READY + UNKNOWN);
   // The program runs outside the namespace here, so it gets neither the dedicated key nor an ordinary one.
   assert.doesNotMatch(fs.readFileSync(path.join(bin, 'claude-327.env'), 'utf8'), /ANTHROPIC/);
+});
+
+test('a Claude program that ignores the request to end is ended when its time is up', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, (t) => {
+  const deaf = file(bin, 'claude-deaf', "#!/bin/sh\ntrap '' TERM\nexec sleep 5\n");
+  const ends = [], start = childProcess.spawnSync;
+  // Only the time limit is shorter than hb's own.
+  t.mock.method(childProcess, 'spawnSync', (cmd, args, options) => { const end = start(cmd, args, { ...options, timeout: 200 }); ends.push(end.signal); return end; });
+  syncBuiltinESMExports();
+  try { assert.equal(claudeVersion(deaf, process.env), null); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(ends, ['SIGKILL']);
 });
 
 test('only the Claude route says the namespace is a sandbox, and the client token cannot be replaced by it', () => {
@@ -463,11 +475,11 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
     const preflight = preflightReport(project, WORKFLOW, { task: 'DH-1', subject: 'code', requireStepBoundary: true, env: e, admission: seam }).lines;
     return { report: report.stepBoundary, doctor: shown.find((l) => l.startsWith('step boundary:')), preflight: preflight.find((l) => l.startsWith('step boundary:')) };
   };
-  const launch = (e) => {
+  const launch = (e, admission) => {
     const saved = { ...process.env };
     Object.assign(process.env, e);
     for (const name of Object.keys(process.env)) if (!(name in e)) delete process.env[name];
-    try { return prepareRun(project, WORKFLOW, '', { task: 'DH-1', subject: 'code', requireStepBoundary: true, launchId: 'agree' }); }
+    try { return prepareRun(project, WORKFLOW, '', { task: 'DH-1', subject: 'code', requireStepBoundary: true, launchId: 'agree', admission }); }
     catch (error) { return error.message; }
     finally {
       for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
@@ -480,6 +492,15 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
   assert.equal(ok.report.provider, 'claude');
   assert.equal(ok.doctor, READY);
   assert.equal(ok.preflight, ok.doctor);
+
+  // A version hb could not read is told at the launch too, before it goes on to read the task.
+  if (process.platform !== 'win32') {
+    const silent = { ...ready, [CLAUDE_BIN_VAR]: claudeOf('claude-mute') };
+    const said = [];
+    const log = t.mock.method(console, 'error', (line) => said.push(line));
+    try { assert.match(launch(silent, seam), /cannot fetch authoritative refs/); } finally { log.mock.restore(); }
+    assert.deepEqual([lines(silent).doctor, lines(silent).preflight, said.find((l) => l.startsWith('step boundary:'))], Array(3).fill(READY + UNKNOWN));
+  }
 
   // The real launch checks the host platform before credentials. Only the reports simulate Linux x64.
   const native = process.platform === 'linux' && process.arch === 'x64';

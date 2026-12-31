@@ -18,7 +18,7 @@ import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
 import { archonEnv, archonProjects, gone, stopMessage } from '../src/archon.mjs';
 import { cancelRun } from '../src/run-cancel.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
@@ -312,6 +312,47 @@ test('after a signal, advice about a run Archon is still stopping never names ab
   assert.match(stopMessage(stop, bin, 'a.log'), new RegExp(`^hb: Archon is still stopping run ${id} after SIGINT`));
   assert.doesNotMatch(stopMessage(stop, bin, 'a.log') + stop.text, /workflow abandon/);
 });
+// The repeated command finds no supervisor in these cases, so only Archon can answer it.
+test('the command hb advises for a run Archon is still stopping works without a supervisor too', async t => {
+  let skipped = 0;
+  const now = performance.now.bind(performance), pause = Atomics.wait;
+  t.mock.method(performance, 'now', () => now() + skipped);
+  t.mock.method(Atomics, 'wait', (array, index, value, ms) => { if (ms !== 2000) return pause(array, index, value, ms); skipped += ms; return 'timed-out'; });
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const launched = { run: id, launch: 'launch-1', host: os.hostname(), token: 'a'.repeat(24) };
+  const stop = () => cancelRun(bin, project, id, process.env, 5000).text;
+  const command = () => cancelDetached(project, id, { actor: 'claude:test' }).then(({ status }) => status, error => error.message);
+  const begin = (status, workflow_name, lines) => {
+    writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, workflow_name, status }] });
+    put(t, 'cancel.stopping', 'null');
+    writeFile(log, '');
+    writeFile(journal, lines.map(line => JSON.stringify(line) + '\n').join(''));
+  };
+  t.after(() => fs.rmSync(journal, { force: true }));
+  const still = `Archon is still stopping run ${id}; hb left the run and its folder alone; give hb run --cancel ${id} again in a moment`;
+  for (const [name, status, workflow, lines, first] of [
+    ['a spend stop of a detached run', 'running', 'demo', [launched], stop],
+    ['a signal to a foreground run', 'running', 'demo', [], stop],
+    ['a cancel of a paused run', 'paused', 'hornbook-task', [launched], command],
+  ]) {
+    begin(status, workflow, lines);
+    assert.equal(await first(), still, name);
+    writeFile(log, '');
+    assert.equal(await command(), still, name);
+    assert.deepEqual([asked('cancel'), asked('abandon')], [1, 0], name);
+    writeFile(path.join(TEST_TMP, 'cancel.stopping'), '0');
+    assert.equal(await command(), 'cancelled', name);
+    assert.equal(asked('abandon'), 0, name);
+  }
+  // A run hb never left stopping, or one started again since, still belongs to whoever started it.
+  for (const again of [[], [launched]]) {
+    begin('running', 'demo', []);
+    if (again.length) { stop(); fs.appendFileSync(journal, JSON.stringify(launched) + '\n'); }
+    writeFile(log, '');
+    assert.match(await command(), /supervisor/);
+    assert.equal(asked('cancel'), 0);
+  }
+});
 test('a failure without a reason names the exit code', async t => {
   put(t, 'start.fails', '');
   const { code, output } = await launch('run', 'demo', 'hello world');
@@ -359,7 +400,8 @@ test('start refusal exits 2 and preserves its code', async t => {
   put(t, 'refuse', rename.replaceAll('/', '\\'));
   await assert.rejects(start, { message: 'Archon refused: not_permitted: ' + hint });
   // Archon 0.21.2's words for a level the model does not offer; hb adds where it takes the level from.
-  put(t, 'refuse', "The start of workflow 'demo' was refused. Fix the cause, then start it again with runStart and the same input (on the CLI: `archon workflow run` with the same flags). The cause: preparing its launch failed: node 'review' sets effort 'max' on codex model 'gpt-5.5', which the model does not offer. Offered: low, medium, high, xhigh. Change the effort or the model in the workflow file.");
+  const refusedEffort = "The start of workflow 'demo' was refused. Fix the cause, then start it again with runStart and the same input (on the CLI: `archon workflow run` with the same flags). The cause: preparing its launch failed: node 'review' sets effort 'max' on codex model 'gpt-5.5', which the model does not offer. Offered: low, medium, high, xhigh. Change the effort or the model in the workflow file.";
+  put(t, 'refuse', refusedEffort);
   const effort = "Archon refused: not_permitted: preparing its launch failed: node 'review' sets effort 'max' on codex model 'gpt-5.5', which the model does not offer. Offered: low, medium, high, xhigh. Change the effort or the model in the workflow file; "
     + 'hb takes the level from the task card, the model mapping, the provider profile or archon.effort in hornbook.json; a change to any but the task card takes effect with the next activated release';
   await assert.rejects(start, { message: effort });
@@ -368,6 +410,16 @@ test('start refusal exits 2 and preserves its code', async t => {
   put(t, 'pending', '');
   put(t, 'pending.refuse', rename);
   await assert.rejects(start, { message: 'Archon refused: EXDEV: ' + hint });
+  // A start that waited: Archon 0.21.2 keeps the words in the binding's error, and only a code, or nothing, in its refusal.
+  const waited = async (answer, message) => {
+    for (const ask of [start, async () => { throw new Error((await launchDetached(project, 'demo', 'hello world', opts)).error); }]) {
+      put(t, 'pending.rejected', JSON.stringify({ error: refusedEffort, ...answer }));
+      await assert.rejects(ask, { message });
+    }
+  };
+  fs.unlinkSync(path.join(TEST_TMP, 'pending.refuse'));
+  await waited({ refusal: { reason: 'not_permitted' } }, effort);
+  await waited({}, effort.replace('not_permitted', 'refused'));
   put(t, 'start.fails', JSON.stringify({ ok: false, error: { message: rename } }));
   await assert.rejects(start, error => {
     assert.match(error.message, /cannot tell which run this was \(0 new runs\); see .*last-run-/);

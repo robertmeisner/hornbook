@@ -82,6 +82,21 @@ The two `.env` files are:
 - **Archon's own:** the `.env` in the folder of the Archon version your project uses, `~/.archon/hornbook-engines/<version>/.env`. When you set `ARCHON_HOME`, that folder takes the place of `~/.archon`. A `.env` directly in `~/.archon` counts only for a project that still uses Archon 0.14.0 ([engines and their homes](models.md#choosing-the-model-for-each-step)).
 - **The project's:** `.archon/.env` in your project's folder.
 
+**After an update to a newer Archon** the key in Archon's own `.env` still counts. Each Archon version has a folder of its own, so when `hb upgrade`, `hb apply`, `hb sync` or `hb tools` first sets up the folder of a newer version, hb takes over your `.env` and your `config.yaml` (Archon's own settings) from the folder of the newest older version. One line names the files and both folders, and never shows a key or a setting:
+
+```
+hb: took over .env and config.yaml from ~/.archon/hornbook-engines/0.20.2 into ~/.archon/hornbook-engines/0.21.2, the new engine's folder, so your key and settings there still count
+```
+
+- hb copies each file as you wrote it and leaves the old one where it is. Only you can read the copy (on Windows, the rights of the folder apply). A file that the new folder already has stays as it is, and a file that holds nothing but comments and the `retention` lines hb writes is not taken over.
+- When hb cannot read one of the old files, the command stops, names the file and changes nothing in the new folder. Make the file readable and run the same command again.
+- This happens once, before the new folder has its first AI provider. After that hb adds nothing to it, because a key can change which account pays. So change a key in the folder of the version your project uses now.
+
+If an earlier update left your files behind, copy them by hand, here from 0.20.2 to 0.21.2:
+
+1. Copy the key, if the new folder has no `.env` yet, and let only yourself read it: `cp ~/.archon/hornbook-engines/0.20.2/.env ~/.archon/hornbook-engines/0.21.2/.env`, then `chmod 600 ~/.archon/hornbook-engines/0.21.2/.env`. On Windows, copy the file in the Explorer.
+2. Open both `config.yaml` files and add your own settings to the new one. Do not replace the whole file: its `retention` lines keep Archon from deleting the files of your runs after 14 days.
+
 When several of these places set the same name, the last one counts, in this order: the environment, Archon's own `.env`, the project's `.archon/.env`, your own `settings.json`, the project's `settings.json`. So `CLAUDE_CODE_USE_BEDROCK=0` in the project switches off a `1` of your own.
 
 These do not count, because a run's steps do not sign in with them: `OPENAI_API_KEY` for Codex (`CODEX_API_KEY` does count), anything in `.claude/settings.local.json`, a provider in a Codex profile that is not selected, and a provider in the project's own `.codex/config.toml`.

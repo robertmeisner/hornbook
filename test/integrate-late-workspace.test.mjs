@@ -1,9 +1,10 @@
 // DH-2711: Archon 0.20 names a run while it is pending and makes its workspace afterwards. A detached merge run keeps its
 // base branch until it has ended, and one that failed at launch gives its task back once hb reports it.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import cp, { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -228,6 +229,24 @@ test('an interrupted landing whose run ended without its own record is finished 
     await a.landsAnew();
   });
 
+  await t.test('a run that completed goes to the hb of its release, with a missing or a cut-off record', async (t) => {
+    const a = await cutOff(t);
+    otherHb(a);
+    a.engine('completed');
+    const before = a.journalAt({ target: journal(a.p, a.run).target });
+    for (const cut of [false, true]) {
+      if (cut) a.record(true);
+      const r = a.say('--check', a.run, '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), /recorded revision e{40} is unavailable .*hb host import/);
+      a.unchanged(before, `cut off: ${cut}`);
+    }
+    // The command that brings that hb here answers with a refusal of its own, also beside --close.
+    const brought = hb(a.p, ['host', 'import', '--check', a.run, '--close']);
+    assert.equal(brought.status, 1, said(brought));
+    assert.doesNotMatch(said(brought), /Cannot read properties/);
+  });
+
   await t.test('from its update intent on, or under another release, the missing record keeps its refusal', async (t) => {
     const a = await cutOff(t);
     a.engine('failed');
@@ -360,7 +379,19 @@ test('an upgrade closes a refused landing with its base branch, unless its run m
     assert.equal(lines[0].includes(`hb run --cancel ${a.run} --as ${COORD}`), status === 'paused', lines[0]);
   });
 
-  // Two landings of one home that gives no answer: it is asked once, and only for a short time.
+  await t.test('a home that needs 15 seconds for its answer keeps the landing of a run that goes on', () => {
+    a.engine('running');
+    const before = a.journalAt(refused), original = cp.spawnSync;
+    // No time passes: a question with a shorter limit ends as that limit would end it.
+    cp.spawnSync = function (command, args, options) {
+      return args.includes('get') && options.timeout < 15000 ? { status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: new Error('ETIMEDOUT') } : original.call(this, command, args, options);
+    };
+    syncBuiltinESMExports();
+    try { readyIntegrations(a.p.project); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
+    a.unchanged(before);
+  });
+
+  // Two landings of one home that gives no answer: it is asked once.
   const second = { ...refused, run: '00000000-0000-4000-8000-000000000002', launch: 'second', base: 'hb/integrate-base/second' };
   const sweep = (options) => {
     a.engine('failed');

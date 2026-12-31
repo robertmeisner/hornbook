@@ -47,7 +47,31 @@ test('topic files of the guide are compared after the three documents: held by b
   assert.deepEqual(docs.map((d) => d.file.replace('skills/hb-guide/guide/', 'topic ')), ['skills/hb-guide/SKILL.md', 'skills/hb-guide/guide.md', 'skills/hb-delivery/coordinator-playbook.md', 'topic both.md', 'topic gone.md', 'topic new.md']);
   assert.deepEqual(docs.slice(3).map((d) => [d.available, d.removed, d.added]), [[true, ['old line'], ['new line']], [true, ['x', 'y'], []], [true, [], ['p', 'q']]]);
   // With no topic folder in either release the list is the three documents, as it was.
-  assert.equal(guidanceHistory(a, b, history).changes[0].documents.length, 3);
+  const [none] = guidanceHistory(a, b, history).changes;
+  assert.deepEqual([none.documents.length, 'guidePages' in none], [3, false]);
+});
+
+test('guide pages that only one release of an update holds at all are one line with their number, without their text', () => {
+  const pages = { 'one.md': 'page text\n', 'two.md': 'page text\n' };
+  const p1 = release('p1', 'Guide\n', 'Handoff\n', pages);
+  release('p2', 'Guide\n', 'Handoff\n');
+  const p3 = release('p3', 'Guide\n', 'Handoff\n', pages);
+  const project = path.join(TEST_TMP, 'project-pages');
+  fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'p3', history: [{ from: null, release: 'p1' }, { from: 'p1', release: 'p2' }, { from: 'p2', release: 'p3' }] }));
+  const diff = (...args) => {
+    const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', p1, p3, ...args, '--project', project], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /page text/);
+    return result.stdout;
+  };
+  assert.deepEqual(diff().split('\n').filter((line) => /guide pages|hb-guide\/guide\//.test(line)), [
+    '    guide pages: 2 removed, p2 holds none; hb guide <page> prints each',
+    '    guide pages: 2 added, p2 holds none; hb guide <page> prints each',
+  ]);
+  const { changes } = JSON.parse(diff('--json')).guidance;
+  assert.deepEqual(changes.map((change) => change.guidePages), [{ removed: 2, added: 0 }, { removed: 0, added: 2 }]);
+  assert.deepEqual(changes.map((change) => change.documents.length), [3, 3]);
 });
 
 test('unknown, ambiguous, broken and missing history do not claim an empty delta', () => {

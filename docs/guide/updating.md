@@ -244,7 +244,7 @@ The other changes list only what differs:
 - `Workflows:` names each workflow that was added, removed or changed. The release's own id and digest, which every build writes into each workflow, do not count as a change.
 - `Checks:`, `Limits:` and `Archon:` (provider, model and effort) give the old and the new value of each entry, a limit that went down as well as one that went up.
 
-A heading without an entry is left out. `hb diff` prints the same lines, and also names the workflows that did not change.
+A heading without an entry is left out. `hb diff` prints the same lines, and also names the workflows that did not change. Across the update that takes the guide's pages out of the release, it says in one line how many were removed and that `hb guide <page>` prints each.
 
 **Which Hornbook versions meet.** A project can extend a shared harness that builds on Hornbook at a version of its own. Its policy, skills, workflows and task script then come from that base, and not from the hb you run. When the two versions differ, `hb upgrade` (before `active release:`) and `hb doctor --all` print one line with both versions and the step that helps: update hb first when hb is the older one, or move the base when the base is. `hb doctor --all` then also names the base's version for those parts in place of `current`. The line stops nothing. There is none when the versions are the same, when the base is pinned by a commit without a version tag, or when the project builds on `hb:default`.
 

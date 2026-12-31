@@ -26,6 +26,7 @@ import { quotaWays, stoppedContinuation } from '../components/backlog/lib/contin
 import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
 import { openQuestions, shownHolder } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
+import { LANE_QUESTION } from '../components/backlog/lib/next-step.mjs';
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
@@ -1394,7 +1395,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // A confirmed lane skips grooming when only the PO's approval is missing.
       if (unwanted) continue;
       if (fresh.fastLaneProposal?.eligible) {
-        needOnce([t.id], `fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`, { kind: 'fast-lane' });
+        needOnce([t.id], `fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}; ${LANE_QUESTION}; confirm with ${fresh.fastLaneProposal.command} or take the full route with hb task fast-lane ${t.id} --full --as ${actor}`, { kind: 'fast-lane' });
         continue;
       }
       // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.

@@ -904,7 +904,11 @@ test('the pump tells the fast-lane confirmation once and grooms the task without
   await p.cycle(0, 3);
   await p.cycle(0, 3);
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
-  assert.equal(p.lines.filter((line) => line.includes(command)).length, 1);
+  const offers = p.lines.filter((line) => line.includes(command));
+  assert.equal(offers.length, 1);
+  assert.ok(offers[0].indexOf('only if no change affects schema, authentication, contracts or safety') >= 0, offers[0]);
+  assert.ok(offers[0].indexOf('the full route is the answer') < offers[0].indexOf(command), offers[0]);
+  assert.ok(offers[0].includes(`hb task fast-lane DH-50 --full --as ${ACTOR}`), offers[0]);
 });
 
 test('a task waiting for a declared dependency is not groomed and is told once while the next is groomed; once the wait ends it is groomed', async () => {

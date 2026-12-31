@@ -1,5 +1,7 @@
 // What hb deliver prints for a person (DH-3065): the result document without its two largest parts, and the two plain
 // lines every stop ends with, the outcome and the one next step. --json prints the whole document; the lines stay.
+import { LANE_QUESTION } from '../components/backlog/lib/next-step.mjs';
+
 const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 // hb task show and hb task status print these two; the rest of the document is what the stop itself says.
@@ -54,7 +56,7 @@ export function deliverLines(r, { actor, step } = {}) {
     return [`hb: landed ${r.landed.join(' ')}${r.left?.length ? `; left out ${r.left.map((l) => l.task).join(' ')}` : ''}`,
       `next: ${lines.length ? ownStep(lines) : `the owner accepts ${r.landed.join(' ')}`}`];
   }
-  if (r.outcome === 'approval-required') return [`hb: ${r.task} ${OUTCOME[r.outcome](r)}`, `next: read the sections of version ${r.version.slice(0, 12)}; ${r.goalFitCommand
+  if (r.outcome === 'approval-required') return [`hb: ${r.task} ${OUTCOME[r.outcome](r)}`, `next: read the sections of version ${r.version.slice(0, 12)}; ${r.status?.fastLane?.selected ? `${LANE_QUESTION}; ` : ''}${r.goalFitCommand
     ? `then, before the approval, the coordinator records the goal fit: ${r.goalFitCommand}` : `if you approve exactly them: ${r.command}`}`];
   if (r.outcome !== 'blocked') return [`hb: ${r.task} ${(OUTCOME[r.outcome] ?? (() => `stopped at ${r.outcome}`))(r)}`,
     `next: ${step?.lines?.length ? ownStep(step.lines) : next(r.nextAction, actor)}`];

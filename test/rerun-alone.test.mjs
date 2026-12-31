@@ -52,6 +52,10 @@ test('a killed check stays failed and runs nothing alone, unless the lane stoppe
   assert.match(opts.notes.join('\n'), /killed.*137/);
   const confirmed = rerunAlone(dir, 'run', { exitCode: 143 }, { ...opts, progress: { confirmed: 'test/a.test.mjs' } });
   assert.deepEqual([confirmed.exitCode, confirmed.failedAlone], [143, 'test/a.test.mjs']);
+  // DH-3148: 255 stands for no signal, so its failed files run alone; passing there still does not make the check pass.
+  const own = setup(), high = rerunAlone(own.dir, 'run', { exitCode: 255 }, own.opts);
+  assert.deepEqual([high.exitCode, high.loadSensitive, own.runs().map((x) => x.id)], [255, undefined, ['test/a.test.mjs']]);
+  assert.match(own.opts.notes.join('\n'), /ended with exit code 255.*stays failed/);
 });
 
 test('a planned test without a result keeps the check failed and is named, and a file that also fails alone still is', () => {

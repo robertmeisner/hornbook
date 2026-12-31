@@ -216,8 +216,6 @@ test('a check that ended by itself with exit code 255 is not called killed, and 
   assert.match(broken.lines, /bisected: app.mjs .*DH-2/);
   assert.match(broken.lines, /ended with exit code 255/);
   assert.doesNotMatch(broken.lines, /killed/);
-  const steady = several([['app.mjs']], ['app.mjs'], [], { exit: 255 });
-  assert.deepEqual([steady.named, steady.r.checks[0].exitCode, steady.r.checks[0].loadSensitive], [undefined, 255, undefined], steady.lines);
 });
 
 test('a check that a person stops accuses no task whose file the check command names', liveOnly, () => {

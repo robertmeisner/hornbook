@@ -572,6 +572,9 @@ test('failure fingerprints ignore ANSI, durations and temporary paths and change
   const lines = (...texts) => new Set(texts.map((line) => fpOf(report({ line })))).size;
   for (const quoted of [(f) => `ENOENT: no such file or directory, open '${f}/list.json'`, (f) => `EXDEV: cross-device link not permitted, rename '${f}/a' -> '${f}/b'`, (f) => `Cannot find module '${f}/list.mjs'`])
     assert.equal(lines(quoted('/work/run a1'), quoted('/work/run b2')), 1, quoted('/work/run a1'));
+  // The search for Node's wording has an end, so a long log line stays quick to read.
+  const far = (f) => `ENOENT: no such file${' '.repeat(300)}or directory, open '${f}/list.json'`;
+  assert.equal(lines(far('/work/run a1'), far('/work/run b2')), 2, 'a file named far behind the error code');
   // What was recorded for a path without a space stays valid, and a quoted command or message is not a path.
   assert.equal(failureLine(report(), ID), `${ID}:3:1 | Error: boom after <duration> in <path>`);
   assert.equal(failureLine(report({ line: "ENOENT: no such file or directory, open '/work/a(1)/list.json'" }), ID), `${ID}:3:1 | Error: ENOENT: no such file or directory, open '<path>(1)<path>' after <duration> in <path>`);

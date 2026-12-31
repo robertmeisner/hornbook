@@ -177,6 +177,14 @@ test('a failed check names its test file and the first line of the error where t
       assert.equal(said(flat(`FAIL test (npm test)\n✔ looks at night (2ms)\n\ntest at ${file}:31:3\n✖ counts each item (2ms)\n  ${error}`)),
         `The check test failed; first failing test: counts each item (${shown}): ${error}.`, 'from the line of the failing test');
     }
+    for (const frame of [`\n    at ${file}:33:10`, `\n    at async ${file}:33:10`, ` at check (/work/shop/src/total.mjs:3:1) at ${file}:33:10`])
+      assert.equal(said(`FAIL test (npm test)\n  ${error}${frame}`), `The check test failed in ${shown}: ${error}.`, 'from a stack line without a function');
+  }
+  // A name with a space never runs on over the end of one file into the next.
+  for (const between of ['.json ❯', ' ❯', '.json, see', '.json in']) {
+    for (const lead of ['no price table at ', '\n    at ', '(']) assert.match(said(`FAIL test/cart.test.ts > cart > opens Error: no total ${lead}/srv/shop/src/prices${between} test/cart.test.ts:12:3`),
+      /^The check test failed in test\/cart\.test\.ts: /, `${lead}${between}`);
+    assert.doesNotMatch(said(`FAIL test (npm test)\n  Error: no test at /srv/shop/src/prices${between} test/cart.test.ts:12:3\n✖ counts each item (2ms)`), /src\/prices/, between);
   }
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
@@ -187,6 +195,12 @@ test('a failed check names its test file and the first line of the error where t
     assert.equal(reason.sentence, "The step implement failed: ENOENT: no such file or directory, open 'list.json'.");
     assert.ok(reason.full.includes(`${folder}/shop/data/list.json`), 'the whole message keeps the path');
   }
+  // Text joined to such a path stays, as it does in a folder without a space.
+  const told = (message) => runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { implement: 'failed' }, nodeErrors: { implement: message } }, project: '/srv/my shop' }).sentence;
+  for (const [message, shown] of [
+    ['both changed @/a.json,@/lib/b.json', 'both changed a.json,@/lib/b.json'], ['bad @/a.json:3:1:bad/value in the list', 'bad a.json:3:1:bad/value in the list'],
+    ['moved @/a.json->@/lib/b.json', 'moved a.json->@/lib/b.json'], ['see (@/lib/b.json) and "@/a.json"', 'see (b.json) and "a.json"'],
+  ]) for (const folder of ['/srv/shop', '/srv/my shop']) assert.equal(told(message.replaceAll('@', folder)), `The step implement failed: ${shown.replaceAll('@', folder)}.`, folder);
   const silent = 'C:\\work\\my shop\\logs\\unit.log';
   assert.equal(runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { checks: 'failed' }, failedChecks: [`check unit failed (log: ${silent}): stood still for 900 s; picture ${silent}.quiet.txt; output ${silent}`] } }).sentence,
     'The check unit failed: stood still for 900 s; picture unit.log.quiet.txt; output unit.log.', 'a log and its picture by their names, also from folders with a space');

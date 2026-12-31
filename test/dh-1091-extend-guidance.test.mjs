@@ -21,7 +21,7 @@ const projectNeutral = (text, label) => {
 
 test('AC 4: the hb-guide says how to extend the harness and move a base on purpose', () => {
   const text = section(read('docs/agent-guide.md'), '## Improving the harness');
-  for (const phrase of [...COMMANDS, 'token-saving', 'extends', 'shipped workflows', 'upstream', 'guide.md']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of [...COMMANDS, 'token-saving', 'extends', 'shipped workflows', 'upstream', 'hb guide customising']) assert.ok(text.includes(phrase), phrase);
   const extending = text.slice(text.indexOf('**Extending.**'), text.indexOf('**Upstream route.**'));
   assert.ok(extending.length > 0, 'the Extending paragraph comes before the upstream route');
   projectNeutral(extending, 'hb-guide Extending paragraph');
@@ -29,7 +29,7 @@ test('AC 4: the hb-guide says how to extend the harness and move a base on purpo
 
 test('AC 5: the coordinator playbook has an Extending the harness section the hb-delivery router links', () => {
   const text = section(read('components/delivery/skills/hb-delivery/coordinator-playbook.md'), '## Extending the harness');
-  for (const phrase of [...COMMANDS, 'Building a domain harness', 'guide.md']) assert.ok(text.includes(phrase), phrase);
+  for (const phrase of [...COMMANDS, 'hb guide customising#building-a-domain-harness']) assert.ok(text.includes(phrase), phrase);
   projectNeutral(text, 'playbook section');
   const router = read('components/delivery/skills/hb-delivery/SKILL.md');
   const row = router.split('\n').find((line) => line.includes('coordinator-playbook.md#extending-the-harness'));

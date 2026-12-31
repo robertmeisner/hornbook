@@ -653,26 +653,31 @@ const PATHS = [
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
-// Finds the folders hb knows that have a space, and the home folder also without one where its slashes are written \/. They are
-// read at each call, and the pattern is made again only when they changed: a check of the documents cleans each line many times.
+// In the name of a folder hb knows, U+FFFF stands for each space and quote while the rules above run: they hide what they hid,
+// and do not stop inside the name. It also stands before a last word that is a key itself, whose value they hide.
+const LAST_KEY = new RegExp(`\\b(?:${KEY}|Bearer)$`, 'i');
+const masked = (folder) => folder.replace(/[\s'"`]/g, '\uffff').replace(LAST_KEY, '\uffff$&');
+
+// Finds the folders hb knows that have a space, and the home folder also without one where its slashes are written \/; `left`
+// finds what the rules leave of them. The folders are read at each call, and the patterns are made again only when they
+// changed: a check of the documents cleans each line many times.
 let made = {};
-function knownIn() {
+function patterns() {
   const folders = knownFolders().filter(spaced), homes = homeFolders().filter((folder) => folder.split(/[\\/]+/).length > 2);
   const key = [...folders, '', ...homes].join('\n');
   if (made.key !== key) {
-    made = { key, pattern: new RegExp(`${folderPattern(folders)}|${folderPattern(homes, '\\\\{1,2}/')}`, FOLDER_FLAGS) };
+    const found = (as) => `${folderPattern(folders.map(as))}|${folderPattern(homes.map(as), '\\\\{1,2}/')}`;
+    made = { key, known: new RegExp(found((folder) => folder), FOLDER_FLAGS), left: new RegExp(`(?:${found(masked)}|\uffff)[^\\s'"\`]*`, FOLDER_FLAGS) };
   }
-  return made.pattern;
+  return made;
 }
 
-// Every line of text, with secrets, absolute paths and e-mail addresses replaced. A folder hb knows is one word to the rules
-// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end. A last word
-// that is a key itself stays behind that mark, because the value after it is hidden by it.
-const FIRST_SLASH = /^(?:[A-Za-z]:)?[\\/]*/, LAST_KEY = new RegExp(`\\b(?:${KEY}|Bearer)$`, 'i');
+// Every line of text, with secrets, absolute paths and e-mail addresses replaced.
 export function scrub(text) {
-  let out = String(text ?? '').replace(knownIn(), (folder) => `${FIRST_SLASH.exec(folder)[0]}\uffff${LAST_KEY.exec(folder)?.[0] ?? ''}`);
+  const { known, left } = patterns();
+  let out = String(text ?? '').replace(known, masked);
   for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
-  return out.replace(/(?:\\{0,2}\/|\\{1,4})?\uffff[^\s'"`]*/g, '<path>').replace(EMAIL, '<email>');
+  return out.replace(left, '<path>').replace(EMAIL, '<email>');
 }
 
 // The first line of scrubbed text, one line with single spaces and at most max characters: the form evidence takes.

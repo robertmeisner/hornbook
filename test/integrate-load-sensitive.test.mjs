@@ -72,7 +72,7 @@ test('a file that also fails alone still refuses check-failed, leaves main uncha
   process.env.FAKE_ALONE_FAIL = '1';
   try { assert.equal(await refusal(run(p, failing(FLAKY))), 'check-failed'); } finally { delete process.env.FAKE_ALONE_FAIL; }
   const j = onlyJournal(p);
-  assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}`);
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(j.hostChecks[0].loadAverage)}; ${FLAKY} fails alone too`);
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
 });

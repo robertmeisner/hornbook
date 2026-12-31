@@ -38,7 +38,7 @@ export function landingReader(project, { now }) {
   // a later list of its own, whose result stands. How many there are in all, and how long the check takes, is what the
   // same check of the last landing recorded.
   function tests({ state, raw }) {
-    const none = { done: null, all: null, left: null, failures: state.checks === 'failed' && state.failedTest?.file ? [state.failedTest.file] : [] };
+    const none = { done: null, all: null, left: null, failures: (state.checks === 'failed' && state.broken?.files.map((x) => x.file)) || [] };
     if (state.checks !== 'checking') return none;
     const folder = checksOf(state.lane), command = raw?.checking?.commands?.at(-1), since = Date.parse(command?.at ?? raw?.checking?.at);
     let names = [];

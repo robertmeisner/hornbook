@@ -92,7 +92,8 @@ function lane() {
   const script = path.join(rel, 'fails.cjs'), output = path.join(p.root, 'output.txt');
   fs.writeFileSync(script, `const fs = require('fs');
 const alone = process.argv[2] === 'alone', fail = !alone || fs.existsSync('src/dh-2/DH-2.txt');
-fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: ${JSON.stringify(FILE)}, status: fail ? 'failed' : 'passed' }]));
+const ids = alone ? [process.argv[3]] : [${JSON.stringify(FILE)}, ...(process.env.REASON_ALSO ? [process.env.REASON_ALSO] : [])];
+fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify(ids.map((id) => ({ id, status: fail ? 'failed' : 'passed' }))));
 if (fail) process.stdout.write(alone || !fs.existsSync(${JSON.stringify(path.join(shared, 'check-tiers.json'))}) ? fs.readFileSync(${JSON.stringify(output)}, 'utf8') : 'stopped early\\n');
 process.exitCode = fail ? 1 : 0;
 `);
@@ -154,6 +155,18 @@ test('a failed node test: its case, what it said and the task to take out', asyn
   assert.match(text(closed), /Failed case app\.mjs What it said/);
   assert.match(row(closed, 'DH-2'), /failed test points to it/);
   assert.ok(laneStatus(p.project).lines.includes('failed case: app.mjs'));
+});
+
+// DH-3142: with two such files, hb lane status names both with their outputs and says which one the task was searched for.
+test('hb lane status names every file that failed alone too', async (t) => {
+  const { p, id, check } = lane();
+  process.env.REASON_ALSO = 'other.mjs';
+  t.after(() => { delete process.env.REASON_ALSO; });
+  const { broken } = check(NODE, true), { lines } = laneStatus(p.project);
+  assert.deepEqual([broken.files.map((x) => x.file), broken.searched], [[FILE, 'other.mjs'], FILE], lines.join('\n'));
+  for (const { file, output } of broken.files) assert.ok(lines.includes(`  failed test file: ${file} (output ${output})`), lines.join('\n'));
+  assert.ok(lines.includes(`  the guilty task was searched for ${FILE} only; the other files are not shown to be its fault`), lines.join('\n'));
+  assert.match(text(await page(p, id)), /Failed tests app\.mjs Points to DH-2 other\.mjs/);
 });
 
 test('other formats: a long message is cut and folded, and nothing of the output is markup', async () => {

@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fixedFile, git } from './backlog-helpers.mjs';
 import { COORD, fixture, integrate, journal, journalFiles, originMain, useArchon, verifies } from './integrate-helpers.mjs';
 
-const FLAKY = 'test/flaky.test.mjs';
+const FLAKY = 'test/flaky.test.mjs', OTHER = 'test/other.test.mjs';
 const OWN = 'src/dh-1/DH-1.txt'; // the task's change: present at the candidate, absent at the target
 delete process.env.HB_TEST_RESULTS;
 
@@ -22,10 +22,10 @@ console.log('suite says: Error: the suite is red');
 console.log('suite probe', Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER'));
 process.exit(1);
 `;
-// A file that, run alone, logs its run and fails when FAKE_ALONE_FAIL is 1, or is 'candidate' and the task's change is present.
+// A file that, run alone, logs its run and fails when FAKE_ALONE_FAIL is 1 or names it, or is any other text and the task's change is present.
 const FLAKY_TEXT = `import fs from 'node:fs';
-const id = ${JSON.stringify(FLAKY)}, mode = process.env.FAKE_ALONE_FAIL;
-const status = mode === '1' || (mode === 'candidate' && fs.existsSync(${JSON.stringify(OWN)})) ? 'failed' : 'passed';
+const id = process.argv[1].replaceAll('\\\\', '/').split('/').slice(-2).join('/'), mode = process.env.FAKE_ALONE_FAIL;
+const status = mode === '1' || mode === id || (mode && fs.existsSync(${JSON.stringify(OWN)})) ? 'failed' : 'passed';
 fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ id, cwd: process.cwd(), probe: Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER') }) + '\\n');
 fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
 process.exit(status === 'passed' ? 0 : 1);
@@ -42,17 +42,17 @@ function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv } = {}) {
     git(p.project, 'checkout', '-q', 'main');
     git(p.project, 'pull', '-q', 'origin', 'main');
     fs.mkdirSync(path.join(p.project, 'test'), { recursive: true });
-    fs.writeFileSync(path.join(p.project, FLAKY), FLAKY_TEXT);
-    git(p.project, 'add', FLAKY);
+    for (const file of [FLAKY, OTHER]) fs.writeFileSync(path.join(p.project, file), FLAKY_TEXT);
+    git(p.project, 'add', FLAKY, OTHER);
     git(p.project, 'commit', '-qm', 'main holds the flaky test');
     git(p.project, 'push', '-q', 'origin', 'main');
   }
   return p;
 }
 const alone = () => (fs.existsSync(process.env.FAKE_ALONE_LOG) ? fs.readFileSync(process.env.FAKE_ALONE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-async function refused(p, mode, flaky = []) {
+async function refused(p, mode, flaky = [], failed = [FLAKY]) {
   const before = originMain(p);
-  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: [{ id: FLAKY, status: 'failed' }], flaky }), FAKE_ALONE_FAIL: mode });
+  Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: failed.map((id) => ({ id, status: 'failed' })), flaky }), FAKE_ALONE_FAIL: mode });
   let said = '';
   try { await assert.rejects(integrate(p), (e) => { said = e.message; return e.code === 'check-failed'; }); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE_FAIL; }
   const [name] = journalFiles(p);
@@ -65,7 +65,8 @@ const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}
 // DH-2875: what the printed refusal adds to the journal's text: the check's own line, its full output and the next step.
 // The task's claimant is not the coordinator here, so the steps are the ones the coordinator runs by hand.
 function speaks({ j, record, said }, line, p) {
-  assert.ok(said.startsWith(`integrate refused [check-failed]: ${j.refusal.message}; `), said);
+  const outputs = (record.broken?.files ?? []).map((x) => `; output of ${x.file} alone: ${x.output}`).join('');
+  assert.ok(said.startsWith(`integrate refused [check-failed]: ${j.refusal.message}${outputs}; `), said);
   assert.ok(said.includes(`; test says: ${line}; full output: ${record.output}; next: `), said);
   assert.ok(fs.readFileSync(path.join(p.project, record.output), 'utf8').includes(line));
   const afresh = `hb run --check ${j.run} --close --as ${COORD} and then hb run hornbook-integrate --task DH-1 --as ${COORD}`;
@@ -101,23 +102,38 @@ test('a file that passes alone on the target, or that the target does not contai
   // Fails alone only where the task's change is present: the candidate.
   const passing = prepared();
   const a = await refused(passing, 'candidate');
-  assert.equal(a.j.refusal.message, `check test exited 1${atLoad(a.record.loadAverage)}`);
+  assert.equal(a.j.refusal.message, `check test exited 1${atLoad(a.record.loadAverage)}; ${FLAKY} fails alone too`);
   assert.equal(a.record.targetFailure, undefined);
   speaks(a, 'suite says: Error: the suite is red', passing);
   // The file exists only in the candidate worktree, so it is never run at the target.
   const absent = prepared({ onTarget: false });
   const b = await refused(absent, '1', [FLAKY]);
-  assert.equal(b.j.refusal.message, `check test exited 1${atLoad(b.record.loadAverage)}`);
+  assert.equal(b.j.refusal.message, `check test exited 1${atLoad(b.record.loadAverage)}; ${FLAKY} fails alone too`);
   assert.equal(b.record.targetFailure, undefined);
   speaks(b, 'suite says: Error: the suite is red', absent);
   assert.equal(alone().length, 1, 'only the candidate ran the file alone');
+});
+
+// DH-3142: the target is to blame only for the file that fails there too, so the task still has a repair of its own.
+test('two files that fail alone, one of them also on the target', async () => {
+  const p = prepared();
+  const result = await refused(p, OTHER, [], [FLAKY, OTHER]), { j, target, record } = result;
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}; ${FLAKY} fails alone too; ${OTHER} also fails alone on main at ${target.slice(0, 12)}, so the target needs the fix`);
+  assert.deepEqual(record.broken.files.map((x) => x.file), [FLAKY, OTHER]);
+  assert.deepEqual(record.targetFailures.map((x) => x.id), [OTHER]);
+  // Each ran once on the candidate and once at the target, in one worktree there.
+  assert.deepEqual(alone().map((x) => x.id), [FLAKY, OTHER, FLAKY, OTHER]);
+  assert.equal(new Set(alone().map((x) => x.cwd)).size, 2);
+  assert.ok(result.said.includes(`hb run --check ${j.run} --as ${COORD}`), `a landing with a fault of its own is not sent to repair the target only: ${result.said}`);
+  assert.ok(record.broken.files.every((x) => result.said.includes(x.output)), result.said);
+  assert.deepEqual(tmpWorktrees(p), []);
 });
 
 test('the target worktree cannot run it', async () => {
   const p = prepared({ checkSetup: targetSetupFails });
   const result = await refused(p, '1'), { j, record } = result;
   speaks(result, 'suite says: Error: the suite is red', p);
-  assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}`);
+  assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}; ${FLAKY} fails alone too`);
   assert.equal(record.targetFailure, undefined);
   assert.equal(j.hostSetup.exitCode, 0, 'the candidate setup stays the recorded one');
   assert.equal(alone().length, 1, 'the target never ran the file');

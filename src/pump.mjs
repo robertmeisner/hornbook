@@ -58,6 +58,7 @@ import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { endLeftCheck } from './left-check.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
+import { brokenLines } from './rerun-alone.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
@@ -2109,7 +2110,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const start = (!suspects.length && !base) || flaky ? result.steps?.[0]?.base ?? null : null;
       hold(held, base ?? start);
       const rebuild = `hb lane prep ${held.join(' ')}, hb lane check and hb lane land --as ${actor}`;
-      const done = `the checks of the lane ${ids.join(' ')} failed${dropped ? ' and the lane was dropped' : ''}; nothing was pushed.`;
+      // DH-3142: each file the check names, with its output; one repair can cover them all.
+      const named = brokenLines(check.broken).join('; ');
+      const done = `the checks of the lane ${ids.join(' ')} failed${dropped ? ' and the lane was dropped' : ''}; nothing was pushed.${named && ` ${named}.`}`;
       if (base) {
         // DH-2802: an unsteady file is no sign of a broken branch; the tasks are held all the same, and a person may retry at once.
         const why = check.bisect.unsteady ? `${unsteadyLine(check.bisect)}; nothing shows that the integration branch or a task needs a repair. To try the same tasks again at once, best when the computer is less busy, run ${rebuild}; if the test stays unsteady, give it a task of its own. Otherwise`

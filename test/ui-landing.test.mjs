@@ -183,8 +183,8 @@ test('a dropped landing that no task joined is left out of the list', async (t) 
 });
 
 test('a landing whose checks failed names the test and the task it points to', async (t) => {
-  const failed = (failedTest) => ({ head: sha('2'), at: ago(1), checks: { unit: 'npm test' }, records: [{ id: 'unit', exitCode: 1 }], ...(failedTest && { failedTest }) });
-  const open = (failedTest) => checking({ checking: undefined, result: failed(failedTest) });
+  const failed = (failedTest, broken) => ({ head: sha('2'), at: ago(1), checks: { unit: 'npm test' }, records: [{ id: 'unit', exitCode: 1 }], ...(failedTest && { failedTest }), ...(broken && { broken }) });
+  const open = (failedTest, broken) => checking({ checking: undefined, result: failed(failedTest, broken) });
   const steps = async (lane, closed = []) => /<h2>Steps<\/h2>[\s\S]*?<\/section>/.exec(await page(fixture(t, { lane, closed }), 'lane-1'))[0];
   const file = 'test/ui-inspect.test.mjs';
   const named = await steps(open({ file, task: 'DH-2', uncertain: false }));
@@ -195,6 +195,14 @@ test('a landing whose checks failed names the test and the task it points to', a
   assert.match(text(await steps(open({ file, task: 'DH-2', uncertain: true }))), /test\/ui-inspect\.test\.mjs May point to DH-2 , but the link is uncertain/);
   assert.match(text(await steps(open({ file, task: null, uncertain: false }))), /test\/ui-inspect\.test\.mjs No single change can be named/);
   assert.match(text(await steps(open({ file: null, task: null, uncertain: false }))), /Failed test Not named by the checks No single change can be named/);
+  // DH-3142: one file reads the same with the list of broken files; with several each is named, the task beside the first,
+  // and a check that hb ended early says what it left out.
+  const point = { file, task: 'DH-2', uncertain: false }, other = 'test/<other>.test.mjs';
+  assert.equal(await steps(open(point, { files: [{ file, output: 'a.log' }], searched: file })), named);
+  const two = { files: [{ file, output: 'a.log' }, { file: other, output: 'b.log' }], searched: file, limit: { finished: 40, left: 3 } };
+  const both = await steps(open(point, two));
+  assert.match(text(both), /Failed tests test\/ui-inspect\.test\.mjs Points to DH-2 test\/&lt;other&gt;\.test\.mjs Only the first file was traced to a task\. The check ended early: 40 test files had finished, 3 failed ones did not run again alone\./);
+  assert.match(text(await steps(null, [closedLane('lane-1', 'dropped', 1, ['DH-1', 'DH-2'], { result: failed(point, two) })])), /Failed tests .*&lt;other&gt;/);
   // It stays on the page of a lane closed that way.
   const dropped = closedLane('lane-1', 'dropped', 1, ['DH-1', 'DH-2'], { result: failed({ file, task: 'DH-2', uncertain: false }) });
   assert.match(text(await steps(null, [dropped])), /Failed test test\/ui-inspect\.test\.mjs Points to DH-2 .*Closed/);

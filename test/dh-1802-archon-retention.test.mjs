@@ -3,8 +3,8 @@
 // provisions, and leaves a home's own retention setting and older engines' homes alone. Provider registration is stubbed;
 // the opt-in real-engine case (HB_DH1131_REAL_ARCHON_TEST=1) shows the lock's engine accepts the file hb wrote.
 // DH-3169: the first setup of a newer engine's folder also takes over the person's .env and config.yaml, once.
-// DH-3172: they come from the folder of the engine the project used until now, which active.json names, and from the newest
-// older folder only when it names none. At a move to another engine hb says in one line per file that the two differ.
+// DH-3172: they come from the folder of the last engine the project used on this computer, which active.json names, and from
+// the newest older folder only when it names none. At a move to another engine hb says in one line per file that the two differ.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -59,6 +59,9 @@ test("a 0.18.0 home's own retention setting is kept byte for byte, and other set
   fs.writeFileSync(config(own.home), mine);
   await provision(own.p);
   assert.equal(fs.readFileSync(config(own.home), 'utf8'), mine);
+  fs.writeFileSync(config(own.home), `\uFEFF${mine.slice(mine.indexOf('retention'))}`); // as an editor on Windows may save it
+  await provision(own.p);
+  assert.equal(fs.readFileSync(config(own.home), 'utf8'), '\uFEFFretention:\n  days: 30\n');
 
   // A commented or nested `retention:` is not the home's setting, so the key is appended after the existing text.
   const other = setup('0.18.0');
@@ -191,6 +194,9 @@ test('the engine the project used until now decides which key moves along', asyn
     'an older entry names no engine, its release folder does': ['0.21.2', [{ release: 'test', from: 'old' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, ENV, ['old', '0.20.2']],
     'an entry nobody can tell comes before a known engine': ['0.21.2', [{ release: 'mid', from: 'old', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, OTHER],
     'a name that is no folder name counts as none': ['0.21.2', moved('0.21.2', '../elsewhere'), { '0.21.0': { '.env': OTHER } }, OTHER],
+    'the last other engine was never set up on this computer': ['0.21.2', [...moved('0.21.0', '0.20.2'), ...moved('0.21.2', '0.21.0')], { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
+    'no engine of the history was set up on this computer': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.21.0': { '.env': OTHER } }, OTHER],
+    'a history that is no list': ['0.21.2', {}, { '0.21.0': { '.env': OTHER } }, OTHER],
     'the engine used until now is newer': ['0.20.2', moved('0.20.2', '0.21.2'), { '0.21.2': { '.env': ENV }, '0.18.0': { '.env': OTHER } }, null],
     'the engine used until now is Archon 0.14.0': ['0.21.2', moved('0.21.2', '0.14.0'), { '0.20.2': { '.env': OTHER } }, null],
   };
@@ -226,10 +232,13 @@ test('a setup that is cut off leaves no copy of a key, and the next one removes 
   assert.deepEqual(fs.readdirSync(home), []);
 
   const GONE = 2 ** 22 + 12345; // above the largest pid Linux gives out
-  const copies = [`.env.${GONE}.tmp`, `config.yaml.${GONE}.tmp`, `.env.${process.ppid}.tmp`];
-  engineFolder(home, '0.21.2', Object.fromEntries(copies.map((name) => [name, ENV])));
+  const atWork = `.env.hb-setup-${process.ppid}.tmp`;
+  const own = `config.yaml.${GONE}.tmp`; // a name a person may give a copy of their own
+  engineFolder(home, '0.21.2', { [`.env.hb-setup-${GONE}.tmp`]: ENV, [atWork]: ENV, [own]: SETTINGS });
+  const stuck = `config.yaml.hb-setup-${GONE}.tmp`;
+  fs.mkdirSync(path.join(home, stuck)); // a folder is not removed, which must not stop the setup
   await printed(p);
-  assert.deepEqual(fs.readdirSync(home).sort(), ['.env', copies[2], 'config.yaml'], 'the copy of a process at work stays');
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.env', atWork, 'config.yaml', own, stuck].sort(), 'only the copy of an ended process goes');
 });
 
 test('the retention lines replace config.yaml as a whole, with its rights, and a link stays a link', async () => {
@@ -251,6 +260,37 @@ test('the retention lines replace config.yaml as a whole, with its rights, and a
     assert.equal(fs.readlinkSync(config(linked.home)), 'mine');
     assert.equal(read(linked.home, 'mine'), `${text ?? ''}${OFF}`);
     assert.deepEqual(fs.readdirSync(linked.home).sort(), ['config.yaml', 'mine']);
+  }
+
+  // `..` behind a linked folder leads beside the folder that link names, never to the file of that name in the home.
+  const far = setup('0.21.2');
+  const away = path.join(path.dirname(far.p), 'away');
+  fs.mkdirSync(path.join(away, 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(away, 'mine'), SETTINGS);
+  engineFolder(far.home, '0.21.2', { mine: 'not for hb\n' });
+  fs.symlinkSync(path.join(away, 'deep'), path.join(far.home, 'sub'));
+  fs.symlinkSync('sub/../mine', config(far.home));
+  await provision(far.p);
+  assert.equal(read(far.home, 'mine'), 'not for hb\n');
+  assert.equal(read(away, 'mine'), `${SETTINGS}${OFF}`);
+});
+
+test('a config.yaml that cannot be replaced, or is larger than one hb takes over, still gets the retention lines', { skip: !posix }, async (t) => {
+  const refuse = (method, code) => () => t.mock.method(fs, method, () => { throw Object.assign(new Error(code), { code }); });
+  const rows = {
+    'a file larger than 1 MiB': [`${SETTINGS}#${'x'.repeat(1024 * 1024)}\n`],
+    'a single file mounted into a container': [SETTINGS, refuse('renameSync', 'EBUSY')],
+    'a file of another owner': [SETTINGS, refuse('chownSync', 'EPERM')],
+    ...(locks && { 'a folder without the right to write': [SETTINGS, (dir) => fs.chmodSync(dir, 0o500)] }),
+  };
+  for (const [name, [text, block]] of Object.entries(rows)) {
+    const { p, home } = setup('0.21.2');
+    const dir = engineFolder(home, '0.21.2/own', { mine: text });
+    fs.symlinkSync('own/mine', config(home));
+    const blocked = block?.(dir);
+    try { await provision(p); } finally { blocked?.mock.restore(); fs.chmodSync(dir, 0o700); }
+    assert.ok(read(home, 'config.yaml') === `${text}${OFF}`, name);
+    assert.deepEqual(fs.readdirSync(dir), ['mine'], name);
   }
 });
 
@@ -279,9 +319,15 @@ before(async () => {
   writeJson(file, active);
 });
 // release.json is outside the content hash, so the engine can be named after the build.
-function pinEngine(p, id, engine) {
+function pinEngine(p, id, engine, enabled = true) {
   const file = path.join(releasePath(p, id), 'release.json');
-  writeJson(file, { ...readJson(file), tools: { archon: engineTool(engine) }, archon: { provider: 'claude' } });
+  writeJson(file, { ...readJson(file), tools: { archon: engineTool(engine) }, archon: { provider: 'claude' }, ...(!enabled && { components: { archon: { enabled } } }) });
+}
+// The copy `p` then used `engine` last, after 0.20.2; the release names it also when its Archon component is off.
+function usedSince(p, engine, enabled) {
+  pinEngine(p, R1, engine, enabled);
+  const file = path.join(p, '.hornbook/active.json');
+  writeJson(file, { ...readJson(file), history: [{ release: R1, from: 'gone', fromEngine: '0.20.2' }] });
 }
 
 // A copy of that project, moving from `from` to `to`, with the files each engine's folder holds (null: no such folder).
@@ -331,6 +377,14 @@ test('hb activate says in one line per file that another key or setting counts f
     const { p, about } = switching({ '.env': ENV }, { '.env': OTHER }, { from, to });
     assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `${from} to ${to}`);
   }
+
+  // Over an engine that was never set up here, and over a release whose Archon component is off.
+  for (const enabled of [true, false]) {
+    const { p, a, about } = switching({ '.env': ENV }, { '.env': OTHER });
+    if (!enabled) engineFolder(a, '0.21.0', { '.env': OTHER });
+    usedSince(p, '0.21.0', enabled);
+    assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `over a release with its component ${enabled ? 'on' : 'off'}`);
+  }
 });
 
 test('a file that cannot be read at the switch is named as not compared and stops nothing', () => {
@@ -347,6 +401,7 @@ test('a file that cannot be read at the switch is named as not compared and stop
 test('nothing is said when nothing changed for the person', async (t) => {
   const rows = {
     'comments, blank lines and the retention lines': [{ '.env': ENV, 'config.yaml': SETTINGS }, { '.env': `\r\n${ENV.replace('my key', 'the key').replaceAll('\n', '\r\n')}`, 'config.yaml': `# other\n${SETTINGS}\n${OFF}` }],
+    'a byte order mark': [{ '.env': ENV.slice(ENV.indexOf('\n') + 1) }, { '.env': `\uFEFF${ENV.slice(ENV.indexOf('\n') + 1)}` }],
     'only comments on one side': [{ '.env': '# no key\n' }, { 'config.yaml': OFF }],
     'no folder of the engine used until now on this computer': [null, { '.env': ENV }],
   };
@@ -354,6 +409,14 @@ test('nothing is said when nothing changed for the person', async (t) => {
     const { p, a } = switching(old, next);
     assert.ok(!saidBy(t, () => activate(p, R2)).includes(a), name);
   }
+
+  // To a release whose Archon component is off, and back to the engine used before one that was never set up here.
+  const off = switching({ '.env': ENV }, { '.env': OTHER });
+  pinEngine(off.p, R2, '0.21.2', false);
+  assert.ok(!saidBy(t, () => activate(off.p, R2)).includes(off.b));
+  const back = switching({ '.env': OTHER }, { '.env': ENV }, { from: '0.18.0', to: '0.20.2' });
+  usedSince(back.p, '0.21.0');
+  assert.ok(!saidBy(t, () => activate(back.p, R2)).includes(back.b));
 
   // hb apply switches first and sets the new folder up after that, so the comparison waits for the copy.
   const { p, a, b, about } = switching({ '.env': ENV }, null, { ready: false });

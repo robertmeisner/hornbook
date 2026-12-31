@@ -26,6 +26,20 @@ export const privatePumpLine = (p) => `pump on the private route ${p.route}: ${p
 // The command that starts a pump which also lands and stays up, for a project whose route lets the pump land (DH-3132).
 export const landPump = (actor) => `hb pump --as ${actor ?? '<you>'} --land --continuous --detach`;
 
+// What an actor's next step for a finished task (next-step.mjs, VERIFY) says first (DH-3136): the command of a stopped pump
+// before the landing by hand, or that a running pump lands it. `yes` is the manifest's pump.landAfterYes; with a value the
+// pump refuses it lands nothing. Every other step, state and a private route keep their lines.
+export const LAND_NOW = 'for a task that has to land now:';
+export function pumpFirst(lines, { read, yes = false, privateRoute, as }) {
+  const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+)+)/.exec(lines[0])?.[1].trim().split(' ');
+  if (!ids || privateRoute) return lines;
+  const state = read?.pump?.state;
+  if (state === 'stopped') return [landPump(as), LAND_NOW, ...lines];
+  if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return lines;
+  const lands = `the pump lands ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`;
+  return [yes ? `${lands} after the coordinator's yes; hb brief lists each reviewed commit that still waits for one` : `${lands}; nothing to do by hand`];
+}
+
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
 // tasks, parents and tasks whose clone lacks the history that confirms their landing (historyFetch, DH-2740) skipped, up
 // to the lane size.

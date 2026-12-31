@@ -40,7 +40,7 @@ import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
-import { landPump, movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpUp } from './brief-moves.mjs';
+import { LAND_NOW, landPump, movesLines, nextMoves, pluginRefusal, privatePump, privatePumpLine, pumpFirst, pumpUp } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { waitLine, yesCommand } from './pump-gather.mjs';
 import { overheadLine } from './landing-overhead.mjs';
@@ -524,6 +524,9 @@ const ASK = `  ask the person you work for whether you are to coordinate, build 
 // Where nobody holds a role yet: the default, which the agent that sets the harness up records for itself.
 const NONE = `  nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> prints the command that records it and the one question for the owner`;
 
+// The first line that stands alone as a command, and with the pump's the landing by hand that follows it (DH-3136).
+const firstStep = (lines) => (lines[1] === LAND_NOW ? `${lines[0]}; ${LAND_NOW} ${lines[2]}` : lines.find((l) => l.startsWith('hb ')) ?? lines[0]);
+
 function youRows(you) {
   const unavailable = unavailableRows(you);
   if (unavailable) return unavailable;
@@ -553,7 +556,7 @@ function youRows(you) {
   ...(you.missingSkills.length ? [`  this project's release does not have ${you.missingSkills.join(', ')} yet: the coordinator gets ${you.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch`] : []),
   // The first line that stands alone as a command; a lead-in sentence ending in a colon needs the lines after it.
   // A person the ledger names no role, such as the human owner an agent handover names, still sees the step offered to them (DH-1021).
-  ...(you.next || titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
+  ...(you.next || titles.length ? [you.next ? `  next, for ${you.next.task}: ${firstStep(you.next.lines)}` : '  next: nothing waits on you now'] : []),
   `  hb start --as ${you.actor} shows the whole start screen`];
 }
 
@@ -822,6 +825,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
   const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
+  if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, yes: pumpSettings?.landAfterYes, privateRoute, as });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,

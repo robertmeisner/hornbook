@@ -1935,6 +1935,11 @@ test('repaired without a failing check: a repair its supervisor recorded keeps i
   refused.p.io.recorded = () => new Map([['repair-1', 'passed']]);
   await refused.cycle();
   assert.equal(refused.rechecks().length, 0, refused.p.lines.join('\n'));
+  // A recheck that somebody ran after it is still confirmed.
+  refused.runs.push(run('by-hand', 'recheck', 'DH-5', 'completed', 5));
+  refused.p.io.check = (id) => (id === 'by-hand' ? { verdict: 'passed', proposal: { text: JSON.stringify({ run: id, subject: 'code', selected: [], newFindings: [] }), digest: 'sha-by-hand' } } : { verdict: 'passed', recorded: { refused: 'unknown receipt type repair-owed' } });
+  await refused.cycle();
+  assert.deepEqual(refused.p.calls.filter((c) => c.startsWith('confirm ')), ['confirm by-hand sha-by-hand'], refused.p.lines.join('\n'));
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

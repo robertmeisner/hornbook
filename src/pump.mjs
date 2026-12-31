@@ -1591,9 +1591,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         if (r.status === 'failed') { if (!dealt && once(`failed:${key}`) && !decided(r)) needOnce([task], key, `the ${CONFLICT_RUN} run ${r.id} of ${task} failed and is not started again for this conflict; its conflict-handoff.json says why: merge by hand or change the task, then recheck the new head with hb run hornbook-recheck --task ${task}${onProfile} --subject code`); }
         else if (r.status === 'completed') {
           if (last('hornbook-task', task)?.started >= r.ended) { if (!busy(task)) memo.conflicts.delete(task); continue; }
-          // Only a recorded run says whether its merge owes a build.
+          // Only a recorded run says whether its merge owes a build; a recheck that already ran is read either way.
           const status = recorded.has(r.id) ? readStatus(task) : null;
-          if (status && !status.repairOwed) await recheckRepaired(task, r);
+          if ((status && !status.repairOwed) || last('hornbook-recheck', task)?.started >= r.ended) await recheckRepaired(task, r);
         }
         continue;
       }

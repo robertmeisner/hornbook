@@ -14,6 +14,7 @@ import { agentSession, clearSession, markOriented, orientation, readsOnly, relea
 import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
 import { fixtures, importCommits, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
 import { noHbPath } from './path-tools.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -463,7 +464,7 @@ test("HB_PASS_OLD_RELEASE: exactly 1, a person's at a terminal, recorded or refu
   const gate = () => releaseGate({ project, active: { release: 'fx-1.0.0', builder: NEW }, cmd: 'task', args: ['record', 'DH-1'], me: thisHb(), env: { HB_PASS_OLD_RELEASE: '1' }, terminal: () => true });
   const passed = gate();
   assert.equal(passed.state, 'passed');
-  const file = passed.lines[0].match(/recorded in (\S+hb-overrides\.jsonl):/)[1];
+  const file = passed.lines[0].match(/recorded in (.+hb-overrides\.jsonl):/)[1];
   assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).command), ['task record DH-1']);
   fs.rmSync(file);
   fs.mkdirSync(file);
@@ -523,7 +524,7 @@ test('the older-hb refusal moves a shared clone on a tag by its tag', async () =
     try { copy.activate(project, 'x-2.0.0'); } catch (e) { refused = e.message; }
     return [gate.lines.join('\n'), refused];
   };
-  for (const text of advice()) assert.ok(text.includes(`git -C ${clone} pull, then npm install -g ${clone}; hb --version checks it`), text);
+  for (const text of advice()) assert.ok(text.includes(`git -C ${projectArg(clone)} pull, then npm install -g ${projectArg(clone)}; hb --version checks it`), text);
   git('checkout', '-q', '--detach');
   for (const text of advice()) {
     assert.doesNotMatch(text, /\bpull\b/);
@@ -546,12 +547,16 @@ test('the older-hb refusal quotes a clone directory containing spaces in each co
 
 test('the older-hb refusal keeps the shared install and pinned-project update texts', () => {
   const active = { release: 'fixture-1.0.0', builder: { version: '99.0.0' } };
-  const shared = releaseGate({
+  const sharedAt = (folder) => releaseGate({
     project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,
-    origin: () => ({ kind: 'shared', path: '/opt/hornbook' }),
+    origin: () => ({ kind: 'shared', path: folder }),
   });
+  const shared = sharedAt('/opt/hornbook');
   assert.equal(shared.refuse, true);
-  assert.ok(shared.lines[1].includes('npm install -g /opt/hornbook'), shared.lines[1]);
+  for (const [folder, printed] of [['/opt/hornbook', '/opt/hornbook'], ['/opt/hornbook tools', projectArg('/opt/hornbook tools')], [undefined, '<the newer hornbook folder>']]) {
+    const [, line] = sharedAt(folder).lines;
+    assert.ok(line.includes(`npm install -g ${printed}; hb --version checks it`), line);
+  }
   assert.ok(shared.lines[2].startsWith('hb: who: the person who installed hb on this machine'), shared.lines[2]);
   const pinned = releaseGate({
     project: TEST_TMP, cmd: 'task', args: ['list'], env: {}, as: 'codex:builder', active, me: OLD,

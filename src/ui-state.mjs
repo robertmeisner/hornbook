@@ -4,10 +4,11 @@
 import path from 'node:path';
 import { gone } from './archon.mjs';
 import { statePath } from './names.mjs';
+import { printedArg } from './project.mjs';
 import { readJson } from './util.mjs';
 
 // The exact command that starts the page for this project; the person runs it, the session only proposes it.
-export const uiStartCommand = (project) => `hb ui --project ${path.resolve(project)}`;
+export const uiStartCommand = (project) => `hb ui --project ${printedArg(path.resolve(project))}`;
 
 export { uiStateText } from './dashboard-status.mjs';
 

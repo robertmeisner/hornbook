@@ -11,6 +11,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
+import { escapeHtml } from '../src/ui-components.mjs';
 import { openConsole, runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { boxFor, fakeConsole, fakeEnd, install, optionsFor, output, outsideDetails, pageUrl, readAt, readPage, readyUrl, startUi, until } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
@@ -252,7 +254,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
     'When something looks wrong or stale',
     'Commands for a project checkout',
   ], 'the Help view keeps its named sections');
-  assert.ok(pane.includes(`<code>hb ui --project ${a} --project ${b}</code>`), 'the pane prints the exact rerun command with the named projects');
+  assert.ok(pane.includes(`<code>${escapeHtml(`hb ui --project ${projectArg(a)} --project ${projectArg(b)}`)}</code>`), 'the pane prints the exact rerun command with the named projects');
   for (const command of ['hb report', 'hb task list', 'hb task show', 'hb task decision list', 'hb task decision show', 'hb doctor']) {
     assert.ok(pane.includes(`<dt><code>${command}`), `the pane lists ${command} with its line`);
   }

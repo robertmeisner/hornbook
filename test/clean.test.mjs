@@ -317,9 +317,9 @@ describe('hb clean lists what is safe to remove', () => {
       assert.deepEqual(text.split('\n').filter(l => l.startsWith(verb + ' ')).sort(), expected.sort());
     }
     assert.match(text, /^total: remove 3 worktrees \([\d.]+ MB\), 1 branches, 0 origin branches; keep 13 items$/m);
-    assert.match(text, /^remove worktree \S+W1: runs \S+ completed; [\d.]+ MB$/m);
-    assert.match(text, new RegExp(`^remove worktree \\S+W8: runs ${runId(8)} completed, ${runId(18)} failed; [\\d.]+ MB$`, 'm'));
-    assert.match(text, /^keep branch hb\/hornbook-task-2000: checked out by worktree \S+W0$/m);
+    assert.match(text, /^remove worktree .+W1: runs \S+ completed; [\d.]+ MB$/m);
+    assert.match(text, new RegExp(`^remove worktree .+W8: runs ${runId(8)} completed, ${runId(18)} failed; [\\d.]+ MB$`, 'm'));
+    assert.match(text, /^keep branch hb\/hornbook-task-2000: checked out by worktree .+W0$/m);
   });
 
   test('(f) origin branches are removable only on the local remote, in either slash style or as a relative path', () => {
@@ -837,7 +837,7 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     fs.rmSync(lock);
     assert.deepEqual(waits.filter((ms) => ms !== 0), [1000, 2000, 4000], 'three more tries, each after a longer wait');
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stdout, /^failed branch hb\/hornbook-task-1001: cannot lock origin's hb\/backlog ref: another process holds it; if no hb clean, hb run --check or ledger write is running and \S+backlog\.lock stays, a stopped one left it: delete that file$/m);
+    assert.match(r.stdout, /^failed branch hb\/hornbook-task-1001: cannot lock origin's hb\/backlog ref: another process holds it; if no hb clean, hb run --check or ledger write is running and .+backlog\.lock stays, a stopped one left it: delete that file$/m);
     assert.match(r.stdout, /^failed origin-branch hb\/hornbook-task-1001: /m);
     assert.ok(branchNames(f.project).has('hb/hornbook-task-1001'));
     assert.ok(branchNames(f.remote).has('hb/hornbook-task-1001'));

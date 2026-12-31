@@ -27,10 +27,11 @@ const landedPair = () => sharedSnapshot('shallow clone landed pair', () => {
   }
   return p;
 });
-// A clone of the newest commit only. Git ignores --depth for a clone by path, so it reads a file:// address.
+// A clone of the newest commit only. Git ignores --depth for a clone by path, so it reads a file:// address,
+// with the literal path: a private workflow remote takes no percent escape.
 const shallow = (root, remote, options = []) => {
   const dir = path.join(root, 'shallow');
-  git(root, 'clone', '-q', '--depth', '1', ...options, pathToFileURL(remote).href, dir);
+  git(root, 'clone', '-q', '--depth', '1', ...options, decodeURI(pathToFileURL(remote).href), dir);
   for (const [key, value] of [['user.name', 'tester'], ['user.email', 'tester@example.com'], ['core.autocrlf', 'false'], ['maintenance.auto', 'false']]) git(dir, 'config', key, value);
   fs.cpSync(COMPONENT, path.join(dir, '.harness/bin'), { recursive: true });
   assert.equal(git(dir, 'rev-parse', '--is-shallow-repository'), 'true');

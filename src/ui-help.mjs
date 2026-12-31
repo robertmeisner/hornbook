@@ -6,6 +6,7 @@ import path from 'node:path';
 import { NAV_ORDER, details, escapeHtml as escape, howLink, manualHref, panel } from './ui-components.mjs';
 import { slug } from './ui-documents.mjs';
 import { MANUAL_DIR } from './ui-manual.mjs';
+import { printedArg } from './project.mjs';
 import { CREDITS } from './ui-photos.mjs';
 
 // DH-1018: what a person can do from a project checkout, each with one plain line.
@@ -84,7 +85,7 @@ const remoteGuide = `<p><code>hb ui --remote &lt;URL&gt;</code> opens a project 
 <p>If a reading keeps failing, check your Git access and the hb/backlog branch. Sign in through Git separately. The address is not kept, so replace each <code>&lt;URL&gt;</code> with it when you start hb ui again.</p>`;
 
 function helpPane({ project, projects, named, views }) {
-  const command = ['hb ui', ...named.map((dir) => `--project ${dir}`), ...projects.filter((p) => p.remote).map(() => '--remote <URL>')].join(' ');
+  const command = ['hb ui', ...named.map((dir) => `--project ${printedArg(dir)}`), ...projects.filter((p) => p.remote).map(() => '--remote <URL>')].join(' ');
   const commands = HELP_COMMANDS.map(([name, line]) => `<dt><code>${name}</code></dt><dd>${line}</dd>`).join('');
   return `<div class="help help-inner">
 <h1>Help</h1>${howLink(project.key, 'help', 'the-help-view')}

@@ -18,7 +18,7 @@ import { bashQuote, powershellQuote } from '../components/backlog/lib/git-object
 import { localGit, releaseTarget, verifyTarget } from './release-target.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
-import { releasePath, sharedUpdate } from './project.mjs';
+import { printedArg, releasePath, sharedUpdate } from './project.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
 
 // The project's identity for marks and the pseudo-session: its git common dir, the same for every worktree.
@@ -245,7 +245,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
       how = `in the project, npm install --save-dev <the newer hornbook folder, or git+<its URL>#<commit>> moves its pin (package.json: hornbook ${o.pinned}), then run hb as npx hb`;
       who = 'whoever changes this project, since its package.json pins hb';
     } else {
-      how = `${o.path && fs.existsSync(path.join(o.path, '.git')) ? sharedUpdate(o.path, active.builder.version) : `npm install -g ${o.path ?? '<the newer hornbook folder>'}`}; hb --version checks it`;
+      how = `${o.path && fs.existsSync(path.join(o.path, '.git')) ? sharedUpdate(o.path, active.builder.version) : `npm install -g ${o.path ? printedArg(o.path) : '<the newer hornbook folder>'}`}; hb --version checks it`;
       who = 'the person who installed hb on this machine (a central install changes the machine: ask them)';
     }
     state = 'ahead';

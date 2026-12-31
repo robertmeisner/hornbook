@@ -170,6 +170,9 @@ test('a failed check names its test file and the first line of the error where t
   assert.equal(said(`FAIL test (npm test) the total follows (1335.76ms) ${error}${stack('C:\\work\\shop\\test\\cart.test.mjs').replace(/\s+/g, ' ')}`),
     `The check test failed in test/cart.test.mjs: ${error}.`, 'the same on one line, from Windows');
   assert.equal(said(`FAIL test (npm test)\n  ${error}`), `The check test failed: ${error}.`, 'the error alone');
+  const silent = 'C:\\work\\my shop\\logs\\unit.log';
+  assert.equal(runReason({ row: { verdict: 'blocked' }, record: { status: 'failed', nodes: { checks: 'failed' }, failedChecks: [`check unit failed (log: ${silent}): stood still for 900 s; picture ${silent}.quiet.txt; output ${silent}`] } }).sentence,
+    'The check unit failed: stood still for 900 s; picture unit.log.quiet.txt; output unit.log.', 'a log and its picture by their names, also from folders with a space');
   const long = said(`FAIL test (npm test)\n\ntest at test/cart.test.mjs:31:3\n✖ ${'a very long name of a test '.repeat(12).trim()} (2ms)\n  ${error}`);
   assert.ok(long.length <= 205 && long.includes('(test/cart.test.mjs): AssertionError'), `a long name leaves room for the file and the error: ${long}`);
 });

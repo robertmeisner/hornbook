@@ -365,7 +365,7 @@ test('a by-path clone older than the release builder is refused with the tag-bas
   assert.match(run.stderr, /checkout .*99\.0\.0.*or a newer version tag/);
   assert.match(run.stderr, /node .*bin[\\/]hb\.mjs.*--version/);
   assert.doesNotMatch(run.stderr, /npm install -g/);
-  assert.doesNotMatch(run.stderr, /git -C \S+ pull/);
+  assert.doesNotMatch(run.stderr, /git -C .+ pull/);
   assert.deepEqual(activationState(), before);
 });
 

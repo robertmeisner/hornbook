@@ -88,6 +88,11 @@ test('a mail address and a sign-in in a web address are hidden whole, also next 
     assert.equal(scrub(`${word}zoe@example.com`), '<email>', 'joined to the word');
     assert.equal(scrub(`${word}://zoe:pw@example.com/a`), `${word}://<secret>@example.com/a`);
   }
+  // DH-3160: a sign-in token too. Joined here, so this file holds none.
+  const start = `ey${'J'}`, token = [`${start}hbGciOiJ`, `${start}zdWIiOiJ`, 'c2lnbmF0dXJl'].join('.'), word = `-${start}`.repeat(1250);
+  assert.equal(scrub(`${word} ${token} ${word}/${token},${token}`), `${word} <secret> ${word}/<secret>,<secret>`);
+  assert.equal(scrub(`${word}-${token}`), '-<secret>', 'joined to the word');
+  for (const kept of [word, `${word}.${word}`, `${word}.short.${word}`]) assert.equal(scrub(kept), kept);
   assert.equal(scrub('zoe@example.com_quill@example.org'), '<email><email>', 'an address joined to the one before it');
   for (const kept of ['zoe@example', '@example.com', 'https://example.com/@zoe']) assert.equal(scrub(kept), kept);
 });

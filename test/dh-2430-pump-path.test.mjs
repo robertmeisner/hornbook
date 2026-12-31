@@ -69,6 +69,16 @@ test('the pump records the commands it cannot find on its PATH', { skip: !posix 
   };
   assert.deepEqual(await missing(`"${tools}/absent" --all`, "'./my tools/absent'"), ['./my tools/absent', `${tools}/absent`]);
   assert.deepEqual(await missing(`"${tools}/run" --all`, `'${tools}/run'`, `"${tools}"/run`, '"./my tools/run" --all', '"git" status'), []);
+  // DH-3160: a program that is not there is left out when Git ignores its path below the project folder. An absolute path, one
+  // under ~/, one outside the project and an ignored file that is there but not executable are named as before.
+  const own = project();
+  fs.writeFileSync(path.join(own, '.gitignore'), 'node_modules/\nout/\n');
+  fs.mkdirSync(path.join(own, 'out'));
+  fs.writeFileSync(path.join(own, 'out', 'plain'), 'x', { mode: 0o644 });
+  const named = ['../absent/run', './out/plain', './tools/absent', `${own}/node_modules/absent`, '~/node_modules/absent'];
+  fs.writeFileSync(path.join(own, 'hornbook.json'), JSON.stringify({ name: 'scratch', version: '1.0.0',
+    checks: Object.fromEntries(['./node_modules/.bin/vitest run', ...named.map((name) => `"${name}"`)].map((command, i) => [`c${i}`, command])) }));
+  assert.deepEqual((await recorded(own, PATH)).missingCommands, named);
 });
 
 test('the command list follows the project', () => {

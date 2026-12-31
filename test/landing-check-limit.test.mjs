@@ -123,6 +123,9 @@ setTimeout(() => process.exit(0), ${HANG_MS});
   assert.deepEqual([checked.suspects, checked.bisect], [[], undefined], text);
   saysTimeLimit(p, checked, record.output);
   assert.match(laneState(p.project).next, /app\.mjs fails alone too/);
+  const skipped = checked.lines.filter((l) => l.startsWith('bisect not run:'));
+  assert.equal(skipped.length, 1, text);
+  assert.match(skipped[0], /app\.mjs: the check was ended at its time limit/);
 });
 
 // DH-2852: a runner that prints every file it starts names each task's files, which says nothing about why it hung.

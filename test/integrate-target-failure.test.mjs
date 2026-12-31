@@ -22,11 +22,17 @@ console.log('suite says: Error: the suite is red');
 console.log('suite probe', Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER'));
 process.exit(1);
 `;
-// A file that, run alone, logs its run and fails when FAKE_ALONE_FAIL is 1 or names it, or is any other text and the task's change is present.
+// A file that, run alone, logs its run and, where FAKE_TARGET_HANGS names a file and the task's change is absent, writes
+// that file, which starts the time limit, and hangs. Else it fails when FAKE_ALONE_FAIL is 1 or names it, or is any other text and the task's change is present.
 const FLAKY_TEXT = `import fs from 'node:fs';
 const id = process.argv[1].replaceAll('\\\\', '/').split('/').slice(-2).join('/'), mode = process.env.FAKE_ALONE_FAIL;
 const status = mode === '1' || mode === id || (mode && fs.existsSync(${JSON.stringify(OWN)})) ? 'failed' : 'passed';
 fs.appendFileSync(process.env.FAKE_ALONE_LOG, JSON.stringify({ id, cwd: process.cwd(), probe: Object.hasOwn(process.env, 'FAKE_CHECK_COUNTER') }) + '\\n');
+const hangs = process.env.FAKE_TARGET_HANGS;
+if (hangs && !fs.existsSync(${JSON.stringify(OWN)})) {
+  fs.writeFileSync(hangs, '');
+  await new Promise((resolve) => setTimeout(resolve, 20000));
+}
 fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id, status }]));
 process.exit(status === 'passed' ? 0 : 1);
 `;
@@ -34,8 +40,8 @@ const hostCheck = `node "${fixedFile('target-suite.cjs', SUITE).replaceAll('\\',
 // A setup that passes at the candidate and fails at the target, where the task's change is absent.
 const targetSetupFails = ['node', '-e', `process.exit(require('fs').existsSync(${JSON.stringify(OWN)}) ? 0 : 5)`];
 
-function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv } = {}) {
-  const p = fixture({ hostCheck, tiers: true, hostCheckOmitEnv, ...(checkSetup && { checkSetup }) });
+function prepared({ checkSetup, onTarget = true, hostCheckOmitEnv, checkLimit } = {}) {
+  const p = fixture({ hostCheck, tiers: true, hostCheckOmitEnv, checkLimit, ...(checkSetup && { checkSetup }) });
   const st = useArchon(p);
   Object.assign(process.env, { FAKE_ALONE_LOG: path.join(st.state, 'alone.jsonl'), FAKE_FLAKY_TEXT: FLAKY_TEXT });
   if (onTarget) {
@@ -126,6 +132,19 @@ test('two files that fail alone, one of them also on the target', async () => {
   assert.equal(new Set(alone().map((x) => x.cwd)).size, 2);
   assert.ok(result.said.includes(`hb run --check ${j.run} --as ${COORD}`), `a landing with a fault of its own is not sent to repair the target only: ${result.said}`);
   assert.ok(record.broken.files.every((x) => result.said.includes(x.output)), result.said);
+  assert.deepEqual(tmpWorktrees(p), []);
+});
+
+// DH-3142: each further file could take the whole time limit again. The limit starts with the ready file (Linux only).
+test('the runs at the target end with the first that reaches the time limit', { skip: process.platform !== 'linux' && 'the ready file starts the limit on Linux only' }, async () => {
+  const p = prepared({ checkLimit: 3 }), ready = path.join(path.dirname(process.env.FAKE_ALONE_LOG), 'target-hangs');
+  Object.assign(process.env, { FAKE_TARGET_HANGS: ready, HB_TEST_READY_FILE: ready });
+  let result;
+  try { result = await refused(p, '1', [], [FLAKY, OTHER]); } finally { delete process.env.FAKE_TARGET_HANGS; delete process.env.HB_TEST_READY_FILE; }
+  assert.deepEqual(result.record.broken.files.map((x) => x.file), [FLAKY, OTHER]);
+  assert.deepEqual(alone().map((x) => x.id), [FLAKY, OTHER, FLAKY], 'the second file is not asked at the target');
+  assert.equal(result.record.targetFailures, undefined);
+  assert.equal(result.j.refusal.message, `check test exited 1${atLoad(result.record.loadAverage)}; ${FLAKY} fails alone too; ${OTHER} fails alone too`);
   assert.deepEqual(tmpWorktrees(p), []);
 });
 

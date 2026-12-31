@@ -223,6 +223,8 @@ test('a failed check with two broken files names both, their outputs and the one
     await p.cycle(true);
     assert.equal(p.needs().length, 1, p.lines.join('\n'));
     for (const part of ['test/a.test.mjs (output a.log)', 'test/b.test.mjs (output b.log)', 'searched for test/a.test.mjs only']) assert.ok(p.needs()[0].includes(part), `${part}: ${p.needs()[0]}`);
+    // The same tasks fail again after a time limit too, so the way to try them again says so.
+    if (more.timedOut) assert.match(p.needs()[0], /test\/a\.test\.mjs, test\/b\.test\.mjs fail alone too, so another check fails until/);
   }
 });
 

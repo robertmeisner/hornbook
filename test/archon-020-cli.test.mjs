@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
+import { projectArg } from './project-arg.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -334,6 +335,7 @@ test('the command hb advises for a run Archon is still stopping works without a 
     ['a spend stop of a detached run', 'running', 'demo', [launched], stop, []],
     ['a signal to a foreground run', 'running', 'demo', [], stop, []],
     ['a cancel of a paused run', 'paused', 'hornbook-task', [launched], command, ['claude:test']],
+    ['a spend stop of a paused recheck', 'paused', 'hornbook-recheck', [launched], stop, []],
   ]) {
     begin(status, workflow, lines);
     assert.equal(await first(), still, name);
@@ -440,7 +442,7 @@ test('a folder an ended run still holds is answered with the command that withdr
   const opts = startOptions();
   const slot = "The start of workflow 'demo' was refused: its slot is full, and --no-queue refuses to queue it. Its queued request r-1 was withdrawn.";
   const words = 'Archon refused: not_permitted: ' + slot.slice(0, -1);
-  const commandIn = home => `ARCHON_HOME="${home}" "${bin}" hold withdraw --run ${id}`;
+  const commandIn = home => (process.platform === 'win32' ? `$env:ARCHON_HOME='${home}'; & '${bin}'` : `ARCHON_HOME=${projectArg(home)} ${projectArg(bin)}`) + ` hold withdraw --run ${id}`;
   const command = commandIn(archonEnv(engine).ARCHON_HOME);
   put(t, 'refuse', slot);
   put(t, 'holds', JSON.stringify([id]));

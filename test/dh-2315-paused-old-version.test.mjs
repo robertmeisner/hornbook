@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { settledRunLine } from '../src/verdict-recording.mjs';
+import { endedHold } from '../src/ended-hold.mjs';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { git, task } from './backlog-helpers.mjs';
@@ -227,7 +228,8 @@ test('a checkout an ended run still holds is answered with the command that with
   const { f, old, r } = await endedLaunch();
   assert.equal(r.status, 1, r.stdout);
   const line = lastHb(r.stderr);
-  assert.match(line, new RegExp(`^hb: an ended run \\(cancelled\\) holds DH-1's checkout; stop the processes it left, then withdraw its hold: ARCHON_HOME="[^"]+" "[^"]+" hold withdraw --run ${old.id}`));
+  const engine = process.platform === 'win32' ? "\\$env:ARCHON_HOME='[^']+'; & '[^']+'" : "ARCHON_HOME='?[^'\"]+'? '?[^'\"]+'?";
+  assert.match(line, new RegExp(`^hb: an ended run \\(cancelled\\) holds DH-1's checkout; stop the processes it left, then withdraw its hold: ${engine} hold withdraw --run ${old.id} and start again`));
   assert.ok(!line.includes('hb run --cancel'), line);
   assert.deepEqual([f.calls('withdraw'), f.calls('abandon')], [[], []]);
   assert.ok(!f.journal().some((l) => l.run === old.id && l.retired));
@@ -255,12 +257,18 @@ test('the pump names the run holding the checkout', async () => {
   const need = await pumpNeed(r);
   assert.ok(need.includes(old.id) && need.includes(`hb run --cancel ${old.id}`), need);
   // The command that withdraws a hold stands whole, also when hb finds the hold only in Archon's refusal, whose code comes
-  // first, and the two folders are long.
-  const withdraw = `ARCHON_HOME="/srv/${'a-long-folder/'.repeat(8)}home" "/srv/${'a-long-folder/'.repeat(8)}archon" hold withdraw --run ${old.id}`;
-  for (const lead of ['', 'Archon refused: checkout_held: ', 'Archon refused: refused: ']) {
-    const stderr = `hb: ${lead}an ended run (cancelled) holds this checkout; stop the processes it left, then withdraw its hold: ${withdraw} and start again; hb withdraws no hold itself\n`;
-    const told = await pumpNeed({ status: 1, stdout: '', stderr });
-    assert.ok(told.includes(withdraw), told);
+  // first, and the two folders are long. No sign in a folder's name reaches the shell of either platform as more than itself.
+  const long = `/srv/${'a-long-folder/'.repeat(8)}`, odd = `${long}Ann's "$HOME" \`x\``;
+  for (const [platform, folder, withdraw] of [
+    ['linux', long, `ARCHON_HOME=${long}home ${long}archon hold withdraw --run ${old.id}`],
+    ['linux', odd, `ARCHON_HOME='${odd.replace("'", "'\\''")}home' '${odd.replace("'", "'\\''")}archon' hold withdraw --run ${old.id}`],
+    ['win32', odd, `$env:ARCHON_HOME='${odd.replace("'", "''")}home'; & '${odd.replace("'", "''")}archon' hold withdraw --run ${old.id}`],
+  ]) {
+    const advice = endedHold({ run: old.id, status: 'cancelled' }, 'this checkout', `${folder}archon`, `${folder}home`, platform);
+    for (const lead of ['', 'Archon refused: checkout_held: ', 'Archon refused: refused: ']) {
+      const told = await pumpNeed({ status: 1, stdout: '', stderr: `hb: ${lead}${advice}\n` });
+      assert.ok(told.includes(`then withdraw its hold: ${withdraw}`), told);
+    }
   }
 });
 

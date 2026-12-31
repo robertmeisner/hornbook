@@ -3,13 +3,12 @@
 // reads only the verified local release: no provider call, no sign-in check, and never an account reference, a key name or a folder.
 // Beside it, the line that tells a coordinator how to start a stopped pump.
 import fs from 'node:fs';
-import { briefMonitor, pumpLine, pumpSettingsOf, yesSetting } from './brief.mjs';
+import { briefMonitor, pumpFacts, pumpLine } from './brief.mjs';
 import { landPump, pumpFirst } from './brief-moves.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
-import { pumpRequests } from './pump-requests.mjs';
 import { routeOf } from './release-target.mjs';
 
 // [the word shown, workflow, its steps (null for all), whether a release without them says so]
@@ -102,6 +101,6 @@ export async function startWithPump(project, text, actor) {
   const [block, head, steps] = /^(next, for \S+ at VERIFY:\n)((?: {2}.*\n)+)/m.exec(text) ?? [];
   const { route } = block ? routeOf(project) : {};
   if (!route || route.key) return text;
-  const lines = pumpFirst(steps.trimEnd().split('\n').map((l) => l.slice(2)), { read: await pumpRead(project), yes: yesSetting(pumpSettingsOf(project)), requests: pumpRequests(project), as: actor });
+  const lines = pumpFirst(steps.trimEnd().split('\n').map((l) => l.slice(2)), { read: await pumpRead(project), as: actor, ...pumpFacts(project) });
   return text.replace(block, () => `${head}${lines.map((l) => `  ${l}\n`).join('')}`);
 }

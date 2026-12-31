@@ -11,8 +11,9 @@ import { pluginListTimedOut, refusalCheckout } from './workflow-plugins.mjs';
 const MAX = 3;
 // The pump's lane size when pump.lane is unset (src/pump.mjs LANE and LANE_MAX, DH-1725); a value the pump refuses
 // shows the default here too, since the pump's own warning names the bad setting.
-const LANE = 5;
-const laneSize = (setting) => (Number.isInteger(setting) && setting >= 1 && setting <= 30 ? setting : LANE);
+const LANE = 5, LANE_MAX = 30;
+const laneSizeOk = (setting) => Number.isInteger(setting) && setting >= 1 && setting <= LANE_MAX;
+const laneSize = (setting) => (laneSizeOk(setting) ? setting : LANE);
 const entries = (part) => (Array.isArray(part) ? part : Array.isArray(part?.entries) ? part.entries : []);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -26,22 +27,49 @@ export const privatePumpLine = (p) => `pump on the private route ${p.route}: ${p
 // The command that starts a pump which also lands and stays up, for a project whose route lets the pump land (DH-3132).
 export const landPump = (actor) => `hb pump --as ${actor ?? '<you>'} --land --continuous --detach`;
 
+const SHOWN = 'hb brief shows its request under "open requests of the pump"';
+const asksOf = (requests, prefix) => requests.filter((r) => r.key.startsWith(prefix));
+
+// Why a running pump lands no task at all, or null (DH-3147): an open lane it did not prepare, a failed release after its
+// last landing, or a pump.lane it refuses. Its own open lane is a landing until it asks about it. `lane` is openLane's
+// answer for the main checkout.
+function openLaneStop(lane, requests) {
+  if (lane?.unavailable) return `the lane in the main checkout cannot be read (${lane.unavailable})`;
+  const id = lane && !lane.byPump ? lane.id : asksOf(requests, 'land:lane:')[0]?.key.slice('land:lane:'.length);
+  return id ? `lane ${id} is open in the main checkout and the pump never touches it; hb lane status prints its next step there` : null;
+}
+function landingStop(size, manifest, requests) {
+  if (asksOf(requests, 'release:hold').length) return `the release after its last landing failed; ${SHOWN}`;
+  return size == null || laneSizeOk(size) ? null
+    : `pump.lane in ${manifest} is ${JSON.stringify(size)}, not a whole number from 1 to ${LANE_MAX} (a pump started with --lane does not read it)`;
+}
+
 // What an actor's next step for a finished task (next-step.mjs, VERIFY) says first (DH-3136): the command of a stopped pump
-// before the landing by hand, or that a running pump lands it. `yes` is the manifest's pump.landAfterYes; with a value the
-// pump refuses it lands nothing. A task named by an open landing request (`requests`, pumpRequests' rows) is held, as after
-// a failed check; a request for the yes holds none. Every other step, state and a private route keep their lines.
+// before the landing by hand, or that a running pump lands it. The facts beside `read` and `as` are pumpFacts' (brief.mjs).
+// `yes` is the manifest's pump.landAfterYes; with a value the pump refuses it lands nothing. A task named by an open request
+// of the pump is held, unless it only waits for the yes or for a dependency; one whose landing the pump leaves to its own
+// coordinator keeps the landing by hand. With no pump, a lane that already holds a task goes on with its own next step
+// (DH-3147). Every other step, state and a private route keep their lines.
 export const LAND_NOW = 'for a task that has to land now:';
-export function pumpFirst(lines, { read, yes = false, requests = [], privateRoute, as }) {
+export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, privateRoute, as }) {
   const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(lines[0])?.[1].trim().split(' ');
   if (!ids || privateRoute) return lines;
   const state = read?.pump?.state;
-  if (state === 'stopped') return [landPump(as), LAND_NOW, ...lines];
+  if (state === 'stopped') {
+    const open = [lanes.own, lanes.main].find((l) => l?.tasks?.some((t) => ids.includes(t)));
+    const next = open?.next();
+    return next ? [open === lanes.own ? next : `${next} (in the main checkout, where this lane is open)`] : [landPump(as), LAND_NOW, ...lines];
+  }
   if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return lines;
+  const laneStop = openLaneStop(lanes.main, requests);
+  if (!laneStop && asksOf(requests, 'roles:').some((r) => r.tasks.some((t) => ids.includes(t)))) return lines;
+  const stop = laneStop ?? landingStop(size, manifest, requests);
+  if (stop) return [`the pump lands nothing now: ${stop}`];
   const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
-  const asked = new Set(requests.filter((r) => /^land:(?!yes:)/.test(r.key)).flatMap((r) => r.tasks));
+  const asked = new Set(requests.filter((r) => !/^(?:land:yes|ready-wait):/.test(r.key)).flatMap((r) => r.tasks));
   const held = ids.filter((id) => asked.has(id)), free = ids.filter((id) => !asked.has(id));
   return [[
-    ...(held.length ? [`the pump waits for a repair or a decision before it lands ${named(held)}; hb brief shows its request under "open requests of the pump"`] : []),
+    ...(held.length ? [`the pump waits for a repair or a decision before it lands ${named(held)}; ${SHOWN}`] : []),
     ...(free.length ? [`the pump lands ${named(free)}${yes ? " after the coordinator's yes; hb brief lists each reviewed commit that still waits for one" : ''}`] : []),
     ...(held.length || yes ? [] : ['nothing to do by hand']),
   ].join('; ')];

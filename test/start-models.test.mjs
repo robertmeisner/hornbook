@@ -1,12 +1,12 @@
 // hb start names the planned provider profile and the model and effort of each role, from the active release alone
 // (DH-2608), and tells the coordinator how to start a stopped pump (DH-3132). The projects are synthetic: no provider, network or real account is used.
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { promisify } from 'node:util';
 import { monitorDir, pumpLockAddress } from '../src/pump-status.mjs';
 import { routeOf } from '../src/release-target.mjs';
 import * as startLines from '../src/start-models.mjs';
@@ -53,10 +53,11 @@ function released({ profiles, runtime = 'profile-selection', models, workflows =
 function startCall(project, args) {
   const env = { ...process.env, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'start-models-home-')) };
   for (const name of ['HB_ACTOR', 'HB_READONLY', 'HB_PROJECT']) delete env[name];
-  return [process.execPath, [HB, 'start', '--no-fetch', ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 }];
+  return { env, words: [HB, 'start', '--no-fetch', ...args, '--project', project] };
 }
 function start(project, ...args) {
-  const res = spawnSync(...startCall(project, args));
+  const { env, words } = startCall(project, args);
+  const res = spawnSync(process.execPath, words, { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
   assert.equal(res.status, 0, res.stderr);
   return res;
 }
@@ -221,7 +222,16 @@ test('hb start begins a finished task with the pump, and names its command once 
   }
   // hb start runs beside this process, which answers for the pump's lock.
   const { project } = two;
-  const running = (started) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next((await promisify(execFile)(...startCall(project, ['--as', 'claude:coord']))).stdout));
+  const beside = async () => {
+    const { env, words } = startCall(project, ['--as', 'claude:coord']);
+    const child = spawn(process.execPath, words, { env, windowsHide: true, timeout: 60000 });
+    const out = { stdout: '', stderr: '' };
+    for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => { out[name] += text; });
+    const [status] = await once(child, 'close');
+    assert.equal(status, 0, out.stderr);
+    return out.stdout;
+  };
+  const running = (started) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next(await beside()));
   assert.deepEqual(await running({ land: true }), ['the pump lands DH-1 and DH-2; nothing to do by hand']);
   assert.deepEqual(await running({ land: false }), byHand('DH-1 DH-2'));
   writeJson(path.join(project, 'harness.json'), { pump: { landAfterYes: true } });

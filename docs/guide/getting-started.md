@@ -209,8 +209,8 @@ Which checkouts, worktrees, clones and bare repositories share LFS objects, and 
 Run `hb build --dry-run` before the first `hb apply`, or before any later one. It builds the release in a scratch folder, writes nothing in the project and prints a `setup` list with one line per destination: Claude skills, Codex skills, workflows, hb's own scripts, the release copy, the build copy, and the manifest and state files. For example:
 
 ```text
-Claude skills (.claude/skills): add 48 files (499,610 bytes); Git saves them
-Build copy (.hornbook/build): add 216 files (4,113,947 bytes); they stay on this computer
+Claude skills (.claude/skills): add 48 files (499,507 bytes); Git saves them
+Build copy (.hornbook/build): add 216 files (4,113,844 bytes); they stay on this computer
 ```
 
 - **What a line says.** It gives the files to add, to change and to remove, with their size: the new size for a file that is added or changed, and the present size for one that goes. A destination where nothing differs has no line.

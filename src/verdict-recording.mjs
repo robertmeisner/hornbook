@@ -15,7 +15,7 @@ import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { preserveDeliverables } from './deliverables.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { INTEGRATE, Refusal, closeIntegrate, finishIntegrate } from './integrate.mjs';
+import { INTEGRATE, Refusal, closeIntegrate, finishIntegrate, forgottenAnswer } from './integrate.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { boundHome } from './archon-home.mjs';
 import { STATE_DIRS, statePath, currentWorkflow } from './names.mjs';
@@ -27,7 +27,7 @@ import { TRYOUT } from './tryout.mjs';
 import { confirmTryout } from './tryout-confirm.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { GRILLS, ROUND, hash32, jsonOrNull, readReview, roundGrills, roundProblems, runArtifacts, verifyRun } from './run-verify.mjs';
-import { STATUS_READ_MS, archonJson, gone, goneAnswer, ownerGone, recordedHome } from './archon.mjs';
+import { STATUS_READ_MS, archonJson, forgottenRun, gone, goneAnswer, ownerGone, recordedHome } from './archon.mjs';
 import { ADJUDICATE, CONFLICT, RECHECK, actorOf, confirmAdjudication, confirmRecheck, inspectProposal, inspectedReceipt, nodeActor, readDir } from './run-proposal.mjs';
 import { recoverSourceIntent } from './run-resume.mjs';
 import { leadingTaskId, managedBuildBranch, protectedSelection } from './run-prepare.mjs';
@@ -516,6 +516,8 @@ async function checkRunBody(project, runId, actor, { digest, setAside, reconcile
       if (recovery) throw e;
       const hold = operatorStops(project).get(runId);
       if (hold && !hold.operatorStopResolution) return { result: operatorStopResult(project, hold, actor) };
+      if (close && !reconcile) return { result: await closeIntegrate(project, runId, actor) };
+      if (forgottenRun(project, runId).forgotten) throw new Error(forgottenAnswer(project, runId, actor));
       if (boundHome()) throw e;
       // No home answered the run (DH-2185): say so, name the home its launch recorded, and keep Archon's own words.
       const recorded = recordedHome(project, runId);

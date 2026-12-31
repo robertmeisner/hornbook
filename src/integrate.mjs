@@ -19,7 +19,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { archonJson, gone, runHomeFor } from './archon.mjs';
+import { archonJson, forgottenRun, gone, runHomeFor } from './archon.mjs';
 import { actorOf } from './run-proposal.mjs';
 import { NEVER_STARTED_MS } from './run-cancel.mjs';
 import { integrationFix } from './run-preflight.mjs';
@@ -54,7 +54,7 @@ export const REFUSALS = {
   'bad-merge-suffix': 'final', 'protected-target': 'final', 'route-changed': 'hold',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
-  closed: 'final', 'tool-not-installed': 'final',
+  closed: 'final', 'tool-not-installed': 'final', 'engine-silent': 'retry',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
@@ -93,6 +93,19 @@ export function journals(project) {
 }
 
 const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final');
+// The phase a journal reached, also when it was refused there, and whether that is one before its update intent.
+const reached = (j) => (j.phase === 'refused' ? j.refusal?.from : j.phase);
+export const beforeIntent = (j) => PHASES.slice(0, PHASES.indexOf('intent')).includes(reached(j));
+// The journal of a run that is bound to it, if any.
+export const landingOf = (project, runId) => journals(project).find((x) => x.j.run === runId)?.j;
+// What hb says of a run no engine home knows (DH-3159). It names the close only for a landing that can be closed.
+export function forgottenAnswer(project, runId, actor = '<you>') {
+  const says = `no engine home knows run ${runId}`;
+  const j = landingOf(project, runId);
+  if (!j || finished(j)) return `${says}, so there is nothing left to wait for or to check`;
+  if (beforeIntent(j)) return `${says}, so its landing cannot be finished; ${j.integration} was not changed. Close it, so that a new landing of ${j.task} can start: hb run --check ${runId} --close --as ${actor}`;
+  return `${says}, and its landing had begun its update: ${j.integration} may already hold the landing${j.candidate ? `, commit ${j.candidate}` : ''}. The coordinator of ${j.task} looks there first, before anything else is done with this landing`;
+}
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
 export const blocking = (j) => !finished(j);
@@ -1203,11 +1216,18 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
 
 // Closes an integration that has not reached its update intent, so a new launch of the task may start. The launch actor,
 // or the task's coordinator or PO as origin's ledger names them (DH-1344), closes it, and only once Archon, read through
-// the home that owns the run, shows the run has ended. Nothing outside this machine changes: no ref is moved, no
-// receipt is written, and the candidate and its evidence stay as they are. Once an intent exists the target may have
-// moved, so such an integration is finished or reconciled, never closed.
+// the home that owns the run, shows the run has ended, or every engine home says it does not hold it (DH-3159). Nothing outside this machine
+// changes: no ref is moved, no receipt is written, and the candidate and its evidence stay as they are. Once an intent
+// exists the target may have moved, so such an integration is finished or reconciled, never closed.
 export function closeIntegrate(project, runId, actor) {
-  const detail = withRunHome(project, runId, () => archonJson(project, ['workflow', 'get', runId]));
+  let detail;
+  try { detail = withRunHome(project, runId, () => archonJson(project, ['workflow', 'get', runId])); }
+  catch (e) {
+    const { forgotten, silent } = forgottenRun(project, runId);
+    if (silent) throw new Refusal('engine-silent', `the engine home ${silent} gave no answer about run ${runId}, so the run may still go on there; nothing was closed. Close it once that home answers`);
+    if (!forgotten) throw e;
+    detail = { status: 'forgotten' };
+  }
   const message = String(detail.user_message ?? '').trim();
   const first = loadJournal(project, runId, message);
   return withLock(targetLock(project, first.j.integration), () => {
@@ -1230,10 +1250,11 @@ export function closeIntegrate(project, runId, actor) {
 // The readiness sweep an upgrade runs once it activated or found the release current: a refused integration that never
 // reached its update intent is closed, so it cannot block a new launch, and every other open journal is named with the
 // command that finishes it. An upgrade is not the launch actor, and a refusal before intent moved nothing, so the close
-// takes the target lock and reads the journal again rather than asking Archon. A journal an older release left before
-// intent is closed as abandoned only when the ledger shows its task DONE and the Archon home that owns its run shows the
-// run ended (DH-1344); one no home holds stays. A journal it cannot read is named and left in place. Each outcome is one
-// line; nothing here fails the upgrade.
+// takes the target lock and reads the journal again. It asks Archon only while the base branch is there (DH-3159): the
+// branch goes with the journal once its run has ended or no home knows it, and a run still going keeps both. A journal an
+// older release left before intent is closed as abandoned only when the ledger shows its task DONE and the Archon home
+// that owns its run shows the run ended (DH-1344); one no home holds stays. A journal it cannot read is named and left in
+// place. Each outcome is one line; nothing here fails the upgrade.
 export function readyIntegrations(project) {
   const lines = [];
   for (const { file, j, error } of journalFiles(project)) {
@@ -1249,19 +1270,23 @@ export function readyIntegrations(project) {
     const finish = j.run ? `hb run --check ${j.run} --as ${actor}`
       : j.launch ? `hb run --recover-launch ${j.launch} --as ${actor}` : `inspect ${name}`;
     if (j.phase === 'done' || code === 'closed') continue;
-    if (code && code !== 'closed' && PHASES.includes(from) && PHASES.indexOf(from) < PHASES.indexOf('intent')) {
+    if (code && beforeIntent(j)) {
+      const left = j.base && git(project, 'rev-parse', '--verify', '--quiet', `refs/heads/${j.base}`).ok;
+      const status = left && j.run ? statusOf(project, j.run) ?? (forgottenRun(project, j.run).forgotten ? 'forgotten' : null) : null;
+      if (UNFINISHED_RUN.includes(status)) { lines.push(`integration journal ${id} is ${state} and its run is still ${status}; left open: once the run has ended, finish it with ${finish}.`); continue; }
       let closed = false, failure = null;
       try {
         withLock(targetLock(project, j.integration), () => {
           const at = { file, j: readJson(file) };
-          if (at.j.phase !== 'refused' || at.j.refusal?.code !== code) return;
-          if (!PHASES.includes(at.j.refusal?.from) || PHASES.indexOf(at.j.refusal.from) >= PHASES.indexOf('intent')) return;
+          if (at.j.phase !== 'refused' || at.j.refusal?.code !== code || !beforeIntent(at.j)) return;
+          dropBase(project, at.j, status);
           mark('closed', `closed by hb upgrade at ${from}, where it was refused [${code}]; ${j.integration} was not changed and no receipt was written`, at);
           closed = true;
         });
       } catch (e) { failure = e.message; }
+      const kept = left && !status ? ` Its base branch ${j.base} stays, because ${j.run ? 'no engine home told how its run ended' : 'the journal names no run'}; once no run uses it, remove it with: git branch -D ${j.base}.` : '';
       lines.push(closed
-        ? `integration journal ${id} closed: it was ${state}, before intent, so a new launch may start.`
+        ? `integration journal ${id} closed: it was ${state}, before intent, so a new launch may start.${kept}`
         : failure
           ? `integration journal ${id} could not be closed (${failure}); it is ${state}: finish it with ${finish}.`
           : `integration journal ${id} changed while it was read; it is left: check it with ${finish}.`);
@@ -1279,23 +1304,29 @@ export function readyIntegrations(project) {
   return lines;
 }
 
+// The status of a run in the home that owns it, or null when none answers for it.
+function statusOf(project, runId) {
+  try {
+    const home = runHomeFor(project, runId);
+    return (home && withArchonHome(home, () => archonJson(project, ['workflow', 'get', runId])).status) || null;
+  } catch { return null; }
+}
+
 // Closes a journal before intent whose task the ledger shows DONE and whose run has ended in the Archon home that owns
 // it, under the target lock with the journal read again. Any failed read, or a run no known home holds, leaves it.
 // Returns { closed, reason, coordinator }: the coordinator the ledger names, for the advice on a journal left open.
 function abandoned(project, file, j) {
-  let show, coordinator, status;
+  let show, coordinator;
   try { show = taskScript(project, ['show', j.task, '--json']); coordinator = rolesOf(show)[0] ?? null; } catch { return {}; }
   if (show.derived?.stage !== 'DONE') return { coordinator };
-  try {
-    const home = runHomeFor(project, j.run);
-    status = home && withArchonHome(home, () => archonJson(project, ['workflow', 'get', j.run])).status;
-  } catch { return { coordinator }; }
-  if (typeof status !== 'string' || !status || UNFINISHED_RUN.includes(status)) return { coordinator };
+  const status = statusOf(project, j.run);
+  if (!status || UNFINISHED_RUN.includes(status)) return { coordinator };
   const reason = `abandoned by hb upgrade: task ${j.task} is DONE and run ${j.run} is ${status}`;
   try {
     return withLock(targetLock(project, j.integration), () => {
       const at = { file, j: readJson(file) };
       if (at.j.run !== j.run || at.j.phase !== j.phase) return { coordinator };
+      dropBase(project, at.j, status);
       mark('closed', reason, at);
       return { closed: true, reason };
     });

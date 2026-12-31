@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { git } from './backlog-helpers.mjs';
 import { COORD, archon as archonBin, fixture, hb, integrate, journal, journalDir, runs, untilSupervisorsEnd, useArchon, verifies } from './integrate-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { readyIntegrations } from '../src/integrate.mjs';
 
 const START = ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD];
@@ -158,6 +159,8 @@ async function cutOff(t) {
   const a = adrift(t);
   const signals = new EventEmitter();
   const { run } = await integrate(a.p, COORD, { signals, onNamed: () => setImmediate(() => signals.emit('SIGTERM')) });
+  // The home a real engine makes for the run it starts.
+  fs.mkdirSync(engineHome(path.basename(path.dirname(archonBin))), { recursive: true });
   const file = path.join(journalDir(a.p), `${run}.json`);
   const read = () => fs.readFileSync(file, 'utf8');
   const saved = read(), { base } = journal(a.p, run);

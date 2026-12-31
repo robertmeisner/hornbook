@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction', 'upgrade-accepted', 'repair-owed']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction', 'repair-owed', 'upgrade-accepted']);
 // The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
 // of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
 // model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.

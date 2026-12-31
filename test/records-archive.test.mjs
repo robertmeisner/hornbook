@@ -125,6 +125,21 @@ test('--yes archives each eligible run, indexes it and removes only its original
   assert.deepEqual(Object.fromEntries(Object.entries(after).filter(([p]) => !p.startsWith(dir) && !p.endsWith('runs.jsonl'))), kept);
 });
 
+// DH-3180: tar on macOS stops at the end mark, so the padding behind it can meet a closed pipe.
+test('a test archive is unpacked whole although tar ends before its input does', { skip: process.platform === 'win32' && 'a script cannot stand in for tar on Windows' }, (t) => {
+  const [from, to, bin] = ['from', 'to', 'bin'].map((name) => { const dir = path.join(TEST_TMP, 'early-end', name); fs.mkdirSync(dir, { recursive: true }); return dir; });
+  fs.writeFileSync(path.join(from, 'a.txt'), 'whole\n');
+  const archive = execFileSync('tar', ['-cf', '-', 'a.txt'], { cwd: from });
+  const real = execFileSync('/bin/sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'tar'), `#!/bin/sh\nhead -c ${archive.length} | '${real}' "$@"\n`, { mode: 0o755 });
+  const PATH = process.env.PATH;
+  t.after(() => { process.env.PATH = PATH; });
+  process.env.PATH = bin + path.delimiter + PATH;
+  extractArchive(to, Buffer.concat([archive, Buffer.alloc(4 * 1024 * 1024)]));
+  assert.deepEqual(fs.readdirSync(to), ['a.txt']);
+  assert.equal(fs.readFileSync(path.join(to, 'a.txt'), 'utf8'), 'whole\n');
+});
+
 test('the archive stays out of git status in a project with the generated ignore file', () => {
   const f = fixture({ gitRepo: true });
   const status = () => execFileSync('git', ['status', '--porcelain'], { cwd: f.project, encoding: 'utf8', windowsHide: true });

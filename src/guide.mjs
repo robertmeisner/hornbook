@@ -157,6 +157,10 @@ export function readGuidePage(name) {
   const [file, ...rest] = name.split('#');
   const page = file.split(/[\\/]/).at(-1).replace(/\.md$/, '');
   const docs = path.join(builderRoot, 'docs');
+  // A copy of hb kept for runs may lack the guide (src/host.mjs): that is no wrong page name.
+  if (!exists(path.join(docs, 'guide.md'))) {
+    throw Object.assign(new Error(`this copy of hb (${builderRoot}) came without the user guide; a complete one prints the page: git clone https://github.com/robertmeisner/hornbook ../hornbook, then node ../hornbook/bin/hb.mjs guide ${name}`), { oneLine: true });
+  }
   const topics = pageFiles(path.join(docs, 'guide'));
   const pages = new Map(['guide.md', ...topics.map((f) => `guide/${f}`)].map((rel) => [path.basename(rel, '.md'), rel]));
   if (!pages.has(page)) {

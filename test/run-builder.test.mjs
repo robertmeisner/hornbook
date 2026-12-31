@@ -65,4 +65,11 @@ test('DH-3173: a workflow step reads the guide from the copy of hb it gets', asy
   assert.equal(print('soak'), readGuidePage('soak'), 'a page');
   assert.equal(print('models#spend-limits'), readGuidePage('models#spend-limits'), 'a section, through the hb on the PATH of a step');
   assert.equal(print('guide'), readGuidePage('guide'), 'the index');
+
+  // A copy without the guide says that, not that the page does not exist.
+  fs.rmSync(path.join(host, 'docs'), { recursive: true });
+  const bare = spawnSync(process.execPath, [env.HB_CLI, 'guide', 'soak'], { cwd: project, encoding: 'utf8', env, windowsHide: true });
+  assert.equal(bare.status, 1);
+  assert.match(bare.stderr, /came without the user guide; .*git clone .*bin\/hb\.mjs guide soak/);
+  assert.doesNotMatch(bare.stderr, /has no page/);
 });

@@ -54,8 +54,8 @@ function gitBytes(cwd, ...args) {
   return r.stdout;
 }
 
-function revisionFiles(repo, builder) {
-  const data = gitBytes(repo, 'ls-tree', '-r', '-z', builder.revision, '--', 'bin', 'src', 'components/backlog/lib', 'package.json');
+function revisionFiles(repo, builder, paths = ['bin', 'src', 'components/backlog/lib', 'package.json']) {
+  const data = gitBytes(repo, 'ls-tree', '-r', '-z', builder.revision, '--', ...paths);
   return data.toString('utf8').split('\0').filter(Boolean).map((line) => {
     const m = /^(100644|100755) blob ([a-f0-9]{40,64})\t(.+)$/.exec(line);
     if (!m) throw new Error('recorded revision contains an unsupported host file');
@@ -103,7 +103,44 @@ export function hostPath(builder, env = process.env) {
   return path.join(storeDir(env), 'hosts', fullHash(builder) ? builder.hostFingerprint : `revision-${builder.revision}-${builder.fingerprint}`);
 }
 
+const holds = (source, builder) => {
+  if (!fullHash(builder)) return false;
+  try { verifyHost(source, builder); return true; } catch { return false; }
+};
+
+// The user guide goes along with a copy, because a workflow step's hb is that copy (DH-3173). hostFiles leaves it out, so
+// recorded fingerprints hold and a copy from before gets it here. The pages are those of the code the copy holds: the source's
+// own, or those of the recorded revision. A copy that cannot get them still works, and `hb guide <page>` says what it lacks.
+const GUIDE = ['docs/guide.md', 'docs/guide'];
+function bringGuide(source, builder, dest) {
+  if (fs.existsSync(path.join(dest, GUIDE[0]))) return;
+  let temp;
+  try {
+    temp = fs.mkdtempSync(path.toNamespacedPath(path.join(path.dirname(dest), '.import-')));
+    if (holds(source, builder)) {
+      for (const rel of GUIDE) fs.cpSync(path.join(source, rel), path.join(temp, rel), { recursive: true });
+    } else {
+      const repo = git(source, 'rev-parse', '--absolute-git-dir').stdout.trim();
+      for (const { hash, file } of revisionFiles(repo, builder, GUIDE)) {
+        fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+        fs.writeFileSync(path.join(temp, file), gitBytes(repo, 'cat-file', 'blob', hash));
+      }
+    }
+    if (process.platform !== 'win32') for (const file of walk(temp)) fs.chmodSync(path.join(temp, file), 0o444);
+    fs.renameSync(path.join(temp, 'docs'), path.join(dest, 'docs'));
+  } catch { /* No pages in the source, a read-only store, or another hb was first. */ } finally {
+    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+// Makes the copy of the recorded hb ready: imports it when it is not there, verifies it, and gives it the guide.
 export function importHost(source, builder, env = process.env) {
+  const dest = importCode(source, builder, env);
+  bringGuide(source, builder, dest);
+  return dest;
+}
+
+function importCode(source, builder, env) {
   if (!fullHash(builder) && !revision(builder)) throw new Error(`release has no complete host fingerprint or recorded revision; ${recovery}`);
   const parent = path.join(storeDir(env), 'hosts');
   const dest = hostPath(builder, env);
@@ -111,9 +148,7 @@ export function importHost(source, builder, env = process.env) {
   if (fs.existsSync(dest)) return verifyHost(dest, builder);
   const temp = fs.mkdtempSync(path.toNamespacedPath(path.join(parent, '.import-')));
   try {
-    let matching = false;
-    if (fullHash(builder)) { try { verifyHost(source, builder); matching = true; } catch { /* Try the recorded local revision. */ } }
-    if (matching) {
+    if (holds(source, builder)) {
       for (const file of hostFiles(source)) copyFile(path.join(source, file), path.join(temp, file));
     } else {
       if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);

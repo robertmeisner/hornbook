@@ -56,6 +56,42 @@ test('imports and rechecks the complete host, including paths with spaces', (t) 
 });
 
 
+test('DH-3173: a copy brings the guide of its own code, outside its fingerprint', () => {
+  const source = path.join(root, 'guide source');
+  const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true }); fs.writeFileSync(path.join(source, f), text); };
+  const git = (...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: source, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) write(f, f);
+  const code = walk(source);
+  const pages = ['docs/guide.md', 'docs/guide/runs.md'];
+  for (const f of pages) write(f, 'recorded');
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'fixture');
+  const builder = { hostFingerprint: treeHash(source, code), fingerprint: treeHash(source, code.filter((f) => !f.startsWith('components/'))), revision: git('rev-parse', 'HEAD') };
+  const env = { HB_HOME: path.join(root, 'guide home') };
+  const read = (host) => pages.map((f) => fs.readFileSync(path.join(host, f), 'utf8'));
+  const host = importHost(source, builder, env);
+  assert.deepEqual(read(host), ['recorded', 'recorded']);
+  assert.deepEqual(walk(host), [...code, ...pages].sort());
+
+  // Its fingerprint holds without the pages, and a copy from before gets those of its own revision when the source moved on.
+  fs.rmSync(path.join(host, 'docs'), { recursive: true });
+  assert.equal(verifyHost(host, builder), host);
+  write('src/util.mjs', 'later');
+  for (const f of pages) write(f, 'later');
+  importHost(source, builder, env);
+  assert.deepEqual(read(host), ['recorded', 'recorded']);
+
+  // Without a source for the pages the copy still works, and nothing stays behind in the store.
+  fs.rmSync(path.join(host, 'docs'), { recursive: true });
+  assert.equal(importHost(host, builder, env), host);
+  assert.deepEqual(fs.readdirSync(path.dirname(host)), [path.basename(host)]);
+});
+
 test('retains the complete host from a locally recorded legacy revision', (t) => {
   const source = path.join(root, 'recorded source');
   fs.mkdirSync(source);
@@ -85,7 +121,8 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   cp.spawnSync = function spawnSync(command, args, options) {
     const directory = args[args.indexOf('--git-dir') + 1];
     const repo = path.resolve(options.cwd ?? process.cwd(), directory);
-    calls.push({ args, options, repo, target: fs.existsSync(repo) && fs.realpathSync(repo) });
+    // The question to the source itself, for the guide's pages, opens no store.
+    if (path.resolve(options.cwd ?? '.') !== source) calls.push({ args, options, repo, target: fs.existsSync(repo) && fs.realpathSync(repo) });
     return originalSpawnSync.call(this, command, args, options);
   };
   syncBuiltinESMExports();

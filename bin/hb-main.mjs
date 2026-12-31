@@ -413,12 +413,6 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     } };
   }
 
-  function hostSnapshot(builder) {
-    const snapshot = hostPath(builder);
-    if (!exists(snapshot)) return importHost(builderRoot, builder);
-    return verifyHost(snapshot, builder);
-  }
-
   // The parser of the host recorded for the release, so an older release is read the way its own builder wrote it. The
   // snapshot is verified before its code is loaded, so what parses is the code the release names.
   async function hostParser(snapshot, release) {
@@ -433,7 +427,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   }
 
   async function verifiedHost(bound) {
-    const snapshot = hostSnapshot(bound.builder);
+    const snapshot = importHost(builderRoot, bound.builder);
     releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
     return snapshot;
   }

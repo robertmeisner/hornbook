@@ -47,7 +47,7 @@ function checkOrientation(projectDir, name, rest, flags, session, active, metric
     if (listError) console.error(`hb: ${listError}; the command goes on`);
   }
   let gateIdentity = me;
-  if (['run', 'deliver', 'lane'].includes(name)) {
+  if (['run', 'deliver', 'lane', 'guide'].includes(name)) {
     try {
       const bound = hostRelease(projectDir);
       const snapshot = hostPath(bound.builder);

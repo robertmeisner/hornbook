@@ -1,7 +1,7 @@
 import { decisionOf } from './acceptance.mjs';
 import { stamp } from './format.mjs';
 import { git } from './ledger.mjs';
-import { countedReceipts, decider, snapshotFile } from './state.mjs';
+import { countedReceipts, decider, deriveTask, snapshotFile } from './state.mjs';
 
 const delivery = new Set(['claim', 'heartbeat', 'run', 'review', 'recheck', 'adjudication', 'verify', 'owner-decision', 'release', 'fast-lane-diff']);
 const requireThat = (ok, reason) => { if (!ok) throw new Error(reason); };
@@ -31,7 +31,9 @@ function accepted(model, id, branch) {
 export function compare(base, source, shared, files, report, authorized) {
   const changes = new Map(), expected = new Map();
   const { branch, blocked, omitted, retained, transfer } = report;
-  const incoming = new Map();
+  const incoming = new Map(), memo = new Map();
+  // Read from the evidence: an older release may have set the card of a finished task back in the common history (DH-3153).
+  const finished = id => base.tasks.has(id) && deriveTask(base, id, { repo: base.root, memo, historical: true }).stage === 'DONE';
   for (const [file, text] of source.files) {
     if (base.files.get(file) === text) continue;
     if (file.startsWith('receipts/') && !file.startsWith('receipts/_global/')) {
@@ -42,7 +44,7 @@ export function compare(base, source, shared, files, report, authorized) {
   }
   for (const [id, task] of source.tasks) {
     const old = base.tasks.get(id);
-    if (!incoming.has(id) && old?.raw !== task.raw && task.meta.status === 'DONE' && old?.meta.status !== 'DONE')
+    if (!incoming.has(id) && old?.raw !== task.raw && task.meta.status === 'DONE' && !finished(id))
       blocked.push(`${id}: completed card without acceptance evidence`);
     if (task.sections.notes && task.sections.notes !== old?.sections.notes) omitted.push(`${id}: isolated notes`);
     if (!incoming.has(id) && old?.version !== task.version) omitted.push(`${id}: isolated task text`);
@@ -56,7 +58,7 @@ export function compare(base, source, shared, files, report, authorized) {
       const added = receipts.filter(r => paths.includes(r.file));
       requireThat(added.length === paths.length, 'invalid receipt or task identity');
       const old = base.tasks.get(id);
-      if (old?.meta.status === 'DONE' && s.meta.status === 'DONE' && old.version === s.version
+      if (old?.version === s.version && s.meta.status === 'DONE' && finished(id)
         && added.every(r => ['handover', 'delegation', 'appointment'].includes(r.type))) {
         omitted.push(`${id}: isolated role grants`);
         continue;

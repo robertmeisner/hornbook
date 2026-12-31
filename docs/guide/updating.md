@@ -174,7 +174,7 @@ Three answers are new:
 
 - A cancel can find that Archon is still stopping the run. hb waits up to half a minute and otherwise asks you to give the same command again ([cancelling such a run](runs.md#a-run-archon-is-still-stopping)).
 - A start that somebody withdraws while it waits ends with that reason, like any other refused start.
-- A `WEB_UI_ORIGIN` without `http://` or `https://` in hb's environment is refused before the console starts. Write the whole address, such as `https://console.example.org`.
+- A `WEB_UI_ORIGIN` without `http://` or `https://` in hb's environment is refused before the console starts. Write the whole address, such as `https://console.example.org`, or with `http://` when you open the console without encryption.
 
 #### When the new release reads a task at another stage
 

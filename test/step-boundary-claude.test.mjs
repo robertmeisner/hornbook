@@ -493,12 +493,12 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
   assert.equal(ok.doctor, READY);
   assert.equal(ok.preflight, ok.doctor);
 
-  // A version hb could not read is told at the launch too, before it goes on to read the task.
+  // A version hb could not read is told at the launch too, which ends here for want of an installed Archon.
   if (process.platform !== 'win32') {
     const silent = { ...ready, [CLAUDE_BIN_VAR]: claudeOf('claude-mute') };
     const said = [];
     const log = t.mock.method(console, 'error', (line) => said.push(line));
-    try { assert.match(launch(silent, seam), /cannot fetch authoritative refs/); } finally { log.mock.restore(); }
+    try { assert.match(launch(silent, seam), /Archon is not installed/); } finally { log.mock.restore(); }
     assert.deepEqual([lines(silent).doctor, lines(silent).preflight, said.find((l) => l.startsWith('step boundary:'))], Array(3).fill(READY + UNKNOWN));
   }
 

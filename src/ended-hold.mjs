@@ -5,10 +5,12 @@ import fs from 'node:fs';
 
 const ENDED = ['completed', 'failed', 'cancelled'];
 
-// The words before the command are short: the pump keeps 300 characters of a start's failure.
 export const HOLD_ADVICE = 'stop the processes it left, then withdraw its hold: ';
 export const endedHold = ({ run, status }, what, bin, home) =>
   `an ended run (${status}) holds ${what}; ${HOLD_ADVICE}${home ? `ARCHON_HOME="${home}" ` : ''}"${bin}" hold withdraw --run ${run} and start again; hb withdraws no hold itself`;
+
+// A failure as the pump tells it: its first 300 characters, and on to the end of the command above, which a person copies.
+export const shortFailure = (text) => text.slice(0, Math.max(300, text.match(/^.*? hold withdraw --run [\w-]+/s)?.[0].length ?? 0));
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 // The folder a start asked for: the adopted run's, the project's own, or the worktree of its branch.

@@ -391,6 +391,9 @@ export function cutOffLoss(project, id, { before = false, checked = false } = {}
 // still starting is asked for again for START_CANCEL_MS on a person's cancel; one that has not begun then gives `starting`.
 const START_CANCEL_MS = 30000;
 export const stillStopping = (id) => `Archon is still stopping run ${id}; hb left the run and its folder alone; give hb run --cancel ${id} again in a moment`;
+// Whether hb left this run while Archon was still stopping it, and nobody started it again since. The repeated command then
+// asks Archon itself: the supervisor or the foreground command that asked first has ended by then.
+export const leftStopping = (project, id) => journalLines(project).findLast((r) => r.run === id && (r.launch || r.leftStopping))?.leftStopping === true;
 export function cancelRun(bin, project, id, env, timeout, { explicit = false, wait = pauseMs } = {}) {
   let note = '';
   try {
@@ -425,7 +428,10 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
       wait(2000);
       status = read() ?? status;
     }
-    if (!TERMINAL_RUN.includes(status)) return { status, text: appendAdvice(stillStopping(id), note), stopping: true };
+    if (!TERMINAL_RUN.includes(status)) {
+      try { if (!leftStopping(project, id)) appendRunsLine(project, { run: id, leftStopping: true, at: new Date().toISOString() }); } catch { /* the answer below is true all the same */ }
+      return { status, text: appendAdvice(stillStopping(id), note), stopping: true };
+    }
   }
   const ownerless = cancel?.code === 'no_owner_answered' && ACTIVE.includes(status)
     && ownerGone(archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env));

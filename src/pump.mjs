@@ -34,6 +34,7 @@ import { runsElsewhere } from './run-elsewhere.mjs';
 import { ACTIVE, activeRelease, archonJson, goneAnswer, ownerGone, resumeFirst, waitCommand } from './archon.mjs';
 import { adjudicationReceipt } from './run-proposal.mjs';
 import { releaseStaleRun } from './run-cancel.mjs';
+import { shortFailure } from './ended-hold.mjs';
 import { resolveTaskLaunch } from './run-start.mjs';
 import { checkProfileSelection } from './run-prepare.mjs';
 import { economyStart, printedEffort, workflowSteps } from './run-effort.mjs';
@@ -537,7 +538,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         if (!open.length) {
           if (once(`answer:${r.id}`)) {
             try { await io.answer(r.id); say(`answered run ${r.id}${of(r)}: every item already had a recorded answer, and the same run continues`); }
-            catch (e) { needOnce([r.task], `answer:${r.id}:refused`, `run ${r.id}${of(r)} has every item answered, but the answer was refused: ${String(e.message).slice(0, 300)}; inspect it with hb run --check ${r.id} --as ${actor}`); }
+            catch (e) { needOnce([r.task], `answer:${r.id}:refused`, `run ${r.id}${of(r)} has every item answered, but the answer was refused: ${shortFailure(String(e.message))}; inspect it with hb run --check ${r.id} --as ${actor}`); }
           }
         } else {
           need([r.task], `decision:${r.id}`, `run ${r.id}${of(r)} is paused for a coordinator decision: ${open.join('; ')}; record each answer with hb task interpret ${decision.task ?? '<task>'} --run ${r.id} --question '<item>' --as <po> (then --criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>'), then continue with hb run --answer ${r.id} --as ${actor}`, { kind: 'run-decision' });
@@ -719,7 +720,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return false;
     }
     if (!s?.noWork) detail.startError = why;
-    if (!quiet && !s?.noWork && !conflicts.has(task)) needOnce([task], `start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
+    if (!quiet && !s?.noWork && !conflicts.has(task)) needOnce([task], `start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${shortFailure(why)}`);
     return false;
   };
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
@@ -756,7 +757,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (result !== false) return;
     entry.named = true;
     if (detail.possibleRun) return;
-    needOnce([task], `claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(detail.startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
+    needOnce([task], `claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${shortFailure(String(detail.startError ?? 'no work'))}; ${handSteps(task)}`);
   };
   const inTurn = (...args) => dispatch(false, ...args);
   let runListWait = false;
@@ -989,7 +990,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       try {
         out = await launch(() => io.handoff(src.run));
         if (out === FULL) { memo.tried.delete(`handoff:${src.run}`); break; }
-      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`, wf); needOnce([src.task], `handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`, wf); needOnce([src.task], `handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${shortFailure(String(e.message))}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
       if (out?.state === 'started' && out.successor) {
         say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
         runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
@@ -1094,7 +1095,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const result = await startBuild(n.id, { receipt }, true, detail);
       const { startError } = detail;
       if ([WAITING, HELD, FULL, QUOTA, BLOCKED].includes(result)) memo.tried.delete(`restart:${lastBuild.id}`);
-      else if (result !== true && startError) needOnce([n.id], `restart:${lastBuild.id}`, `the build of ${n.id} after its released run ${lastBuild.id} did not start: ${startError.slice(0, 300)}; start it with hb run hornbook-task --task ${n.id}${onProfile} --as ${actor}`);
+      else if (result !== true && startError) needOnce([n.id], `restart:${lastBuild.id}`, `the build of ${n.id} after its released run ${lastBuild.id} did not start: ${shortFailure(startError)}; start it with hb run hornbook-task --task ${n.id}${onProfile} --as ${actor}`);
       continue;
     }
     if (n.stage === 'REVIEW' && await weighRecheck(n)) continue;
@@ -1148,7 +1149,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         let out;
         try { out = await launch(() => io.resume(ended.id)); }
         catch (e) {
-          needOnce([n.id], `resume:${ended.id}:refused`, `run ${ended.id} of ${n.id} has every coordinator item answered, but its resume was refused: ${String(e.message).slice(0, 300)}; run it by hand with hb run --resume ${ended.id} --as ${actor}`);
+          needOnce([n.id], `resume:${ended.id}:refused`, `run ${ended.id} of ${n.id} has every coordinator item answered, but its resume was refused: ${shortFailure(String(e.message))}; run it by hand with hb run --resume ${ended.id} --as ${actor}`);
           continue;
         }
         // The try is given back (DH-3086).
@@ -1468,7 +1469,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else if (!s?.noWork) {
         holdAnswer(null, 'the delivery retrospective that answered without a run');
-        need(NO_TASK, `start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO}${onProfile} --as ${actor}`);
+        need(NO_TASK, `start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${shortFailure(String(s?.error ?? 'no reason given'))}; start it with hb run ${RETRO}${onProfile} --as ${actor}`);
       }
     }
   }
@@ -1669,7 +1670,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     const detail = {};
     const result = await started(`build (${failing})`, 'hornbook-task', task, { quiet: true, detail });
     if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
-    else if (result !== true && !detail.possibleRun) needOnce([task], key, `the build of ${task} did not start (${failing}): ${String(detail.startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
+    else if (result !== true && !detail.possibleRun) needOnce([task], key, `the build of ${task} did not start (${failing}): ${shortFailure(String(detail.startError ?? 'no work'))}; start it with ${next}`);
   }
 
   // DH-1865: under pumpConfirm, for a task at REVIEW whose newest run among builds, code rechecks and code adjudications

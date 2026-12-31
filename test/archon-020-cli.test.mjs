@@ -330,10 +330,10 @@ test('the command hb advises for a run Archon is still stopping works without a 
   };
   t.after(() => fs.rmSync(journal, { force: true }));
   const still = `Archon is still stopping run ${id}; hb left the run and its folder alone; give hb run --cancel ${id} again in a moment`;
-  for (const [name, status, workflow, lines, first] of [
-    ['a spend stop of a detached run', 'running', 'demo', [launched], stop],
-    ['a signal to a foreground run', 'running', 'demo', [], stop],
-    ['a cancel of a paused run', 'paused', 'hornbook-task', [launched], command],
+  for (const [name, status, workflow, lines, first, cancelledBy] of [
+    ['a spend stop of a detached run', 'running', 'demo', [launched], stop, []],
+    ['a signal to a foreground run', 'running', 'demo', [], stop, []],
+    ['a cancel of a paused run', 'paused', 'hornbook-task', [launched], command, ['claude:test']],
   ]) {
     begin(status, workflow, lines);
     assert.equal(await first(), still, name);
@@ -343,6 +343,8 @@ test('the command hb advises for a run Archon is still stopping works without a 
     writeFile(path.join(TEST_TMP, 'cancel.stopping'), '0');
     assert.equal(await command(), 'cancelled', name);
     assert.equal(asked('abandon'), 0, name);
+    // The journal names a person only for a cancel a person asked for first.
+    assert.deepEqual(fs.readFileSync(journal, 'utf8').trim().split('\n').map(line => JSON.parse(line).cancelledBy).filter(Boolean), cancelledBy, name);
   }
   // A run hb never left stopping, or one started again since, still belongs to whoever started it.
   for (const again of [[], [launched]]) {

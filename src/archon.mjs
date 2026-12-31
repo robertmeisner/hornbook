@@ -562,9 +562,13 @@ export function consoleChild(project, port, { spawnImpl = startUiProcess, env, d
   const file = statePath(project, 'ui.json');
   const childEnv = { ...(env ?? archonEnv(release)) };
   // Archon answers every website open in the browser when this is unset, empty or *, so the console names its own address (DH-3106).
-  if (['', '*'].includes(childEnv.WEB_UI_ORIGIN ?? '')) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
+  childEnv.WEB_UI_ORIGIN = (childEnv.WEB_UI_ORIGIN ?? '').trim();
+  if (['', '*'].includes(childEnv.WEB_UI_ORIGIN)) childEnv.WEB_UI_ORIGIN = `http://127.0.0.1:${port || 3090}`;
   // With another form the console refuses its own page, so nothing is started (DH-3135).
-  if (!/^https?:\/\//i.test(childEnv.WEB_UI_ORIGIN)) throw new Error(`WEB_UI_ORIGIN is "${childEnv.WEB_UI_ORIGIN}", which does not begin with http:// or https://, so the console was not started; set it to the address with its scheme, such as https://${childEnv.WEB_UI_ORIGIN.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')}`);
+  if (!/^https?:\/\//i.test(childEnv.WEB_UI_ORIGIN)) {
+    const address = childEnv.WEB_UI_ORIGIN.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    throw new Error(`WEB_UI_ORIGIN is "${childEnv.WEB_UI_ORIGIN}", which does not begin with http:// or https://, so the console was not started; set it to the address with its scheme: https://${address}, or http://${address} when it is opened without encryption`);
+  }
   childEnv.BUN_OPTIONS = withConsoleGuard(childEnv.BUN_OPTIONS, childEnv.HOST, childEnv.WEB_UI_ORIGIN);
   const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: childEnv, stdio: 'inherit', windowsHide: true, ...(detached && { detached: true }) });
   // A start record identifies this project, the release and pin it resolved, its engine home, and the process on this

@@ -258,8 +258,9 @@ export function protectedSelection(project, task, head, covered, script) {
 
 function prepareProtectedRun(project, workflow, options) {
   validateProtectedForm(workflow, options);
-  const decision = protectedAdmission(project);
+  const decision = protectedAdmission(project, process.env, options.admission);
   if (!decision.available) throw new Error(boundaryLine(decision));
+  if (decision.note) console.error(boundaryLine(decision));
   const { release, dir, approved, baseline, step } = decision;
   const selection = protectedSelection(project, options.task, options.head, undefined, path.join(dir, 'bin/task.mjs'));
   if (selection.condition === 'PAUSED') throw new Error(`${options.task} is paused; nothing to recheck`);
@@ -345,7 +346,7 @@ export function continuedSignInStop(project, { detail, profile, env, claudeConfi
   try { return signInStop(workflowSteps(project, detail.workflow_name, activeRelease(project)), { project, env, profile: !!profile, folder: namedFolder(config) }); } catch { return null; }
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile, overrideQuota } = {}) {
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile, overrideQuota, admission } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
   // A protected recheck keeps its own dedicated account, so an explicit profile is refused before anything starts.
@@ -355,7 +356,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The protected recheck still reads origin only; its private route belongs to a later slice. hornbook-integrate lands on
   // the route's remote (DH-1075).
   if (route.key && requireStepBoundary) throw new Error('a protected recheck is unavailable on a private workflow route; nothing launched');
-  if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
+  if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId, admission });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
   if (kind === TRYOUT) checkTryoutStart(task, (args) => taskScript(project, args));

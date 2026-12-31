@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVE, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, goneAnswer, ownerGone, RUN_ID, runHomeFor, STATUS_READ_MS } from './archon.mjs';
 import { pausedAnswer, statusAsker } from './run-wait.mjs';
 import { checkSpend, liveLimits } from './run-costs.mjs';
-import { ABANDON_EFFECT, appendAdvice, cancelRun, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, leftoversIn, stillStopping, taskOf, unconfirmedCleanup } from './run-cancel.mjs';
+import { ABANDON_EFFECT, appendAdvice, cancelRun, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, leftoversIn, leftStopping, stillStopping, taskOf, unconfirmedCleanup } from './run-cancel.mjs';
 import { endedHold } from './ended-hold.mjs';
 import { giveUpInstead, prepareRecovery, TERMINAL_RUN } from './run-resume.mjs';
 import { resolveTaskLaunch } from './run-start.mjs';
@@ -82,7 +82,8 @@ function noSupervisor(project, run, actor, reason) {
 // Nobody listens on the supervisor's socket of a run started here (DH-2790): a paused build or groom is given up as its
 // supervisor would do it, in the home that holds it and under its record lock, so a resume, an answer or a check that
 // holds the run ends first and the status is read again after it. A run whose supervisor ended with a cancel Archon refused,
-// as it does for a run just being started, is asked for again (DH-2857). Any other run gets noSupervisor's answer.
+// as it does for a run just being started, is asked for again (DH-2857), and so is a run hb left while Archon was still
+// stopping it, which may have no launch line (DH-3135). Any other run gets noSupervisor's answer.
 async function giveUpUnwatched(project, run, launch, actor, reason) {
   const answer = () => noSupervisor(project, run, actor, reason);
   let found, bin, env;
@@ -91,7 +92,8 @@ async function giveUpUnwatched(project, run, launch, actor, reason) {
     bin = found?.bin ?? archonBin(project);
     env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
   } catch { return answer(); }
-  const cancelled = journalLines(project).some((r) => r.run === run && r.cancelLaunch === launch);
+  const left = leftStopping(project, run);
+  const cancelled = left || journalLines(project).some((r) => r.run === run && r.cancelLaunch === launch);
   const read = () => archonTry(bin, project, ['workflow', 'get', run, '--json'], STATUS_READ_MS, env);
   // Archon was still stopping it when an earlier cancel gave up waiting, and it has ended since (DH-3135).
   const { status: now } = (cancelled && read()) || {};
@@ -106,12 +108,12 @@ async function giveUpUnwatched(project, run, launch, actor, reason) {
   return withRecordLock(project, run, async () => {
     const detail = ours();
     if (detail?.status !== before.status) return noSupervisor(project, run, actor, `${reason}; run ${run} is no longer ${before.status}, so hb left it alone`);
-    // A build of an older task version is retired as well, so that route goes first.
-    const cleared = detail.status === 'paused' ? answer() : null;
+    // A build of an older task version is retired as well, so that route goes first, but not while Archon still stops the run.
+    const cleared = detail.status === 'paused' && !left ? answer() : null;
     if (cleared && !(cleared instanceof Error)) return cleared;
     const { status, text, starting, stopping } = cancelRun(bin, project, run, env, STATUS_READ_MS, { explicit: true });
     if (status === 'paused' && !stopping) return new Error(`${pausedAnswer(project, run, detail, found, actor, `${reason}; hb did not give the run up`)} ${text.replace(ABANDON_EFFECT, '')}`.trim());
-    if (status === 'cancelled' && !cancelled) appendRunsLine(project, { run, cancelLaunch: launch, cancelledBy: actor && actor !== '<you>' ? actor : 'name not supplied', at: new Date().toISOString() });
+    if ((status === 'cancelled' || stopping) && !cancelled) appendRunsLine(project, { run, cancelLaunch: launch, cancelledBy: actor && actor !== '<you>' ? actor : 'name not supplied', at: new Date().toISOString() });
     return cancelOutcome(run, status, cleanupResult(bin, project, run, env, STATUS_READ_MS), text, false, starting, stopping);
   });
 }
@@ -126,6 +128,7 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
   catch { return unsupervised(noSupervisor(project, run, actor, `no launch journal for this run${retire}`)); }
   const line = lines.at(-1);
+  if (!line && leftStopping(project, run)) return unsupervised(await giveUpUnwatched(project, run, null, actor, 'supervisor ownership is missing'));
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) return unsupervised(noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`));
   const { token } = line;
   const at = localSocket(token, { probe: true });

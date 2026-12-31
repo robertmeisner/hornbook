@@ -57,7 +57,7 @@ export const CLAUDE_MINIMUM = '2.1.327';
 // The version the program reports, or null when it cannot be read. It runs outside the review's namespace here, so it gets
 // a search path and no credential.
 export function claudeVersion(file, env) {
-  const { stdout } = spawnSync(file, ['--version'], { env: { PATH: env.PATH ?? process.env.PATH ?? '', DISABLE_AUTOUPDATER: '1' }, encoding: 'utf8', timeout: 5000, windowsHide: true });
+  const { stdout } = spawnSync(file, ['--version'], { env: { PATH: env.PATH ?? process.env.PATH ?? '', DISABLE_AUTOUPDATER: '1' }, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', windowsHide: true });
   const version = stdout?.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
   if (version && compareVersions(version, CLAUDE_MINIMUM) < 0) throw new Error(`${CLAUDE_BIN_VAR} is Claude Code ${version}; the protected recheck needs ${CLAUDE_MINIMUM} or newer`);
   return version;

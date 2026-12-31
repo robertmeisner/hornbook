@@ -27,7 +27,7 @@ hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as
 - a missing, blank or malformed key (a key is `sk-ant-` followed by letters, digits, `-` or `_`);
 - a key equal to an ordinary credential variable (`ANTHROPIC_API_KEY`, `CLAUDE_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) or to the key variable of one of the release's provider profiles (a Claude account's, or a Pi account's Anthropic variable), so a key you use elsewhere is never lent to a review;
 - a relative, missing, unreadable or group- or world-writable Claude executable;
-- a Claude executable older than 2.1.327: the reason names its version and the one needed. To read the version, hb runs the program with `--version`, without the key. When it gives none, nothing is refused, and the answer says that the version is unknown;
+- a Claude executable older than 2.1.327: the reason names its version and the one needed. To read the version, hb runs the program with `--version`, without the key. When it gives none, nothing is refused, and `hb doctor`, the preflight and the start of the review say that the version is unknown;
 - an explicit `--profile`: a protected recheck keeps its dedicated account, and there is no fallback to another provider or sign-in.
 
 ## The trust boundary

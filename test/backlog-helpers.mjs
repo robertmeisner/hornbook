@@ -6,6 +6,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
+import { lastFetch, recordFetch, recordGone } from '../components/backlog/lib/cache.mjs';
 import { setField } from '../components/backlog/lib/format.mjs';
 import { gitVersion } from '../src/git-version.mjs';
 import { statePath } from '../src/names.mjs';
@@ -258,6 +259,16 @@ export function snapshotCopyError({ name, from, to, cause, version }) {
   ].join('\n'));
 }
 
+// A kept project may be hours old, and hb trusts a fetch for 30 seconds and a missing branch for ten minutes, so a copy
+// would act differently from a project just made: the times hb kept in the clone become now. None is added.
+function renewTimes(clone) {
+  const common = path.join(clone, '.git');
+  const workflow = path.join(common, 'hb/workflow');
+  for (const route of [null, ...(fs.existsSync(workflow) ? fs.readdirSync(workflow) : [])]) if (lastFetch(common, route) !== null) recordFetch(common, route);
+  const gone = path.join(common, 'hb/gone-branches.json');
+  if (fs.existsSync(gone)) recordGone(common, Object.keys(JSON.parse(fs.readFileSync(gone, 'utf8'))).map((name) => [name, Date.now()]));
+}
+
 // Copies a snapshot's tree to `to` and points every clone and worktree at its new folder.
 function relocate(name, from, to) {
   // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime. FICLONE makes the copy a
@@ -265,6 +276,7 @@ function relocate(name, from, to) {
   fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE });
   try {
     for (const c of clones(to)) {
+      renewTimes(c);
       const config = path.join(c, '.git/config');
       const original = fs.readFileSync(config, 'utf8');
       let movedOrigin = false;

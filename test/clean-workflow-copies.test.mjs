@@ -1,5 +1,6 @@
 // DH-2320: hb clean lists the workflow copies Archon keeps for finished runs that can no longer be continued, with their
 // bytes, and removes them on --yes; copies a run may still need, another project's copies and the shared store stay.
+// DH-3140: so does the message folder a run's recorded message names, when its supervisor could not remove it.
 import { test } from 'node:test';
 import { esc } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { setEnv } from './archon-homes-fixture.mjs';
+import { prepareMessage } from '../src/run-preflight.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -181,4 +183,54 @@ test('AC5: a failed run listing stops hb clean --yes before it plans, and no cop
   fs.writeFileSync(path.join(f.home(ACTIVE), 'runs-fail'), '');
   assert.throws(() => cleanRemove(f.project), /^Error: Archon did not return every run of this project from its known homes$/);
   assert.ok(present(passed));
+});
+
+const folders = (r) => r.filter((i) => i.kind === 'message-folder');
+
+test('DH-3140: the message folder a run left behind is listed once the run is over and its result is recorded, and goes on --yes', (t) => {
+  const f = fixture(t);
+  const [passed, failed, open] = [1, 2, 3].map((k) => prepareMessage(`Backlog task DH-${k} (task-1)\nthe whole assignment\n`));
+  f.run(1, { v: OLD, user_message: passed.text });
+  f.run(2, { verdict: 'blocked', status: 'failed', working_path: f.project, user_message: failed.text });
+  f.run(3, { verdict: 'interrupted', status: 'running', user_message: open.text });
+  const plan = cleanPlan(f.project);
+  assert.deepEqual(new Map(folders(plan.remove).map((i) => [i.path, i.run])), new Map([[passed.dir, id(1)], [failed.dir, id(2)]]));
+  const text = formatClean(plan);
+  assert.match(text, new RegExp(`^remove message-folder ${esc(passed.dir)}: run ${esc(id(1))} ended`, 'm'), text);
+  assert.match(text, /^total: .*, 2 message folders\b.*; keep \d+ items$/m, text);
+  // The first run is listed as open again between the listing and its removal.
+  const r = cleanRemove(f.project, { beforeRemove: () => f.list(OLD, { id: id(1), workflow_name: 'hornbook-task', status: 'running', user_message: passed.text }) });
+  assert.deepEqual(folders(r.removed).map((i) => i.path), [failed.dir]);
+  assert.deepEqual(r.failed.map((i) => [i.path, i.reason]), [[passed.dir, `Archon lists run ${id(1)} as running since the listing`]]);
+  assert.deepEqual([passed, failed, open].map((m) => present(m.dir)), [true, false, true]);
+});
+
+test('DH-3140: a message folder that a run still needs, or that is not hb\'s own any more, stays after --yes with its reason', (t) => {
+  const f = fixture(t);
+  const rows = [
+    ['running', { status: 'running' }, /^Archon lists run \S+ as running$/],
+    ['paused', { verdict: 'interrupted', status: 'paused' }, /^Archon lists run \S+ as paused$/],
+    ['no recorded result', { verdict: null }, /^hb has not recorded a verdict for run /],
+    ['operator stop', { status: 'failed', metadata: { stop_reason: { reason: 'outcome_unknown' } } }, /has an unresolved operator stop/],
+    ['link', {}, /is a link/, (m) => { fs.renameSync(m.dir, `${m.dir}-real`); fs.symlinkSync(`${m.dir}-real`, m.dir, 'junction'); }],
+    ['another file', {}, /holds more than message\.md/, (m) => fs.writeFileSync(path.join(m.dir, 'notes.txt'), 'mine')],
+    ['another digest', {}, /message\.md .*digest/, (m) => fs.appendFileSync(m.file, 'changed')],
+    ['another name', {}, /not a message folder of hb/, (m) => {
+      const dir = path.join(path.dirname(m.dir), `my-notes-${path.basename(m.dir)}`);
+      fs.renameSync(m.dir, dir);
+      return { ...m, dir, text: m.text.replace(/ at .+$/, ` at ${path.join(dir, 'message.md').replaceAll('\\', '/')}`) };
+    }],
+  ].map(([name, run, reason, change], i) => {
+    let m = prepareMessage(`Backlog task DH-${i} (task-1)\n${name}\n`);
+    m = change?.(m) ?? m;
+    f.run(i + 1, { ...run, user_message: m.text });
+    return { name, reason, dir: m.dir };
+  });
+  const plan = cleanPlan(f.project);
+  assert.deepEqual(folders(plan.remove), []);
+  const kept = new Map(folders(plan.keep).map((i) => [i.path, i.reason]));
+  for (const { name, dir, reason } of rows) assert.match(kept.get(dir) ?? 'not listed', reason, name);
+  const r = cleanRemove(f.project);
+  assert.deepEqual(folders([...r.removed, ...r.failed]), []);
+  for (const { name, dir } of rows) assert.ok(present(path.join(dir, 'message.md')), name);
 });

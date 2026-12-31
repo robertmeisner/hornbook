@@ -6,7 +6,7 @@ import { providerGap, toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const version = '0.20.0';
+const version = '0.21.2';
 const archon = { version, bin: { [`${process.platform}-${process.arch}`]: 'archon' } };
 const release = { tools: { archon }, archon: { providers: ['claude', 'codex'] } };
 // What Archon 0.20.2 prints: a manifest or executable that cannot be fetched, a broken connection, a wrong checksum.
@@ -19,7 +19,7 @@ function receipt(dir, id, protocol) {
     { tag: 'v' + version, descriptor: { id, protocol } });
 }
 
-test('registration adds missing providers together in the pinned 0.20 home', () => {
+test('registration adds missing providers together in the home of the pinned engine', () => {
   receipt(home, 'pi', 8);
   receipt(home, 'claude', 6);
   const added = [];

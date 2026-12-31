@@ -16,6 +16,8 @@ const COORD = 'claude:coord';
 const PO = 'human:robert';
 const ACCEPT = 'hb task fast-lane DH-1 --attest observable';
 const FULL = 'hb task fast-lane DH-1 --full';
+// DH-3113: each offer asks this, and says that the full route is the other answer.
+const asks = (text) => text.includes('only if no change affects schema, authentication, contracts or safety') && text.includes('the full route is the answer');
 const laneOn = (project) => task(project, ['set', 'fastLane', '{"enabled":true}'], { as: PO });
 // One task at REFINING, never groomed, whose plan fits the fast lane; the lane is off until laneOn.
 const fixture = () => snapshot('fast-lane offer waits', () => {
@@ -38,7 +40,7 @@ test('brief: an eligible fast-lane offer not yet answered is a next move naming 
   assert.equal(task(project, ['status', 'DH-1', '--json']).fastLaneProposal?.eligible, true, 'the fixture offers the fast lane');
   const { result, moves } = briefOf(project);
   assert.deepEqual(result.backlog.decisions.map((d) => [d.task, d.kind]), [['DH-1', 'fast-lane']]);
-  const offer = moves.filter((l) => l.includes('DH-1') && l.includes(ACCEPT) && l.includes(FULL));
+  const offer = moves.filter((l) => l.includes('DH-1') && l.includes(ACCEPT) && l.includes(FULL) && asks(l));
   assert.equal(offer.length, 1, moves.join('\n'));
   // Answered with the full route, the offer is gone.
   task(project, ['fast-lane', 'DH-1', '--full'], { as: COORD });
@@ -48,10 +50,10 @@ test('brief: an eligible fast-lane offer not yet answered is a next move naming 
 test('brief, task report and the panel name the offer once with both commands until it is answered (DH-2980)', () => {
   const { project } = fixture();
   laneOn(project);
-  const offers = (list) => list.filter((i) => i.id === 'DH-1' && i.result.includes('fast-lane DH-1')).map((i) => [i.outcome, i.person, i.waitsOn, i.result.includes(ACCEPT) && i.result.includes(FULL)]);
+  const offers = (list) => list.filter((i) => i.id === 'DH-1' && i.result.includes('fast-lane DH-1')).map((i) => [i.outcome, i.person, i.waitsOn, i.result.includes(ACCEPT) && i.result.includes(FULL) && asks(i.result)]);
   const places = () => {
     const { needsYou } = task(project, ['report', '--json']);
-    return { brief: briefOf(project).moves.filter((l) => l.includes(ACCEPT) && l.includes(FULL)).length, report: offers(needsYou), panel: offers(splitWaiting(needsYou).agentQueue) };
+    return { brief: briefOf(project).moves.filter((l) => l.includes(ACCEPT) && l.includes(FULL) && asks(l)).length, report: offers(needsYou), panel: offers(splitWaiting(needsYou).agentQueue) };
   };
   const offer = [['Fast lane', false, COORD, true]];
   assert.deepEqual(places(), { brief: 1, report: offer, panel: offer });
@@ -125,6 +127,7 @@ test('next step: an eligible task that waits on another one is offered the fast 
   const lines = nextStepOf(project, 'DH-2');
   assert.ok(lines.includes(delivered.command), `${delivered.command} in:\n${lines.join('\n')}`);
   assert.ok(!lines.includes(REFINEMENT), lines.join('\n'));
+  assert.ok(asks(lines[lines.indexOf(delivered.command) - 1]), lines.join('\n'));
   // Both commands work as printed; a declined offer is not made again, and an accepted one waits for the approval.
   const full = lines.find((l) => l.includes('--full'));
   assert.ok(delivered.nextAction.includes(full), full);

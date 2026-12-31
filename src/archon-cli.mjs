@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-export const operatorCli = version => /^0\.20(?:\.|$)/.test(version);
+export const operatorCli = version => /^0\.2[01](?:\.|$)/.test(version);
 // Bound reads and stops carry the run's installed tool path, even after a release switch.
 export const toolVersion = bin => path.basename(path.dirname(bin));
 

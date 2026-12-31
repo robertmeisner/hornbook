@@ -22,7 +22,7 @@ A new task is an idea, and the first save of its card makes it REFINING, where t
 1. `hb task new "<title>" --as <you>` creates the idea.
 2. `hb task groom-hold <id> --reason "writing its fast-lane card" --as <you>` holds it. On an idea the hold is administrative: the task stays IDEA.
 3. Save the card. The task becomes REFINING and the same hold stays in force; a held card is still eligible for the fast lane.
-4. `hb task fast-lane <id> --attest observable --as <you>` selects the lane (`hb deliver` stops on a held task, so select it by hand).
+4. `hb task fast-lane <id> --attest observable --as <you>` selects the lane (`hb deliver` stops on a held task, so select it by hand), only if no change affects schema, authentication, contracts or safety; the answer asks this too and names the full route.
 5. `hb task groom-hold <id> --clear --reason "fast lane selected" --as <you>` clears the hold.
 
 ## What it shows

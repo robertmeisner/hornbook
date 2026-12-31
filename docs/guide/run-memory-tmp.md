@@ -7,9 +7,9 @@ Builds and checks write many temporary files. With many runs at once on one mach
 When hb starts a fresh workflow run (`hb run`, and so `hb pump` and `hb deliver`), the process that starts the run's Archon process and waits for it does the following. That process is the detached supervisor, or hb itself for a foreground run such as a landing.
 
 1. It makes the per-user folder `/dev/shm/hb-run-<uid>` with mode 0700 if it is missing.
-2. It makes a private folder `run-<random>` inside the per-user folder, with mode 0700, and records itself as its owner in `owner.json`.
+2. It makes a private folder `run-<random>` inside the per-user folder, with mode 0700, and records itself as its owner in `owner.json`. As soon as a look at a detached run shows the process that works on the run, the supervisor names that process as the owner instead, so the folder belongs to the run and not to its supervisor.
 3. It sets `TMPDIR`, `TMP` and `TEMP` of the Archon process to the private folder, so every agent step, check command and tool the run starts inherits it.
-4. It removes the private folder when the Archon process has exited.
+4. It removes the private folder when the Archon process has exited. The supervisor of a detached run does so only when Archon also reports the run as over. While Archon lists the run as active or paused, or gives no answer, the folder stays.
 
 The run's worktree stays on disk. Only temporary files move.
 
@@ -28,7 +28,7 @@ hb commands that run checks outside a workflow run, such as `hb lane check`, the
 
 ## Cleanup
 
-A run whose supervisor is killed can leave its folder behind. At each fresh launch, hb removes the folders under `/dev/shm/hb-run-<uid>` whose recorded owner process has ended, and those that have no readable owner record and are over a day old. A folder whose owner still runs is kept.
+A run can outlive its supervisor, or be left without an answer about its end, and then its folder stays. At each fresh launch, hb removes the folders under `/dev/shm/hb-run-<uid>` whose recorded owner process has ended, and those that have no readable owner record and are over a day old. A folder whose owner still runs is kept, so a run that goes on without its supervisor keeps its folder until its own process has ended. Only a run whose process no look had shown yet is known by its supervisor alone, and loses the folder at the next fresh launch after that supervisor ended.
 
 ## Turning it off
 

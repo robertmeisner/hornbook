@@ -3,6 +3,7 @@
 
 // The mark a refusal carries, by which hb knows a console with this very guard from one an earlier release started
 // (src/ui-console.mjs). Raise it with every change of what the guard refuses or answers: hb then replaces older consoles.
+// It is a whole number that only rises, so an older hb knows a higher mark as at least its own protection (DH-3126).
 const MARK = '2', MARKED = 'x-hb-console-guard';
 
 // Runs inside Archon's program, not in hb: it reaches Archon as text, so it uses nothing from outside its own body but
@@ -55,12 +56,13 @@ function guard(host, origin, marked) {
 // has one.
 export const withConsoleGuard = (options, host, origin) => [options, `--preload=data:text/javascript;base64,${Buffer.from(`(${guard})(...${JSON.stringify([host || '127.0.0.1', origin, { [MARKED]: MARK }])})`).toString('base64')}`].filter(Boolean).join(' ');
 
-// What the console on `port` says about its guard: 'current', 'old' for any answer without the current mark, and null when
-// it gives none. It is asked as another website would ask, which a guard refuses.
+// What the console on `port` says about its guard: 'current' for this mark or a higher one, 'old' for any other answer, and
+// null when it gives none. It is asked as another website would ask, which a guard refuses.
 export async function readConsoleGuard(port) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { origin: 'https://website.invalid' }, redirect: 'manual', signal: AbortSignal.timeout(2000) });
     await res.body?.cancel();
-    return res.headers.get(MARKED) === MARK ? 'current' : 'old';
+    const mark = res.headers.get(MARKED);
+    return /^\d+$/.test(mark) && Number(mark) >= Number(MARK) ? 'current' : 'old';
   } catch { return null; }
 }

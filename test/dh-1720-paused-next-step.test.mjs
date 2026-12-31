@@ -32,6 +32,7 @@ test('the agent coordinator still may not resume by itself, and the human owner\
   const refused = run(project, ['resume', 'DH-2', '--channel', 'chat: lift the pause'], { as: 'claude:coord' });
   assert.equal(refused.status, 1, refused.stdout);
   assert.match(refused.stderr, /may not resume/);
+  assert.match(refused.stderr, /hb task land-yes DH-2 --take-back/);
   assert.equal(condition(project, 'DH-2'), 'PAUSED');
 
   const words = run(project, ['resume', 'DH-2', '--person', 'human:robert', '--words', 'Resume DH-2.', '--source', 'owner chat 2026-12-09'], { as: 'claude:coord' });
@@ -49,5 +50,6 @@ test('hb task help pause says only a person lifts a pause and how its words are 
   const under = lines[usage + 1] ?? '';
   assert.match(under, /^ {3,}.*lifted only by a person/);
   for (const flag of ['--person', '--words', '--source']) assert.ok(under.includes(flag), under);
+  assert.match(pause.stdout, /hb task land-yes <id> --take-back/);
   assert.doesNotMatch(run(project, ['help', 'scope-change']).stdout, /lifted only by a person/);
 });

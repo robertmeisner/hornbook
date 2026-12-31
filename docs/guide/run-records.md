@@ -64,7 +64,7 @@ To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id
 
 ## Workflow storage across drives
 
-If a foreground or detached start reports that `staged-source` and the workspace store need the same real volume, Archon hit `EXDEV` while renaming a staged workflow into its store. Check both ends in the selected engine home, for example `<base>/hornbook-engines/0.20.2`.
+If a foreground or detached start reports that `staged-source` and the workspace store need the same real volume, Archon hit `EXDEV` while renaming a staged workflow into its store. Check both ends in the selected engine home, for example `<base>/hornbook-engines/0.21.2`.
 
 - The source is `<engine home>/staged-source/<id>`.
 - The destination is `<engine home>/workspaces/<owner>/<repo>/workflow-source/store/<key>`.
@@ -92,6 +92,19 @@ A copy is listed for removal when its run's last verdict is passed, or is blocke
 `hb clean --yes` reads the verdicts, the operator stops and every home's run list again before the first copy goes, and reports a copy whose run changed since the listing as failed instead of removing it. A link is removed as the link: the `store/` it points into is never changed. A run list that cannot be read stops `hb clean` before it lists anything, as it does for worktrees. A run's own retirement after its check (`hb run --check`) never looks at the copies, so a check neither walks nor sizes them.
 
 A run whose copy is gone is not proved again by a later check: before it records a verdict, `hb run --check` may read the copy to prove an older run's billing cohort or a groom's surfaces, but a copy goes only after the verdict is recorded, and a repeated check records nothing new. Run artifacts, logs, `runs.jsonl`, `archon.db`, the engine homes and programs and the shared `store/` stay.
+
+## Message folders that runs left behind
+
+hb hands a long run message to Archon through a file in a small folder of its own, `hb-run-message-<random>` in the temporary folder ([the message file](runs.md#long-run-messages-and-the-message-file)). The folder normally goes when the run is over. It stays when the process that watched the run ended first, or could not learn how the run ended.
+
+`hb clean` lists such a folder as `message-folder`, in its own `clean: message-folders` progress phase, with its run and size, and `hb clean --yes` removes it. It finds the folder through the message Archon recorded for each run a line of this project's `runs.jsonl` names, so runs started on an older release are covered too. It lists the folder for removal once hb has recorded the run's result. It is kept, with the reason, when:
+
+- hb has not recorded a verdict for the run;
+- Archon lists the run pending, queued, running or paused;
+- the run has an unresolved operator stop;
+- it is no longer exactly what hb made: it is a link, holds anything besides `message.md`, or its `message.md` does not have the recorded digest.
+
+Every one of these is checked again right before the removal. A failed run may lose its folder: `hb run --resume` and `hb run --answer` put the file back from the copy in the run's artifacts.
 
 ## Old engine folders and programs
 

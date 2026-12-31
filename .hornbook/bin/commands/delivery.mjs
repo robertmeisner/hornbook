@@ -16,6 +16,46 @@ import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
 import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
 import { retypeTask } from '../lib/task-args.mjs';
+import { laneHolding, ordinaryPumpLane, reachedOrigin, takenBackWays } from '../lib/pump-landing.mjs';
+
+// Why this actor can neither give nor take back the yes to landing this task now, or null.
+function yesRefusal(model, id, actor) {
+  const t = model.tasks.get(id);
+  if (!t) return `there is no such task${otherCase(model, id)}`;
+  if (!coordinatorFor(model, t, actor.id)) return `${actor.id} may not say it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}) or a delegate of theirs may`;
+  const d = model.derived(id);
+  if (d.stage !== 'VERIFY') return `it is ${d.stage}, not VERIFY; a yes is given to a reviewed change`;
+  return d.condition === 'PAUSED' ? 'it is paused; its PO resumes it first' : null;
+}
+
+// hb task land-yes <id> --take-back (DH-3133): ends the yes to the reviewed commit. The lane that may hold the task is in
+// the main checkout, also when the command runs in a linked worktree.
+function takeYesBack(opts) {
+  const [id] = opts._, reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+  if (opts._.length !== 1 || id.includes('@') || !reason) throw new Error('usage: land-yes <id> --take-back --reason "<why>" --as <coordinator>');
+  const actor = makeActor(opts, call.env);
+  const readLane = (head) => { try { return { lane: laneHolding(mainCheckout(), id, head) }; } catch (e) { return { lane: null, unread: e.message }; } };
+  let head;
+  const res = write(opts, actor, (model) => {
+    const no = (why) => refuse(`nothing recorded:\n  ${id}: ${why}`);
+    const why = yesRefusal(model, id, actor);
+    if (why) throw no(why);
+    const d = model.derived(id);
+    if (!d.landYes) throw no(`there is no yes to its reviewed commit ${d.reviewedHead ?? '(not known here)'}, so none can be taken back`);
+    head = d.reviewedHead;
+    const { lane } = readLane(head);
+    if (lane && reachedOrigin(lane)) throw no(`lane ${lane.id} that holds it is already pushed, so the yes can no longer stop its landing`);
+    return { message: `${actor.id} takes back the yes to landing ${id}`, changes: [newReceipt('land-yes', id, { head, takenBack: true, reason }, actor, 'coordinator')] };
+  });
+  // Read again: the lane may have been pushed just before the record was written.
+  const { lane, unread } = readLane(head), yes = `hb task land-yes ${id}@${head} --as ${actor.id}`;
+  const next = unread ? `give it again with ${yes}. The open lane could not be read (${unread}): hb lane status shows whether one holds ${id}`
+    : !lane || (lane.beforeYes && !reachedOrigin(lane)) ? `give it again with ${yes}`
+      : reachedOrigin(lane) ? `but lane ${lane.id} was pushed at the same moment, so ${id} lands with it`
+        : ordinaryPumpLane(lane) ? `lane ${lane.id} holds it and is not pushed meanwhile: ${takenBackWays(yes, { checking: true })}`
+          : `lane ${lane.id} holds it, was prepared by hand and lands without a yes: to stop it, run hb lane drop once no check runs. Give the yes again with ${yes}`;
+  print(opts, { id, commit: head, takenBack: true, reason, lane: lane?.id ?? null, ...(unread && { laneUnread: unread }), ledger: res.commit ?? null }, `${id} waits for a yes again; ${next}`);
+}
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -767,12 +807,14 @@ export default {
       return { channel: opts.channel ?? said?.source, ...ownerInForce(model, model.tasks.get(id)), ...(pin && { projectOwner: pin }), ...(said && { said }) };
     }, undefined, (after, id, actor) => {
       if (said && after.derived(id).condition === 'PAUSED') throw refuse(`limit (b): ${said.person} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused`);
-      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused`);
+      if (id !== '*' && after.derived(id).condition === 'PAUSED') throw new Error(`${actor.id} may not resume ${id}: a paused task is resumed by its PO, its owner, a person the PO delegated, or, while the task's po and owner are both agents, the human owner its latest accepted handover names or, without one, the project's human owner; nothing recorded and ${id} stays paused. A doubt about a landing needs no pause: its coordinator takes the yes back with hb task land-yes ${id} --take-back --reason "<why>" and gives it again without a person`);
     });
   },
   // The coordinator's yes to landing (DH-2970): with pump.landAfterYes the pump lands a task only after it. It names the
   // reviewed commit, so work reviewed later needs one of its own; it is no acceptance and no gate reads it.
   'land-yes'(opts) {
+    if (opts.takeBack) return takeYesBack(opts);
+    if (opts.reason !== undefined) throw new Error('--reason goes with --take-back: land-yes <id> --take-back --reason "<why>" --as <coordinator>');
     const named = opts._.map((w) => { const [, id, commit] = /^([^@]+)@([0-9a-f]{7,40})$/i.exec(w) ?? []; return { id, commit: commit?.toLowerCase() }; });
     if (!named.length || named.some((n) => !n.id)) throw new Error('usage: land-yes <id>@<reviewed commit>... --as <coordinator>');
     const actor = makeActor(opts, call.env);
@@ -782,13 +824,10 @@ export default {
       fresh = new Map();
       for (const { id, commit } of named) {
         const no = (why) => problems.push(`${id}: ${why}`);
-        const t = model.tasks.get(id);
-        if (!t) { no(`there is no such task${otherCase(model, id)}`); continue; }
-        if (!coordinatorFor(model, t, actor.id)) { no(`${actor.id} may not say it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}) or a delegate of theirs may`); continue; }
+        const why = yesRefusal(model, id, actor);
+        if (why) { no(why); continue; }
         const d = model.derived(id);
-        if (d.stage !== 'VERIFY') no(`it is ${d.stage}, not VERIFY; a yes is given to a reviewed change`);
-        else if (d.condition === 'PAUSED') no('it is paused; its PO resumes it first');
-        else if (!d.reviewedHead?.startsWith(commit)) no(`${commit} is not its reviewed commit, which is ${d.reviewedHead ?? 'not known here'}`);
+        if (!d.reviewedHead?.startsWith(commit)) no(`${commit} is not its reviewed commit, which is ${d.reviewedHead ?? 'not known here'}`);
         else if (!d.landYes) fresh.set(id, newReceipt('land-yes', id, { head: d.reviewedHead }, actor, 'coordinator'));
       }
       if (problems.length) throw refuse(`nothing recorded:\n  ${problems.join('\n  ')}`);

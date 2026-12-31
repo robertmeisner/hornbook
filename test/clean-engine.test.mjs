@@ -14,7 +14,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const EXE = path.basename(process.execPath);
 const HOME = path.join(TEST_TMP, 'home');
 const ACTIVE = '0.18.0';
-const CURRENT = '0.20.2';
+const CURRENT = '0.21.2';
 const OLD = '0.17.2';
 // An engine home that exists on disk but whose binary hb's tool store does not hold.
 const MISSING = '0.17.1';
@@ -129,7 +129,7 @@ for (const [label, options] of [
   ['owning engine', { engine: CURRENT }],
   ['active engine outside known homes', { active: CURRENT, engine: null }],
 ]) {
-  test(`0.20.2 completes a finished checkout through the ${label}`, (t) => {
+  test(`0.21.2 completes a finished checkout through the ${label}`, (t) => {
     const f = fixture(t, options);
     fs.writeFileSync(path.join(f.home(CURRENT), 'records.json'), JSON.stringify([f.branch]));
     assert.deepEqual(f.clean().failed.map(i => i.reason), []);
@@ -141,7 +141,7 @@ for (const [label, options] of [
   });
 }
 
-test('0.20.2 refusal is reported and preserves the checkout and branch', (t) => {
+test('0.21.2 refusal is reported and preserves the checkout and branch', (t) => {
   const f = fixture(t, { engine: CURRENT });
   fs.writeFileSync(path.join(f.home(CURRENT), 'complete-refuses'), '');
   assert.deepEqual(f.clean().removed, []);

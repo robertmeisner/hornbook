@@ -39,7 +39,7 @@ The [`first-look` step](../workflows.md#hornbook-task-implement-and-review-a-tas
 hb looks at a page as a visitor does. It only scrolls: the size, the place and the order of everything on the page stay as they are. At each width the agent gets up to six pictures:
 
 1. **The first window**, as a visitor meets it, with banners and bars.
-2. **The rest of the page** in pieces that overlap a little, down to its lower end. Where the page itself does not scroll, as in many applications, hb goes down the large box that holds its content instead.
+2. **The rest of the page** in pieces that overlap a little, down to its lower end. Where the page itself does not scroll, as in many applications, hb goes down the large box that holds its content instead, also after a notice that lay in front of it was taken away.
 3. **A box that scrolls by itself**, such as a list, a table, a chat or a frame, once a picture has shown it as it stands. Such a picture is cut to the box, and boxes beside each other go on in the same picture. A box that opens at its end, as a chat does, is shown like that first and then from its beginning. These pictures are only taken when the way down the page does not need them.
 
 Dialogs, banners and bars are taken away after the first window when they cover something that scrolls; a low header, a contents list beside the text or a map stays. A section as large as the window that stays in place keeps its place too when it lies only over a part that also stays and was already shown. A page that a consent window had locked can be scrolled once that window is gone.

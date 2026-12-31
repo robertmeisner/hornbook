@@ -8,6 +8,7 @@ import { archonCommand } from './fixture-archon-command.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { readRunInput, runInputLine } from '../src/run-preflight.mjs';
+import { resumeDecision } from '../src/run-resume.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
@@ -444,6 +445,47 @@ test('a coordinator block does not run configured checks', () => {
   assert.notEqual(run('final').status, 0);
   assert.equal(fs.existsSync(marker), false);
   config('node -e "process.exit(0)"');
+});
+
+// DH-3140: no build round can repair a lost or changed assignment, so the stop check ends the tries and names a fresh run.
+test('an assignment that is lost or changed ends the tries at once and names a fresh run', () => {
+  const hash = (text) => createHash('sha256').update(text).digest('hex');
+  const file = path.join(TEST_TMP, 'hb-run-message-lost', 'message.md');
+  const pointer = `Backlog task DH-1 (version abcdef012345): Example\nRun message: sha256 ${hash(task)} at ${file}`;
+  const changed = task.replace('Works', 'works');
+  const copy = path.join(dir, 'message.md');
+  const saved = fs.readFileSync(path.join(dir, 'provenance.json'));
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ ...provenance(), task: pointer }));
+  fs.mkdirSync(path.dirname(file));
+  try {
+    for (const [name, { named, kept, cause }] of Object.entries({
+      'missing file, changed copy': { named: null, kept: changed, cause: `run message file ${file} is missing` },
+      'changed file, exact copy': { named: changed, kept: task, cause: `run message file ${file} changed: sha256 ${hash(changed)}, expected ${hash(task)}` },
+    })) {
+      clear();
+      fs.rmSync(file, { force: true });
+      if (named !== null) fs.writeFileSync(file, named);
+      fs.writeFileSync(copy, kept);
+      write('{"complete":true,"remaining":[]}');
+      const loop = run();
+      assert.equal(loop.status, 0, `${name}: the stop check ends the tries: ${loop.stderr}`);
+      const way = 'hb run hornbook-task --task DH-1 --as <claimant>';
+      for (const result of [run('final'), gateRun('head', '1')]) {
+        assert.equal(result.status, 1, name);
+        assert.ok(result.stderr.includes(cause) && result.stderr.includes(way), `${name}: ${result.stderr}`);
+      }
+      // Neither a coordinator stop nor checks that could not start: hb run --task starts the fresh run at once.
+      const decision = resumeDecision({ task: 'DH-1', version: 'abcdef012345', branch: 'hb/task/DH-1',
+        lines: [{ run: 'run-1', workflow: 'hornbook-task', artifacts: dir, at: '2026-01-01T00:00:00Z' }],
+        readRecord: () => ({ run: 'run-1', status: 'failed', artifacts: dir, provenance: provenance() }) });
+      assert.equal(decision.action, 'fresh', JSON.stringify(decision));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8')).cannotStart, undefined);
+    }
+  } finally {
+    clear();
+    for (const left of [file, copy, path.join(dir, 'implement-status.json')]) fs.rmSync(left, { force: true });
+    fs.writeFileSync(path.join(dir, 'provenance.json'), saved);
+  }
 });
 
 test('the real final gate stops before checks on incomplete source', () => {

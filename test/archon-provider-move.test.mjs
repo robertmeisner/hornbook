@@ -1,5 +1,5 @@
 // DH-1152: Archon engines and their compatible providers side by side. The 0.14.0 legacy engine keeps the effective
-// ARCHON_HOME; another pinned engine (the lock's, 0.20.2 now) gets its own versioned home under it, with its own receipts, executables
+// ARCHON_HOME; another pinned engine (the lock's, 0.21.2 now) gets its own versioned home under it, with its own receipts, executables
 // and run state. Reads of today's spend, project inventories and a run's own route use both known homes.
 //
 // The ordinary cases below drive fake engines in-process. The rehearsal cases run the real checksum-verified engines and
@@ -14,6 +14,7 @@ import test from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { activeRelease, archonEnv, archonJson, launchEnv, runHomeFor } from '../src/archon.mjs';
+import { cancelDetached } from '../src/detach.mjs';
 import { staleReport } from '../src/run-wait.mjs';
 import { homeDay, updateCostRecord } from '../src/run-costs.mjs';
 import { retireSettledRun } from '../src/run-cancel.mjs';
@@ -68,6 +69,13 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     const file = version === '0.14.0' ? 'detail.json' : 'detail-' + version + '.json';
     if (!fs.existsSync(path.join(root, file))) process.exit(1);
     process.stdout.write(JSON.stringify(read(file))); process.exit(0);
+  }
+  // Only the engine that holds the run ends it, and only in the command form of 0.20 and 0.21.
+  if (cmd === 'workflow' && sub === 'cancel') {
+    const file = 'detail-' + version + '.json', run = read(file);
+    if (process.argv.slice(3).join(' ') !== '--run ' + run.id + ' --json') process.exit(1);
+    fs.writeFileSync(path.join(root, file), JSON.stringify({ ...run, status: 'cancelled' }));
+    process.stdout.write(JSON.stringify({ ok: true })); process.exit(0);
   }
   process.exit(1);
 }
@@ -244,6 +252,30 @@ test('a stale run in another engine home is released there, and the command name
     const report = staleReport(f.project, run, detail);
     assert.ok(report.includes(`ARCHON_HOME="${newHome}"`), report);
     assert.ok(report.includes(path.join('tools', 'archon', '0.17.1', EXE)), report);
+  } finally { f.restore(); }
+});
+
+// DH-3107: after the move to 0.21.2 a run is read and stopped by the engine, and in the home, it started on. The supervisor
+// of both runs has ended after a cancel Archon refused, so hb itself asks Archon.
+test('a project on 0.21.2 reads and stops a run in the engine and home it began on', async () => {
+  const f = fixture({ version: '0.21.2', legacy: null });
+  try {
+    placeStandIn(path.join(f.home, '.dev-harness/tools/archon/0.20.2', EXE));
+    for (const [n, version] of ['0.20.2', '0.21.2'].entries()) {
+      const home = engineHome(version, { ARCHON_HOME: f.base });
+      fs.mkdirSync(home, { recursive: true });
+      const run = `0e7e1a2c-0000-4000-8000-00000000001${n}`;
+      const file = path.join(f.root, `detail-${version}.json`);
+      writeJson(file, { id: run, workflow_name: 'hornbook-task', status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } });
+      writeFile(path.join(f.project, '.harness/runs.jsonl'), [
+        { launch: 'l1', run, host: os.hostname(), token: String(n).repeat(24) }, { run, cancelLaunch: 'l1' },
+      ].map((line) => `${JSON.stringify(line)}\n`).join(''));
+      const found = runHomeFor(f.project, run);
+      assert.deepEqual([found?.home, found?.version, found?.detail.status], [home, version, 'running']);
+      const stopped = await cancelDetached(f.project, run, { actor: 'claude:tester' });
+      assert.equal(stopped.status, 'cancelled', version);
+      assert.equal(JSON.parse(fs.readFileSync(file)).status, 'cancelled', version);
+    }
   } finally { f.restore(); }
 });
 

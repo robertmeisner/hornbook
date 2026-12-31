@@ -122,11 +122,13 @@ test('the covers of the other projects are neither red nor amber: those two mean
 });
 
 test('at the foot of a page the name of the project and the alphabet keep clear of each other, however long the name is', () => {
-  for (const name of ['Orchard', 'Corner bakery', 'The bakery round the corner of the old market']) for (const tall of [false, true]) {
+  const sample = 'Quillcrust bakery'; assert.equal(moments.usual.state.project.name, sample, 'the name that the pictures of this book show');
+  for (const name of ['Bread', sample, 'The bakery round the corner of the old market']) for (const tall of [false, true]) {
     const said = [], g = { setTransform() {}, measureText: (t) => ({ width: t.length * 0.55 * parseFloat(g.font.match(/[\d.]+(?=px)/)[0]) }),
       fillText(t, x) { const { width } = g.measureText(t), left = x - width * { left: 0, center: 0.5, right: 1 }[g.textAlign]; if (t) said.push([t, left, left + width]); } };
     const layout = layoutOf(tall), pen = new Pen({ width: 2048, getContext: () => g }, layout); pen.footer(name, '', tall);
     assert.equal(said.length, tall ? 1 : 28, 'the name, and on a wide page the alphabet');
+    if (name === sample) assert.ok(said.some(([t]) => t === name), `${name} can be read whole`);
     said.sort((a, b) => a[1] - b[1]).forEach(([t, left], i) => assert.ok(left > (i ? said[i - 1][2] : 0), `${name}: ${t} stands on ${said[i - 1]?.[0]}`));
     assert.ok(said.at(tall ? 0 : 14)[2] < pen.x(0), `${name}: the left half stays on its page`);
   }

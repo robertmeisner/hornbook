@@ -1,6 +1,7 @@
-// The running Archon console hb ui may link (DH-3117): one that shows the current guard (src/console-guard.mjs). A console
-// without it answers other websites, so it is never linked: hb ends it where this project's own record proves that hb
-// started it and no workflow run is in it, and else leaves it and says how to end it.
+// The running Archon console hb ui may link (DH-3117): one that shows the current guard or a newer one
+// (src/console-guard.mjs). A console without it answers other websites, so it is never linked: hb ends it where this
+// project's own record proves that hb started it and no workflow run is in it, and else leaves it and says how to end it.
+// It names a process only where a record proves that it is the console, and else says how to find it by its port (DH-3126).
 import os from 'node:os';
 import path from 'node:path';
 import { endTree, readProcesses } from '../components/backlog/lib/process-tree.mjs';
@@ -13,12 +14,12 @@ import { readJson } from './util.mjs';
 const read = (file) => { try { return readJson(file, null); } catch { return null; } };
 
 // The consoles that run on this home and answer /api/health on 127.0.0.1: the project's recorded one, with its record,
-// then the one Archon's own server.json names.
+// then the one Archon's own server.json names. Each comes with that file, `server`.
 async function* running(project, { health, archonHome, legacyHome }) {
   const seen = await observeUi(project, { health });
   const own = seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome);
-  if (own) yield { port: seen.configured.port, observation: seen, record: read(statePath(project, 'ui.json')) };
   const server = read(path.join(archonHome, 'server.json'));
+  if (own) yield { port: seen.configured.port, observation: seen, record: read(statePath(project, 'ui.json')), server };
   const pid = Number(server?.pid), port = Number(server?.port);
   if (!(Number.isInteger(pid) && pid > 0 && Number.isInteger(port) && port > 0 && !gone(pid)) || (own && port === seen.configured.port)) return;
   const answer = await health(port);
@@ -28,18 +29,40 @@ async function* running(project, { health, archonHome, legacyHome }) {
   const detail = !pin ? `running Archon ${answer.version}, but the first named project pins no Archon version`
     : state === 'restart-required' ? `running Archon ${answer.version}, pinned ${pin}; restart required`
       : `running Archon ${answer.version} matches pinned ${pin}`;
-  yield { port, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
+  yield { port, server, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
+}
+
+// The identity and the start the system gives for a live process other than this one, else null.
+function liveProcess(pid, processOf) {
+  const seen = processOf(pid);
+  if (pid === process.pid || seen.state !== 'live' || /^[ZX]/.test(seen.status ?? '')) return null;
+  return { identity: seen.identity, start: seen.platform === 'win32' ? Date.parse(seen.identity) : seen.startedAt };
 }
 
 // Whether the process with the recorded number is still the one hb started. A record without its identity, as hb wrote
 // them before, gives the time hb saw it start; the system's time of it moves by seconds where the clock was corrected since.
 const STARTED_WITHIN_MS = 10000;
 function isRecorded({ pid, identity, startedAt }, processOf) {
-  const seen = processOf(pid);
-  if (pid === process.pid || seen.state !== 'live' || /^[ZX]/.test(seen.status ?? '')) return false;
-  if (identity) return seen.identity === identity;
-  const start = seen.platform === 'win32' ? Date.parse(seen.identity) : seen.startedAt;
-  return Math.abs(Date.parse(startedAt) - start) <= STARTED_WITHIN_MS;
+  const seen = liveProcess(pid, processOf);
+  if (!seen) return false;
+  return identity ? seen.identity === identity : Math.abs(Date.parse(startedAt) - seen.start) <= STARTED_WITHIN_MS;
+}
+
+// The number of the process that is proven to be the console on `port`, to name it and never to end it, else null: the
+// recorded one, else the one in Archon's server.json for that port. Archon writes its time there once it runs, so a
+// process that took over the number started later; a time that is missing on either side compares as false.
+function provenPid({ port, record, server }, processOf) {
+  if (record && isRecorded(record, processOf)) return record.pid;
+  const pid = Number(server?.pid);
+  if (Number(server?.port) !== port) return null;
+  return liveProcess(pid, processOf)?.start - Date.parse(server.startedAt) <= STARTED_WITHIN_MS ? pid : null;
+}
+
+// How a person ends the console: the command for the process `pid`, or without one how to find it.
+function howToEnd(pid, port) {
+  if (pid) return `end it yourself with: ${process.platform === 'win32' ? `taskkill /PID ${pid} /T /F` : `kill ${pid}`}`;
+  const find = { linux: `ss -ltnp 'sport = :${port}'`, win32: `netstat -ano | findstr :${port}` }[process.platform] ?? `lsof -nP -iTCP:${port} -sTCP:LISTEN`;
+  return `hb cannot tell which process it is: find the program that listens on port ${port} with: ${find}, and end it only if it is an Archon console`;
 }
 
 // Whether one of `runs` is in progress in the console `root`: its owner is that process or one it started, or cannot be
@@ -93,7 +116,10 @@ export async function liveConsole(project, { note, told, check = {}, ...where })
     const why = await settle(found, answer);
     const say = (key, line) => { if (!told.has(key)) { told.add(key); note(line); } };
     if (why === null) say(`ended ${pid} ${port}`, `hb: ended the Archon console hb had started before (pid ${pid}, port ${port}): it ran without the current protection against other websites; the console link opens one that has it`);
-    else say(`left ${pid} ${port}`, `hb: ${answer ? '' : 'hb cannot tell whether '}the Archon console with pid ${pid} on port ${port} runs ${answer ? 'without' : 'with'} the current protection against other websites; hb does not link it and leaves it running, because ${why}; end it yourself with: ${process.platform === 'win32' ? `taskkill /PID ${pid} /T /F` : `kill ${pid}`}; the console link opens a new one on another port`);
+    else {
+      const proven = provenPid(found, processOf);
+      say(`left ${pid} ${port}`, `hb: ${answer ? '' : 'hb cannot tell whether '}the Archon console ${proven ? `with pid ${proven} ` : ''}on port ${port} runs ${answer ? 'without' : 'with'} the current protection against other websites; hb does not link it and leaves it running, because ${why}; ${howToEnd(proven, port)}; the console link opens a new one on another port`);
+    }
   }
   return null;
 }

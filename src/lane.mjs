@@ -35,6 +35,7 @@ import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../compo
 import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { stoodStill, stoodStillSeen } from '../components/backlog/lib/quiet-picture.mjs';
 import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
+import { ordinaryPumpLane, takenBackWays } from '../components/backlog/lib/pump-landing.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { failureReason, shortReason } from './failure-reason.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
@@ -1363,8 +1364,10 @@ export function laneLand(project, { actor }) {
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}`
                 // DH-2999: the pump prepared this lane before its yes, so the push itself asks for one to exactly this commit.
                 : !waitsForYes(lane) ? null : d.condition === 'PAUSED' ? `${s.task} is paused`
-                  : d.landYes?.commit !== s.reviewedHead ? `${s.task} has no yes from its coordinator for the reviewed commit ${short(s.reviewedHead)}, nothing is pushed: ${yesCommand([{ id: s.task, reviewedHead: s.reviewedHead, coordinator: show.meta?.coordinator }])}` : null));
+                  : d.landYes?.commit !== s.reviewedHead ? `${s.task} has no yes from its coordinator for the reviewed commit ${short(s.reviewedHead)}${d.landYesTakenBack ? ` (it was taken back: ${d.landYesTakenBack.reason})` : ''}, nothing is pushed: ${yesCommand([{ id: s.task, reviewedHead: s.reviewedHead, coordinator: show.meta?.coordinator }])}` : null));
         if (!pushed && faults.some(Boolean)) throw new Error(faults.find(Boolean));
+        const back = !pushed && ordinaryPumpLane(lane) ? takenBackOf(owed.map(({ s, show }) => ({ s, d: show.derived }))) : [];
+        if (back.length) throw new Error(`${takenBackText(back)}; nothing is pushed: ${takenBackWays(yesCommand(back))}`);
         owed.forEach(({ s, i }, k) => {
           if (again.includes(i)) ranges[i] = faults[k] ? null : readLedgerOf(['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
         });
@@ -1484,8 +1487,9 @@ function recheckLine(project, lane, s) {
 }
 
 // What the lane holds, the next step and the stage hb brief names, since when: laneStatus's object without its lines.
-// It reads the state only and starts no process. `rows` are the project's task rows, for the yes an early landing (DH-2999) still lacks.
-function stateOf(lane, clock = Date.now(), rows = null) {
+// It reads the state only and starts no process. `rows` are the project's task rows, for the yes an early landing (DH-2999) still lacks;
+// `back` are the rows of takenBackIn.
+function stateOf(lane, clock = Date.now(), rows = null, back = []) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
@@ -1500,7 +1504,7 @@ function stateOf(lane, clock = Date.now(), rows = null) {
         : !holdsTask(lane) ? (conflicts.length ? conflictRoute(lane) : takesNoOther(lane) ? 'hb lane drop once no hb lane prep is running (no task joined the lane, and it takes no other task)' : 'hb lane prep <task>... (if no other task is to join it, remove it with hb lane drop)')
           : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}, with hb watch --as <you>; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
-          : checks === 'passed' ? 'hb lane land --as <coordinator>'
+          : checks === 'passed' ? (back.length ? `${takenBackText(back)}: ${takenBackWays(yesCommand(back))}` : 'hb lane land --as <coordinator>')
           : checks === 'failed' && r.timedOut ? timeLimitNext(lane, r)
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check');
@@ -1513,6 +1517,18 @@ function stateOf(lane, clock = Date.now(), rows = null) {
     progress: checkProgress(checks, c || (ran ? r : null), clock),
     stage, since: since ?? null,
   };
+}
+
+// DH-3133: the steps whose yes was taken back, as rows for yesCommand; `d` is the task's derived state.
+const takenBackOf = (steps) => steps.filter(({ s, d }) => d.landYesTakenBack?.commit === s.reviewedHead)
+  .map(({ s, d }) => ({ id: s.task, reviewedHead: s.reviewedHead, coordinator: d.roles?.coordinator?.holder, reason: d.landYesTakenBack.reason }));
+const takenBackText = (rows) => `the yes was taken back for ${rows.map((r) => `${r.id} (${r.reason})`).join(', ')}`;
+
+// Those of an ordinary landing of the pump whose check has passed, for its next step. Where the ledger cannot be read
+// there are none: hb lane land reads it again itself and pushes nothing then.
+function takenBackIn(project, lane) {
+  if (!ordinaryPumpLane(lane) || !holdsTask(lane) || stateOf(lane).checks !== 'passed') return [];
+  try { return takenBackOf([...lane.steps, ...containedOf(lane)].map((s) => ({ s, d: taskScript(project, ['status', s.task, '--json', '--no-fetch']) }))); } catch { return []; }
 }
 
 // The next step of an early landing whose check runs or has passed; null once every task has its yes, as for any lane then.
@@ -1565,7 +1581,7 @@ export function laneStatus(project) {
     const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, selection: selectionOf(l), checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
     return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result), ...reasonLines(l)] : [])], last };
   }
-  const { stage, since, ...state } = stateOf(lane, undefined, yesRows(project, lane));
+  const { stage, since, ...state } = stateOf(lane, undefined, yesRows(project, lane), takenBackIn(project, lane));
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
   const contained = containedOf(lane);
@@ -1676,7 +1692,7 @@ export function laneWaiting(project, all = journals(project), rows = null) {
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))
     .map(({ file, j }) => ({ task: j.task ?? null, code: j.refusal?.code ?? null, kind: j.refusal?.kind ?? null, since: j.refusal?.at ?? null, file }));
   if (!state) return { lane: null, refused };
-  const { stage, since, next } = stateOf(state, undefined, rows ?? yesRows(project, state));
+  const { stage, since, next } = stateOf(state, undefined, rows ?? yesRows(project, state), takenBackIn(project, state));
   return { lane: { id: state.id, stage, since, next }, refused };
 }
 

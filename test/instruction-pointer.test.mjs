@@ -127,7 +127,7 @@ test("doctor's next lines name only commands that work: the instruction files pr
     'hb activate p-1.0.1 finishes the interrupted activation']);
   // Only a guide page of an older release is edited: the step still starts with the command (DH-3173).
   assert.deepEqual(doctorNext({ project: dir, warnings: [], drift: ['modified: .claude/skills/hb-guide/guide/soak.md'] }), [
-    'hb apply --force: the next release has no .claude/skills/hb-guide/guide/soak.md (hb guide <page> prints a page), and an edited one is kept under .hornbook/replaced/ (or git checkout -- <path> restores a committed copy); then hb doctor again']);
+    'hb apply --force: the next release has no .claude/skills/hb-guide/guide/soak.md (hb guide <page> prints a page), and an edited one is kept under .hornbook/replaced/; then hb doctor again']);
   // A Claude-only project is told that init picks the set and how to drop the Codex step instead of installing Codex.
   assert.match(doctorNext({ nextSteps: [{ id: 'codex-cli', actor: 'person', step: 'npm install -g @openai/codex' }] }).join('\n'), /set "modelSet" in the manifest \(hb init writes "sonnet-only"/);
 });

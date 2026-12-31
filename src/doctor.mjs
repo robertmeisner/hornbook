@@ -1342,19 +1342,7 @@ function ownUpgradeFinishes(project, target) {
 // DH-2387: hb apply --force builds the manifest's version again, and a build or installed folder already holding that id
 // with other content refuses it ("bump the version"), unless hb apply discards it as never activated (not in hb's own
 // checkout). `probe` is a build made now under the manifest's version: its id and content.
-// `taken` is that version's id, or false when hb apply --force is enough. A page of the guide that an older release
-// installed is in no release this hb builds (DH-3173), so no step promises it back.
-export function forceStep(files, replaced, taken) {
-  const pages = files.filter((f) => GUIDE_PAGE.test(f));
-  const rest = files.filter((f) => !pages.includes(f)).join(', ');
-  const command = taken ? 'hb build --bump patch, then hb apply --force' : 'hb apply --force';
-  const why = taken ? `(hb apply --force alone refuses: ${taken} is already built with other content)` : '(or git checkout -- <path> restores a committed copy)';
-  const gone = pages.length ? `the next release has no ${pages.join(', ')} (hb guide <page> prints a page), and an edited one is kept under ${replaced}/` : '';
-  if (!rest) return `${command}: ${gone} ${why}`;
-  const step = taken ? `${command}: together they activate the next patch release and put its copies of ${rest} in place, keeping your versions under ${replaced}/ ${why}`
-    : `${command} puts the release's copies of ${rest} back, keeping your versions under ${replaced}/ ${why}`;
-  return gone ? `${step}; ${gone}` : step;
-}
+export const bumpThenForce = (files, replaced, id) => `hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${files} in place, keeping your versions under ${replaced}/ (hb apply --force alone refuses: ${id} is already built with other content)`;
 export function forceTaken(project, probe) {
   const taken = ['build', 'releases'].some((folder) => {
     const have = readJson(path.join(statePath(project, folder, probe.id), 'release.json'), null);
@@ -1403,7 +1391,17 @@ export function doctorNext(r) {
   const theirs = new Set(r.preexisting ?? []);
   const replace = [...drifted('modified').filter((p) => !theirs.has(p)), ...drifted('missing')];
   const kept = drifted('modified').filter((p) => theirs.has(p));
-  if (replace.length) out.push(`${forceStep(replace, stateRel(r.project, 'replaced'), r.forceTaken)}; then hb doctor again`);
+  if (replace.length) {
+    // A guide page that an older release installed is in no release this hb builds (DH-3173), so no step promises it back.
+    const pages = replace.filter((p) => GUIDE_PAGE.test(p)).join(', ');
+    const files = replace.filter((p) => !GUIDE_PAGE.test(p)).join(', ');
+    const aside = stateRel(r.project, 'replaced');
+    const force = r.forceTaken ? bumpThenForce(files, aside, r.forceTaken)
+      : `hb apply --force puts the release's copies of ${files} back, keeping your versions under ${aside}/ (or git checkout -- <path> restores a committed copy)`;
+    const command = r.forceTaken ? 'hb build --bump patch, then hb apply --force' : 'hb apply --force';
+    const gone = `the next release has no ${pages} (hb guide <page> prints a page), and an edited one is kept under ${aside}/`;
+    out.push(`${!pages ? force : files ? `${force}; ${gone}` : `${command}: ${gone}`}; then hb doctor again`);
+  }
   if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (hb guide customising#your-own-version-of-a-workflow-skill), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');

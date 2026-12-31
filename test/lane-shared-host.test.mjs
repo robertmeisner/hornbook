@@ -183,7 +183,7 @@ test('a verified host without the supported lane export refuses without using th
   const source = fs.readFileSync(lane, 'utf8');
   assert.ok(source.includes('export function laneLand('));
   fs.writeFileSync(lane, source.replace('export function laneLand(', 'function laneLand('));
-  const builder = { ...active.builder, hostFingerprint: treeHash(incompatible, walk(incompatible)) };
+  const builder = { ...active.builder, hostFingerprint: treeHash(incompatible, walk(incompatible).filter((f) => !f.startsWith('docs/'))) };
   importHost(incompatible, builder);
   fs.writeFileSync(activeFile, JSON.stringify({ ...active, builder }));
   git(p.project, 'add', '-f', '.harness/active.json');

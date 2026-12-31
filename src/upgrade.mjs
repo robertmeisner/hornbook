@@ -8,7 +8,7 @@ import { observeUi, registerProviders, uiLine } from './archon.mjs';
 import { runRoute, taskScript } from './task-branch.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { componentChanges } from './component-changes.mjs';
-import { forceStep, forceTaken } from './doctor.mjs';
+import { bumpThenForce, forceTaken } from './doctor.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { baseOf, releaseOrder } from './changes.mjs';
@@ -486,8 +486,8 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (restorationAttempted) throw err;
     // hb apply --force would build the taken version again and refuse too, so the refusal names the steps that work.
     if (!switched && probed && /\n {2}modified: /.test(err.message) && forceTaken(project, probed)) {
-      const files = [...err.message.matchAll(/\n {2}modified: (.+) was edited/g)].map((m) => m[1]);
-      err = new Error(`${err.message}\n  ${forceStep(files, stateRel(project, 'replaced'), probed.id)}`, { cause: err });
+      const files = [...err.message.matchAll(/\n {2}modified: (.+) was edited/g)].map((m) => m[1]).join(', ');
+      err = new Error(`${err.message}\n  ${bumpThenForce(files, stateRel(project, 'replaced'), probed.id)}`, { cause: err });
     }
     // The activation speaks for the project's files only; the backlog already holds the acceptance.
     if (recorded && !switched) {

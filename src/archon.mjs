@@ -14,7 +14,7 @@ import { clearLeftover, dropEnded, dropRecord, newRecord, recorded } from './reg
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath } from './project.mjs';
 import { announceDownloads, enabledTools, installTool, providerPlan, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, writeJson } from './util.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, takeOverSettings, withArchonHome } from './archon-home.mjs';
 import { statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess } from './task-launch.mjs';
 import { stillWorking } from './progress.mjs';
@@ -307,6 +307,9 @@ export function registerProviders(project, release, version, bin, exec = run, on
     return plan.add.filter((id) => !done.has(id));
   };
   missing(); // a refusal comes before anything is written
+  const taken = takeOverSettings(home, version);
+  // Names only: a badly written .env line can hold a secret in the place of a variable name.
+  if (taken) announce(`hb: took over ${taken.names.join(' and ')} from ${taken.from} into ${home}, the new engine's folder, so your key and settings there still count`);
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
   const added = (providers) => {

@@ -602,6 +602,8 @@ export function validate(m, MANIFEST = 'the manifest') {
     fail('tryout must be { "paths": [...] } with nonempty file or folder paths');
   }
   for (const [id, c] of Object.entries(m.components)) {
+    // A switch or another partial entry changes a component of the harness below; here there is none to change.
+    if (c.kind === undefined && c.source === undefined) fail(`components.${id}: no harness this project extends has a component ${id}, so there is nothing for this entry to change; correct the name, or remove the entry with hb component remove ${id}`);
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);

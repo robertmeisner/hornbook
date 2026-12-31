@@ -267,6 +267,8 @@ export function initProject(dir, { localRemote, platform = hostPlatform(), probe
   writeJson(file, {
     name, version: '0.1.0', extends: 'hb:default', checks: detected.checks, limits: NEW_PROJECT_LIMITS,
     ...(media && { lfs: { needs: [] } }),
+    // The plugin's own commands and skills; the review steps have its reviewer texts either way (DH-3173).
+    components: { egm: { enabled: false } },
     ...(models.set && { modelSet: models.set }),
     // The setup actor may integrate the project's branches, so the first merge does not refuse (DH-1050).
     ...(as && { integration: { allow: [{ target: landingBranch(dir), actors: [as] }] } }),

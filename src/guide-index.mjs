@@ -2,7 +2,7 @@
 // (prepareSource), so a task that adds or changes a page edits only that page and never a hand-kept list.
 import path from 'node:path';
 
-const INTRO = 'The guide is this index and the topic pages under `guide/`. This list is generated from the pages when a release is built: each entry gives a page\'s opening summary and links every section heading on it, so a change updates its own page and never edits this list by hand.';
+const INTRO = 'The guide is this index and the topic pages. `hb guide <page>` prints a page, `hb guide <page>#<section>` one section of it. This list is generated from the pages when a release is built: each entry gives a page\'s opening summary and links every section heading on it, so a change updates its own page and never edits this list by hand.';
 const HEADING = /^(#{1,6}) +(.+?) *#* *$/;
 const FENCE = /^\s*```/;
 const ENTRY = /^- \[[^\]]*\]\(guide\/([^)#\s]+\.md)\)/;
@@ -26,6 +26,24 @@ function fromDocs(target, page) {
   const at = target.indexOf('#');
   const rel = at < 0 ? target : target.slice(0, at);
   return path.posix.normalize(`guide/${rel}`) + (at < 0 ? '' : target.slice(at));
+}
+
+// A code span, or a link: only the link is rewritten, so an example of a link stays as it is written.
+const LINK = /(`+).*?\1|\[((?:`[^`]*`|[^[\]`])*)\]\(([^)#\s]+\.md)(#[^)\s]*)?\)/g;
+
+// DH-3173: `text` with each link to a guide page written as the command that prints it, because the pages are read where only hb
+// has them. `from` is the text's own place under docs/ (guide.md or guide/<page>), `pages` the file names in guide/. A place on the
+// same page, a picture and any other file stay links.
+export function linksAsCommands(text, from, pages) {
+  const names = new Set(['guide.md', ...pages.map((page) => `guide/${page}`)]);
+  const lines = text.split('\n');
+  const ok = outside(lines);
+  return lines.map((line, i) => (ok[i] ? line.replace(LINK, (all, code, title, target, anchor = '') => {
+    const file = target && path.posix.join(path.posix.dirname(from), target);
+    if (!names.has(file)) return all;
+    const command = `\`hb guide ${path.posix.basename(file, '.md')}${anchor}\``;
+    return file.endsWith(title.replaceAll('`', '')) ? command : `${title} (${command})`;
+  }) : line)).join('\n');
 }
 
 // The page's first paragraph after its title line and before its first heading, as one line ('' when there is none).

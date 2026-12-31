@@ -215,6 +215,7 @@ export function startChanges(project, { since = null } = {}) {
     const s = then.skills.get(key);
     for (const rel of s.rels) {
       const page = rel.slice(s.folder.length);
+      if (s.name === 'hb-guide' && page.startsWith('/guide/')) continue; // the pages stay with hb since DH-3173
       if (!copies(s.name).some((c) => now.files[`${c.folder}${page}`] !== undefined)) goes(`${s.name}${page}`, rel);
     }
   }
@@ -284,16 +285,16 @@ export function startScreen(c, { required, pathOf, hbChanged = false, newActor =
   };
 }
 
-// The line above the list on the guide's index (guide.md) and topic pages (guide/): how many there are and the index for
-// a new session, else the changed ones by name. A release whose guide is one file has no topic page.
+// The line above the list on the guide: where its index (guide.md) is and which command prints a page. An older release holds the
+// pages too (guide/): how many there are and the index for a new session, else the changed ones by name.
 function guideLine(units, everything) {
   if (!units.length) return [];
   const folder = units[0].path.replace(/(\/hb-guide\/).*$/, '$1');
   const names = [...new Set(units.map((x) => x.path.split('/hb-guide/')[1]))]; // one name for a Claude and a Codex copy that differ
-  if (!everything) return [`guide pages that changed, not in the list below; open them when you need them, in ${folder}: ${names.join(', ')}`];
   const topics = names.filter((n) => n !== 'guide.md').length;
-  return [topics ? `guide pages, not in the list below: ${topics}; open one when you need it, from their index ${folder}guide.md`
-    : `the guide is one file, not in the list below; open it when you need it: ${folder}guide.md`];
+  if (!topics) return [`the guide's index${everything ? '' : ' changed and'} is not in the list below; open it when you need it: ${folder}guide.md; hb guide <page> prints a page`];
+  if (!everything) return [`guide pages that changed, not in the list below; open them when you need them, in ${folder}: ${names.join(', ')}`];
+  return [`guide pages, not in the list below: ${topics}; open one when you need it, from their index ${folder}guide.md`];
 }
 
 export const readingList = (list) => [READ_NOW, ...list.map((p, i) => `${i + 1}. ${p}`)];

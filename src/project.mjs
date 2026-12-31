@@ -579,6 +579,8 @@ export function readRelease(project, id) {
 }
 
 const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
+// DH-3173: a release built before this holds the guide's pages, and its ledger lists them; rebuilt by this hb, its folder does not.
+const GUIDE_PAGE = /^\.(claude|agents)\/skills\/hb-guide\/guide\/[^/]+\.md$/;
 const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
@@ -594,7 +596,9 @@ export function ledgerProblems(release, dir, ledger, project = path.resolve(dir,
   const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
   const out = new Set();
   for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
-    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || (!generated(rel) && hashFile(want.get(rel)) !== h)) out.add(rel);
+    for (const [rel, h] of Object.entries(map)) {
+      if (want.has(rel) ? !generated(rel) && hashFile(want.get(rel)) !== h : !(builtIn && GUIDE_PAGE.test(rel))) out.add(rel);
+    }
   }
   const reused = ledger.reused ?? {};
   for (const [key, h] of Object.entries(reused)) {

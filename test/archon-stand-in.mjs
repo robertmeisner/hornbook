@@ -154,6 +154,8 @@ if (process.argv.includes('--supervise')) {
     if (sub === 'wait' && id === uuid) reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'terminal', runId: uuid, status: has('failed') ? 'failed' : 'completed' } });
     if (['cancel', 'abandon', 'resume'].includes(sub)) {
       if (id !== '--run' || args[1] !== uuid) refuse('unknown_run');
+      // cancel.silent: Archon ends the cancel without an answer.
+      if (sub === 'cancel' && has('cancel.silent')) process.exit(1);
       if (has('refuse')) refuse('not_permitted');
       // cancel.codes lists the refusal codes of the next cancels; once it is empty a cancel succeeds as without the file.
       const codes = sub === 'cancel' && has('cancel.codes') ? JSON.parse(text('cancel.codes')) : [];

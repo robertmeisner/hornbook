@@ -8,10 +8,11 @@ import path from 'node:path';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { restoreBaseView } from './archon-gitconfig.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { bindLaunch, cancelLaunch, finishIntegrate, settleLaunch } from './integrate.mjs';
+import { UNFINISHED_RUN, bindLaunch, cancelLaunch, finishIntegrate, settleLaunch } from './integrate.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { statePath } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon } from './task-launch.mjs';
+import { markTempOwner } from './util.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { appendRunsLine, deliveryLines, settle, verifyAndRecord, writeDeliveryLine } from './verdict-recording.mjs';
 import { quotaWatcher } from './run-stops.mjs';
@@ -21,6 +22,7 @@ import { removeMessageFile, removeTempDir } from './run-preflight.mjs';
 import { completeRunListing, prepareRun } from './run-prepare.mjs';
 import { archonJson, archonTry, stopMessage } from './archon.mjs';
 import { statusAsker } from './run-wait.mjs';
+import { engineCommand } from './engine-command.mjs';
 import { checkSpend } from './run-costs.mjs';
 import { appendAdvice, cancelRun, cleanupResult, unconfirmedCleanup } from './run-cancel.mjs';
 
@@ -57,6 +59,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const engine = { home: plain.ARCHON_HOME, bin };
   // DH-1731: this process waits for the Archon process, so it owns the run's temp folder in memory and removes it below.
   let memory = null;
+  // The named run no status has shown ended: it keeps that folder, marked with the run's own process when Archon names one.
+  let goingOn = null;
+  const leaveMemory = () => {
+    if (!memory) return;
+    const { host, pid } = archonTry(bin, project, ['workflow', 'get', goingOn, '--verbose', '--json'], queryTimeout, plain)?.metadata?.execution_owner ?? {};
+    if (host !== os.hostname() || !Number.isInteger(pid) || pid <= 0) return;
+    try { markTempOwner(memory.dir, pid); } catch { /* the folder keeps hb's own mark */ }
+  };
   let splitStorage = false;
   try {
     memory = memoryTmpFor(project);
@@ -66,7 +76,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (splitStorage && e.code === 'ambiguous-launch') e.message = appendAdvice(e.message, STORAGE_HINT);
     throw e;
   } finally {
-    removeTempDir(memory?.dir);
+    if (goingOn) leaveMemory(); else removeTempDir(memory?.dir);
     // The full message stays readable, and the per-run workflow source stays readable to Archon, until the Archon workflow
     // process has exited; the run settles above first.
     removeMessageFile(prep.messageFile?.dir);
@@ -237,7 +247,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       };
       const cancelStopped = () => {
         const { status, text } = cancel(runId);
-        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`, text));
+        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: ${engineCommand(bin)} workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
       if (attempt) visibilityTimer = setInterval(confirmVisibility, 1000);
@@ -263,10 +273,12 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
   confirmVisibility();
+  goingOn = runId;
   if (bindingError ?? namedError) throw bindingError ?? namedError;
   if (stop) {
     const { signal } = stop;
-    if (launch) cancelLaunch(project, launch, stop.id);
+    goingOn = !stop.status || UNFINISHED_RUN.includes(stop.status) ? stop.id : null;
+    if (launch) cancelLaunch(project, launch, stop.id, stop.status);
     if (!stop.id) dropBranch();
     return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
@@ -286,13 +298,17 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     dropBranch();
     throw new Error(appendAdvice(`cannot tell which run this was (${candidates.length} new runs); see ${log}`, splitStorage && STORAGE_HINT));
   }
-  if (!ACTIVE.includes(await settle(project, id))) sleep.end();
+  goingOn = id;
+  const status = await settle(project, id);
+  if (!ACTIVE.includes(status)) { goingOn = null; sleep.end(); }
   await quota.done();
   if (launch) {
     const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);
     return { ...finishIntegrate(project, id, actor), exitCode: code, ledgerWrites };
   }
   const ledgerWrites = ledgerChanges(project, ledgerBefore, prep.route);
+  // A run that outlives the wait has no result yet; hb run --check records it, with a spend stop's reason, once it has ended.
+  if (goingOn) return { run: id, status, workflow, verdict: 'running', problems: [], recorded: null, exitCode: code, ledgerWrites };
   const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, message, records: !!task, lock });
   return { ...record, exitCode: code, ledgerWrites };
   }

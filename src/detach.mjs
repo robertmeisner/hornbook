@@ -877,7 +877,9 @@ export async function supervise() {
   // A resume works a run id that is known before Archon starts, so it writes no new launch line; a recovery of either mode
   // still names its mode and attempt on any line it writes.
   let runId = expectedRun ?? null;
+  // The id Archon printed; runId follows once the launch line is written. `accepted`: Archon holds the start without a run.
   let candidateId = null;
+  let accepted = false;
   let listGuess = false;
   let limited = null;
   let ending = null;
@@ -985,14 +987,16 @@ export async function supervise() {
     if (boundary) out(`protected run ${id}\n`);
   };
   const onData = (d) => {
-    if (!boundary) out(d);
+    // A write that fails here, to the log or the run journal, ends nothing: the next look names the run (findRun).
+    if (!boundary) try { out(d); } catch { /* the log cannot be written now */ }
     if ((runId && !listGuess) || candidateId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
+    accepted ||= /^hb archon pending$/m.test(seen);
     const id = seen.match(boundary ? /^Started workflow run ([0-9a-f-]{36})$/m : RUN_ID)?.[1];
     if (id) {
-      if (boundary) candidateId = id;
-      nameRun(id);
+      candidateId = id;
+      try { nameRun(id); } catch (e) { if (boundary) throw e; looked(false, e); }
     }
   };
   // Why the look that goes on could not start its program; null while it could.
@@ -1000,11 +1004,8 @@ export async function supervise() {
   const noteCause = (e) => { cause = e; };
   // When Archon prints no id, the run is the one its list shows owned by this Archon process (as in the foreground run).
   const findRun = async () => {
-    if (runId) return;
-    if (boundary) {
-      if (candidateId) nameRun(candidateId);
-      return;
-    }
+    if (candidateId && (candidateId !== runId || listGuess)) return nameRun(candidateId);
+    if (runId || boundary) return;
     const runs = (await readAsync(bin, ['workflow', 'runs', '--json'], plain, timing.readMs, noteCause))?.runs;
     if (runId || !Array.isArray(runs) || !child.pid) return;
     let ownerStart;
@@ -1025,11 +1026,12 @@ export async function supervise() {
   let reading = false;
   let failing = false;
   const looked = (ok, why) => {
-    if (!runId || ending || finishing || failing === !ok) return;
+    const id = runId ?? (boundary ? null : candidateId);
+    if (!id || ending || finishing || failing === !ok) return;
     const text = String(why?.code ?? why?.message ?? why ?? 'Archon gave no usable answer').replace(/\s+/g, ' ').trim().slice(0, 200);
     try {
-      out(ok ? `hb: looks at run ${runId} work again\n`
-        : `hb: looks at run ${runId} fail (${text}); its limits are not enforced until one works; hb goes on asking\n`);
+      out(ok ? `hb: looks at run ${id} work again\n`
+        : `hb: looks at run ${id} fail (${text}); its limits are not enforced until one works; hb goes on asking\n`);
       failing = !ok;
     } catch { /* the log cannot be written now; the next look says it */ }
   };
@@ -1071,6 +1073,7 @@ export async function supervise() {
     // own log first, so a start whose output this process missed is never reported as Archon exiting before naming a run.
     if (!runId || listGuess) {
       const named = idInLog(log);
+      candidateId ??= named;
       if (named) { try { nameRun(named); } catch { /* the launcher still has the log and the run list */ } }
     }
     sleepWatcher.look();
@@ -1080,8 +1083,8 @@ export async function supervise() {
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });
-    // Archon that ended before it named a run, or refused to continue one, left no run that needs the folders.
-    if (!runId || (argv && code === 2)) needed = false;
+    // Archon that refused a start or a continuation, or ended before it accepted one, left no run that needs the folders.
+    if ((runId ?? candidateId) ? argv && code === 2 : code === 2 || !accepted) needed = false;
     // A refused resume leaves the previous attempt untouched, including its verdict.
     if (!boundary && operatorCli(spec.engine) && code === 2 && !ending) {
       server.close();
@@ -1128,6 +1131,8 @@ export async function supervise() {
     // A paused run goes on once it is answered. Without an answer nothing is known, so what the run may need stays.
     const last = detail?.status ?? status;
     if (last && ![...ACTIVE, 'paused'].includes(last)) needed = false;
+    // No continuation uses the temp folder in memory, so at a pause it goes once the run's process has ended.
+    if (last === 'paused' && ownerGone(detail)) removeTempDir(memory?.dir);
     // A cancel request is taken only while Archon runs, so a run that then ends `process_terminated` was stopped by it.
     const stoppedByCancel = !boundary && clients.length > 0 && status === 'failed' && interruptedOf(detail) !== null;
     if (!boundary && !limited && !clients.length && runId) {

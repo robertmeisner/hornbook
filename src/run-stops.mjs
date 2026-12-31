@@ -9,6 +9,7 @@ import { releasePath, shellArg } from './project.mjs';
 import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { currentWorkflow } from './names.mjs';
 import { ACTIVE } from './task-launch.mjs';
+import { engineCommand } from './engine-command.mjs';
 import { lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { sleepsOf } from './run-sleep.mjs';
@@ -221,7 +222,7 @@ export function operatorStopResult(project, hold, actor, detail) {
   try {
     const bin = archonBinFor(readJson(path.join(releasePath(project, hold.release), 'release.json')));
     selector = runSelector(toolVersion(bin), id).join(' ');
-    archon = process.platform === 'win32' ? `"${bin}"` : shellArg(bin);
+    archon = engineCommand(bin);
   } catch { /* The hold is still readable if its Archon binary is unavailable. */ }
   const abandon = `${archon} workflow abandon ${selector}`;
   const resume = currentWorkflow(workflow) === 'hornbook-task'

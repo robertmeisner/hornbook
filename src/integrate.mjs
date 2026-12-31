@@ -60,7 +60,7 @@ export const REFUSALS = {
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
 const PHASES = ['launching', 'running', 'prepared', 'checked', 'intent', 'pushed', 'updated', 'recorded', 'done'];
 const PUSHED = PHASES.slice(PHASES.indexOf('pushed'));
-const UNFINISHED_RUN = ['running', 'pending', 'queued', 'paused'];
+export const UNFINISHED_RUN = ['running', 'pending', 'queued', 'paused'];
 const ACTOR = /^[a-z]+:\S+$/;
 
 export class Refusal extends Error {
@@ -411,12 +411,7 @@ export function recoverLaunch(project, launchId, actor, listRuns) {
 // Bind a named run, remove a launch proven not to have started, or retain an ambiguous launch.
 export function settleLaunch(project, launch, runId, count, notStarted = false) {
   const file = fileOf(project, launch.launch);
-  if (runId) {
-    const bound = bindLaunch(project, launch, runId);
-    const j = readJson(bound);
-    git(project, 'branch', '-D', j.base);
-    return bound;
-  }
+  if (runId) return bindLaunch(project, launch, runId);
   const j = readJson(file);
   if (notStarted) {
     fs.rmSync(file, { force: true });
@@ -426,16 +421,20 @@ export function settleLaunch(project, launch, runId, count, notStarted = false) 
   refuse('ambiguous-launch', `${count} new ${INTEGRATE} runs carry this launch's message; check Archon, then use ${recoverCommand(j)}`, { file, j });
 }
 
-// A run named only after a signal is bound and closed; a run never named is kept for a person.
-export function cancelLaunch(project, launch, runId) {
+// After a signal: a named run is bound, and closed only when `status` shows that it has ended; until then, and without a
+// status, hb run --check finishes or closes it later. A run never named is kept for a person.
+export function cancelLaunch(project, launch, runId, status) {
   if (!runId) {
     const file = fileOf(project, launch.launch);
     const j = readJson(file);
     mark('ambiguous-launch', `stopped before Archon named the run; use ${recoverCommand(j)} after checking Archon`, { file, j });
     return;
   }
-  const file = settleLaunch(project, launch, runId);
-  mark('run-failed', `run ${runId} was cancelled`, { file, j: readJson(file) });
+  const file = bindLaunch(project, launch, runId);
+  if (!status || UNFINISHED_RUN.includes(status)) return;
+  const j = readJson(file);
+  dropBase(project, j, status);
+  mark('run-failed', `run ${runId} was cancelled`, { file, j });
 }
 
 // The journal of a run, or the launch journal whose message Archon recorded for it, bound now.

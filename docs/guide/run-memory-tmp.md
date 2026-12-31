@@ -9,7 +9,7 @@ When hb starts a fresh workflow run (`hb run`, and so `hb pump` and `hb deliver`
 1. It makes the per-user folder `/dev/shm/hb-run-<uid>` with mode 0700 if it is missing.
 2. It makes a private folder `run-<random>` inside the per-user folder, with mode 0700, and records itself as its owner in `owner.json`. As soon as a look at a detached run shows the process that works on the run, the supervisor names that process as the owner instead, so the folder belongs to the run and not to its supervisor.
 3. It sets `TMPDIR`, `TMP` and `TEMP` of the Archon process to the private folder, so every agent step, check command and tool the run starts inherits it.
-4. It removes the private folder when the Archon process has exited. The supervisor of a detached run does so only when Archon also reports the run as over. While Archon lists the run as active or paused, or gives no answer, the folder stays.
+4. It removes the private folder when the Archon process has exited and Archon reports the run as over. While Archon lists the run as active, or gives no answer, the folder stays. At a pause the supervisor removes it once the run's own process has ended on this machine, because no continuation uses it; the run's message stays. When hb ends before its landing's run does, it names the run's process as the owner, if Archon says which one it is.
 
 The run's worktree stays on disk. Only temporary files move.
 

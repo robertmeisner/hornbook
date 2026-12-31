@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
+import { cancelLaunch, journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
 import { settleFailedLaunch } from '../src/run-start.mjs';
 import { sha256 } from '../src/util.mjs';
 
@@ -109,10 +109,10 @@ test('launch pins the task, target, release and checks in a journal and a base b
   assert.equal(git(p.dir, 'rev-parse', `hb/integrate-base/${j.launch}`), p.target);
   assert.equal(JSON.parse(fs.readFileSync(j.file, 'utf8')).target, p.target);
   assert.equal(code(() => launch(p)), 'run-unfinished');
-  // Bound to the run Archon named: renamed, and the per-launch base is gone.
+  // Bound to the run Archon named: renamed, and the per-launch base stays until that run has ended.
   settleLaunch(p.dir, j, 'run-1', 1);
   assert.deepEqual(journals(p.dir).map((x) => [path.basename(x.file), x.j.run, x.j.phase]), [['run-1.json', 'run-1', 'running']]);
-  assert.equal(bases(p), '');
+  assert.equal(bases(p), j.base);
 });
 
 test('the merge suffix is read from the pinned target commit and pinned in the journal and the message', () => {
@@ -200,4 +200,13 @@ test('a second launcher is refused while the first holds the per-task lock', () 
   assert.deepEqual(journals(p.dir), []);
   fs.rmSync(lock);
   assert.equal(typeof launch(p).launch, 'string');
+});
+
+test('a signal closes a landing and drops its base branch only when its run has ended', () => {
+  for (const [status, phase, kept] of [['running', 'running', true], [null, 'running', true], ['cancelled', 'refused', false]]) {
+    const p = project();
+    const j = launch(p);
+    cancelLaunch(p.dir, j, 'run-1', status);
+    assert.deepEqual([journals(p.dir)[0].j.phase, bases(p) !== ''], [phase, kept], String(status));
+  }
 });

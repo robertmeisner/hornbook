@@ -18,6 +18,7 @@ import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome,
 import { statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess } from './task-launch.mjs';
 import { stillWorking } from './progress.mjs';
+import { engineCommand } from './engine-command.mjs';
 import { releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
 import { restoreRelease } from './release-restore.mjs';
@@ -473,9 +474,9 @@ export { ACTIVE, RUN_ID };
 export function stopMessage({ signal, id, status, reason, stopping }, bin, log) {
   if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
   const after = reason ?? signal;
-  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
+  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: ${engineCommand(bin)} workflow get ${id}`;
   if (stopping) return `hb: Archon is still stopping run ${id} after ${after}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: ${engineCommand(bin)} workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
   if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }

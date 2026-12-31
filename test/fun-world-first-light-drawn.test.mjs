@@ -15,7 +15,8 @@ try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null, page = null;
 /** Opens the page with the world and runs `fn(arg, { stage, drawn, own })` in it; drawn(n) waits until n more pictures came. A page that cannot start says why.
  * own(): makes the world anew and hands out what only it knows: { live, spot(at, size), go(seconds, shown) }. From then on the test moves the world's clock:
- * go() plays so many seconds in pictures 50 ms apart; without `shown` the graphics card rests meanwhile, and only the last two are drawn. */
+ * go() plays so many seconds in pictures 50 ms apart; without `shown` the graphics card rests meanwhile, and only the first,
+ * which bakes the sky, and the last two are drawn. */
 const inWorld = (address, fn, arg = null, width = 1440) => {
   assert.ok(there, 'the world First Light is there: components/fun-worlds/worlds/first-light/index.js');     // else the page would wait for it
   return inPage(browser, `${page.url}?direct=1&calm=1&look=dark&world=first-light&${address}`, { width, scheme: 'dark', motion: 'no-preference' },
@@ -30,7 +31,7 @@ const inWorld = (address, fn, arg = null, width = 1440) => {
         const ask = window.requestAnimationFrame.bind(window); let step = 0, clock = performance.now(), frame = 0;
         window.requestAnimationFrame = (fn) => ask((ms) => { if (ms !== frame) { frame = ms; clock += step; } fn(clock); });
         const pictures = async (n) => { step = 50; await drawn(n); step = 0; };
-        return { live, kit, async go(seconds, shown = false) { const n = Math.max(2, Math.round(seconds * 20)); if (!shown && n > 2) { renderer.render = () => {}; await pictures(n - 2); renderer.render = render; } await pictures(shown ? n : 2); },
+        return { live, kit, async go(seconds, shown = false) { const n = Math.max(2, Math.round(seconds * 20)); if (!shown && n > 3) { await pictures(1); renderer.render = () => {}; await pictures(n - 3); renderer.render = render; } await pictures(shown || n < 4 ? n : 2); },
           spot(at, size) { const p = new kit.THREE.Vector3(at.x, at.y, at.z), deep = p.clone().applyMatrix4(camera.matrixWorldInverse).z, s = p.project(camera), { clientWidth: w, clientHeight: h } = canvas;
             return { x: (s.x + 1) * w / 2, y: (1 - s.y) * h / 2, r: size * h / 2 / -deep / Math.tan(camera.fov * Math.PI / 360) }; } };
       };

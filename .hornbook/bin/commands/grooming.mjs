@@ -10,6 +10,7 @@ import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, 
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, journalRuns, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
+import { LANE_LIMIT, LANE_QUESTION } from '../lib/next-step.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
 import { CLOSED, SEVERITIES, STAGE, SUMMARY_TYPES, admissionSetting, adviceText, approvingVerdict, channelOption, codeAdvice, countedReceipts, decider, effectiveRoles, implementersOf, liveBranch, makeActor, pumpConfirmSetting, quotesForm, rejectsAll, recordEvidenceProblem, snapshotFile, takenBack, taskObservations, unknownSeverity, continuingVersions, versionContinues, versionValues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
@@ -720,7 +721,7 @@ export default {
     // A paused run of the task puts off the groom this route needs, so its cancel comes first (DH-2382).
     const paused = opts.full ? pausedRuns(journalRuns(mainCheckout())).get(id) ?? [] : [];
     const cancel = paused.map((run) => `run ${run} of ${id} is paused, and hb puts off every new start of ${id} while it stands; cancel it first (its commits stay on the task branch): hb run --cancel ${run} --as ${actor.id}; then `).join('');
-    print(opts, { id, ledger: res.commit, ...(paused.length && { pausedRuns: paused }) }, opts.full ? `Full route selected for ${id}; ${cancel}run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
+    print(opts, { id, ledger: res.commit, ...(paused.length && { pausedRuns: paused }) }, opts.full ? `Full route selected for ${id}; ${cancel}run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; ${LANE_QUESTION}: hb task fast-lane ${id} --full --as <coordinator>. After inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },
 
   'fast-lane-diff'(opts) {
@@ -742,7 +743,7 @@ export default {
     };
     if (opts.attest === undefined && opts.digest === undefined) {
       const { d, base, result } = inspect(load(opts));
-      return print(opts, { ...result, base, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head} (${x.source.files} source files, ${x.source.lines} lines; ${x.support.files} support files, ${x.support.lines} lines); digest ${x.digest}.${x.supportOver ? ` The ${x.supportOver.replace('diff exceeds the', 'diff is over the')}; the support cap may be passed by an attestation with --reason "<why>", the source cap cannot.` : ''}${x.filesToOpen.length ? ` Open each of these files too, because a diff does not show what they look or sound like: ${x.filesToOpen.join(', ')}.` : ''} Attest only if no change affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest}${x.supportOver ? ' --reason "<why>"' : ''} --as <coordinator-or-po>`);
+      return print(opts, { ...result, base, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head} (${x.source.files} source files, ${x.source.lines} lines; ${x.support.files} support files, ${x.support.lines} lines); digest ${x.digest}.${x.supportOver ? ` The ${x.supportOver.replace('diff exceeds the', 'diff is over the')}; the support cap may be passed by an attestation with --reason "<why>", the source cap cannot.` : ''}${x.filesToOpen.length ? ` Open each of these files too, because a diff does not show what they look or sound like: ${x.filesToOpen.join(', ')}.` : ''} Attest ${LANE_LIMIT}. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest}${x.supportOver ? ' --reason "<why>"' : ''} --as <coordinator-or-po>`);
     }
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {

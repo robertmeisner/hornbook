@@ -165,12 +165,12 @@ export function inPage(key) {
     }
     return { ...v, above: v.top - whole.top, whole: v.bottom >= whole.bottom - 1 };
   }
-  // Whether something lies in front of the whole box.
+  // Whether something that hides it lies in front of the whole box.
   function behind(e) {
     let outer = e;
     while (frameOf(outer)) outer = frameOf(outer);
     const { left, top, right, bottom } = seen(e), parted = [0.1, 0.5, 0.9];
-    return parted.every((i) => parted.every((j) => { const x = left + (right - left) * i, y = top + (bottom - top) * j; return x < innerWidth && !within(stack(x, y)[0], outer); }));
+    return parted.every((i) => parted.every((j) => { const x = left + (right - left) * i, y = top + (bottom - top) * j; return x < innerWidth && on(outer, x, y) !== null; }));
   }
   // The box `e` moves in, the root element for the window, or null for what cannot move at all or stays in place itself.
   function mover(e) {
@@ -190,6 +190,12 @@ export function inPage(key) {
       if (rest > NEAR && view < innerHeight * 1.5 && size > most) { most = size; found = e; }
     }
     return found;
+  }
+  // Whether `e` is placed over `big`, the box that holds the page, and does not move with it.
+  function laidOver(e, big) {
+    if (!big || css(e).position !== 'absolute') return false;
+    const r = e.getBoundingClientRect(), v = seen(big);
+    return r.left < v.right - 1 && r.right > v.left + 1 && r.top < v.bottom - 1 && r.bottom > v.top + 1 && !within(big, e) && mover(e) === html();
   }
 
   // Keeps that a picture showed a part of what scrolls, or takes such a part back.
@@ -481,8 +487,8 @@ export function inPage(key) {
     // Goes on in what scrolls in front of the page, such as a form in a dialog, while `left` holds more pictures than the page
     // itself needs, and returns whether there is one to take.
     async front(left) {
-      const things = content(), page = ask(html()), all = boxes();
-      const over = (e) => { for (let p = e; p; p = up(p)) if (p.matches('dialog:modal') || (css(p).position === 'fixed' && covers(p, things))) return true; return false; };
+      const things = content(), page = ask(html()), all = boxes(), big = main();
+      const over = (e) => { for (let p = e; p; p = up(p)) if (p.matches('dialog:modal') || ((css(p).position === 'fixed' || laidOver(p, big)) && covers(p, things))) return true; return false; };
       const size = (e) => { const v = seen(e); return Math.max(0, v.right - v.left) * Math.max(0, v.bottom - v.top); };
       const under = all.filter((e) => !over(e) && size(e) > innerWidth * innerHeight * 0.3).sort((a, b) => size(b) - size(a))[0];
       // The page needs its first window again, without what lay on it, and then the way down it and down the large box in it. What
@@ -566,8 +572,7 @@ export function inPage(key) {
       }
       if (ended) free();
       const big = main();
-      const over = (e) => { const r = e.getBoundingClientRect(), v = seen(big); return r.left < v.right - 1 && r.right > v.left + 1 && r.top < v.bottom - 1 && r.bottom > v.top + 1 && !within(big, e) && mover(e) === html(); };
-      for (const e of all()) { const { position } = css(e); if (/fixed|sticky/.test(position) || (big && position === 'absolute' && over(e))) stays.add(e); }
+      for (const e of all()) if (/fixed|sticky/.test(css(e).position) || laidOver(e, big)) stays.add(e);
       // One after the other, because each changes what the next one covers.
       for (let again = true; again;) {
         again = false;

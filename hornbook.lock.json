@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "5c390e28118246c219aeab9ec9c2bdfc91a8679d5a8c1a8bf3e1e216892b5ff8",
+  "fingerprint": "b68b4577bbb1096e5892adaef52f1ba3c9db4bda8819b58e8bdd9e0463afb9df",
   "components": {
     "archon": {
       "kind": "tool",
@@ -170,9 +170,9 @@
         "type": "local",
         "path": "../../components/fun-worlds"
       },
-      "version": "local-0183e238e0c0",
+      "version": "local-be1e3560955f",
       "snapshot": "content",
-      "treeSha256": "0183e238e0c01ff7b18a23077ac86cd43c03f2ab2b5ae1f71a6d5dbc9c7a6ddb",
+      "treeSha256": "be1e3560955f053c4d2cc9ffc3c1e24523028b7c8534dfc5b39f37953999bb60",
       "license": "project"
     },
     "policy": {
@@ -192,9 +192,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-c2715d70042b",
+      "version": "local-c7311521d31b",
       "snapshot": "content",
-      "treeSha256": "c2715d70042b35c8fe520a56d509c0fcb53226ceb1540c5ae02f26b9a8f03346",
+      "treeSha256": "c7311521d31bd9fd390328ffe20d79889143d7f939e89b7fd7493f97ac883f40",
       "license": "project"
     },
     "delivery": {
@@ -203,9 +203,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-776325ab1c64",
+      "version": "local-8cc57c3e97c1",
       "snapshot": "content",
-      "treeSha256": "776325ab1c64fa7c7d43281bc9a28d24634657bc3b6012abac1fc157473ca1ec",
+      "treeSha256": "8cc57c3e97c1c35f966248c862b4ba323761246f2da741fcb31456e1d94b86e6",
       "license": "project"
     },
     "workflows": {
@@ -214,9 +214,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-2a269133751e",
+      "version": "local-016b3fb02915",
       "snapshot": "content",
-      "treeSha256": "2a269133751ec39a20aaf26ce0527822ac228f3cccebbeee853e8542cc2743b8",
+      "treeSha256": "016b3fb0291578b213675eb1c4dcf0e58de120e926d49ffd4f06c3eacbe978cd",
       "license": "project"
     },
     "authoring": {
@@ -225,9 +225,9 @@
         "type": "local",
         "path": "../../components/authoring"
       },
-      "version": "local-b5f2adbf9447",
+      "version": "local-4d70f563e226",
       "snapshot": "content",
-      "treeSha256": "b5f2adbf94476492762d9f70a533f0f6735c7b494aaf481e56986d9705a5190b",
+      "treeSha256": "4d70f563e226bb282a37aab66f35e610e5abfe37a520c5890509b2fb742a82e7",
       "license": "project"
     }
   }

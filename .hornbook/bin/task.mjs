@@ -1235,6 +1235,9 @@ const HELP = `usage: task.mjs <command> [args]
   land-yes <id>@<commit>...            the coordinator says that they read the reviewed change of each named task, so that
                                        hb pump --land may land it where pump.landAfterYes in hornbook.json is true; it counts
                                        for that commit only, accepts nothing and changes no gate
+  land-yes <id> --take-back --reason "<why>"
+                                       the coordinator takes that yes back when a doubt comes up: a landing hb pump --land prepared
+                                       is not pushed until land-yes <id>@<commit> gives the yes again
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
                                        proposal under auto (signs), or returns to the full route
@@ -1294,6 +1297,7 @@ const HELP = `usage: task.mjs <command> [args]
   interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>
   pause <id> --reason R
     a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's decision from the chat with hb task resume <id> --person human:<name> --words "..." (keepQuotes false: --summary "...") --source "..."
+    a doubt about a landing needs no pause: its coordinator runs hb task land-yes <id> --take-back --reason "<why>" and gives the yes again without a person
   resume <id> --channel C | scope-change <id> --reason R [--regrill]
   handover <task...|'*'> --authorization FILE --as <appointed-agent>
                                        '*' includes DONE and CLOSED. Explicit IDs and '*' need no confirmation.

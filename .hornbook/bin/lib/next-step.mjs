@@ -34,6 +34,11 @@ import { CHANNEL_SUMMARY, channelOption, historyFetchText } from './state.mjs';
 import { waitText } from './after-landing-wait.mjs';
 import { NO_CHECK_FINISHED } from './no-checks.mjs';
 
+// What a fast-lane change must not touch: asked where the lane is offered, chosen and approved, and again over the built
+// diff (hb task fast-lane-diff). Not in fast-lane.mjs, whose bytes decide whether stored answers survive an update.
+export const LANE_LIMIT = 'only if no change affects schema, authentication, contracts or safety';
+export const LANE_QUESTION = `the fast lane is right ${LANE_LIMIT}; if one does, or you are unsure, the full route is the answer`;
+
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
 
 // The roles and who records them: one text, printed by hb start and hb task new, and copied word for word into the
@@ -146,7 +151,7 @@ const refining = (v, as) => {
   if (v.runningGrooms?.length) return [...v.runningGrooms.flatMap((run) => [`refinement ${run} of ${id} is running, and hb starts no second one beside it; wait for it:`, `hb run --wait ${run} --as ${as}`]), `hb task status ${id}`];
   if (v.settled) return [`${id} was refined and waits for: ${v.settled}; settle that in the task before any other refinement:`, `hb task show ${id}`];
   if (v.fastLane && v.lead) {
-    return v.fastLane.auto ? [deliver(v, as)] : [`${id} waits for another task and fits the fast lane, which needs no refinement; inspect each criterion, then confirm with the first command or decline with the second:`,
+    return v.fastLane.auto ? [deliver(v, as)] : [`${id} waits for another task and fits the fast lane, which needs no refinement; inspect each criterion; ${LANE_QUESTION}; confirm with the first command or take the full route with the second:`,
       v.fastLane.command, `hb task fast-lane ${id} --full --as ${as}`];
   }
   return [refineCommand(id, as), `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`];

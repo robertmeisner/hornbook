@@ -1949,7 +1949,7 @@ test('repaired for a build that a person cancelled: a new pump starts none and a
   await cancelled.cycle();
   assert.equal(cancelled.built().length, 0, cancelled.p.lines.join('\n'));
   assert.equal(cancelled.p.needs().length, 1, cancelled.p.lines.join('\n'));
-  assert.match(cancelled.p.needs()[0], /DH-5 .*build-1 was cancelled.*hb run hornbook-task --task DH-5 --as/);
+  assert.match(cancelled.p.needs()[0], /DH-5 .*last build build-1 was cancelled.*hb run hornbook-task --task DH-5 --as/);
   // The interrupted line in the run journal is what hb writes when it releases a run (DH-1972).
   const freed = world({ 'build-1': 'interrupted' });
   await freed.cycle();

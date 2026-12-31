@@ -24,12 +24,13 @@ export const repeatFailure = result => result.listed === 'failed' && !result.tim
 export const soloLine = (id, { passed, timedOut, notStarted, durationMs, output }) =>
   `${id}: ${notStarted ? 'could not start' : timedOut ? 'ended by hb' : passed ? 'passed alone' : 'failed alone'} ${notStarted ? 'alone' : `${timedOut ? 'after' : 'in'} ${Math.round(durationMs / 1000)} s`}; output ${output}`;
 export const MAX_ALONE = 20;
-// DH-3142: a failed check runs its failed files alone until this many failed there too. In nearly every failed landing
+// DH-3142: a failed check runs its failed files alone until this many did not pass there either. In nearly every failed landing
 // check fewer files fail than that, so it leaves out only what a check with one broken helper would list.
 export const MAX_BROKEN = 5;
 // The files of a record or a lane's result that failed in the check and again alone, { files: [{ file, output }], limit,
 // searched }: `limit` is what a check that stopped at the limit left out ({ finished, left }, without `finished` when it
-// had ended by itself) and `searched` the file the guilty task was searched for. An older one names one file; null when none.
+// had ended by itself) and `searched` the file the guilty task was searched for. `files` is empty when every run alone up to the
+// limit crashed (DH-3151). An older record names one file; null when none.
 export function brokenOf(r) {
   if (r?.broken) return r.broken;
   const file = r?.failedAlone ?? r?.failedTest?.file;
@@ -114,7 +115,7 @@ export async function soloRunAsync({ argv, options, finish }, signal, state, { g
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
-// time limit, until MAX_BROKEN of them failed there too; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass, every
+// time limit, until MAX_BROKEN of them did not pass there either; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass, every
 // guard hook failure to have a usable owner and a results list that stands for the whole failure (partialFailure).
 export function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, keepOutput, env = process.env, progress }) {
   if (!singleTest) return record;
@@ -131,7 +132,10 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   // lies, which says why it failed. DH-3142: `broken` holds them all.
   const files = [...new Set([progress?.confirmed, ...[...early].filter(([, x]) => repeatFailure(x)).map(([id]) => id)])]
     .filter(Boolean).map((file) => ({ file, output: early.get(file)?.output }));
-  const named = (limit) => (files.length ? { ...record, failedAlone: files[0].file, failedOutput: files[0].output, broken: { files, ...(limit && { limit }) } } : record);
+  // DH-3151: a run alone that crashed names no file but counts towards the limit, which is said also when no file is named.
+  let broken = [...early.values()].filter((x) => !x.passed).length;
+  const named = (limit) => (files.length ? { ...record, failedAlone: files[0].file, failedOutput: files[0].output, broken: { files, ...(limit && { limit }) } }
+    : limit && broken >= MAX_BROKEN ? { ...record, broken: { files, limit } } : record);
   // DH-2693: the other failed files of a check that hb ended, or whose processes may still be there, do not run alone.
   if (record.timedOut || progress?.interrupted || progress?.cleanupConfirmed === false || progress?.limit) return named(progress?.limit);
   const list = resultsList(results), partial = partialFailure(record.exitCode, results, list);
@@ -156,13 +160,14 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   if (!failed.length || failed.some(unrunnable) || new Set([...done, ...failed]).size > MAX_ALONE) return named(rest());
   const loadSensitive = [];
   for (const id of failed) {
-    if (files.length >= MAX_BROKEN) break;
+    if (broken >= MAX_BROKEN) break;
     const result = early.get(id) ?? soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env });
     if (!early.has(id)) observe(id, result);
     done.add(id);
     const { passed, durationMs, output, outputSha256 } = result;
     if (passed) { loadSensitive.push({ id, durationMs, output, outputSha256 }); continue; }
     complete = false;
+    if (!early.has(id)) broken++;
     // An inconclusive lane retry cannot identify a breaking merge, and a run that hb ended or that never began shows no fault.
     const unclear = result.timedOut || result.notStarted;
     if ((progress ? repeatFailure(result) : !unclear) && !files.some((x) => x.file === id)) files.push({ file: id, output });

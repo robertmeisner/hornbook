@@ -44,7 +44,8 @@ async function preparedRun(receiptId) {
   let interval = 1000;
   for (;;) {
     const receipt = call(['trigger', 'inspect', receiptId]);
-    if (receipt.receiptId !== receiptId || receipt.bindings?.length !== 1)
+    // Archon 0.21 names the receipt `id`.
+    if ((receipt.receiptId ?? receipt.id) !== receiptId || receipt.bindings?.length !== 1)
       throw new Error('Archon did not confirm the requested start receipt');
     const { disposition, refusal: rejected, withdrawn, requestStatus } = receipt.bindings[0];
     if (rejected || disposition?.status === 'refused') {

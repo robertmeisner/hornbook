@@ -71,6 +71,7 @@ import { flowLines, flowPart } from './flow-pace.mjs';
 import { buildRoles, ECONOMY_ROLES, economyFull, economyHolders, economyOptions, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
 import { economyLines } from './economy-savings.mjs';
 import { NO_TASK, decidedAfter, openRequests, taskFacts } from './pump-requests.mjs';
+import { refusedRecording } from './pump-route.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -1111,7 +1112,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
           if (result === true) continue;
           // A paced, deferred or waiting start is tried again in a later cycle; a refused one has said its line.
           if (result !== false) { memo.tried.delete(key); continue; }
-        } else if (owed) continue; // it waits for a place or the end of a hold, and nobody is asked
+        } else if (owed && holdsRole(n.id)) continue; // it waits for a place or the end of a hold, and nobody is asked
       }
     }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
@@ -2442,7 +2443,8 @@ export function projectIo(project, actor, economy) {
       // replaces a verdict the run already has.
       const out = new Map();
       for (const r of journalLines(project)) {
-        if (r.run && ['passed', 'blocked'].includes(r.verdict)) out.set(r.run, r.verdict);
+        // A repair whose record the ledger refused is not recorded, so the pump checks it again (DH-3149).
+        if (r.run && ['passed', 'blocked'].includes(r.verdict)) { if (currentWorkflow(r.workflow) !== CONFLICT_RUN || !refusedRecording(r)) out.set(r.run, r.verdict); }
         else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
         else if (r.run && r.verdict === 'interrupted' && !out.has(r.run)) out.set(r.run, 'interrupted');
       }

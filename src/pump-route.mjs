@@ -30,7 +30,7 @@ function readRecord(file) {
 }
 
 // A refused recording writes its verdict line too, and marks the run's own record unfinished until a later check records it.
-const refusedRecording = (row) => {
+export const refusedRecording = (row) => {
   try { return Boolean(row.artifacts && readJson(path.join(row.artifacts, 'run-record.json'), null)?.unfinished); } catch { return true; }
 };
 // The held runs without a recorded result, from the journals of this and the primary checkout. A retired run stays

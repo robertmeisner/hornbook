@@ -1501,22 +1501,28 @@ const ownBase = (ask, start, mergeBase) => (beforeStart(ask, start, mergeBase) ?
 // How a task whose start commit will not land is built again from the integration branch.
 const rebuildSteps = (model, id) => `the PO runs hb task scope-change ${id} --reason "<why>" --regrill, a person removes the old branch with git push ${(model.route ?? originRoute).alias} --delete hb/task/${id}, and after its groom and hb task ready ${id} it is claimed with hb task claim ${id}, or, when no person can remove the branch, close ${id} and file its text again as a new task`;
 
-// The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
-// on the head's first-parent line, newest first, when each is a two-parent merge of a commit the integration branch
-// (as last fetched) holds and the task's patch on the newest merge's second parent is the reviewed one, as lane prep
-// compares a merge. For work not yet integrated, each merge must also have resolved no conflict, so a resolution is
-// reviewed before it lands (DH-2405). Null otherwise, also when git cannot answer.
-export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline, integrated = false }) {
-  if (!reviewed || !head || reviewed === head || !integrationTip || !ask.isAncestor(reviewed, head)) return null;
-  const line = ask.firstParents(reviewed, head);
+// The merges of a refresh: the commits after `from` on the first-parent line of `head`, newest first, when each is a
+// two-parent merge of a commit the integration branch (as last fetched) holds. For work not yet integrated, each merge
+// must also have resolved no conflict, so a resolution is reviewed before it lands (DH-2405). None when `from` is the
+// head itself; null otherwise, also when git cannot answer.
+function mergeLine(ask, { from, head, integrationTip, integrated = false }) {
+  if (from === head) return [];
+  if (!from || !head || !integrationTip || !ask.isAncestor(from, head)) return null;
+  const line = ask.firstParents(from, head);
   if (!line?.length) return null;
   let next = head;
   for (const [commit, first, second, ...more] of line) {
     if (commit !== next || !second || more.length || !ask.isAncestor(second, integrationTip)) return null;
     next = first;
   }
-  if (next !== reviewed) return null;
-  if (!integrated && !line.every(([commit]) => ask.remergeClean(commit) === true)) return null;
+  return next === from && (integrated || line.every(([commit]) => ask.remergeClean(commit) === true)) ? line : null;
+}
+
+// The refresh merges that keep a review covering a moved task branch head (DH-1103), when the task's patch on the newest
+// merge's second parent is the reviewed one, as lane prep compares a merge. Null otherwise, also when git cannot answer.
+export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline, integrated = false }) {
+  const line = mergeLine(ask, { from: reviewed, head, integrationTip, integrated });
+  if (!line?.length) return null;
   const merged = line[0][2];
   return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
@@ -2044,12 +2050,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true, ...(keptHere.some((k) => k.source.file === e.receipt) && { kept: true }) }])).values()];
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   // DH-3149: a delivered merge that still fails a check owes a build, also when the earlier review covers the merge: while the
-  // task branch stands at that commit, and until a build of the task has passed or its work has landed since. Only a branch
-  // that can be read shows where it stands, so the readings from receipts alone leave it out.
+  // task branch stands at that commit or only clean merges of the integration branch follow it, as a refresh makes them, and
+  // until a build of the task has passed and been delivered or its work has landed since. Only a branch that can be read
+  // shows where it stands, so the readings from receipts alone leave it out.
   const branchHead = ledgerOnly || historical ? null : gitSha(model, branchRef);
-  const failedMerge = review && branchHead && !verify && !of('direct').length ? last(of('repair-owed', (r) => r.head === branchHead)) : null;
+  const failedMerge = review && branchHead && !verify && !of('direct').length
+    ? last(of('repair-owed', (r) => mergeLine(ask(), { from: r.head, head: branchHead, integrationTip }))) : null;
   const settledSince = failedMerge && list.some((r) => r.order > failedMerge.order && !ignored.some((x) => x.receipt === r.file)
-    && (r.type === 'verify' || r.type === 'direct' || (r.type === 'run' && ['pass', 'passed'].includes(r.verdict))));
+    && (r.type === 'verify' || r.type === 'direct' || (r.type === 'run' && ['pass', 'passed'].includes(r.verdict) && r.delivery?.outcome !== 'refused')));
   const repairOwed = failedMerge && !settledSince
     ? { run: failedMerge.run, head: failedMerge.head, check: failedMerge.check ?? null, tests: failedMerge.tests ?? [], receipt: failedMerge.file, at: failedMerge.at } : null;
   if (ok) {

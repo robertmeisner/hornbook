@@ -143,13 +143,13 @@ test('files that fail alone too are all named up to five, and one whose run is u
 test('a run alone that crashed, one that hb ended and one that could not start are told apart', async () => {
   const { dir, opts } = setup();
   for (const [what, argv, more, expected] of [
-    ['crashed', ['-e', "process.kill(process.pid, 'SIGKILL')", '{test}'], {}, [false, false]],
-    ['ended by hb', ['-e', 'setTimeout(() => {}, 15000)', '{test}'], { execution: { limitSeconds: 0.2 } }, [true, false]],
-    ['could not start', null, { singleTest: [path.join(dir, 'no-such-program'), '{test}'] }, [false, true]],
+    ['crashed', ['-e', "process.kill(process.pid, 'SIGKILL')", '{test}'], {}, [false, false, process.platform === 'win32' ? 1 : null]], // Windows has no signals
+    ['ended by hb', ['-e', 'setTimeout(() => {}, 15000)', '{test}'], { execution: { limitSeconds: 0.2 } }, [true, false, null]],
+    ['could not start', null, { singleTest: [path.join(dir, 'no-such-program'), '{test}'] }, [false, true, null]],
   ]) {
     const settings = { ...opts, ...(argv && { singleTest: [process.execPath, ...argv] }), ...more };
     const state = {}, forms = [soloRun(dir, 'run', A, settings), await soloRunAsync(soloAttempt(dir, 'run', A, settings), new AbortController().signal, state)];
-    for (const r of forms) assert.deepEqual([r.timedOut, !!r.notStarted, r.passed, r.exitCode], [...expected, false, null], what);
+    for (const r of forms) assert.deepEqual([r.timedOut, !!r.notStarted, r.exitCode, r.passed], [...expected, false], what);
   }
   // After a crash the later files still run.
   const two = setup([], undefined, failing(A, ORDINARY)), single = two.opts.singleTest[1];

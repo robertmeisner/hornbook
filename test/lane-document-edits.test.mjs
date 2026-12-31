@@ -124,6 +124,7 @@ if (tier === 'docs' && process.env.DOCS_CHECK) {
   const results = process.env.HB_TEST_RESULTS, list = JSON.stringify([{ id: 'links.mjs', status: 'failed' }]), dir = require('path').dirname(results);
   if (process.env.DOCS_CHECK === 'hides') { fs.writeFileSync(results, list); process.exit(0); }
   fs.writeFileSync(results + '.live', list);
+  if (process.platform !== 'linux') process.exit(1); // only on Linux does hb run the file alone meanwhile
   const ran = () => fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').includes('links.mjs') && !fs.readdirSync(dir).some((name) => name.endsWith('.json.log'));
   setInterval(() => ran() && process.exit(1), 20);
   setTimeout(() => process.exit(3), 15000);

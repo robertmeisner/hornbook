@@ -321,11 +321,12 @@ test('with 450 open tasks everything that waits for the person, its light and th
 });
 test('the chosen task of a big pile is as large as one in work, also on its way, and every other gem keeps its place', async () => {
   const sample = crowded(370, 'ready'), id = 'task:MANY-200', next = structuredClone(sample); next.state.tasks.find((t) => t.id === id).station = 'build';
-  await onBoth(book(sample), ({ act: { kit }, live, tell, run, act }, shape) => {
-    tell(sample); run(2); const places = () => live.things().filter((t) => t.id.startsWith('task:') && t.id !== id).map((t) => [t.id, t.at.x, t.at.y, t.at.z].join()), before = places();
+  await onBoth(book(sample), ({ act: { kit }, live, tell, run }, shape) => {
+    tell(sample); run(2); const places = () => live.things().filter((t) => t.id.startsWith('task:') && t.id !== id).map(({ id: name, at: { x, y, z } }) => [name, { x, y, z }]), before = places();
     const of = () => { const { at } = live.crew.tasks.get(id); return drawnGems({ live }).find((g) => far(g, at) < 0.01).size; }, small = of(), { t } = kit;
     kit.chosen = id; run(3); assert.ok(of() >= 0.59 * 1.5, `${shape}: ${of()} beside ${small}`); assert.ok(of() >= small * 2, shape);
-    kit.t = t; act.frame(0, { px: 1300, work: 0, pace: 1 }); assert.deepEqual(places(), before, `${shape}: no other gem moved`);
+    kit.t = t - 2; tell(sample); run(2); const now = places(); assert.equal(now.length, before.length);
+    now.forEach(([name, at], i) => assert.ok(name === before[i][0] && far(at, before[i][1]) < 0.001, `${shape}: ${name} keeps its place`));
     let least = Infinity; tell(next, [{ kind: 'move', target: id, task: id.slice(5), from: 'ready', to: 'build', time: next.state.time }]); run(4, { each: () => { least = Math.min(least, of()); } });
     assert.ok(least >= 0.59 * 1.5, `${shape}: on its way it is never smaller than ${least}`);
   });

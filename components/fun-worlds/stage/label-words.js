@@ -40,6 +40,10 @@ function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
     text: !one ? '' : narrow || !it.title ? `· ${it.action} ${it.task}` : `· ${it.action}: ${short(it.title)}` };
 }
 
+/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. */
+export const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'test' : 'tests'} failed`,
+  stopped && `${number(stopped)} ${stopped === 1 ? 'agent' : 'agents'} stopped`, needsYou && `${number(needsYou)} for you`);
+
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */
 export function labelWords(id, { state, finished, flows = [] }, narrow = false) {
   const [kind, key] = [id.slice(0, (id.indexOf(':') + 1 || id.length + 1) - 1), id.slice(id.indexOf(':') + 1)];
@@ -61,9 +65,7 @@ export function labelWords(id, { state, finished, flows = [] }, narrow = false) 
   if (kind === 'project') {
     const p = state.others.find((x) => x.key === key);
     if (!p) return null;
-    const bad = p.failed + p.stopped;
-    const wish = list(p.failed && `${p.failed} ${p.failed === 1 ? 'test' : 'tests'} failed`, p.stopped && `${p.stopped} ${p.stopped === 1 ? 'agent' : 'agents'} stopped`,
-      p.needsYou && `${p.needsYou} for you`), rest = p.agents ? `${p.agents} at work` : bad ? '' : 'quiet';
+    const bad = p.failed + p.stopped, wish = wishOf(p), rest = p.agents ? `${p.agents} at work` : bad ? '' : 'quiet';
     // two projects side by side have no room for more on a phone
     return { head: p.name, text: narrow ? wish : list(wish, rest), tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
   }

@@ -10,6 +10,7 @@ import { gemShape } from './shapes.js';
 const CUT = { idea: 0, refine: 0.18, ready: 0.6, build: 0.72, review: 0.85, waiting: 0.95, landing: 1, accept: 1 };   // how finely a gem is cut
 const MOST = 420, CROWDED = 12;                                      // shortcut: gems that can be drawn; more than so many on a lens are a pile of smaller ones
 const SIZE = { busy: 1.04, tight: 0.9, idea: 0.82, one: 0.8, pile: 0.47 }, CELL = { busy: 3.3, tight: 2.75, one: 2.2, pile: 1.25 };
+const LARGE = SIZE.busy * 1.25;                                      // the chosen gem, as large in a pile as one in work
 const SEED = 0.3;                                                    // a task in the glass of the prism is a light of this size
 const TURN = 0.028;                                                  // how fast the gems go round their lens
 const TIGHT = 7;                                                     // so many gems in work at one lens move closer together
@@ -19,7 +20,7 @@ const P = new THREE.Vector3(), V = new THREE.Vector3(), S = { x: 0, y: 0, z: 0 }
 export class Crew {
   constructor(kit, { light, heart, dim, sky, ways, starOf, tall }) {
     Object.assign(this, { kit, light, heart, tall, piles: {}, flash: {}, tight: {}, plain: new THREE.Color(), calm: 1,
-      entries: new Map(), seats: new Map(), helpers: new Set(), stops: new Set() });
+      entries: new Map(), seats: new Map(), helpers: new Set(), stops: new Set(), over: new THREE.Vector3() });
     const uniforms = { uSky: { value: sky }, uDim: dim },
       glass = (defines) => kit.light(GEMS, uniforms, { defines, depthWrite: true, side: THREE.DoubleSide });
     this.gems = kit.crowd(kit.own(gemShape()), glass({}), MOST, { data: { aGem: 4, aTint: 3 }, order: 5 });
@@ -78,13 +79,15 @@ export class Crew {
       : onLens(seat, t * TURN, this.light, this.centres[d.station] ?? this.centres.idea);
   }
 
+  /** The world begins and ends the picture of the gems, for those that wait for the person come first. */
   frame(dt) {
-    const { kit } = this; this.plain.lerpColors(kit.ink.violet, kit.ink.pale, COOL); this.gems.begin(); this.lenses.begin(); this.left = 0;
+    const { kit } = this; this.plain.lerpColors(kit.ink.violet, kit.ink.pale, COOL); this.lenses.begin(); this.left = 0;
     this.tasks.frame(dt, kit.pace); this.#lenses(dt);
     // the light of all journeys together has a limit: ten at once are ten gems and not a glare
     let under = 0; for (const a of this.tasks) if (a.trip) under++; this.calm = 1 / Math.max(1, under / 2.5);
-    for (const a of this.tasks) this.#gem(a, dt);
-    this.gems.end(); this.lenses.end(); this.birds.frame(dt);
+    const first = this.tasks.get(kit.chosen); if (first) this.#gem(first, dt);         // so that the limit of gems and of lights never takes it away
+    for (const a of this.tasks) if (a !== first) this.#gem(a, dt);
+    this.lenses.end(); this.birds.frame(dt);
   }
   #lenses(dt) {
     const { kit } = this;
@@ -98,7 +101,8 @@ export class Crew {
     const { kit } = this, d = a.data, of = this.piles[d.station]?.length ?? 1, inside = d.station === 'landing' && !a.trip && !a.leaving,
       busy = this.helpers.has(d.key), hot = kit.marked(a.id) ? 1 : 0, idea = d.station === 'idea' ? 1 : 0, way = Cast.moving(a),
       tight = busy && this.tight[d.station],
-      want = inside ? 0 : tight ? SIZE.tight : busy || this.tasks.size < 4 ? SIZE.busy : of > CROWDED ? SIZE.pile : idea ? SIZE.idea : SIZE.one,
+      want = inside ? 0 : kit.chosen === a.id ? SIZE.busy : tight ? SIZE.tight : busy || this.tasks.size < 4 ? SIZE.busy
+        : of > CROWDED ? SIZE.pile : idea ? SIZE.idea : SIZE.one,
       colour = this.stops.has(`${d.key}|${d.station}`) ? kit.ink.red : d.priority || kit.dark ? kit.ink.priority(d.priority) : this.plain;
     a.size = near(a.size ?? want, want, 4, dt); const size = a.size * a.show * (1 + hot * 0.25 + way * 0.25);
     const lit = inside && this.heart.seed(a.at, colour, a.show * (0.85 + hot * 1.2)), i = size < 0.015 ? -1 : this.gems.add(a.at, size);
@@ -122,8 +126,13 @@ export class Crew {
       e.anchor.copy(e.at).addScaledVector(P, this.#edge(k, P) + 0.3); if (!this.tall && k === 'waiting') e.anchor.x += 2.4;       // room for the name before it
       out.push(e);
     }
-    for (const a of this.tasks) if (!a.leaving)
-      out.push(this.#entry(a.id, () => ({ at: a.at }), (a.data.station === 'landing' ? SEED : a.size ?? 0.7) + 0.2, a.at));
+    for (const a of this.tasks) if (!a.leaving) {
+      const inside = a.data.station === 'landing', e = this.#entry(a.id, () => ({ at: a.at }), (inside ? SEED : a.size ?? 0.7) + 0.2, a.at);
+      e.anchor = e.side = undefined; out.push(e); if (inside || this.kit.chosen !== a.id) continue;
+      // the chosen gem is large, so its label stands over it. A label may lie on its own thing, so the body it keeps off is a thing beside it
+      const { x, y, z } = a.at; this.over.set(x, y + LARGE, z); e.anchor = this.over; e.side = 'above'; e.size = LARGE;
+      out.push({ id: 'extra:chosen', at: a.at, size: LARGE, hidden: true, body: [[x, y, z, LARGE]] });
+    }
     this.birds.things(out);
   }
   /** How far a lens and its gems with their rings of steps reach in one direction. */

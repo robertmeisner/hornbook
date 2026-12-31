@@ -1,5 +1,6 @@
 // others.js: the other projects as small prisms far away, each with as many stars as it has finished tasks.
 import * as THREE from 'three';
+import { wishOf } from '../../stage/label-words.js';
 import { Arm } from './arm.js';
 import { Heart } from './heart.js';
 import { FAR_MOST, FAR_SIZE, farAt } from './places.js';
@@ -25,9 +26,10 @@ export class Others {
       o.arm.count(p.done ?? 0); o.arm.uniforms.uRoot.value = 0.4; o.heart.uniforms.uOpen.value = p.landing ? 1 : 0;
       o.heart.landing = p.landing ? { failed: p.failed ? ['?'] : [] } : null; if (instant) o.heart.fail = p.failed ? 1 : 0;
     }
-    const bad = this.rest.filter((p) => p.failed + p.stopped).length, wait = this.rest.filter((p) => p.needsYou).length, n = this.rest.length;
-    this.crowd.words = { head: `${n} more ${n === 1 ? 'project' : 'projects'}`, tone: bad ? 'bad' : wait ? 'wait' : null,
-      text: [bad && `${bad} ${bad === 1 ? 'needs' : 'need'} a look`, wait && `${wait} with something for you`].filter(Boolean).join(', ') };
+    const n = this.rest.length, sum = (k) => this.rest.reduce((all, p) => all + (p[k] ?? 0), 0),
+      all = { failed: sum('failed'), stopped: sum('stopped'), needsYou: sum('needsYou') };
+    this.crowd.words = { head: `${n} more ${n === 1 ? 'project' : 'projects'}`, text: wishOf(all),
+      tone: all.failed + all.stopped ? 'bad' : all.needsYou ? 'wait' : null };
   }
   #settle(p) {
     const taken = new Set([...this.far.values()].map((o) => o.slot)), slot = Array.from({ length: FAR_MOST }, (_, i) => i).find((i) => !taken.has(i));

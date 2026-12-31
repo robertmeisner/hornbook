@@ -83,7 +83,8 @@ function stateOf({ time, project = { key: 'bakery', name: 'Quillcrust bakery' },
     return { id: `task:${k}`, key: k, title: t.title, station: t.station, stage: STAGE[t.station], priority: t.priority, holder: by ? 'baker' : null,
       agent: by?.id ?? null, since: t.since ? iso(t.since) : null, stopped: Boolean(by?.stopped) }; });
   const count = work.countAt(time), day = work.days.find((d) => d.items.some((f) => f.time && iso(f.time).slice(0, 10) === iso(time).slice(0, 10)));
-  const alarms = [...(l?.failed.length ? [{ kind: 'failed', target: 'landing', words: `A test failed in the landing: ${l.failed.join(', ')}`, ...NOTHING }] : []),
+  const alarms = [
+    ...(l?.failed.length ? [{ kind: 'failed', target: 'landing', words: `A test failed in the landing: ${l.failed.join(', ')}`, ...NOTHING }] : []),
     ...people.filter((a) => a.stopped).map((a) => ({ kind: 'stopped', target: a.id, words: a.words, ...NOTHING })), ...waitsOf(open, needsYou)];
   const stations = STATIONS.map(([k, name, about]) => { const here = open.filter((t) => t.station === k);
     return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? count : k === 'version' ? null : here.length, tasks: here.map((t) => t.key),

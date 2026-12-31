@@ -359,6 +359,28 @@ beforeEach(() => {
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
   });
 
+  // DH-3159: every engine home answered that it does not hold the run, so no later poll can end this wait.
+  test('a wait on a run no engine home knows any more ends and names the close command of a landing only', async (t) => {
+    const journal = path.join(p, '.harness/integration', `${UUID}.json`);
+    t.after(() => fs.rmSync(path.dirname(journal), { recursive: true, force: true }));
+    for (const landing of [true, false]) {
+      runs([run('running')]);
+      unflag('get.forgotten');
+      if (landing) {
+        fs.mkdirSync(path.dirname(journal), { recursive: true });
+        fs.writeFileSync(journal, JSON.stringify({ v: 1, run: UUID, task: 'DH-1', actor: 'claude:wait', integration: 'main', phase: 'running' }));
+      } else fs.rmSync(journal);
+      const signals = new EventEmitter();
+      let polls = 0;
+      // The run is gone after the first look; a second pause means the wait went on, so the test ends it.
+      const r = await waitRun(p, UUID, 'claude:wait', { signals, ...FAST, ...quiet, onPause: () => { flag('get.forgotten'); if ((polls += 1) === 2) signals.emit('SIGTERM'); } });
+      assert.equal(r.exitCode, 1, r.message);
+      assert.match(r.message, new RegExp(`no engine home knows run ${UUID}`));
+      assert.equal(r.message.includes(`hb run --check ${UUID} --close --as claude:wait`), landing, r.message);
+      assert.equal(r.message.includes('--close'), landing, r.message);
+    }
+  });
+
   // DH-2857: a run whose check waits for a place looked like a hanging one.
   test('the running line says that a check waits for a place, since when and who holds it', async (t) => {
     const places = placeFolder(t, home);

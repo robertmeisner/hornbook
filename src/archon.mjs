@@ -14,11 +14,11 @@ import { clearLeftover, dropEnded, dropRecord, newRecord, recorded } from './reg
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath } from './project.mjs';
 import { announceDownloads, enabledTools, installTool, providerPlan, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { exists, git, readJson, run, storeDir, writeJson } from './util.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess } from './task-launch.mjs';
 import { stillWorking } from './progress.mjs';
-import { engineCommand } from './engine-command.mjs';
+import { homeCommand } from './engine-command.mjs';
 import { releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
 import { restoreRelease } from './release-restore.mjs';
@@ -185,7 +185,7 @@ export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   const known = recorded && homes.find((h) => path.resolve(h.home) === path.resolve(recorded));
   let first = known;
   if (recorded && !known) {
-    try { if (fs.statSync(recorded).isDirectory()) first = { home: recorded, version: path.basename(path.dirname(recorded)) === ENGINE_DIR ? path.basename(recorded) : LEGACY_ENGINE }; } catch { /* gone: the known homes decide */ }
+    try { if (fs.statSync(recorded).isDirectory()) first = homeAt(recorded); } catch { /* gone: the known homes decide */ }
   }
   const match = first && runAtHome(project, runId, first.home, first.version, timeout);
   if (match) return match;
@@ -199,6 +199,36 @@ export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
     throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);
   }
   return matches[0] ?? null;
+}
+
+// An engine home by its folder alone, with the engine version that folder names.
+const homeAt = (home) => ({ home, version: path.basename(path.dirname(home)) === ENGINE_DIR ? path.basename(home) : LEGACY_ENGINE });
+
+// Whether the run is gone for good (DH-3159): asks every known engine home, the active release's own and the one the run's
+// launch line records, in turn. Only Archon's own not_found answer for this run says that a home does not hold it, and at
+// least one home must have given it. A home whose engine is not installed is empty only without a database. `silent` is the
+// first home that gave no answer; it proves nothing. A bound route would answer for every home, so none is used here.
+export function forgottenRun(project, runId, { timeout = STATUS_READ_MS } = {}) {
+  return withArchonHome(null, () => {
+    const homes = engineHomes();
+    try { const { version } = activeRelease(project).tools.archon; homes.push({ home: engineHome(version), version }); } catch { /* no active engine */ }
+    const recorded = recordedHome(project, runId);
+    if (recorded && exists(recorded)) homes.push(homeAt(recorded));
+    const asked = new Set();
+    let forgotten = false;
+    for (const { home, version } of homes) {
+      if (asked.has(path.resolve(home))) continue;
+      asked.add(path.resolve(home));
+      const bin = engineBinFor(project, version);
+      if (!bin && !exists(path.join(home, 'archon.db'))) continue;
+      let answer = null;
+      try { answer = bin && JSON.parse(run(bin, ['workflow', 'get', runId, '--json'], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }).stdout); } catch { /* no answer */ }
+      if (answer?.id === runId) return { forgotten: false, silent: null };
+      if (answer?.error !== 'not_found' || answer.runId !== runId) return { forgotten: false, silent: home };
+      forgotten = true;
+    }
+    return { forgotten, silent: null };
+  });
 }
 
 // The Archon home a run's launch line records, or undefined; an unreadable journal leaves discovery to the engines.
@@ -471,13 +501,14 @@ export function activeRuns(project, engine, home) {
 
 export { ACTIVE, RUN_ID };
 
-// A stop at the naming bound (DH-938) carries a reason in place of the received signal.
-export function stopMessage({ signal, id, status, reason, stopping }, bin, log) {
+// A stop at the naming bound (DH-938) carries a reason in place of the received signal. env is the one the run got.
+export function stopMessage({ signal, id, status, reason, stopping }, bin, log, env) {
+  const engine = homeCommand(bin, env?.ARCHON_HOME);
   if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
   const after = reason ?? signal;
-  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: ${engineCommand(bin)} workflow get ${id}`;
+  if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: ${engine} workflow get ${id}`;
   if (stopping) return `hb: Archon is still stopping run ${id} after ${after}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: ${engineCommand(bin)} workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: ${engine} workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
   if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }

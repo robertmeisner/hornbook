@@ -8,7 +8,8 @@ import { withArchonHome } from './archon-home.mjs';
 import { ACTIVE } from './task-launch.mjs';
 import { checkRun, launchLine, protectedControl, protectedLaunchOf } from './verdict-recording.mjs';
 import { ABANDON_EFFECT, abandonAdvice, appendAdvice, releaseCommand } from './run-cancel.mjs';
-import { archonBin, archonEnv, archonTry, ownerGone, resumeFirst, runHomeFor } from './archon.mjs';
+import { archonBin, archonEnv, archonTry, forgottenRun, ownerGone, resumeFirst, runHomeFor } from './archon.mjs';
+import { forgottenAnswer } from './integrate.mjs';
 
 export const SUPERVISED_FRESH_MS = 90000;
 
@@ -182,6 +183,11 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
     if (status === 'paused' || (status && !ACTIVE.includes(status))) break;
+    // A run every engine home says it does not hold never ends for this wait (DH-3159).
+    if (!status && forgottenRun(project, runId, { timeout: readMs }).forgotten) {
+      off();
+      return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1, message: `hb: ${forgottenAnswer(project, runId, actor)}` };
+    }
     if (ACTIVE.includes(status) && ownerGone(detail)) {
       // The owner may have finished between the state read and the process check.
       if (status === 'running' && !confirmingStale) {

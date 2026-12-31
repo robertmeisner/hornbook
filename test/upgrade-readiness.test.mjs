@@ -348,9 +348,11 @@ process.stdout.write(JSON.stringify(tasks[id]));
 `);
   const jdir = statePath(dir, 'integration');
   const journal = (name, data) => writeJson(path.join(jdir, `${name}.json`), { v: 1, integration: 'main', actor: 'claude:old-coord', task: 'DH-1', phase: 'running', ...data });
-  journal('a1', { run: 'a1' });
+  // DH-3159: a closed landing leaves no base branch; one whose run goes on keeps it.
+  for (const id of ['a1', 'l2']) git(dir, 'branch', `hb/integrate-base/${id}`);
+  journal('a1', { run: 'a1', base: 'hb/integrate-base/a1' });
   journal('l1', { run: 'l1', task: 'DH-2' });
-  journal('l2', { run: 'l2' });
+  journal('l2', { run: 'l2', base: 'hb/integrate-base/l2' });
   journal('l3', { run: 'l3' });
   journal('l4', { run: 'l4', task: 'DH-3' });
   journal('l5', { run: 'l5', phase: 'intent' });
@@ -376,6 +378,7 @@ test('DH-1344 AC 1: an upgrade closes a pre-intent journal of a DONE task whose 
   assert.deepEqual([j.phase, j.refusal?.code, j.refusal?.from], ['refused', 'closed', 'running'], text);
   assert.equal(j.refusal.message, 'abandoned by hb upgrade: task DH-1 is DONE and run a1 is completed');
   assert.match(text, /integration journal a1 closed: abandoned by hb upgrade: task DH-1 is DONE and run a1 is completed;/);
+  assert.equal(git(swept.dir, 'branch', '--list', 'hb/integrate-base/*', '--format=%(refname:short)'), 'hb/integrate-base/l2');
 });
 
 test('DH-1344 AC 2: a task not DONE, a live run in another home, a run no home holds, an unreadable ledger, intent and a launch journal stay open', async () => {

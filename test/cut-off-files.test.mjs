@@ -10,6 +10,8 @@ import { UUID, RUNS_FILE, bin, interruptedLines, p, publish, reset, root, sh, st
 import { abandonAdvice, cancelRun, clearOldPausedRun, retireSettledRun } from '../src/run-cancel.mjs';
 import { operatorStopResult } from '../src/run-stops.mjs';
 import { validate } from '../src/manifest.mjs';
+import { runArtifactsOf } from '../src/run-verify.mjs';
+import { engineCommand } from '../src/engine-command.mjs';
 
 const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const GROOM = { workflow_name: 'hornbook-groom' };
@@ -312,6 +314,21 @@ describe('the recovery text of an operator stop', () => {
     fs.writeFileSync(RUNS_FILE, `${JSON.stringify({ run: UUID, recovery: 'adopt', state: 'started', continuedBy: adopter })}\n`);
     assert.ok(next(wt).startsWith(`Inspect the step's effects for run ${UUID} in ${wt}. Run ${adopter} adopted the checkout.`), next(wt));
   });
+});
+
+// DH-3159: a copied command must reach the engine home that holds the run.
+test('the engine commands of an operator stop name the run\'s home, unless it is the usual one', () => {
+  const baseline = 'b'.repeat(40), other = path.join(root, 'other-home');
+  const detail = { id: UUID, workflow_name: 'hornbook-groom', status: 'failed', checkout_baseline: { commit: baseline }, working_path: p, transcript_path: path.join(root, 'logs', `${UUID}.jsonl`) };
+  const hold = { run: UUID, workflow: 'hornbook-groom', release: 'test', status: 'failed', codebase: null, baseline, artifacts: runArtifactsOf(detail, UUID), workingPath: p, noWorktree: true, operatorStop: { reason: 'outcome_unknown', steps: ['draft'], cause: null } };
+  for (const home of [undefined, other]) {
+    if (home) write(p, '.harness/runs.jsonl', `${JSON.stringify({ launch: 'l1', run: UUID, archonHome: home })}\n`);
+    for (const platform of ['linux', 'win32']) {
+      const text = operatorStopResult(p, hold, 'claude:me', detail, platform).nextAction;
+      for (const sub of ['resume', 'abandon']) assert.ok(text.includes(` ${engineCommand(bin, home, platform)} workflow ${sub} ${UUID}`), text);
+      assert.equal(text.includes('ARCHON_HOME'), !!home, text);
+    }
+  }
 });
 
 describe('every place where hb gives a run up by itself', () => {

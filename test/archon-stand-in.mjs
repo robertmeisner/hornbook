@@ -226,6 +226,8 @@ if (process.argv.includes('--supervise')) {
     }
     if (spend && has('spend.grandchild')) require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}, f('spend-grandchild.pid')], { stdio: 'inherit', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     if (has('get.hang') || (spend && has('spend.hang'))) hang();
+    // get.forgotten: this home does not hold the run, in Archon's own words.
+    if (has('get.forgotten')) { fs.writeSync(1, JSON.stringify({ ok: false, runId: id, error: 'not_found' })); process.exit(1); }
     const run = state().runs.find((r) => r.id === id) ?? {};
     if (spend && has('spend.after-ready')) run.nodes = [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }];
     out(run);

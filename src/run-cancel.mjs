@@ -7,8 +7,7 @@ import path from 'node:path';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { surfaceDrift } from './project.mjs';
 import { exists, git, readJson } from './util.mjs';
-import { archonBase } from './archon-home.mjs';
-import { engineCommand } from './engine-command.mjs';
+import { homeCommand } from './engine-command.mjs';
 import { currentWorkflow } from './names.mjs';
 import { ACTIVE, taskIdInRun } from './task-launch.mjs';
 import { adviceOf, lossOf, unsavedFiles } from './unsaved-files.mjs';
@@ -229,9 +228,7 @@ export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : m
 // The command that releases a stale run, naming its owning home when that is not the effective base, so a run in another
 // engine's home is abandoned there and not in the legacy store (DH-1152).
 export function releaseCommand(bin, id, env, platform) {
-  const home = env?.ARCHON_HOME;
-  const other = home && path.resolve(home) !== path.resolve(archonBase()) ? home : null;
-  return `${engineCommand(bin, other, platform)} workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
+  return `${homeCommand(bin, env?.ARCHON_HOME, platform)} workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
 }
 
 // The text of abandonAdvice: the lead sentences, what a look into the worktree found (unsavedFiles), then ABANDON_EFFECT.
@@ -422,8 +419,13 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false, wa
   }
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
-  // Without an answer to a repeated command nothing is known, so the run Archon was still stopping stays as it is.
-  if (!cancel && !TERMINAL_RUN.includes(status) && leftStopping(project, id)) return { status, text: appendAdvice(stillStopping(id), note), stopping: true };
+  // Without an answer to a repeated command the run Archon was still stopping stays as it is, but only while something can
+  // still be stopping it: its status cannot be read, or its recorded process is not known to be gone (DH-3159).
+  if (!cancel && !TERMINAL_RUN.includes(status) && leftStopping(project, id)) {
+    const seen = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
+    if (!seen?.status || (seen.metadata?.execution_owner && !ownerGone(seen))) return { status, text: appendAdvice(stillStopping(id), note), stopping: true };
+    status = seen.status;
+  }
   // Archon 0.21 may still be stopping the run in a process that carries another run too. Until it has ended, hb neither
   // saves its worktree nor abandons it (DH-3135).
   if (cancel?.runs?.some((run) => run.runId === id && run.stop === 'stopping')) {

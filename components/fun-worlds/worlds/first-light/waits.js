@@ -9,7 +9,7 @@ const FALL = 2.6, B = {};                                            // from a g
 export class Waits {
   constructor(kit, { gems, tall }) {
     Object.assign(this, { kit, gems, tall, n: 0, show: 0, spots: Array.from({ length: MOST }, (_, i) => new THREE.Vector3(...needsAt(i, tall))) });
-    this.below = new THREE.Vector3(...needsAt(0, tall)); this.below.y -= FALL;
+    this.rest = new THREE.Vector3(...needsAt(0, tall)); this.below = this.rest.clone(); this.below.y -= FALL;       // the gems sway, their label does not
     this.thing = { id: 'needs', at: this.spots[0], size: 1.6, side: 'below' };
     // a label may lie on the body of its own thing, so the gems are a thing beside it: then no label covers them, their own neither
     this.bodies = { id: 'extra:waits', at: this.thing.at, size: 1.6, hidden: true, body: [] };
@@ -17,7 +17,7 @@ export class Waits {
   /** One gem is found at its place; a pointer finds several along the line through them, for a line of one point is found nowhere. */
   set(count) {
     const n = this.n = Math.min(MOST, count ?? 0), { thing } = this; this.bodies.body = this.holds();
-    thing.along = n > 1 ? this.spots.slice(0, n) : undefined; thing.anchor = n > 1 ? thing.at : this.below;
+    thing.along = n > 1 ? this.spots.slice(0, n) : undefined; thing.anchor = n > 1 ? this.rest : this.below;
   }
   /** The places of the gems, for a view that has to hold them. */
   holds() { return Array.from({ length: this.n }, (_, i) => [...needsAt(i, this.tall), 1.6]); }

@@ -109,6 +109,7 @@ test('the label of one waiting thing says what to do and names it, the label of 
     ['one', 1, one, '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
     ['one beside a stopped agent', 1, [stop, ...one], '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
     ['a long name ends after a word', 1, [asks('X-12', 'Opening hours and the way to the shop on the start page of the bakery')], '1 for you · Accept: Opening hours and the way to the shop…', '1 for you · Accept X-12'],
+    ['a long name in other letters too', 1, [asks('X-12', 'Часы работы пекарни, мельницы и магазина на главной странице')], '1 for you · Accept: Часы работы пекарни, мельницы и…', '1 for you · Accept X-12'],
     ['a name nobody knows', 1, [asks('X-12', null, 'Look at')], '1 for you · Look at X-12', '1 for you · Look at X-12'],
     ['three', 3, [...one, asks('X-13', 'Two'), asks('X-14', 'Three')], '3 for you', '3 for you'],
     ['a number and no thing', 1, [], '1 for you', '1 for you'],

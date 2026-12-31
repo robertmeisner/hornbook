@@ -105,7 +105,8 @@ test('a landing that failed leaves the way of light in its own colours, for noth
 test('the label of what waits for the person has every one of its gems as something to keep off, and each of them answers a pointer', async () => {
   const { Spots } = await import(`${SHARED}stage/spots.js`);
   for (const n of [1, 3, 5]) { const sample = waiting(moments.usual, n); await onBoth(book(sample), (p, shape) => {
-    p.tell(sample); p.run(2); p.act.camera.position.set(0, 0, 90); p.act.camera.updateMatrixWorld();
+    p.tell(sample); const rests = () => { const { anchor: { x, y, z } } = p.live.things().find((t) => t.id === 'needs'); return [x, y, z]; }, from = rests();
+    p.run(2); assert.deepEqual(rests(), from, `${shape}, ${n}: its label rests while the gems sway`); p.act.camera.position.set(0, 0, 90); p.act.camera.updateMatrixWorld();
     const spots = new Spots(), [w, h] = shape === 'phone' ? [390, 844] : [1440, 900];
     spots.read({ act: p.act, book: book(sample), w, h, names: new Set() }); const others = spots.obstacles().filter(([, , , id]) => id !== 'needs');
     const gems = p.live.waits.holds().map(([x, y, z]) => spots.project(x, y, z, {})); assert.equal(gems.length, n, shape);

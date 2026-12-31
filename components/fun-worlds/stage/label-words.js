@@ -32,7 +32,7 @@ function station(s, narrow) {
 }
 
 const LONG = 40;                                                     // letters of a name that a label still has room for
-const short = (name) => (name.length <= LONG ? name : `${name.slice(0, LONG).replace(/\W+\w*$/, '')}…`);
+const short = (name) => (name.length <= LONG ? name : `${name.slice(0, LONG).replace(/\s+\S*$/, '').replace(/[\s\p{P}]+$/u, '')}…`);
 /** One thing that waits says what to do with it; several say how many they are. */
 function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
   if (!n) return null; const [it, more] = alarms.filter((a) => a.kind === 'needs' && a.task), one = n === 1 && it && !more;

@@ -225,7 +225,7 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
   const rows = [pushed, rewritten, fetched, foreign];
 
   if (process.platform !== 'win32') {
-    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).trim();
     const upgradeWith = async (name, script) => {
       const bin = path.join(TEST_TMP, `git-${name}`);
       writeFile(path.join(bin, 'git'), `#!/bin/sh\n${script}\nexec '${real}' "$@"\n`);

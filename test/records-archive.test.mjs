@@ -129,8 +129,8 @@ test('--yes archives each eligible run, indexes it and removes only its original
 test('a test archive is unpacked whole although tar ends before its input does', { skip: process.platform === 'win32' && 'a script cannot stand in for tar on Windows' }, (t) => {
   const [from, to, bin] = ['from', 'to', 'bin'].map((name) => { const dir = path.join(TEST_TMP, 'early-end', name); fs.mkdirSync(dir, { recursive: true }); return dir; });
   fs.writeFileSync(path.join(from, 'a.txt'), 'whole\n');
-  const archive = execFileSync('tar', ['-cf', '-', 'a.txt'], { cwd: from });
-  const real = execFileSync('/bin/sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).trim();
+  const archive = execFileSync('tar', ['-cf', '-', 'a.txt'], { cwd: from, windowsHide: true });
+  const real = execFileSync('/bin/sh', ['-c', 'command -v tar'], { encoding: 'utf8', windowsHide: true }).trim();
   fs.writeFileSync(path.join(bin, 'tar'), `#!/bin/sh\nhead -c ${archive.length} | '${real}' "$@"\n`, { mode: 0o755 });
   const PATH = process.env.PATH;
   t.after(() => { process.env.PATH = PATH; });

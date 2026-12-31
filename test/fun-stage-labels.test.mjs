@@ -110,6 +110,9 @@ test('the label of one waiting thing says what to do and names it, the label of 
     ['one beside a stopped agent', 1, [stop, ...one], '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
     ['a long name ends after a word', 1, [asks('X-12', 'Opening hours and the way to the shop on the start page of the bakery')], '1 for you · Accept: Opening hours and the way to the shop…', '1 for you · Accept X-12'],
     ['a long name in other letters too', 1, [asks('X-12', 'Часы работы пекарни, мельницы и магазина на главной странице')], '1 for you · Accept: Часы работы пекарни, мельницы и…', '1 for you · Accept X-12'],
+    ['a sign made of several letters at the cut stays whole', 1, [asks('X-12', `${'Ab'.repeat(18)}cde👩‍🍳 and the oven`)], `1 for you · Accept: ${'Ab'.repeat(18)}cde👩‍🍳…`, '1 for you · Accept X-12'],
+    ['a sign that is no letter is one sign', 1, [asks('X-12', '🥐'.repeat(40))], `1 for you · Accept: ${'🥐'.repeat(40)}`, '1 for you · Accept X-12'],
+    ['a long word after a short one is cut', 1, [asks('X-12', `The ${'crust'.repeat(12)}`)], `1 for you · Accept: The ${'crust'.repeat(7)}c…`, '1 for you · Accept X-12'],
     ['a name nobody knows', 1, [asks('X-12', null, 'Look at')], '1 for you · Look at X-12', '1 for you · Look at X-12'],
     ['three', 3, [...one, asks('X-13', 'Two'), asks('X-14', 'Three')], '3 for you', '3 for you'],
     ['a number and no thing', 1, [], '1 for you', '1 for you'],
@@ -122,7 +125,7 @@ test('the label of another project says why it needs a look, and never that a st
   for (const [more, wide, phone, tone] of [
     [{ stopped: 1, needsYou: 1 }, '1 agent stopped, 1 for you', '1 agent stopped, 1 for you', 'bad'],
     [{ stopped: 2, agents: 3 }, '2 agents stopped, 3 at work', '2 agents stopped', 'bad'],
-    [{ failed: 1 }, '1 test failed', '1 test failed', 'bad'], [{ failed: 4, stopped: 1 }, '4 tests failed, 1 agent stopped', '4 tests failed, 1 agent stopped', 'bad'],
+    [{ failed: 1 }, '1 check failed', '1 check failed', 'bad'], [{ failed: 4, stopped: 1 }, '4 checks failed, 1 agent stopped', '4 checks failed, 1 agent stopped', 'bad'],
     [{ needsYou: 2 }, '2 for you, quiet', '2 for you', 'wait'], [{ agents: 2 }, '2 at work', '', null], [{}, 'quiet', '', null],
   ]) assert.deepEqual([says(more), says(more, true)], [[wide, tone], [phone, tone]], JSON.stringify(more));
 });

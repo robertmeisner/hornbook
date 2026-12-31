@@ -63,6 +63,17 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
   assert.deepEqual([seven.priority, seven.title], [null, ''], 'a priority or a title nobody knows is no guess');
 });
 
+test('a world is told whether something failed or stopped in a project of its picture, by the list the page shows first', () => {
+  const ended = (verdict) => ({ lately: [{ kind: 'run', id: 'y', task: 'DH-3', workflow: 'hornbook-task', name: 'Build', verdict, says: verdict, at: ago(1) }] }), waits = { waiting: 1, waits: [{ task: 'DH-7', what: 'Accept result', action: 'Accept' }] };
+  for (const [what, own, trouble] of [['nothing', {}, false], ['only something that waits', waits, false], ['a run that passed', ended('passed'), false], ['a run that failed', { ...waits, ...ended('failed') }, true], ['a run that failed and is taken up again', { ...ended('failed'), runs: [run('b', { task: 'DH-3' })] }, false],
+    ['an agent that stopped', { runs: [run('b', { stopped: 'It waits.' })] }, true], ['a test', { landing: landing({ failures: ['test/a.test.mjs'] }) }, true], ['a check without a file', { landing: landing({ failed: true }) }, true], ['something not known', { unknown: ['its landing'] }, false]]) {
+    const mill = project({ key: 'mill', name: 'Mill', ...own }), both = { history: { at: ago(0), projects: ['shop', 'mill'].map((key) => ({ ...history.projects[0], key })) } };
+    for (const [where, told] of [['here', facts(now(own))], ['in another project', facts(now({}, [mill]))], ['in one of all', facts(now({}, [mill]), { ...both, key: null })]]) { form(told, `${what} ${where}`); assert.equal(told.state.trouble, trouble, `${what} ${where}`); }
+  }
+  assert.equal(facts(now({}, [project({ key: 'mill', ...ended('failed'), tasks: null })])).state.trouble, false, 'a project that is not in the picture');
+  assert.equal(facts(stateAt(now(busy), history, T - 42 * 60000), { past: true }).state.trouble, null, 'of the past nobody knows it');
+});
+
 test('an hour of the past says only what is on record, and its flows are those of that hour', () => {
   const { state, flows } = facts(stateAt(now(busy), history, T - 42 * 60000), { past: true });
   assert.deepEqual([state.project.needsYou, state.stations.find((s) => s.key === 'review').known, state.others], [null, false, []]);
@@ -129,6 +140,11 @@ test('two answers one second apart give each recorded change once, and nothing f
   assert.deepEqual(kinds({ landing: landing({ id: 'lane-2', tasks: ['DH-5'] }), lately: [record({ kind: 'landing', id: 'lane-1', tasks: ['DH-6'], outcome: 'landed' })], tasks: open.map((t) => (t.id === 'DH-6' ? { ...t, stage: 'ACCEPTANCE' } : t)) }),
     [['landed', 'landing'], ['move', 'task:DH-5'], ['move', 'task:DH-6'], ['landing', 'landing']]);
   assert.deepEqual(kinds({ release: 'rel-2', lately: [record({ kind: 'version', release: 'rel-2' })], waiting: 2, waits: [] }), [['release', 'version:rel-2'], ['needs', 'needs']]);
+  const accept = { task: 'DH-7', what: 'Accept result' }, answer = { task: 'DH-2', what: 'Answer groom question' }, asking = (...waits) => ({ waiting: waits.length, waits });
+  for (const [what, old, next, comes] of [['another in its place', [accept], [answer], true], ['another thing asked of the same task', [accept], [{ ...accept, what: 'Check' }], true], ['a second question of one task', [answer], [answer, answer], true], ['one new and two answered', [accept, answer], [{ ...answer, task: 'DH-3' }], true],
+    ['the same in another order', [accept, answer], [answer, accept], false], ['one answered', [accept, answer], [answer], false]]) assert.deepEqual(kinds(asking(...next), facts(now({ ...before, ...asking(...old) }))), comes ? [['needs', 'needs']] : [], what);
+  assert.deepEqual(kinds({ waiting: 1, waits: [] }, facts(now({ ...before, ...asking(accept) }))), [], 'a number that is known without its things is compared as a number');
+  assert.deepEqual(kinds(asking(accept), facts(now({ ...before, waiting: null, waits: [] }))), [], 'what is known again is not new');
   assert.deepEqual(kinds({ tasks: without('DH-9'), lately: [record({ kind: 'step', task: 'DH-9', step: 'close', says: 'it was closed' })] }), [['closed', 'task:DH-9']]);
   assert.deepEqual(kinds({ tasks: [...open, task('DH-91', 'READY')], lately: [record({ kind: 'step', task: 'DH-91', step: 'reopen', says: 'it was opened again' })] }), [['move', 'task:DH-91']], 'a task that is opened again is not new');
 
@@ -204,6 +220,8 @@ test('DH-2949: each project tells its own moments, and of the landings only the 
   assert.equal(was.state.landing.key, 'shop:lane-1');
   assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7' }) }, {}, at))), []);
   assert.deepEqual(kinds(all(three({ landing: landing({ id: 'lane-7', done: 9, step: 'Land' }), tasks: open.map((t) => (t.id === 'DH-2' ? { ...t, stage: 'IMPLEMENTING' } : t)) }, { waiting: 3 }, at))), [['move', 'task:mill:DH-2'], ['needs', 'needs']]);
+  const asked = (task) => ({ landing: landing({ id: 'lane-7' }), waiting: 1, waits: [{ task, what: 'Accept result', action: 'Accept' }] });
+  assert.deepEqual(worldMoments(all(three(asked('DH-7'))), all(three(asked('DH-5'), {}, at))).map((m) => [m.kind, m.count]), [['needs', 3]], 'one thing takes the place of another in one project');
   const accepted = all(three({ landing: landing({ id: 'lane-7' }), tasks: open.filter((t) => t.id !== 'DH-7'), lately: [{ kind: 'accepted', task: 'DH-7', at }] }, {}, at)), told = worldMoments(was, accepted);
   assert.deepEqual([told.map((m) => [m.kind, m.task]), newlyDone(was, told).map((t) => t.id)], [[['done', 'mill:DH-7']], ['mill:DH-7']]);
 });

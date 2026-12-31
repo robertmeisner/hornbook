@@ -244,6 +244,8 @@ test('the card of what waits for a person lists each thing with what to do and l
   assert.deepEqual([many.name, many.href], ['3 things for you', '/p/shop/live?world=plain#part-first']);
   assert.deepEqual(many.links, [{ id: 'task:DH-7', words: 'Accept: DH-7 Opening hours' }, { id: 'task:DH-2', words: 'Answer: DH-2 Prices' }], 'each opens the card of its task');
   assert.deepEqual(many.lines, [['Check', 'DH-9']], 'one whose task has no card here is still told');
+  const twice = card(now(own([answer, accept, answer, gone, gone])));
+  assert.deepEqual([twice.name, twice.links.map((l) => l.words), twice.lines], ['5 things for you', ['Answer: DH-2 Prices (2 things)', 'Accept: DH-7 Opening hours'], [['Check', 'DH-9 (2 things)']]], 'two questions of one task are one entry that says how many');
   assert.deepEqual(card(now(own([accept]), mill), null).links.map((l) => l.id), ['task:shop:DH-7', 'task:mill:DH-7'], 'the same number in two projects is two things');
   const unnamed = card(now(project({ waiting: 2 }))); assert.deepEqual([unnamed.name, unnamed.links, unnamed.lines, unnamed.href], ['2 things for you', [], [], '/p/shop/live?world=plain#part-first']);
 });

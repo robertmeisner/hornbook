@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { crowded, saysWhatItLeavesOut, waiting } from './fun-world-crowd.mjs';
 import { actOf, finishedWork, pageOf, Scene } from './fun-world-scene.mjs';
+import { worldFacts, worldMoments } from '../src/ui-assets/fun/world-facts.mjs';
 
 const SHARED = '../components/fun-worlds/', HOME = `${SHARED}worlds/first-light/`;
 const there = existsSync(new URL(`${HOME}index.js`, import.meta.url));
@@ -335,6 +336,22 @@ test('the chosen task of a big pile is as large as one in work, also on its way,
   });
 });
 
+test('the label of the chosen gem stands over it also on its way into the prism', async () => {
+  const sample = crowded(20, 'waiting'), id = 'task:MANY-7', next = structuredClone(sample); next.state.tasks.find((t) => t.id === id).station = 'landing';
+  next.state.landing = { ...moments.busy.state.landing, tasks: [id.slice(5)] };
+  await onBoth(book(sample), ({ act: { kit }, live, tell, run }, shape) => {
+    tell(sample); kit.chosen = id; run(3); let way = 0;
+    tell(next, [{ kind: 'move', target: id, task: id.slice(5), from: 'waiting', to: 'landing', time: next.state.time }]);
+    run(4, { each: () => {
+      const gem = live.crew.tasks.get(id), things = live.things(), { at, anchor, side } = things.find((t) => t.id === id), body = things.find((t) => t.id === 'extra:chosen')?.body?.[0];
+      if (!gem.trip) { assert.ok(!way || (!anchor && !body), `${shape}: in the prism it is a light like the others`); return; }
+      way++; assert.ok(anchor && side === 'above' && anchor.y > at.y + 1, `${shape}: picture ${way} of the way has the label over the gem`);
+      assert.ok(body && far({ x: body[0], y: body[1], z: body[2] }, at) < 0.001 && body[3] > 1, `${shape}: picture ${way} of the way has the body the label keeps off`);
+    } });
+    assert.ok(way > 5 && !live.crew.tasks.get(id).trip, `${shape}: ${way} pictures of the way, and it came there`);
+  });
+});
+
 // ----- one short darkness for what waits -----
 /** A new page: what was played last is forgotten. */
 const forget = async () => (await import(`${HOME}veil.js`).catch(() => ({}))).forget?.();
@@ -346,8 +363,8 @@ function watch(p, seconds = 5, pace = 1) {
   return { most, last, now: was, step, hushed };
 }
 const later = (sample, seconds, more = {}) => ({ ...sample, state: { ...sample.state, ...more, time: sample.state.time + seconds * 1000 } });
-const alarm = (kind) => ({ ...one, state: { ...one.state, alarms: [{ kind, target: 'landing', words: 'It went wrong', task: null, title: null, action: null }, ...one.state.alarms] } });
-const beside = (more) => ({ ...one, state: { ...one.state, others: one.state.others.map((o) => ({ ...o, ...more })) } });
+const alarm = (kind) => ({ ...one, state: { ...one.state, trouble: true, alarms: [{ kind, target: 'landing', words: 'It went wrong', task: null, title: null, action: null }, ...one.state.alarms] } });
+const beside = (more) => ({ ...one, state: { ...one.state, trouble: true, others: one.state.others.map((o) => ({ ...o, ...more })) } });
 const needs = (time) => [{ kind: 'needs', target: 'needs', count: 1, time }];
 const NONE = [
   ['nothing waits', waiting(moments.usual, 0)], ['nobody knows whether something waits', { ...one, state: { ...one.state, project: { ...one.state.project, needsYou: null }, alarms: [] } }],
@@ -372,6 +389,25 @@ for (const [why, sample, { before = () => {}, pace = 1, look = 'dark', still = f
       const news = later(sample, 90); p.tell(news, needs(news.state.time)); assert.equal(watch(p, 5, pace).most, 0, `${shape}: when something new waits`); } finally { p.act.dispose(); }
   }
 });
+/** What the page itself tells a world of a project in which this waits, and of the mill beside it. */
+const SHOP = { key: 'shop', name: 'Shop', release: null, stages: {}, tasks: [{ id: 'DH-7', title: 'Opening hours', stage: 'ACCEPTANCE', priority: null, holder: null }], runs: [], landing: null, lately: [], unknown: [] };
+const ACCEPT = { task: 'DH-7', what: 'Accept result', action: 'Accept' }, ANSWER = { task: 'DH-2', what: 'Answer groom question', action: 'Answer' }, OPENED = Date.parse('2026-12-20T10:00:00.000Z');
+const told = ({ waits = [ACCEPT], shop = {}, mill = {} }, seconds = 0) => {
+  const at = new Date(OPENED + seconds * 1000).toISOString(), projects = [{ ...SHOP, waiting: waits.length, waits, ...shop }, { ...SHOP, key: 'mill', name: 'Mill', waiting: 0, waits: [], ...mill }];
+  return worldFacts({ now: { at, projects }, history: { projects: projects.map(({ key }) => ({ key, events: [], landing: null, unknown: [], tasks: {} })) }, finished: finishedWork([]), key: 'shop' });
+};
+const ended = (kind, seconds, more) => ({ lately: [{ kind, id: 'z', at: new Date(OPENED + seconds * 1000).toISOString(), ...more }] });
+const failedRun = (seconds) => ended('run', seconds, { task: 'DH-3', workflow: 'hornbook-task', name: 'Build', verdict: 'failed', says: 'failed' });
+const failedLanding = (seconds) => ended('landing', seconds, { tasks: ['DH-3'], outcome: 'failed' });
+for (const [why, opens, news] of [['nothing failed', {}, {}], ['a run failed lately', { shop: failedRun(-60) }, { shop: failedRun(89) }], ['a run failed lately in another project', { mill: failedRun(-60) }, { mill: failedRun(89) }],
+  ['a landing failed and is over', null, { shop: failedLanding(89) }]]) test(`by the page's own facts it ${why === 'nothing failed' ? 'gets' : 'does not get'} dark when ${why}`, async () => {
+  const right = (most, when) => assert.ok(why === 'nothing failed' ? most > 0.9 : most === 0, `${when}: as dark as ${most}`);
+  for (const [shape, tall] of SHAPES) for (const [when, first, next] of [['when the world opens', opens], ['together with something new that waits', { waits: [] }, { waits: [ACCEPT, ANSWER], ...news }]]) {
+    if (!first) continue; await forget(); const p = await play({ tall, finished: finishedWork([]) }), was = told(first);
+    try { p.tell(was); if (next) { p.run(1); const is = told(next, 90), happened = worldMoments(was, is); assert.ok(happened.some((m) => m.kind === 'needs'), 'the page tells that something new waits'); p.tell(is, happened); }
+      right(watch(p).most, `${shape}, ${when}`); } finally { p.act.dispose(); }
+  }
+});
 test('it gets dark again when something new waits, but not within a minute', async () => {
   await forget(); const p = await play({ finished: book(one) }), tell = (seconds, moments = []) => { const next = later(one, seconds); p.tell(next, moments.length ? needs(next.state.time) : []); return watch(p).most; };
   try {
@@ -381,6 +417,15 @@ test('it gets dark again when something new waits, but not within a minute', asy
   const back = await play({ finished: book(one) }), late = await play({ finished: book(one) });
   try { back.tell(later(one, 130)); assert.equal(watch(back).most, 0, 'who comes back to the world within the minute sees none'); back.act.dispose();
     late.tell(later(one, 200)); assert.ok(watch(late).most > 0.9, 'and later one'); } finally { late.act.dispose(); }
+});
+test('a number alone brings no second darkness, and a clock that goes back does not hold one up', async () => {
+  const counts = (needsYou, seconds) => later(one, seconds, { project: { ...one.state.project, needsYou } });
+  await forget(); const p = await play({ finished: book(one) }), tell = (n, seconds, moments) => { const next = counts(n, seconds); p.tell(next, moments && needs(next.state.time)); return watch(p).most; };
+  try {
+    assert.ok(tell(1, 0) > 0.9, 'when it opens'); assert.equal(tell(null, 90), 0, 'nobody knows'); assert.equal(tell(1, 180), 0, 'the same number again');
+    assert.equal(tell(3, 270), 0, 'a project that was not read is back in the sum, and nothing new waits'); assert.ok(tell(3, 360, true) > 0.9, 'something new waits');
+    assert.ok(tell(3, -3600, true) > 0.9, 'the clock went back by more than an hour, and something new waits');
+  } finally { p.act.dispose(); }
 });
 test('a turned phone gets dark no second time, and a darkness under way goes on in it', async () => {
   await forget(); const first = await play({ finished: book(one) }); first.tell(one); watch(first);
@@ -394,7 +439,7 @@ test('a world that nobody saw has played nothing', async () => {
   const p = await play({ finished: book(one) }); try { p.tell(one); p.tell(one); assert.ok(watch(p).most > 0.9, 'so it plays now'); } finally { p.act.dispose(); }
 });
 test('a darkness under way ends softly and soon when something else counts more', async () => {
-  for (const [why, stop] of [['a task is chosen', (p) => { p.act.kit.chosen = one.state.tasks[0].id; }], ['a test failed', (p) => p.tell(alarm('failed'), [{ kind: 'test-failed', target: 'landing', files: [], time: one.state.time }])],
+  for (const [why, stop] of [['a task is chosen', (p) => { p.act.kit.chosen = one.state.tasks[0].id; }], ['a test failed', (p) => p.tell(alarm('failed'), [{ kind: 'test-failed', target: 'landing', tone: 'bad', files: [], time: one.state.time }])],
     ['nothing waits any more', (p) => p.tell(waiting(moments.usual, 0))]]) {
     await forget(); const p = await play({ finished: book(one) });
     try { p.tell(one); p.run(1.2); const was = dark(p); assert.ok(was > 0.9, why); stop(p); const { most, last, now, step } = watch(p, 3);

@@ -412,7 +412,8 @@ test('start refusal exits 2 and preserves its code', async t => {
   put(t, 'pending', '');
   put(t, 'pending.refuse', rename);
   await assert.rejects(start, { message: 'Archon refused: EXDEV: ' + hint });
-  // A start that waited: Archon 0.21.2 keeps the words in the binding's error, and only a code, or nothing, in its refusal.
+  // A start that waited: Archon 0.21.2 keeps the words in the refusal's problem, or in the binding's error beside a refusal
+  // that holds only a code, or beside none.
   const waited = async (answer, message) => {
     for (const ask of [start, async () => { throw new Error((await launchDetached(project, 'demo', 'hello world', opts)).error); }]) {
       put(t, 'pending.rejected', JSON.stringify({ error: refusedEffort, ...answer }));
@@ -422,6 +423,9 @@ test('start refusal exits 2 and preserves its code', async t => {
   fs.unlinkSync(path.join(TEST_TMP, 'pending.refuse'));
   await waited({ refusal: { reason: 'not_permitted' } }, effort);
   await waited({}, effort.replace('not_permitted', 'refused'));
+  const failed = 'launch_preparation_failed';
+  await waited({ error: failed, refusal: { reason: failed, problem: refusedEffort } }, effort.replace('not_permitted', failed));
+  await waited({ error: failed, refusal: { reason: failed } }, 'Archon refused: ' + failed);
   put(t, 'start.fails', JSON.stringify({ ok: false, error: { message: rename } }));
   await assert.rejects(start, error => {
     assert.match(error.message, /cannot tell which run this was \(0 new runs\); see .*last-run-/);

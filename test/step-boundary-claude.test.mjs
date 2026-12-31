@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import childProcess, { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -149,14 +148,10 @@ test('a Claude program older than the protected recheck needs is refused, and on
   assert.doesNotMatch(fs.readFileSync(path.join(bin, 'claude-327.env'), 'utf8'), /ANTHROPIC/);
 });
 
-test('a Claude program that ignores the request to end is ended when its time is up', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, (t) => {
-  const deaf = file(bin, 'claude-deaf', "#!/bin/sh\ntrap '' TERM\nexec sleep 5\n");
-  const ends = [], start = childProcess.spawnSync;
-  // Only the time limit is shorter than hb's own.
-  t.mock.method(childProcess, 'spawnSync', (cmd, args, options) => { const end = start(cmd, args, { ...options, timeout: 200 }); ends.push(end.signal); return end; });
-  syncBuiltinESMExports();
-  try { assert.equal(claudeVersion(deaf, process.env), null); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
-  assert.deepEqual(ends, ['SIGKILL']);
+test('a Claude program that ignores the request to end is ended when its time is up', { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' }, () => {
+  const deaf = file(bin, 'claude-deaf', '#!/bin/sh\ntrap "" TERM\nsleep 3\necho 2.1.327 > "$0.lived"\n');
+  assert.equal(claudeVersion(deaf, process.env, 300), null);
+  assert.equal(fs.existsSync(`${deaf}.lived`), false, 'hb waited until the program ended by itself');
 });
 
 test('only the Claude route says the namespace is a sandbox, and the client token cannot be replaced by it', () => {

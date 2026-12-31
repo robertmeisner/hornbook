@@ -49,10 +49,11 @@ async function preparedRun(receiptId) {
       throw new Error('Archon did not confirm the requested start receipt');
     const { status, error, disposition, refusal: rejected, withdrawn, requestStatus } = receipt.bindings[0];
     if (rejected || status === 'rejected' || disposition?.status === 'refused') {
-      // Archon 0.21.2 keeps the words in `error` and at most a code in the refusal; the code comes first, as in any refusal.
-      const reason = startReason(error || (rejected?.problem ?? disposition?.reason));
+      // Archon 0.21.2 keeps the words in the refusal's `problem` or, without one, in `error`, which else repeats a code. The
+      // code comes first, as in any refusal.
+      const reason = startReason(rejected?.problem ?? (error || disposition?.reason));
       const code = reason === STORAGE_HINT ? 'EXDEV' : rejected?.reason ?? (error ? 'refused' : null);
-      console.error('Archon refused: ' + ([code, reason].filter(Boolean).join(': ') || 'unknown'));
+      console.error('Archon refused: ' + ([...new Set([code, reason])].filter(Boolean).join(': ') || 'unknown'));
       process.exit(2);
     }
     if (disposition?.status === 'admitted') return disposition.runId;

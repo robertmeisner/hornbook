@@ -166,7 +166,7 @@ test('an old .env that cannot be read stops the setup, names the file and leaves
     (file) => fs.mkdirSync(file),
     // Copied without a word before DH-3172; only a file longer than the longest text of Node (600 MiB) gave a raw error.
     (file) => fs.writeFileSync(file, `${ENV}#${'x'.repeat(1024 * 1024)}\n`),
-    ...(posix ? [(file) => fs.symlinkSync(`${file}-gone`, file), (file) => execFileSync('mkfifo', [file])] : []),
+    ...(posix ? [(file) => fs.symlinkSync(`${file}-gone`, file), (file) => execFileSync('mkfifo', [file], { windowsHide: true })] : []),
     ...(locks ? [(file) => { fs.writeFileSync(file, ENV); fs.chmodSync(path.dirname(file), 0o600); }] : []),
   ];
   for (const block of blocks) {

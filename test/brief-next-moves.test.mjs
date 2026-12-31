@@ -2,9 +2,11 @@
 // in-memory flow rows with an injected time; only the approval test builds a small real ledger, as brief-flow does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { flowFacts } from '../src/flow-pace.mjs';
-import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
+import { nextMoves, pumpFirst, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
+import { monitorDir } from '../src/pump-status.mjs';
 import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { privateRoute } from './private-route-fixture.mjs';
 import { removeFolder } from './remove-folder.mjs';
@@ -161,8 +163,23 @@ test('the first line for a finished task is the pump: how to start a stopped one
     // With any other value the pump lands nothing.
     manifest({ landAfterYes: 'yes' });
     assert.equal(first(project, 'idle'), byHand);
+    // The pump runs from the primary checkout, so its settings count in a linked worktree, whatever the worktree's own say.
+    const linked = `${project}-linked`;
+    git(project, 'worktree', 'add', '-q', '--detach', linked);
+    fs.writeFileSync(`${linked}/harness.json`, '<<<<<<< HEAD\n');
+    manifest({ landAfterYes: true });
+    assert.match(first(linked, 'idle'), /after the coordinator's yes/);
+    fs.writeFileSync(`${project}/harness.json`, '<<<<<<< HEAD\n');
+    assert.equal(first(project, 'idle'), byHand, 'settings that cannot be read promise no landing');
     removeFolder(`${project}/harness.json`);
+    // A task the pump holds, here after a failed landing check, is not said to land; a wait for the yes holds nothing.
+    const requests = (...open) => writeJsonFile(monitorDir(project), 'pump-status.json', { schema: 1, pid: process.pid, phase: 'sleeping', requests: { at: now, open: open.map((e) => ({ at: now, text: 'test', ...e })) } });
+    requests({ key: 'land:failed:DH-1@abc', tasks: ['DH-1'] }, { key: 'land:yes:DH-2:abc', tasks: ['DH-2'], kind: 'land-yes' }, { key: 'ready-wait:DH-2', tasks: ['DH-2'] });
+    assert.equal(first(project, 'idle'), `DH-1: the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"${ids.length > 1 ? '; the pump lands DH-2' : ''}`);
+    requests();
+    assert.match(first(project, 'idle'), /nothing to do by hand$/);
   }
+  assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
   // On a private route a pump lands nothing, whether it runs or not.
   writeJsonFile(one.project, 'harness.json', {});
   git(one.project, 'add', 'harness.json');

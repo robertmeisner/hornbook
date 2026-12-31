@@ -222,8 +222,8 @@ test('hb start begins a finished task with the pump, and names its command once 
   }
   // hb start runs beside this process, which answers for the pump's lock.
   const { project } = two;
-  const beside = async () => {
-    const { env, words } = startCall(project, ['--as', 'claude:coord']);
+  const beside = async (dir) => {
+    const { env, words } = startCall(dir, ['--as', 'claude:coord']);
     const child = spawn(process.execPath, words, { env, windowsHide: true, timeout: 60000 });
     const out = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (text) => { out[name] += text; });
@@ -231,11 +231,18 @@ test('hb start begins a finished task with the pump, and names its command once 
     assert.equal(status, 0, out.stderr);
     return out.stdout;
   };
-  const running = (started) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next(await beside()));
+  const running = (started, dir = project) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next(await beside(dir)));
   assert.deepEqual(await running({ land: true }), ['the pump lands DH-1 and DH-2; nothing to do by hand']);
   assert.deepEqual(await running({ land: false }), byHand('DH-1 DH-2'));
   writeJson(path.join(project, 'harness.json'), { pump: { landAfterYes: true } });
   assert.deepEqual(await running({ land: true }), ["the pump lands DH-1 and DH-2 after the coordinator's yes; hb brief lists each reviewed commit that still waits for one"]);
+  // From a linked worktree the primary checkout's settings count; the worktree's own manifest may hold conflict markers.
+  const linked = `${project}-linked`;
+  git(project, 'worktree', 'add', '-q', '--detach', linked);
+  fs.cpSync(path.join(project, '.harness'), path.join(linked, '.harness'), { recursive: true });
+  writeFile(path.join(linked, 'harness.json'), '<<<<<<< HEAD\n');
+  const at = new Date().toISOString(), requests = { at, open: [{ key: 'land:failed:DH-1@abc', tasks: ['DH-1'], text: 'test', at }] };
+  assert.deepEqual(await running({ land: true, requests }, linked), ['the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"; the pump lands DH-2 after the coordinator\'s yes; hb brief lists each reviewed commit that still waits for one']);
 
   writeJson(path.join(one.project, 'harness.json'), {});
   git(one.project, 'add', 'harness.json');

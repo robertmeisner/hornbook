@@ -28,16 +28,23 @@ export const landPump = (actor) => `hb pump --as ${actor ?? '<you>'} --land --co
 
 // What an actor's next step for a finished task (next-step.mjs, VERIFY) says first (DH-3136): the command of a stopped pump
 // before the landing by hand, or that a running pump lands it. `yes` is the manifest's pump.landAfterYes; with a value the
-// pump refuses it lands nothing. Every other step, state and a private route keep their lines.
+// pump refuses it lands nothing. A task named by an open landing request (`requests`, pumpRequests' rows) is held, as after
+// a failed check; a request for the yes holds none. Every other step, state and a private route keep their lines.
 export const LAND_NOW = 'for a task that has to land now:';
-export function pumpFirst(lines, { read, yes = false, privateRoute, as }) {
-  const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+)+)/.exec(lines[0])?.[1].trim().split(' ');
+export function pumpFirst(lines, { read, yes = false, requests = [], privateRoute, as }) {
+  const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(lines[0])?.[1].trim().split(' ');
   if (!ids || privateRoute) return lines;
   const state = read?.pump?.state;
   if (state === 'stopped') return [landPump(as), LAND_NOW, ...lines];
   if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return lines;
-  const lands = `the pump lands ${ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]}`;
-  return [yes ? `${lands} after the coordinator's yes; hb brief lists each reviewed commit that still waits for one` : `${lands}; nothing to do by hand`];
+  const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
+  const asked = new Set(requests.filter((r) => /^land:(?!yes:)/.test(r.key)).flatMap((r) => r.tasks));
+  const held = ids.filter((id) => asked.has(id)), free = ids.filter((id) => !asked.has(id));
+  return [[
+    ...(held.length ? [`the pump waits for a repair or a decision before it lands ${named(held)}; hb brief shows its request under "open requests of the pump"`] : []),
+    ...(free.length ? [`the pump lands ${named(free)}${yes ? " after the coordinator's yes; hb brief lists each reviewed commit that still waits for one" : ''}`] : []),
+    ...(held.length || yes ? [] : ['nothing to do by hand']),
+  ].join('; ')];
 }
 
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused

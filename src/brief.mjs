@@ -116,6 +116,12 @@ export function backlogOf(project, { fetch, now, read = (args) => taskJson(proje
 // moved) and the goal-fit count.
 const tasksOf = (read) => read(LIST).tasks ?? [];
 
+// The project's pump settings as the pump reads them: from the primary checkout, where it runs, whatever a linked worktree's
+// own manifest says (DH-3136). A manifest that cannot be read gives { unavailable }.
+export const pumpSettingsOf = (project) => part(() => readJson(manifestPath(primaryOf(project) ?? project), null)?.pump);
+// Its pump.landAfterYes; null when that cannot be read, since the pump then lands nothing.
+export const yesSetting = (settings) => (settings?.unavailable ? null : settings?.landAfterYes);
+
 // The tasks that wait for their coordinator's yes before the pump may land them (pump.landAfterYes, DH-2970).
 const landYesOf = (setting, tasks) => (setting === true && Array.isArray(tasks) ? tasks : [])
   .filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && t.reviewedHead && t.landYes === null)
@@ -817,7 +823,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     return { rows, warnings: quotaWarnings(rows) };
   });
   // A manifest that cannot be read leaves these two without its settings; the rules and next moves parts name it.
-  const pumpSettings = part(() => readJson(manifestPath(project), null)?.pump);
+  const pumpSettings = pumpSettingsOf(project);
   const landingOverhead = overheadLine(primaryOf(project) ?? project, { now: nowMs, lane: pumpSettings?.lane, byHand: Boolean(route.key) });
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
   // DH-2980: what the pump asks for, without what this brief lists as a decision, a yes, a paused run's
@@ -825,7 +831,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
   const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
-  if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, yes: pumpSettings?.landAfterYes, privateRoute, as });
+  if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, yes: yesSetting(pumpSettings), requests, privateRoute, as });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,

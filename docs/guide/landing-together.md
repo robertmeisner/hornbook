@@ -34,7 +34,7 @@ To land without waiting, run `hb lane` yourself: landings by hand never wait.
 
 **When no pump runs**, finished tasks wait until somebody lands them. `hb brief` and `hb start` then begin your next step with the command that starts one, `hb pump --as <you> --land --continuous --detach`, and name `hb lane prep` after it, for a task that has to land now. `hb brief` ranks the same step under [best next moves](flow.md#best-next-moves).
 
-**When a pump runs with `--land`**, that first line says that the pump lands the task, so there is nothing to do by hand. With `"landAfterYes": true` it says that the pump does so after the coordinator's yes. On a [private route](pump-private-route.md) no pump lands, so the line names `hb lane prep`.
+**When a pump runs with `--land`**, that first line says that the pump lands the task, so there is nothing to do by hand. With `"landAfterYes": true` it says that the pump does so after the coordinator's yes. When the pump holds a task, for example after a failed landing check, the line says that the pump waits for a repair or a decision before it lands that task, and `hb brief` shows the pump's request under `open requests of the pump`. hb reads this setting in the primary checkout, where the pump runs, also when you ask from a linked worktree. On a [private route](pump-private-route.md) no pump lands, so the line names `hb lane prep`.
 
 ## The coordinator's yes
 

@@ -93,7 +93,7 @@ test('ordinary code is kept', () => {
   assert.equal(task(p.project, ['evidence', 'DH-1', '--json']).evidence[0].name, 'page.test.ts');
 });
 
-test('a home folder or a drive is refused wherever it stands', () => {
+test('a home folder or a drive is refused wherever it stands', (t) => {
   const name = 'zoe-private';
   // Joined here, so this file holds no home folder of its own.
   const folders = [['', 'home', name, 'plan.txt'], ['', 'Users', name, 'plan.txt'], ['', 'root', name, 'plan.txt'], ['', 'mnt', 'c', 'Users', name, 'plan.txt']].map((parts) => parts.join('/'));
@@ -107,6 +107,23 @@ test('a home folder or a drive is refused wherever it stands', () => {
   for (const text of texts) {
     const clean = scrub(text);
     assert.ok(clean.includes('<path>') && !clean.includes('zoe'), `${text} came back as ${clean}`);
+  }
+  // DH-3141: a folder hb knows is hidden whole, a second word of its name too, and the words after the path stay.
+  const saved = Object.fromEntries(['HOME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP'].map((key) => [key, process.env[key]])), cwd = process.cwd();
+  t.after(() => { process.chdir(cwd); for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  const drive = process.platform === 'win32' ? 'C:' : '', top = drive ? '/' : '';
+  const home = [drive, drive ? 'Users' : 'home', 'Zoe Quill'], scratch = [drive, 'srv', 'zoe quill scratch'].join('/'), current = path.join(dir, 'zoe quill shop');
+  fs.mkdirSync(current);
+  process.chdir(current);
+  Object.assign(process.env, { HOME: home.join('/'), USERPROFILE: home.join('\\'), TMPDIR: scratch, TMP: scratch, TEMP: scratch });
+  const known = [...['/', '\\', '\\\\', '\\/'].map((slash) => [...home, 'plan.txt'].join(slash)), `file://${top}${home.join('/')}/plan.txt`,
+    `${home.join('/').replace(' ', '\\ ')}/plan.txt`, home.join('/'), `${scratch}/plan.txt`, path.join(process.cwd(), 'plan.txt')];
+  // A home folder of one word is hidden with escaped slashes too, and a name with an apostrophe to its end.
+  for (const text of known) assert.match(scrub(`see ${text} and go on`), /^see (?:file:\/{2,3})?<path> and go on$/, text);
+  for (const name of ['zoe', "Zoe O'Quill"]) {
+    process.env.HOME = process.env.USERPROFILE = [...home.slice(0, 2), name].join('/');
+    const text = [...home.slice(0, 2), name, 'plan.txt'].join('\\/');
+    assert.equal(scrub(`see ${text} and go on`), 'see <path> and go on', text);
   }
   const p = fixtures.claimed();
   const res = refused(p, ['evidence', 'DH-1', '--file', put(`const a = 1;\nconst file = \`\${root}${folders[0]}\`;\n`, 'home.ts')]);

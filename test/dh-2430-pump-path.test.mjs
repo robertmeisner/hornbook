@@ -58,6 +58,17 @@ test('the pump records the commands it cannot find on its PATH', { skip: !posix 
   const plain = bin('git', 'node');
   fs.writeFileSync(path.join(plain, 'git-lfs'), 'x', { mode: 0o644 });
   assert.deepEqual((await recorded(dir, plain)).missingCommands, ['git-lfs']);
+  // DH-3141: a program given with its folder is looked for there, from the project folder, and named whole.
+  const tools = path.join(bin(), 'my tools'), PATH = bin('git', 'node');
+  fs.mkdirSync(tools);
+  fs.writeFileSync(path.join(tools, 'run'), '#!/bin/sh\n', { mode: 0o755 });
+  const missing = async (...commands) => {
+    const own = project({ checks: Object.fromEntries(commands.map((command, i) => [`c${i}`, command])) });
+    fs.cpSync(tools, path.join(own, 'my tools'), { recursive: true });
+    return (await recorded(own, PATH)).missingCommands;
+  };
+  assert.deepEqual(await missing(`"${tools}/absent" --all`, "'./my tools/absent'"), ['./my tools/absent', `${tools}/absent`]);
+  assert.deepEqual(await missing(`"${tools}/run" --all`, `'${tools}/run'`, `"${tools}"/run`, '"./my tools/run" --all', '"git" status'), []);
 });
 
 test('the command list follows the project', () => {

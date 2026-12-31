@@ -2,18 +2,20 @@
 // path under a long test root passes sun_path (108 bytes on Linux, 104 on macOS), never opens, and a test that waits for
 // 'listening' then hangs to the runner's limit.
 import { createHash } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
+import { testRoot } from './test-root.mjs';
 
 // macOS and the BSDs hold 104 bytes in sun_path, the closing NUL included.
 export const SOCKET_PATH_MAX = 103;
 
 // A named pipe on Windows, a name in the abstract namespace on Linux (no file, as src/detach.mjs does), else a path
-// under dir when it fits; one dir and name give one address.
-export function socketAddress(dir, name, platform = process.platform) {
+// directly under the test root, so the length of dir does not count (DH-3180); one dir and name give one address.
+export function socketAddress(dir, name, platform = process.platform, root = testRoot(process.env, os.homedir())) {
   const tag = `hb-test-${name}-${createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 16)}`;
   if (platform === 'win32') return `\\\\.\\pipe\\${tag}`;
   if (platform === 'linux') return `\0${tag}`;
-  const file = path.join(dir, name);
+  const file = path.join(root, tag);
   const bytes = Buffer.byteLength(file);
   if (bytes > SOCKET_PATH_MAX) throw new Error(`socket path ${file} is ${bytes} bytes, over the system's limit of ${SOCKET_PATH_MAX}; set HB_TEST_TMP to a shorter folder`);
   return file;

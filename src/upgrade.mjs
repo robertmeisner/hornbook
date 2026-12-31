@@ -155,11 +155,12 @@ function pushTarget(project) {
   if (!urls.length) return { ok: false, why: 'origin has no push URL' };
   const off = urls.find((url) => path.resolve(project, url) !== local);
   if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
-  // -z ends the name at a line end, so an address may hold a space. The pattern leaves the address out, because Git's own
-  // matching passes over one that is not UTF-8.
-  const rules = git(project, 'config', '-z', '--get-regexp', '\\.(pushInsteadOf|insteadOf)$');
-  for (const line of rules.ok ? rules.stdout.split('\0').filter(Boolean) : []) {
-    const rule = /^(url\.[^\n]*)\n([^]*)$/.exec(line);
+  // -z ends the name at a line end, so an address may hold a space. Git lists every setting and is given no pattern, because
+  // on macOS none matches a name with an address that is not UTF-8. The list holds the last part of a name in lower case.
+  const settings = git(project, 'config', '-z', '--list');
+  if (!settings.ok) return { ok: false, why: 'git cannot list its settings, so a rule that rewrites a push would go unseen' };
+  for (const line of settings.stdout.split('\0')) {
+    const rule = /^(url\.[^\n]*\.(?:push)?insteadof)\n([^]*)$/i.exec(line);
     if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
   }
   return { ok: true };

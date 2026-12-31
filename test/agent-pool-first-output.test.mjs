@@ -28,6 +28,22 @@ const TALKER = script('talker', `echo "started $*"\necho "limit=$${KEY}"\ni=0\nw
 const talkerOutput = (node) => `started ${node}\nlimit=5000\n${Array.from({ length: 2000 }, (_, i) => `line ${i} of the agent's long answer\n`).join('')}last`;
 // Says through a file that it started, then writes nothing.
 const SILENT = script('silent', 'echo "$$" > "$SILENT_STARTED"\nexec sleep 600\n');
+// Stands in for Claude Code's stream of JSON lines: says through a file that it started, answers its first line, then
+// shows every input byte it gets on its output and exits with 7 at the end of its input. AGENT_MODE makes it say nothing
+// (silent) or exit with 9 after its first answer (leaves).
+const CLAUDE = script('claude', `echo "$$" > "$AGENT_DIR/pid"
+[ "$AGENT_MODE" = silent ] && exec sleep 600
+read -r first
+printf '%s\\n' "$first" > "$AGENT_DIR/received"
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"req-1","response":{}}}'
+[ "$AGENT_MODE" = leaves ] && exit 9
+tee -a "$AGENT_DIR/received"
+exit 7
+`);
+const line = (value) => `${JSON.stringify(value)}\n`;
+const INITIALIZE = line({ request_id: 'req-1', type: 'control_request', request: { subtype: 'initialize', settings: { model: 'm' } } });
+const STATUS = line({ request_id: 'req-2', type: 'control_request', request: { subtype: 'mcp_status' } });
+const PROMPT = line({ type: 'user', message: { role: 'user', content: 'the prompt' } });
 
 function project(pool) {
   const dir = scratch('project');
@@ -53,7 +69,7 @@ function step(env, node, extra = {}) {
     child.on('text', check);
     check();
   });
-  const s = { child, out, closed, until };
+  const s = { child, out, run, closed, until };
   started.push(s);
   return s;
 }
@@ -100,4 +116,70 @@ test('an agent that starts and writes nothing is stopped after the limit and the
   const lines = s.out.stderr.split('\n').filter((l) => l.startsWith('hb agent pool:'));
   assert.equal(lines.length, 1, s.out.stderr);
   assert.match(lines[0], /\b1000 ms\b/);
+});
+
+const poolFiles = (env, kind) => fs.readdirSync(env.HB_AGENT_POOL_DIR).filter((name) => name.startsWith(`${kind}-`));
+const poolLine = (s) => path.join(TEST_TMP, 'artifacts', s.run, 'agent-pool.jsonl');
+const gone = (pid) => { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+// A holder in the only place and a stand-in for Claude Code that waits behind it, with `input` already sent.
+async function waitingClaude(input, { mode = '', limit = 60000 } = {}) {
+  const dir = project({ total: 1 });
+  const holder = step(poolEnv(dir, HOLDER, limit), 'grill-risk');
+  await holder.until('stdout', /^started\n/);
+  const env = poolEnv(dir, CLAUDE, limit);
+  const files = scratch('claude-says');
+  const s = step(env, 'grill-structure', { AGENT_DIR: files, AGENT_MODE: mode });
+  s.child.stdin.write(input);
+  await s.until('stderr', /hb agent pool: waiting for a refine place/);
+  const read = (name) => fs.readFileSync(path.join(files, name), 'utf8');
+  return { holder, env, s, read, answered: () => within(s.until('stdout', /"control_response"/), 10000, 'no answer to the first request while the place was taken') };
+}
+// The step left the queue and never took a place: the holder's is the only one, and no line says otherwise.
+function assertLeftTheQueue({ env, s }) {
+  assert.deepEqual(poolFiles(env, 'wait'), []);
+  assert.equal(poolFiles(env, 'place').length, 1);
+  assert.equal(fs.existsSync(poolLine(s)), false, 'no place was taken, so no line');
+}
+
+test('a waiting Claude step gets the answer to its first request, and its prompt reaches the program only with a place', posixOnly, async () => {
+  const w = await waitingClaude(INITIALIZE);
+  await w.answered();
+  // The request behind the prompt arrives, so the prompt before it was held back.
+  w.s.child.stdin.end(PROMPT + STATUS);
+  await w.s.until('stdout', /mcp_status/);
+  assert.equal(w.read('received'), INITIALIZE + STATUS);
+  assert.equal(poolFiles(w.env, 'place').length, 1);
+  assert.equal(poolFiles(w.env, 'wait').length, 1, 'a program that only waits counts as a waiter');
+  const freed = Date.now();
+  w.holder.child.stdin.write('done\n');
+  assert.deepEqual(await within(w.s.closed, WAIT_MS, 'the step did not end'), { code: 7, signal: null });
+  assert.equal(w.read('received'), INITIALIZE + STATUS + PROMPT);
+  const record = JSON.parse(fs.readFileSync(poolLine(w.s), 'utf8'));
+  assert.equal(record.givenBack, 'exit 7');
+  assert.ok(Date.parse(record.taken) >= freed, 'taken is the moment the step got its place, not the start of its program');
+  assert.ok(Date.parse(record.taken) - record.waitMs <= freed, 'waitMs is the time before it');
+});
+
+test('a waiting Claude step that is cancelled leaves no program, no waiting file and no line', posixOnly, async () => {
+  const w = await waitingClaude(INITIALIZE + PROMPT);
+  await w.answered();
+  w.s.child.kill('SIGTERM');
+  assert.deepEqual(await within(w.s.closed, 10000, 'the cancelled step did not end'), { code: null, signal: 'SIGTERM' });
+  assert.ok(gone(Number(w.read('pid'))), 'the program is gone');
+  assert.equal(w.read('received'), INITIALIZE);
+  assertLeftTheQueue(w);
+});
+
+test('a waiting Claude step whose program ends by itself ends with that status', posixOnly, async () => {
+  const w = await waitingClaude(INITIALIZE, { mode: 'leaves' });
+  assert.deepEqual(await within(w.s.closed, 10000, 'the step went on waiting for a program that ended'), { code: 9, signal: null });
+  assertLeftTheQueue(w);
+});
+
+test('a waiting Claude step whose program never answers is stopped after the first-output limit', posixOnly, async () => {
+  const w = await waitingClaude(INITIALIZE, { mode: 'silent', limit: 1000 });
+  assert.deepEqual(await within(w.s.closed, 10000, 'the step went on waiting for a silent program'), { code: 1, signal: null });
+  assert.equal(w.s.out.stderr.match(/wrote nothing on its standard output within 1000 ms/g)?.length, 1, w.s.out.stderr);
+  assert.ok(gone(Number(w.read('pid'))), 'the program is gone');
+  assertLeftTheQueue(w);
 });

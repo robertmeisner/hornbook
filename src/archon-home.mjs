@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { operatorCli } from './archon-cli.mjs';
 import { compareVersions } from './identity.mjs';
-import { readJson } from './util.mjs';
+import { readJson, replaceFile } from './util.mjs';
 
 export const ENGINE_DIR = 'hornbook-engines';
 // The engine this transition keeps in the existing base; older releases were built for it.
@@ -80,6 +80,45 @@ export function keepRunRecords(home, version) {
   if (/^retention[ \t]*:/m.test(text)) return false;
   fs.writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}retention:\n  days: false\n`);
   return true;
+}
+
+// The two files a person writes in an engine's home: a key, and Archon's own settings.
+const PERSON_FILES = ['.env', 'config.yaml'];
+// Whether a file holds more than comments and the lines keepRunRecords writes.
+const holdsSettings = (text) => text.replace(/^retention:\r?\n  days: false\r?$/m, '').split('\n').some((line) => !/^\s*(?:#|$)/.test(line));
+
+// Every engine has a home of its own, so a key or setting of the person would stop counting at an update (DH-3169). The
+// first setup of a home, while it has no provider, takes over what it lacks of these files from the newest older
+// engine's home. A home in use gets nothing later: a key would change which account pays. Both files are read before
+// anything is written, so one that cannot be read stops the setup and the same command tries it again. Returns the
+// names and the old home, never a content. The legacy base may belong to an Archon used without hb and is left alone.
+export function takeOverSettings(home, version) {
+  if (isLegacyEngine(version) || providerReceipts(home).length) return null;
+  const from = engineHomes()
+    .filter((h) => path.basename(path.dirname(h.home)) === ENGINE_DIR && /^\d+\.\d+\.\d+$/.test(h.version) && compareVersions(h.version, version) < 0)
+    .sort((a, b) => compareVersions(b.version, a.version))[0]?.home;
+  if (!from) return null;
+  // lstat, so a link that leads nowhere is a file that cannot be read and not a missing one.
+  const there = (dir, name) => !!fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false });
+  const files = [];
+  for (const name of PERSON_FILES) {
+    if (there(home, name) || !there(from, name)) continue;
+    const file = path.join(from, name);
+    let bytes;
+    try { bytes = fs.readFileSync(file); } catch (e) {
+      throw new Error(`cannot read ${file}, which hb takes over into the new engine folder ${home}: ${e.message}. Nothing was changed there; make the file readable, or move it away if you no longer need it, then run the same command again`, { cause: e });
+    }
+    if (holdsSettings(bytes.toString('utf8'))) files.push({ name, bytes });
+  }
+  if (!files.length) return null;
+  fs.mkdirSync(home, { recursive: true });
+  for (const { name, bytes } of files) {
+    // Renamed into place, so a setup that is cut off never leaves half a key that counts as the new home's own file.
+    const tmp = path.join(home, `${name}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, bytes, { mode: 0o600 });
+    replaceFile(tmp, path.join(home, name));
+  }
+  return { from, names: files.map((f) => f.name) };
 }
 
 // The provider receipts a home holds, with the fields delivery and registration read. An unreadable home has none.

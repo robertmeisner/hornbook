@@ -1,17 +1,22 @@
 // DH-1759: hb brief leads with at most three Best next moves. The ranking runs on stubbed brief parts built on DH-1757's
 // in-memory flow rows with an injected time; only the approval test builds a small real ledger, as brief-flow does.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import { flowFacts } from '../src/flow-pace.mjs';
 import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
+import { laneStatus } from '../src/lane.mjs';
+import { statePath } from '../src/names.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { privateRoute } from './private-route-fixture.mjs';
 import { removeFolder } from './remove-folder.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
+after(installDeadPid());
 
 const NOW = '2026-12-09T12:00:00.000Z';
 const HOUR = 3600 * 1000;
@@ -137,7 +142,8 @@ test('split move: a groom that waits for its split ranks after the runs to recor
 
 test('the first line for a finished task is the pump: how to start a stopped one, or that a running one lands it (DH-3136)', async () => {
   const PUMP = 'hb pump --as claude:coord --land --continuous --detach';
-  const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
+  let runs = [];
+  const archon = { runs: () => ({ runs }), get: () => ({}) };
   const now = new Date().toISOString();
   const first = (project, state, settings = { builds: 2, grooms: 1, land: true }) => briefText(
     brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now)
@@ -152,6 +158,7 @@ test('the first line for a finished task is the pump: how to start a stopped one
     }
     return p;
   });
+  const requestsIn = (project) => (...open) => writeJsonFile(monitorDir(project), 'pump-status.json', { schema: 1, pid: process.pid, phase: 'sleeping', requests: { at: now, open: open.map((e) => ({ at: now, text: 'test', ...e })) } });
   for (const [project, ids] of [[one.project, ['DH-1']], [two, ['DH-1', 'DH-2']]]) {
     const byHand = `DH-1: hb lane prep ${ids.join(' ')}`;
     assert.equal(first(project, 'stopped', null), `DH-1: ${PUMP}; for a task that has to land now: hb lane prep ${ids.join(' ')}`);
@@ -173,13 +180,59 @@ test('the first line for a finished task is the pump: how to start a stopped one
     assert.equal(first(project, 'idle'), byHand, 'settings that cannot be read promise no landing');
     removeFolder(`${project}/harness.json`);
     // A task the pump holds, here after a failed landing check, is not said to land; a wait for the yes holds nothing.
-    const requests = (...open) => writeJsonFile(monitorDir(project), 'pump-status.json', { schema: 1, pid: process.pid, phase: 'sleeping', requests: { at: now, open: open.map((e) => ({ at: now, text: 'test', ...e })) } });
+    const requests = requestsIn(project);
     requests({ key: 'land:failed:DH-1@abc', tasks: ['DH-1'] }, { key: 'land:yes:DH-2:abc', tasks: ['DH-2'], kind: 'land-yes' }, { key: 'ready-wait:DH-2', tasks: ['DH-2'] });
     assert.equal(first(project, 'idle'), `DH-1: the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"${ids.length > 1 ? '; the pump lands DH-2' : ''}`);
     requests();
     assert.match(first(project, 'idle'), /nothing to do by hand$/);
   }
   const { pumpFirst } = await import('../src/brief-moves.mjs');
+  {
+    const project = two, linked = `${two}-linked`, requests = requestsIn(two);
+    // DH-3147: any other request that names the task holds it too, here after a failed conflict repair.
+    requests({ key: 'repair:DH-1:1798686796815', tasks: ['DH-1'] });
+    assert.equal(first(project, 'idle'), `DH-1: the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"; the pump lands DH-2`);
+    // The brief shows a run whose process is gone among its runs instead; the pump's request about it holds the task all the same.
+    runs = [{ id: 'abcdef01-2345-4789-abcd-ef0123456789', workflow_name: 'hornbook-recheck', status: 'running', user_message: 'Backlog task DH-1 (version 1): x', started_at: now, metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } }];
+    requests({ key: `stale:${runs[0].id}`, tasks: ['DH-1'], kind: 'stopped' });
+    assert.match(first(project, 'idle'), /^DH-1: the pump waits for a repair or a decision before it lands DH-1;/);
+    runs = [];
+    // The pump of another coordinator leaves the landing to the task's own.
+    requests({ key: 'roles:DH-1:claude:other:claude:other', tasks: ['DH-1'] });
+    assert.equal(first(project, 'idle'), 'DH-1: hb lane prep DH-1 DH-2');
+    // While the pump lands nothing at all, a request that names other tasks counts for every task.
+    const nothing = 'DH-1: the pump lands nothing now: ';
+    requests({ key: 'release:hold', tasks: ['DH-8'] });
+    assert.equal(first(project, 'idle'), `${nothing}the release after its last landing failed; hb brief shows its request under "open requests of the pump"`);
+    const openLane = (id) => `${nothing}lane ${id} is open in the main checkout and the pump never touches it; hb lane status prints its next step there`;
+    requests({ key: 'land:lane:lane-1-ab', tasks: ['DH-8'] });
+    assert.equal(first(project, 'idle'), openLane('lane-1-ab'));
+    requests();
+    const refused = (lane) => `the pump lands nothing now: pump.lane in harness.json is ${JSON.stringify(lane)}, not a whole number from 1 to 30 (a pump started with --lane does not read it)`;
+    writeJsonFile(project, 'harness.json', { pump: { lane: 'five' } });
+    assert.equal(first(project, 'idle'), `DH-1: ${refused('five')}`);
+    removeFolder(`${project}/harness.json`);
+    const running = { read: { pump: { state: 'idle' }, settings: { land: true } }, manifest: 'harness.json' };
+    for (const size of [0, 31]) assert.deepEqual(pumpFirst(['hb lane prep DH-1'], { ...running, size }), [refused(size)]);
+    for (const size of [undefined, null, 1, 30]) assert.deepEqual(pumpFirst(['hb lane prep DH-1'], { ...running, size }), ['the pump lands DH-1; nothing to do by hand']);
+    // An open lane counts before the pump's next cycle asks about it; one the pump prepared is its own landing.
+    const lane = (tasks, marks = {}) => writeJsonFile(statePath(project, 'integration/lane'), 'current.json', { v: 1, id: 'lane-2-cd', integration: 'main', base: 'b'.repeat(40), worktree: `${project}-lane`, steps: tasks.map((t) => ({ task: t, merge: 'a'.repeat(40) })), conflicts: [], result: null, pushed: null, at: now, ...marks });
+    fs.mkdirSync(statePath(project, 'integration/lane'), { recursive: true });
+    lane(['DH-1'], { preparedBy: 'pump' });
+    assert.match(first(project, 'working'), /nothing to do by hand$/);
+    lane([]);
+    for (const from of [project, linked]) assert.equal(first(from, 'idle'), openLane('lane-2-cd'));
+    // With no pump, a lane that holds the task goes on with its own next step; one with other tasks changes nothing.
+    assert.match(first(project, 'stopped', null), /^DH-1: hb pump /);
+    lane(['DH-1']);
+    assert.equal(laneStatus(project).next, 'hb lane check');
+    assert.equal(first(project, 'stopped', null), 'DH-1: hb lane check');
+    assert.equal(first(linked, 'stopped', null), 'DH-1: hb lane check (in the main checkout, where this lane is open)');
+    const current = statePath(project, 'integration/lane/current.json');
+    fs.writeFileSync(current, '{');
+    assert.match(first(project, 'idle'), /^DH-1: the pump lands nothing now: the lane in the main checkout cannot be read \(/);
+    removeFolder(current);
+  }
   assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
   // On a private route a pump lands nothing, whether it runs or not.
   writeJsonFile(one.project, 'harness.json', {});

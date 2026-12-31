@@ -26,7 +26,7 @@ import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { STOP_CAUSES } from './runs.mjs';
 import { withMergeRefusal } from './merge-refusal.mjs';
 import { startEnv } from './identity.mjs';
-import { laneWaiting } from './lane.mjs';
+import { laneState, laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -118,9 +118,20 @@ const tasksOf = (read) => read(LIST).tasks ?? [];
 
 // The project's pump settings as the pump reads them: from the primary checkout, where it runs, whatever a linked worktree's
 // own manifest says (DH-3136). A manifest that cannot be read gives { unavailable }.
-export const pumpSettingsOf = (project) => part(() => readJson(manifestPath(primaryOf(project) ?? project), null)?.pump);
-// Its pump.landAfterYes; null when that cannot be read, since the pump then lands nothing.
-export const yesSetting = (settings) => (settings?.unavailable ? null : settings?.landAfterYes);
+const pumpSettingsOf = (project) => part(() => readJson(manifestPath(primaryOf(project) ?? project), null)?.pump);
+// The open lane of one checkout for pumpFirst, or null; its next step, as hb lane status prints it, is read only when asked for.
+const openLane = (dir, next) => part(() => {
+  const { lane, steps, contained, preparedBy } = laneState(dir);
+  return lane ? { id: lane, tasks: [...steps, ...contained].map((s) => s.task), byPump: preparedBy === 'pump', next: () => next(dir) } : null;
+});
+// What pumpFirst rests on beside the pump's state, read alike for hb brief and hb start (DH-3147). An unreadable
+// pump.landAfterYes is null, since the pump then lands nothing. The pump lands from the main checkout and sees only the
+// lane there. Its requests are unfiltered: one the brief shows elsewhere holds its task as well.
+export function pumpFacts(project, { settings = pumpSettingsOf(project), next = (dir) => laneWaiting(dir, []).lane?.next } = {}) {
+  const main = primaryOf(project) ?? project;
+  return { yes: settings?.unavailable ? null : settings?.landAfterYes, size: settings?.lane, manifest: manifestName(main),
+    requests: pumpRequests(project), lanes: { own: openLane(project, next), main: openLane(main, next) } };
+}
 
 // The tasks that wait for their coordinator's yes before the pump may land them (pump.landAfterYes, DH-2970).
 const landYesOf = (setting, tasks) => (setting === true && Array.isArray(tasks) ? tasks : [])
@@ -831,7 +842,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
   const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
-  if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, yes: yesSetting(pumpSettings), requests, privateRoute, as });
+  if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, privateRoute, as,
+    ...pumpFacts(project, { settings: pumpSettings, next: (dir) => (dir === project ? lane.lane?.next : laneWaiting(dir, [], Array.isArray(tasks) ? tasks : null).lane?.next) }) });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,

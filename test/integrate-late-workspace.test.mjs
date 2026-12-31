@@ -381,7 +381,8 @@ test('an upgrade closes a refused landing with its base branch, unless its run m
 
   await t.test('a home that needs 15 seconds for its answer keeps the landing of a run that goes on', () => {
     a.engine('running');
-    const before = a.journalAt(refused), original = cp.spawnSync;
+    const before = a.journalAt(refused);
+    const original = cp.spawnSync;
     // No time passes: a question with a shorter limit ends as that limit would end it.
     cp.spawnSync = function (command, args, options) {
       return args.includes('get') && options.timeout < 15000 ? { status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: new Error('ETIMEDOUT') } : original.call(this, command, args, options);

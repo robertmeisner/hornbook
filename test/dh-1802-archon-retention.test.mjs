@@ -5,6 +5,8 @@
 // DH-3169: the first setup of a newer engine's folder also takes over the person's .env and config.yaml, once.
 // DH-3172: they come from the folder of the last engine the project used on this computer, which active.json names, and from
 // the newest older folder only when it names none. At a move to another engine hb says in one line per file that the two differ.
+// DH-3177: used means set up: the folder holds a provider receipt, a .env or a config.yaml. One that an engine made only to
+// read something counts nowhere, and the folder of 0.14.0 only with a receipt of its own.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -92,9 +94,16 @@ const SETTINGS = '# mine\nassistants:\n  claude:\n    model: sonnet\n';
 function engineFolder(home, name, files) {
   const dir = path.join(path.dirname(home), name);
   fs.mkdirSync(dir, { recursive: true });
-  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), text, { mode: 0o644 });
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text, { mode: 0o644 });
+  }
   return dir;
 }
+const RECEIPT = path.join(...PROVIDER_RECEIPTS, 'claude', 'receipt.json');
+// What a setup by hb leaves in the folder of engine `version`, and what Archon 0.21.2 leaves in one it only reads runs in.
+const receipt = (version) => ({ [RECEIPT]: JSON.stringify({ tag: `v${version}`, descriptor: { id: 'claude', protocol: 8 }, manifest: {} }) });
+const LOOKED_AT = { 'archon.db': '', 'install.json': '{}\n' };
 // Sets the engine folder up and returns every line hb printed.
 async function printed(p) {
   const lines = [];
@@ -157,7 +166,7 @@ test('an old file with only comments and the lines hb wrote is neither taken ove
 test('an engine folder that already has a provider gets no key later', async () => {
   const { p, home } = setup('0.21.2');
   engineFolder(home, '0.20.2', { '.env': ENV });
-  writeJson(path.join(home, ...PROVIDER_RECEIPTS, 'claude', 'receipt.json'), { tag: 'v0.21.2', descriptor: { id: 'claude', protocol: 8 }, manifest: {} });
+  engineFolder(home, '0.21.2', receipt('0.21.2'));
   await printed(p);
   assert.ok(!fs.existsSync(path.join(home, '.env')));
 });
@@ -186,26 +195,55 @@ test('an old .env that cannot be read stops the setup, names the file and leaves
 
 const OTHER = 'ANTHROPIC_API_KEY=invented-other\n';
 const moved = (engine, from) => [{ release: 'test', from: 'gone', engine, fromEngine: from }];
+// Two updates: the project's history names 0.20.2, 0.21.0 and 0.21.2.
+const TWICE = [{ release: 'mid', from: 'old', engine: '0.21.0', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2', fromEngine: '0.21.0' }];
 
 test('the engine the project used until now decides which key moves along', async () => {
-  // [the engine set up, the history, the old folders, the key the new folder gets, a release folder still there]
+  // [the engine set up, the history, the old folders ('..' is the base, the folder of 0.14.0), the key the new folder gets, a
+  // release folder still there]
+  const seen = { '0.20.2': { '.env': ENV }, '0.21.0': LOOKED_AT };
   const rows = {
-    'the last other engine holds nothing': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.20.2': {}, '0.21.0': { '.env': OTHER } }, null],
+    'the last other engine holds nothing': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.20.2': receipt('0.20.2'), '0.21.0': { '.env': OTHER } }, null],
     'an older entry names no engine, its release folder does': ['0.21.2', [{ release: 'test', from: 'old' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, ENV, ['old', '0.20.2']],
     'an entry nobody can tell comes before a known engine': ['0.21.2', [{ release: 'mid', from: 'old', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, OTHER],
     'a name that is no folder name counts as none': ['0.21.2', moved('0.21.2', '../elsewhere'), { '0.21.0': { '.env': OTHER } }, OTHER],
-    'the last other engine was never set up on this computer': ['0.21.2', [{ release: 'mid', from: 'old', engine: '0.21.0', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2', fromEngine: '0.21.0' }], { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
+    'the last other engine was never set up on this computer': ['0.21.2', TWICE, { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
     'no engine of the history was set up on this computer': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.21.0': { '.env': OTHER } }, OTHER],
     'a history that is no list': ['0.21.2', {}, { '0.21.0': { '.env': OTHER } }, OTHER],
     'the engine used until now is newer': ['0.20.2', moved('0.20.2', '0.21.2'), { '0.21.2': { '.env': ENV }, '0.18.0': { '.env': OTHER } }, null],
-    'the engine used until now is Archon 0.14.0': ['0.21.2', moved('0.21.2', '0.14.0'), { '0.20.2': { '.env': OTHER } }, null],
+    'the engine used until now is Archon 0.14.0': ['0.21.2', moved('0.21.2', '0.14.0'), { '..': receipt('0.14.0'), '0.20.2': { '.env': OTHER } }, null],
+    'a version in between was only looked at': ['0.21.2', TWICE, seen, ENV],
+    'the entry before the version only looked at names no engine': ['0.21.2', [{ release: 'mid', from: 'old', engine: '0.21.0' }, TWICE[1]], seen, ENV],
+    'the history names only the version looked at': ['0.21.2', moved('0.21.2', '0.21.0'), seen, ENV],
+    'the base folder belongs to an Archon used without hb': ['0.21.2', moved('0.21.2', '0.14.0'), { '..': { '.env': OTHER, ...receipt('0.21.2') }, '0.20.2': { '.env': ENV } }, ENV],
   };
   for (const [name, [version, history, folders, key, left]] of Object.entries(rows)) {
     const { p, home } = setup(version, history);
     if (left) release(p, ...left);
     for (const [folder, files] of Object.entries(folders)) engineFolder(home, folder, files);
-    await printed(p);
+    const lines = await printed(p);
     assert.equal(fs.existsSync(path.join(home, '.env')) ? read(home, '.env') : null, key, name);
+    const from = Object.keys(folders).filter((folder) => key && folder !== '..' && folders[folder]['.env'] === key);
+    assert.deepEqual(lines.filter((line) => line.includes('took over')).map((line) => from.find((folder) => line.includes(`from ${path.join(path.dirname(home), folder)} into ${home}`))), from, `${name}: ${lines.join('\n')}`);
+    assert.ok(!lines.some((line) => line.includes('0.14.0')), `${name}: ${lines.join('\n')}`);
+  }
+
+  // What hb cannot tell counts as used. [what is wrong with the folder of 0.21.0, whether the setup stops]
+  const unknown = {
+    'a damaged receipt': [(dir) => engineFolder(dir, '0.21.0', { [RECEIPT]: '{' }), false],
+    ...(posix && { 'a folder that is a link and leads nowhere': [(dir) => { fs.rmSync(dir, { recursive: true }); fs.symlinkSync(`${dir}-gone`, dir); }, true] }),
+    ...(locks && { 'a folder that may not be entered': [(dir) => fs.chmodSync(dir, 0o600), true] }),
+  };
+  for (const [name, [damage, stops]] of Object.entries(unknown)) {
+    const { p, home } = setup('0.21.2', TWICE);
+    const old = engineFolder(home, '0.20.2', { '.env': ENV });
+    const dir = engineFolder(home, '0.21.0', LOOKED_AT);
+    damage(dir);
+    try {
+      if (stops) await assert.rejects(printed(p), (e) => e.message.includes(`cannot read ${path.join(dir, '.env')}`), name);
+      else assert.deepEqual((await printed(p)).filter((line) => line.includes(old)), [], name);
+    } finally { if (fs.existsSync(dir)) fs.chmodSync(dir, 0o700); }
+    assert.ok(!fs.existsSync(path.join(home, '.env')), name);
   }
 });
 
@@ -239,15 +277,36 @@ test('a setup that is cut off leaves no copy of a key, and the next one removes 
   fs.mkdirSync(path.join(home, stuck)); // a folder is not removed, which must not stop the setup
   await printed(p);
   assert.deepEqual(fs.readdirSync(home).sort(), ['.env', atWork, 'config.yaml', own, stuck].sort(), 'only the copy of an ended process goes');
+
+  // The disk is full while hb adds the retention lines: the file is as it was, and the next setup writes them.
+  const rows = {
+    'a file': [{ 'config.yaml': SETTINGS }],
+    'a file with a second name': [{ 'config.yaml': SETTINGS }, (dir) => fs.linkSync(config(dir), path.join(dir, 'second'))],
+    ...(posix && { 'a link to a file that is not there yet': [{}, (dir) => fs.symlinkSync('mine', config(dir))] }),
+  };
+  const filesOf = (dir) => Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.existsSync(path.join(dir, name)) ? read(dir, name) : null]));
+  for (const [name, [files, link]] of Object.entries(rows)) {
+    const s = setup('0.21.2');
+    engineFolder(s.home, '0.21.2', files);
+    link?.(s.home);
+    const as = filesOf(s.home);
+    const cut = (file, data, options) => { write(file, data.subarray(0, 12), options); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+    const mocks = [t.mock.method(fs, 'writeFileSync', (file, data, options) => (/hb-setup/.test(file) ? cut : write)(file, data, options)), t.mock.method(fs, 'appendFileSync', (file, data) => cut(file, data, { flag: 'a' }))];
+    try { await assert.rejects(provision(s.p), /ENOSPC/, name); } finally { for (const m of mocks) m.mock.restore(); }
+    assert.deepEqual(filesOf(s.home), as, name);
+    await provision(s.p);
+    for (const text of Object.values(filesOf(s.home)).filter((v) => typeof v === 'string')) assert.equal(text, `${files['config.yaml'] ?? ''}${OFF}`, name);
+  }
 });
 
 test('the retention lines replace config.yaml as a whole, with its rights, and a link stays a link', async () => {
   const { p, home } = setup('0.21.2');
   engineFolder(home, '0.21.2', { 'config.yaml': SETTINGS });
-  fs.linkSync(config(home), path.join(home, 'reader'));
   if (posix) fs.chmodSync(config(home), 0o664);
+  const inode = () => fs.statSync(config(home), { bigint: true }).ino;
+  const old = inode();
   await provision(p);
-  assert.equal(read(home, 'reader'), SETTINGS, 'whoever has the old file open still reads all of it');
+  assert.notEqual(inode(), old, 'a new file takes its place, so whoever has the old one open still reads all of it');
   assert.equal(read(home, 'config.yaml'), `${SETTINGS}${OFF}`);
   if (!posix) return;
   assert.equal(fs.statSync(config(home)).mode & 0o777, 0o664);
@@ -281,6 +340,8 @@ test('a config.yaml that cannot be replaced, or is larger than one hb takes over
     'a file larger than 1 MiB': [`${SETTINGS}#${'x'.repeat(1024 * 1024)}\n`],
     'a single file mounted into a container': [SETTINGS, refuse('renameSync', 'EBUSY')],
     'a file of another owner': [SETTINGS, refuse('chownSync', 'EPERM')],
+    'a replacement that is done but answers with an error': [SETTINGS, () => { const rename = fs.renameSync; return t.mock.method(fs, 'renameSync', (...args) => { rename(...args); throw Object.assign(new Error('EIO'), { code: 'EIO' }); }); }],
+    'a file with a second name': [SETTINGS, (dir) => fs.linkSync(path.join(dir, 'mine'), path.join(dir, '../second'))],
     ...(locks && { 'a folder without the right to write': [SETTINGS, (dir) => fs.chmodSync(dir, 0o500)] }),
   };
   for (const [name, [text, block]] of Object.entries(rows)) {
@@ -290,6 +351,7 @@ test('a config.yaml that cannot be replaced, or is larger than one hb takes over
     const blocked = block?.(dir);
     try { await provision(p); } finally { blocked?.mock.restore(); fs.chmodSync(dir, 0o700); }
     assert.ok(read(home, 'config.yaml') === `${text}${OFF}`, name);
+    if (fs.existsSync(path.join(home, 'second'))) assert.equal(read(home, 'second'), `${text}${OFF}`, name);
     assert.deepEqual(fs.readdirSync(dir), ['mine'], name);
   }
 });
@@ -331,15 +393,14 @@ function usedSince(p, engine, enabled) {
 }
 
 // A copy of that project, moving from `from` to `to`, with the files each engine's folder holds (null: no such folder).
-// The new folder has a provider unless `ready` is false.
+// The old folder was set up by hb, so it has a provider; the new one has one unless `ready` is false.
 function switching(old, next, { from = '0.20.2', to = '0.21.2', ready = true } = {}) {
   const p = path.join(freshRoot('switch'), 'p');
   fs.cpSync(template, p, { recursive: true });
   pinEngine(p, R1, from);
   pinEngine(p, R2, to);
   const [a, b] = [engineHome(from), engineHome(to)];
-  for (const [dir, files] of [[a, old], [b, next]]) if (files) engineFolder(path.join(path.dirname(dir), 'x'), path.basename(dir), files);
-  if (ready) writeJson(path.join(b, ...PROVIDER_RECEIPTS, 'claude', 'receipt.json'), { tag: `v${to}`, descriptor: { id: 'claude', protocol: 8 }, manifest: {} });
+  for (const [dir, files] of [[a, old && { ...old, ...receipt(from) }], [b, ready ? { ...next, ...receipt(to) } : next]]) if (files) engineFolder(dir, path.basename(dir), files);
   placeStandIn(toolPath('archon', engineTool(to)));
   return { p, a, b, about: (text, file) => text.split('\n').filter((line) => line.includes(path.join(a, file)) && line.includes(path.join(b, file))) };
 }
@@ -378,13 +439,18 @@ test('hb activate says in one line per file that another key or setting counts f
     assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `${from} to ${to}`);
   }
 
-  // Over an engine that was never set up here, and over a release whose Archon component is off.
-  for (const enabled of [true, false]) {
+  // Over an engine that was never set up here, also when it was looked at, and over a release whose Archon component is off.
+  for (const [name, files, enabled] of [['no folder', null, true], ['only a database', LOOKED_AT, true], ['its component off', { '.env': OTHER }, false]]) {
     const { p, a, about } = switching({ '.env': ENV }, { '.env': OTHER });
-    if (!enabled) engineFolder(a, '0.21.0', { '.env': OTHER });
+    if (files) engineFolder(a, '0.21.0', files);
     usedSince(p, '0.21.0', enabled);
-    assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `over a release with its component ${enabled ? 'on' : 'off'}`);
+    assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `over a release with ${name}`);
   }
+
+  // A later step of the switch fails: the line is out, and the caller gets the error.
+  const { p, about } = switching({ '.env': ENV }, { '.env': OTHER });
+  const said = saidBy(t, () => assert.throws(() => activate(p, R2, { onSwitch: () => { throw new Error('a later step'); } }), /a later step/));
+  assert.equal(about(said, '.env').length, 1, said);
 });
 
 test('a file that cannot be read at the switch is named as not compared and stops nothing', () => {

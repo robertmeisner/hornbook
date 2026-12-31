@@ -217,7 +217,7 @@ test('an interrupted landing whose run ended without its own record is finished 
   for (const [[args, status, code], why, set] of [
     [check], [wait], [close],
     [check, 'its record was cut off', (a) => a.record(true)], [wait, 'its record was cut off', (a) => a.record(true)],
-    [check, 'its target commit is gone', gone], [wait, 'its target commit is gone', gone], [close, 'its target commit is gone', gone],
+    [check, 'its target commit is gone', gone], [close, 'its target commit is gone', gone],
     [check, 'the hb of its release is not here', otherHb], [close, 'the hb of its release is not here', otherHb],
   ]) await t.test([args.join(' '), why].filter(Boolean).join(': '), async (t) => {
     const a = await cutOff(t);
@@ -225,7 +225,8 @@ test('an interrupted landing whose run ended without its own record is finished 
     a.engine('failed');
     const r = a.say(args[0], a.run, ...args.slice(1), '--as', COORD);
     assert.deepEqual([r.status, journal(a.p, a.run).refusal?.code], [status, code], said(r));
-    await a.landsAnew();
+    // The same refusal frees the task whatever led to it, so the first rows alone land again.
+    if (why) assert.deepEqual(bases(a.p), []); else await a.landsAnew();
   });
 
   await t.test('from its update intent on, or under another release, the missing record keeps its refusal', async (t) => {

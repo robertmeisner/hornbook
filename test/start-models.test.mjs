@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
+import { statePath } from '../src/names.mjs';
 import { monitorDir, pumpLockAddress } from '../src/pump-status.mjs';
 import { routeOf } from '../src/release-target.mjs';
 import * as startLines from '../src/start-models.mjs';
@@ -234,6 +235,13 @@ test('hb start begins a finished task with the pump, and names its command once 
   const running = (started, dir = project) => whilePumpRuns(project, { builds: 1, grooms: 1, ...started }, async () => next(await beside(dir)));
   assert.deepEqual(await running({ land: true }), ['the pump lands DH-1 and DH-2; nothing to do by hand']);
   assert.deepEqual(await running({ land: false }), byHand('DH-1 DH-2'));
+  // DH-3147: as hb brief says it, after a failed conflict repair, and where a lane with the task is open and no pump runs.
+  const asked = { at: new Date().toISOString(), open: [{ key: 'repair:DH-1:1798686796815', tasks: ['DH-1'], text: 'test', at: new Date().toISOString() }] };
+  assert.deepEqual(await running({ land: true, requests: asked }), ['the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"; the pump lands DH-2']);
+  const current = statePath(project, 'integration/lane/current.json');
+  writeJson(current, { v: 1, id: 'lane-1-ab', integration: 'main', base: 'b'.repeat(40), worktree: `${project}-lane`, steps: [{ task: 'DH-1', merge: 'a'.repeat(40) }], conflicts: [], result: null, pushed: null, at: asked.at });
+  assert.deepEqual(next(start(project, '--as', 'claude:coord').stdout), ['hb lane check']);
+  fs.rmSync(current);
   writeJson(path.join(project, 'harness.json'), { pump: { landAfterYes: true } });
   assert.deepEqual(await running({ land: true }), ["the pump lands DH-1 and DH-2 after the coordinator's yes; hb brief lists each reviewed commit that still waits for one"]);
   // From a linked worktree the primary checkout's settings count; the worktree's own manifest may hold conflict markers.

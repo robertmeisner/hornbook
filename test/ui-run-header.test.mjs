@@ -186,6 +186,8 @@ test('a failed check names its test file and the first line of the error where t
       /^The check test failed in test\/cart\.test\.ts: /, `${lead}${between}`);
     assert.doesNotMatch(said(`FAIL test (npm test)\n  Error: no test at /srv/shop/src/prices${between} test/cart.test.ts:12:3\n✖ counts each item (2ms)`), /src\/prices/, between);
   }
+  for (const words of ['(see the file test/cart.test.ts:12:3)', 'no test at all in test/cart.test.ts:12:3\n✖ counts each item (2ms)'])
+    assert.match(said(`FAIL test (npm test)\n  Error: ${words}`), /^The check test failed in test\/cart\.test\.ts: /, words);
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   t.after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
   process.env.HOME = process.env.USERPROFILE = ['', 'home', 'J. Zoe Quill'].join('/');

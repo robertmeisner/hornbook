@@ -97,8 +97,9 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // space does not end a path (DH-3141); one process serves several projects, so nothing of it is kept here.
 function wording(project) {
   const folder = folderPattern(knownFolders(project).filter(spaced)), whole = new RegExp(folder, FOLDER_FLAGS);
-  const above = new RegExp(`(?<![\\w.])(?:file://)?${folder}[\\\\/]+(?:[^\\s'"\\\\/]+[\\\\/]+)*(?=[^\\s'"\\\\/])`, FOLDER_FLAGS);
-  const shortPaths = (s) => shortened(s.replace(LOG_PATH, '$1$2').replace(above, ''));
+  // Behind the folder a path is read as `shortened` reads it, so text joined to it stays.
+  const inFolder = new RegExp(`(^|[\\s("'=])(?:file://)?${folder}[\\\\/]+(?:[\\w.@~-]+[\\\\/]+)*([\\w.@~-]+)`, FOLDER_FLAGS);
+  const shortPaths = (s) => shortened(s.replace(LOG_PATH, '$1$2').replace(inFolder, '$1$2'));
   function firstSentence(text) {
     const line = plain(text);
     // A full stop in such a folder's name ends no sentence.
@@ -148,9 +149,13 @@ const FAST_LANE = /^review not started: fast lane check failed/;
 // A test's file from the project's own test or source folder on, else its name alone.
 const testFile = (file) => { const f = file.replaceAll('\\', '/'); return /(?:^|\/)((?:tests?|spec|src|__tests__)\/.+)$/.exec(f)?.[1] ?? f.split('/').at(-1); };
 
-// The line and column end a file's name, so it can hold a space (DH-3141); a colon or the next " at " does not belong to it.
-const FAILING_TEST = /(?:^|\s)at (\S+?|(?!async )(?:file:\/\/\/?)?(?:[A-Za-z]:)?(?:(?!\sat\s)[^\r\n:])+?):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)/;
-const STACK_FILE = /(?:(?:\(|\bat (?:async )?)((?:file:\/\/\/?)?(?:[A-Za-z]:)?[\\/](?:(?!\sat\s)[^\r\n:()])*?\.(?:test|spec)\.[cm]?[jt]sx?)|([^\s()]+\.(?:test|spec)\.[cm]?[jt]sx?)):\d+:\d+/;
+// The line and column end a file's name, so it can hold a space (DH-3141), but only where a stack line or a `test at` line
+// surely begins: elsewhere " at " can be a word of a message. A name begins with a folder without a space and never runs on over
+// a colon, the next " at ", vitest's ❯ or the end of one file into the next. Its greatest length keeps a long text quick to read.
+const spacedFile = (start, not = '') => String.raw`(?:file:\/\/\/?)?(?:[A-Za-z]:)?${start}[\\/](?:(?!\sat\s|\.[A-Za-z]\w*[,;'"]?\s)[^\r\n:❯${not}]){1,500}?`;
+const TEST_FILE = String.raw`\.(?:test|spec)\.[cm]?[jt]sx?`;
+const FAILING_TEST = new RegExp(String.raw`(?:(?:^|\s)at (\S+?)|(?:(?:^|[\r\n…])[ \t]*|\btest )at (${spacedFile(String.raw`[^\s:\\/]{0,100}`)})):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)`);
+const STACK_FILE = new RegExp(String.raw`\((${spacedFile('', '()')}${TEST_FILE}):\d+:\d+\)|(?<=(?:^|[\r\n…])[ \t]*|:\d+\)?\s)at (?:async )?(${spacedFile('', '()')}${TEST_FILE}):\d+:\d+|([^\s()]+${TEST_FILE}):\d+:\d+`);
 // The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
 // output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
 function checkFailure(text, { firstLine, shortPaths }) {
@@ -162,11 +167,11 @@ function checkFailure(text, { firstLine, shortPaths }) {
   const from = text.slice(at?.index ?? 0);
   const thrown = /(?:^|\s)(\w*Error(?: \[\w+\])?: [^\r\n]+)/.exec(from), stack = STACK_FILE.exec(from);
   const names = [...text.slice(0, at?.index ?? thrown?.index).matchAll(/(?:^|\s)FAIL ([\w.:-]+)/g)].map((m) => m[1]);
-  const file = at?.[1] ?? stack?.[1] ?? stack?.[2];
+  const file = at?.[1] ?? at?.[2] ?? stack?.slice(1).find(Boolean);
   // On one line the error runs on into its stack.
   const error = thrown && plain(shortPaths(thrown[1].split(/\s+at (?:async |new )?(?:\S+ (?:\[as \S+\] )?\(|file:|node:|[\\/]|[A-Za-z]:\\)/)[0]));
   const name = at || thrown ? names.at(-1) : names[0];
-  return name || at || error || file ? { name, test: at?.[2], file: file && testFile(file), error } : null;
+  return name || at || error || file ? { name, test: at?.[3], file: file && testFile(file), error } : null;
 }
 function checkSentence({ name, test, file, error, cause }, say) {
   const lead = name ? `The check ${name} failed` : 'A check failed';

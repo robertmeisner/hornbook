@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FOLDER_FLAGS, folderPattern, knownFolders, spaced } from './known-folders.mjs';
+import { FOLDER_FLAGS, folderPattern, homeFolders, knownFolders, spaced } from './known-folders.mjs';
 import { DETACHED, endTree, runTimed, scriptEnv, whenReady } from './process-tree.mjs';
 import { spawnGit } from './ledger.mjs';
 import { statePath } from './names.mjs';
@@ -627,6 +627,9 @@ export function improvementAnswers(decisions, questions) {
 
 // The evidence policy: text the harness records as evidence or sends to Jev passes through scrub or oneLine first, so
 // secrets, absolute paths and e-mail addresses are replaced by <secret>, <path> and <email> before anything is written.
+const KEY = '(?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?';
+// The value of a key ends where the next key with a value begins: `token: ` can stand at the end of a value without a space.
+const NEXT_KEY = `\uffff?\\b${KEY}\\s*[:=]\\s*\\S`;
 const SECRETS = [
   [/\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}/g, '<secret>'],
   [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g, '<secret>'],
@@ -635,7 +638,7 @@ const SECRETS = [
   [/\bAIza[0-9A-Za-z_-]{30,}/g, '<secret>'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<secret>'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
-  [/\b((?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?\s*[:=]\s*)\S+/gi, '$1<secret>'],
+  [new RegExp(`\\b(${KEY}\\s*[:=]\\s*)(?:(?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), '$1<secret>'],
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1<secret>@'],
 ];
 const PATHS = [
@@ -650,22 +653,24 @@ const PATHS = [
 ];
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
-// Finds the folders hb knows. One without a space needs that only with its slashes written \/. They are read at each call, and
-// the pattern is made again only when they changed: a check of the documents cleans each line many times.
+// Finds the folders hb knows that have a space, and the home folder also without one where its slashes are written \/. They are
+// read at each call, and the pattern is made again only when they changed: a check of the documents cleans each line many times.
 let made = {};
 function knownIn() {
-  const folders = knownFolders(), key = folders.join('\n');
+  const folders = knownFolders().filter(spaced), homes = homeFolders().filter((folder) => folder.split(/[\\/]+/).length > 2);
+  const key = [...folders, '', ...homes].join('\n');
   if (made.key !== key) {
-    const nested = folders.filter((folder) => folder.split(/[\\/]+/).length > 2);
-    made = { key, pattern: new RegExp(`${folderPattern(folders.filter(spaced))}|${folderPattern(nested, '\\\\{1,2}/')}`, FOLDER_FLAGS) };
+    made = { key, pattern: new RegExp(`${folderPattern(folders)}|${folderPattern(homes, '\\\\{1,2}/')}`, FOLDER_FLAGS) };
   }
   return made.pattern;
 }
 
 // Every line of text, with secrets, absolute paths and e-mail addresses replaced. A folder hb knows is one word to the rules
-// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end.
+// above, U+FFFF behind its first slash: they hide what they hid, and what they leave of its path goes at the end. A last word
+// that is a key itself stays behind that mark, because the value after it is hidden by it.
+const FIRST_SLASH = /^(?:[A-Za-z]:)?[\\/]*/, LAST_KEY = new RegExp(`\\b(?:${KEY}|Bearer)$`, 'i');
 export function scrub(text) {
-  let out = String(text ?? '').replace(knownIn(), (folder) => `${/^(?:[A-Za-z]:)?[\\/]*/.exec(folder)[0]}\uffff`);
+  let out = String(text ?? '').replace(knownIn(), (folder) => `${FIRST_SLASH.exec(folder)[0]}\uffff${LAST_KEY.exec(folder)?.[0] ?? ''}`);
   for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
   return out.replace(/(?:\\{0,2}\/|\\{1,4})?\uffff[^\s'"`]*/g, '<path>').replace(EMAIL, '<email>');
 }

@@ -26,8 +26,9 @@ const NORMAL = [
 ];
 // DH-3141: a path with a space counts as one path in a folder hb knows, and where Node itself names a file in single quotes: in
 // a system error (open '<path>', rename '<path>' -> '<path>') and in Cannot find module '<path>'. Any other quoted text can be
-// a command or a message, and two of those must keep two fingerprints.
-const NODE_NAMES = new RegExp(`\\b(?:(?:${[...Object.keys(os.constants.errno), 'UNKNOWN'].join('|')}): [^',]+, \\w+|Cannot find module) '[^']*'(?: -> '[^']*')?`, 'g');
+// a command or a message, and two of those must keep two fingerprints. The words between the code and the path have a greatest
+// length: a long line that repeats a code would else be read to its end from each of them.
+const NODE_NAMES = new RegExp(`\\b(?:(?:${[...Object.keys(os.constants.errno), 'UNKNOWN'].join('|')}): [^',]{1,200}, \\w{1,40}|Cannot find module) '[^']*'(?: -> '[^']*')?`, 'g');
 const SPACED_NAME = /'(?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^'\s]*\s[^']*'/g;
 function wholePaths(line) {
   const known = new RegExp(`(?<![\\w.])(?:file://)?${folderPattern(knownFolders().filter(spaced))}[^\\s'"\`()<>:]*`, FOLDER_FLAGS);

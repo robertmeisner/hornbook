@@ -3,12 +3,12 @@
 // byte-identical in the backlog library and the workflows' .shared folder, so keep both copies equal.
 import os from 'node:os';
 
-// Read at each call, because a caller's environment can change; the longest first, so of two that lie inside each other the
-// longer one counts. `current` stands in for the folder of this process. A folder that cannot be read is left out.
-export function knownFolders(current) {
-  return [() => current || process.cwd(), os.homedir, os.tmpdir].flatMap((read) => { try { return [read()]; } catch { return []; } })
-    .sort((a, b) => b.length - a.length);
-}
+// Read at each call, because a caller's environment can change. A folder that cannot be read is left out.
+const read = (...sources) => sources.flatMap((source) => { try { return [source()]; } catch { return []; } });
+// The longest first, so of two that lie inside each other the longer one counts. `current` stands in for the folder of this
+// process.
+export const knownFolders = (current) => read(() => current || process.cwd(), os.homedir, os.tmpdir).sort((a, b) => b.length - a.length);
+export const homeFolders = () => read(os.homedir);
 export const spaced = (folder) => /\s/.test(folder);
 
 // A slash of either kind, also as a text in quotes writes it: \/ and doubled backslashes.

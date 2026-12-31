@@ -170,11 +170,11 @@ const buildCommits = (r, message = 'work of the build') => {
   return git(r.project, 'rev-parse', 'origin/hb/task/DH-1');
 };
 // A build that ended blocked and its independent review, in one batch as hb records them (DH-3161).
-const recordReviewed = (r, { head = r.merge, findings = [], ...fields }) => {
-  const common = { task: 'DH-1', run: 'build-3161', head, tree: git(r.project, 'rev-parse', `${head}^{tree}`) };
+const recordReviewed = (r, { run = 'build-3161', head = r.merge, findings = [], ...fields }) => {
+  const common = { task: 'DH-1', run, head, tree: git(r.project, 'rev-parse', `${head}^{tree}`) };
   task(r.project, ['record-batch', '--file', writeJsonFile(path.dirname(r.project), 'batch.json', { message: 'Record a build', snapshots: [], receipts: [
-    { ...common, type: 'run', node: 'run', actor: actorOf('claude:coord', 'build-3161'), role: 'coordinator', checkout_baseline: r.merge, verdict: 'blocked', claimant: 'codex:w1', implementers: ['archon:build-3161:implement'], delivery: { outcome: head === r.merge ? 'unchanged' : 'pushed' }, ...fields },
-    { ...common, type: 'review', node: 'review-r1', actor: actorOf('archon:build-3161:review-r1', 'build-3161'), role: 'reviewer', base: task(r.project, ['status', 'DH-1', '--json']).batchBaseline, verdict: findings.length ? 'changes' : 'approve', findings },
+    { ...common, type: 'run', node: 'run', actor: actorOf('claude:coord', run), role: 'coordinator', checkout_baseline: r.merge, verdict: 'blocked', claimant: 'codex:w1', implementers: [`archon:${run}:implement`], delivery: { outcome: head === r.merge ? 'unchanged' : 'pushed' }, ...fields },
+    { ...common, type: 'review', node: 'review-r1', actor: actorOf(`archon:${run}:review-r1`, run), role: 'reviewer', base: task(r.project, ['status', 'DH-1', '--json']).batchBaseline, verdict: findings.length ? 'changes' : 'approve', findings },
   ] })], { as: 'claude:coord' });
 };
 
@@ -292,6 +292,10 @@ test('a build of a repaired merge stopped by its own review only leaves its find
     assert.equal(repairOwed(r.project), undefined, disposition);
     assert.equal(stageOf(r.project, 'DH-1'), disposition === 'accepted' ? 'REVIEW' : 'VERIFY');
     if (disposition === 'accepted') assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1$/);
+    if (disposition === 'accepted') continue;
+    // The newest build decides: a further one on the same commit that a check stopped owes the build again.
+    recordReviewed(r, { run: 'build-later', stopCause: 'checks' });
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project)?.build], ['REVIEW', { run: 'build-later', verdict: 'blocked' }]);
   }
 });
 

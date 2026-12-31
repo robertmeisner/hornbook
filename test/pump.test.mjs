@@ -2030,9 +2030,12 @@ test('repaired, its record refused to the run\'s own supervisor: the pump checks
 
 // DH-3161: while the ledger does not know the outcome of a repair, nobody can tell whether its merge owes a build. Either
 // its record is still being written (the record lock is held), or the ledger refused it.
-for (const [name, hold] of [
+const answers = (recorded) => (io) => { const { check } = io; io.check = () => ({ verdict: 'passed', recorded }); return () => { io.check = check; }; };
+for (const [name, hold, cause] of [
   ['is still being recorded', (io) => { io.recording = () => ({ pid: 9, host: 'host' }); return () => { delete io.recording; }; }],
-  ['was refused its record', (io) => { const { check } = io; io.check = () => ({ verdict: 'passed', recorded: { refused: 'the ledger is busy' } }); return () => { io.check = check; }; }],
+  ['was refused its record', answers({ refused: 'the ledger is busy' }), 'the ledger is busy'],
+  // hb run --check then answers without a refused record, and io.recorded leaves the run out as its record is unfinished.
+  ['was refused its delivery', answers({ task: 'DH-5', delivery: { outcome: 'refused', reason: 'DH-5 has no active claim' } }), 'DH-5 has no active claim'],
 ]) test(`repaired while the repair ${name}: no landing check and no review request for its task, and the pump goes on once it is recorded`, async () => {
   const repair = (minutes) => run('repair-1', 'conflict', 'DH-5', 'completed', minutes);
   const world = (options) => {
@@ -2056,9 +2059,14 @@ for (const [name, hold] of [
   const review = world({ conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [repair(20)] });
   const { brief } = review.p.io;
   review.p.io.brief = () => ({ ...brief(), next: [{ id: 'DH-5', stage: 'REVIEW', action: 'review: task branch head is not covered; run hb run hornbook-recheck --task DH-5 --subject code' }] });
-  await review.cycle();
+  // After three refused checks a person is asked once, and records the run.
+  for (let i = 0; i < (cause ? 4 : 1); i++) await review.cycle();
   assert.deepEqual([review.rechecks().length, review.p.needs().filter((l) => l.includes('hornbook-recheck'))], [0, []], review.p.lines.join('\n'));
+  const asked = review.p.needs().filter((l) => l.includes('repair-1'));
+  assert.equal(asked.length, cause ? 1 : 0, review.p.lines.join('\n'));
+  if (cause) assert.ok(asked[0].includes('in 3 checks') && asked[0].includes(cause) && asked[0].includes('hb run --check repair-1'), asked[0]);
   review.release();
+  if (cause) review.p.io.check('repair-1');
   await review.cycle();
   assert.equal(review.rechecks().length, 1, review.p.lines.join('\n'));
 });

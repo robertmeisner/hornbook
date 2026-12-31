@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { deliverLines } from '../src/deliver-answer.mjs';
 import { importHost } from '../src/host.mjs';
+import { yesMissing } from '../src/pump-gather.mjs';
 import { hashFile, treeHash } from '../src/util.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { git, refine, setup, task } from './backlog-helpers.mjs';
@@ -220,6 +221,11 @@ test('DH-3065: every other stop ends with its outcome and its first command, or 
   // An explanation in brackets belongs to its command, whatever punctuation it holds.
   const pushed = 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first)';
   assert.equal(stop(`${pushed}, or hb lane drop --give-up <task> --as <coordinator>`)[1], `next: run ${pushed}`);
+  // DH-3161: the words that ask for every yes at once are no part of the command, so it can be copied.
+  const yes = yesMissing(['DH-1', 'DH-2'].map((id) => ({ id, reviewedHead: 'a'.repeat(40), coordinator: 'codex:worker' })));
+  assert.match(yes, / \(give all of them at once/);
+  assert.equal(stop(`its check has passed and ${yes}; a running hb pump --land then lands it`)[1],
+    `next: its check has passed and only the yes is missing for DH-1 DH-2: hb task land-yes DH-1@${'a'.repeat(40)} DH-2@${'a'.repeat(40)} --as codex:worker`);
   // The three dots of a form belong to the command.
   const lane = 'hb lane prep <task>... (if no other task is to join it, remove it with hb lane drop)';
   assert.equal(stop(lane)[1], `next: run ${lane}`);

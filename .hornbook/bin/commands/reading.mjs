@@ -14,7 +14,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
+import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, failedMergeText, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
 import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -153,9 +153,10 @@ function nextAction(model, t, d, wait) {
     return d.claim ? `run: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
   }
   if (d.stage === 'REVIEW') {
-    // A claimed task owing only repair evidence for accepted findings gets its repair build (DH-1705).
+    // A claimed task owing only repair evidence for accepted findings, or a build of a merge that still fails a check, gets
+    // its repair build (DH-1705, DH-3149).
     if (d.claim && repairDue(d)) return `repair: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`;
-    if (!d.claim && repairNext(d)) return `claim: hb task claim ${id} --as <you> (accepted findings to repair)`;
+    if (!d.claim && repairNext(d)) return `claim: hb task claim ${id} --as <you> (${d.repairOwed ? failedMergeText(d.repairOwed) : 'accepted findings to repair'})`;
     // Findings kept over a change of hands were weighed already: they wait for the build and its review (DH-3060).
     if (d.open.code.length || d.open.owed.some((f) => !f.kept)) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;

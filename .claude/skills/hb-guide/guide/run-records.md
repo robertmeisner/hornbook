@@ -95,9 +95,9 @@ A run whose copy is gone is not proved again by a later check: before it records
 
 ## Message folders that runs left behind
 
-hb hands a long run message to Archon through a file in a small folder of its own, `hb-run-message-<random>` in the temporary folder ([the message file](runs.md#long-run-messages-and-the-message-file)). The folder normally goes when the run is over. It stays when the process that watched the run ended first, or could not learn how the run ended.
+hb hands a long run message to Archon through a file in a small folder of its own, `hb-run-message-<random>` in the temporary folder ([the message file](runs.md#long-run-messages-and-the-message-file)). The folder normally goes when the run is over. It stays when the process that watched the run ended first, or could not learn how the run ended, and when Archon accepted the start but had not begun the run as that process ended.
 
-`hb clean` lists such a folder as `message-folder`, in its own `clean: message-folders` progress phase, with its run and size, and `hb clean --yes` removes it. It finds the folder through the message Archon recorded for each run a line of this project's `runs.jsonl` names, so runs started on an older release are covered too. It lists the folder for removal once hb has recorded the run's result. It is kept, with the reason, when:
+`hb clean` lists such a folder as `message-folder`, in its own `clean: message-folders` progress phase, with its run and size, and `hb clean --yes` removes it. It finds the folder through the message Archon recorded for each run a line of this project's `runs.jsonl` names, so runs started on an older release are covered too. The folder of a start that never became a run is therefore not listed: once that start no longer waits in Archon, you can delete it by hand. It lists the folder for removal once hb has recorded the run's result. It is kept, with the reason, when:
 
 - hb has not recorded a verdict for the run;
 - Archon lists the run pending, queued, running or paused;

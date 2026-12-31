@@ -48,8 +48,6 @@ export function readEvidence(files) {
   const out = [];
   for (const file of files) {
     const name = path.basename(file);
-    // shortcut: scrub's e-mail pattern is quadratic on one long run of address characters (about 2 s at 40 KiB); real
-    // text breaks such runs, so it stays; upgrade if retained files ever hold long unbroken tokens.
     const bytes = fs.readFileSync(file);
     if (bytes.length > FILE_LIMIT) throw new Error(`${name}: ${bytes.length} bytes is over the limit of 256 KiB per file; ${TEXT_ONLY}`);
     let text;

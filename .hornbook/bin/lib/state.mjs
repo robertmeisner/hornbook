@@ -24,7 +24,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction', 'upgrade-accepted']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', ...HANDOVER_TYPES, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'redaction', 'repair-owed', 'upgrade-accepted']);
 // The receipts that hold a person's decision from the chat (`said`, DH-1114). One that holds the recorder's summary in place
 // of the person's words is stored under a type of its own, so an hb from before DH-2979 leaves it out as a newer hb's; in the
 // model it reads as the ordinary type (receiptEntry), so it counts wherever that one does.
@@ -57,7 +57,7 @@ const REQUIRED = {
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
   close: ['kind', 'reason'], reopen: ['channel'], 'goal-fit': ['verdict', 'reason'], fixes: ['repaired', 'found', 'what'], answer: ['receipt', 'finding'],
-  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], 'still-waits': ['reason'], 'land-yes': ['head'], evidence: ['files'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
+  landing: ['branch', 'commit', 'verify', 'integrated', 'channel'], 'groom-hold': ['reason'], 'start-hold': ['reason'], 'still-waits': ['reason'], 'land-yes': ['head'], evidence: ['files'], 'repair-owed': ['run', 'node', 'head'], redaction: ['replacedHead', 'rewrittenHead', 'replacements'],
   // One for the whole ledger: per task it would count as first work on an idea, and not at all while the task is paused (DH-3062).
   'upgrade-accepted': ['fingerprint', 'reason', 'from', 'to', 'tasks'],
   direct: ['route', 'taskVersion', 'integrated', 'integration', 'range', 'files', 'implementers', 'review', 'checks', 'checksCommit', 'channel'],
@@ -140,6 +140,12 @@ export function validateReceipt(r) {
   if (r.type === 'upgrade-accepted' && (!Array.isArray(r.tasks) || !r.tasks.length || r.tasks.some((t) => ![t?.id, t?.active, t?.candidate].every((x) => typeof x === 'string' && x)))) problems.push('an accepted upgrade lists each moved task with its two stages');
   if (r.type === 'land-yes' && !/^[0-9a-f]{40}$/.test(r.head ?? '')) problems.push('head must be the full 40-character reviewed commit id');
   if (r.type === 'land-yes' && r.takenBack !== undefined && (r.takenBack !== true || typeof r.reason !== 'string' || !r.reason.trim())) problems.push('takenBack is true when given, with its reason as text');
+  // The check that still fails on a delivered merge of a repaired conflict (DH-3149); `check` is absent when hb could not read it.
+  if (r.type === 'repair-owed') {
+    if (!/^[0-9a-f]{40}$/.test(r.head ?? '')) problems.push('head must be the full 40-character merge commit id');
+    if (r.check !== undefined && (typeof r.check !== 'string' || !r.check.trim())) problems.push('check names the failed check as text when given');
+    if (r.tests !== undefined && (!Array.isArray(r.tests) || !r.tests.length || r.tests.some((f) => typeof f !== 'string' || !f.trim()))) problems.push('tests lists the failed test files as text when given');
+  }
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
@@ -777,8 +783,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
         || who.id === handoverResumeOwner(valid, task, r.order) || who.id === r.projectOwner)) { skip(r, `${who.id} may not resume`); continue; }
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever; a
-    // check that the reason still holds is about the pause itself.
-    } else if (paused && !['checkpoint', 'delegation', 'release', 'still-waits'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    // check that the reason still holds is about the pause itself. A merge that still fails a check does so while paused too.
+    } else if (paused && !['checkpoint', 'delegation', 'release', 'still-waits', 'repair-owed'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if ((r.type === 'interpretation' || r.type === 'answer') && !holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
     // The goal fit and a repair link are the coordinator's, as the commands check; a task that names no coordinator takes them from anyone.
     if ((r.type === 'goal-fit' || r.type === 'fixes') && meta.coordinator && !holds('coordinator', r)) { skip(r, `${r.actor.id} is not the coordinator or a delegate`); continue; }
@@ -1233,25 +1239,30 @@ const NOT_CODE_ROUTE = (id) => `; if the repair is not code, run hb run hornbook
 const REPAIR_ROUTE = (id) => `; repair them with hb run hornbook-task --task ${id} --as <claimant>, whose independent review gives the evidence${NOT_CODE_ROUTE(id)}`;
 export const OWED_REPAIR = 'accepted findings need independent repair evidence';
 
-// A REVIEW task whose only VERIFY gap is owed repair evidence, with no finding left to weigh: its next step is the repair
+// What still fails on the repaired merge a task owes a build for (`repairOwed` of the derived status, DH-3149).
+export const failedMergeText = ({ head, check, tests }) => `the repaired merge ${head.slice(0, 12)} still fails ${check ? `the check ${check}` : 'a check whose name hb could not read'}${
+  tests.length ? ` (test files: ${tests.slice(0, 5).join(', ')}${tests.length > 5 ? ` and ${tests.length - 5} more` : ''})` : ''}`;
+const failedMergeReason = (id, owed, claimant) => `${failedMergeText(owed)}; build it again with hb run hornbook-task --task ${id} --as ${claimant ?? '<claimant>'}`;
+
+// A REVIEW task whose only VERIFY gap is a repaired merge that still fails a check or owed repair evidence, with no finding left to weigh: its next step is the repair
 // build, a hornbook-task run on its branch (DH-1705). One more gap may stand beside it for a finding not kept: a head no
 // review covers, while it is the commit at which the claim began. Claiming landed work moves the branch there, and the
 // repair changes it anyway (DH-3115). `status` is the derived task status (hb task status --json).
 export const repairDue = (status) => {
   const reasons = status?.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [];
-  const owed = (r) => r.startsWith(`${OWED_REPAIR}: `);
+  const owed = (r) => r.startsWith(`${OWED_REPAIR}: `) || (!!status.repairOwed && r.startsWith(`${failedMergeText(status.repairOwed)}; `));
   const start = status?.claim?.baseline;
   const untouched = !!start && start === status.inputs?.taskBranch && !!status.open?.owed?.some((e) => !e.kept);
   return status?.stage === 'REVIEW' && !status.open?.task?.length && !status.open?.code?.length
     && reasons.some(owed) && reasons.every((r) => owed(r) || (untouched && r === headUncovered(start)));
 };
 const headUncovered = (head) => `task branch head ${head.slice(0, 12)} is not covered by a review or recheck`;
-// Whether a due repair has a finding of this change of hands in it, so the build comes next and not the check of a kept
+// Whether a due repair is a failed check of a merge or has a finding of this change of hands in it, so the build comes next and not the check of a kept
 // defect: the claimant starts it, and without a claim an agent who may build takes the task over first (DH-3115).
-export const repairNext = (d) => d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.some((e) => !e.kept);
+export const repairNext = (d) => d.condition !== 'PAUSED' && repairDue(d) && (!!d.repairOwed || d.open.owed.some((e) => !e.kept));
 // A released task whose finished work lacks only the confirmation of a defect kept from an earlier change of hands: an
 // agent may take it over like a READY one, and its next step is the independent check (DH-3087).
-export const confirmationDue = (d) => !d.claim && d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.every((e) => e.kept);
+export const confirmationDue = (d) => !d.claim && !d.repairOwed && d.condition !== 'PAUSED' && repairDue(d) && d.open.owed.every((e) => e.kept);
 
 // One note per accepted finding of `owed`, the task's open.owed before a write, that the model `after` it no longer asks
 // a repair for: a scope change and a rejection take findings back with their reviews (DH-3087).
@@ -1490,22 +1501,28 @@ const ownBase = (ask, start, mergeBase) => (beforeStart(ask, start, mergeBase) ?
 // How a task whose start commit will not land is built again from the integration branch.
 const rebuildSteps = (model, id) => `the PO runs hb task scope-change ${id} --reason "<why>" --regrill, a person removes the old branch with git push ${(model.route ?? originRoute).alias} --delete hb/task/${id}, and after its groom and hb task ready ${id} it is claimed with hb task claim ${id}, or, when no person can remove the branch, close ${id} and file its text again as a new task`;
 
-// The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
-// on the head's first-parent line, newest first, when each is a two-parent merge of a commit the integration branch
-// (as last fetched) holds and the task's patch on the newest merge's second parent is the reviewed one, as lane prep
-// compares a merge. For work not yet integrated, each merge must also have resolved no conflict, so a resolution is
-// reviewed before it lands (DH-2405). Null otherwise, also when git cannot answer.
-export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline, integrated = false }) {
-  if (!reviewed || !head || reviewed === head || !integrationTip || !ask.isAncestor(reviewed, head)) return null;
-  const line = ask.firstParents(reviewed, head);
+// The merges of a refresh: the commits after `from` on the first-parent line of `head`, newest first, when each is a
+// two-parent merge of a commit the integration branch (as last fetched) holds. For work not yet integrated, each merge
+// must also have resolved no conflict, so a resolution is reviewed before it lands (DH-2405). None when `from` is the
+// head itself; null otherwise, also when git cannot answer.
+function mergeLine(ask, { from, head, integrationTip, integrated = false }) {
+  if (from === head) return [];
+  if (!from || !head || !integrationTip || !ask.isAncestor(from, head)) return null;
+  const line = ask.firstParents(from, head);
   if (!line?.length) return null;
   let next = head;
   for (const [commit, first, second, ...more] of line) {
     if (commit !== next || !second || more.length || !ask.isAncestor(second, integrationTip)) return null;
     next = first;
   }
-  if (next !== reviewed) return null;
-  if (!integrated && !line.every(([commit]) => ask.remergeClean(commit) === true)) return null;
+  return next === from && (integrated || line.every(([commit]) => ask.remergeClean(commit) === true)) ? line : null;
+}
+
+// The refresh merges that keep a review covering a moved task branch head (DH-1103), when the task's patch on the newest
+// merge's second parent is the reviewed one, as lane prep compares a merge. Null otherwise, also when git cannot answer.
+export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline, integrated = false }) {
+  const line = mergeLine(ask, { from: reviewed, head, integrationTip, integrated });
+  if (!line?.length) return null;
   const merged = line[0][2];
   return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
@@ -2032,6 +2049,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const owed = [...allRepairs, ...branchRepairs].filter((r) => !r.repair);
   open.owed = [...new Map(owed.map(({ repair, ...e }) => [`${e.receipt}#${e.finding}`, { ...e, accepted: true, ...(keptHere.some((k) => k.source.file === e.receipt) && { kept: true }) }])).values()];
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
+  // DH-3149: a delivered merge that still fails a check owes a build, also when the earlier review covers the merge: while the
+  // task branch stands at that commit or only clean merges of the integration branch follow it, as a refresh makes them, and
+  // until a build of the task has passed and been delivered or its work has landed since. Only a branch that can be read
+  // shows where it stands, so the readings from receipts alone leave it out.
+  const branchHead = ledgerOnly || historical ? null : gitSha(model, branchRef);
+  const failedMerge = review && branchHead && !verify && !of('direct').length
+    ? last(of('repair-owed', (r) => mergeLine(ask(), { from: r.head, head: branchHead, integrationTip }))) : null;
+  const settledSince = failedMerge && list.some((r) => r.order > failedMerge.order && !ignored.some((x) => x.receipt === r.file)
+    && (r.type === 'verify' || r.type === 'direct' || (r.type === 'run' && ['pass', 'passed'].includes(r.verdict) && r.delivery?.outcome !== 'refused')));
+  const repairOwed = failedMerge && !settledSince
+    ? { run: failedMerge.run, head: failedMerge.head, check: failedMerge.check ?? null, tests: failedMerge.tests ?? [], receipt: failedMerge.file, at: failedMerge.at } : null;
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
@@ -2047,7 +2075,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       }
       const outstanding = branchRepairs.filter((r) => !r.repair);
       if (outstanding.length) reasons.push(`${OWED_REPAIR}: ${openText(outstanding)}${REPAIR_ROUTE(id)}`);
-      if (!ledgerOnly && taskHead && !headReviewed) reasons.push(headUncovered(taskHead));
+      // The build changes the head, so its own review covers it.
+      if (repairOwed) reasons.push(failedMergeReason(id, repairOwed, claim?.actor.id));
+      else if (!ledgerOnly && taskHead && !headReviewed) reasons.push(headUncovered(taskHead));
     }
     ok = gate('VERIFY', reasons);
   }
@@ -2288,7 +2318,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(landYesTakenBack && { landYesTakenBack }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, get fastLane() { const value = fastLaneFacts(); Object.defineProperty(result, 'fastLane', { value, writable: true }); return value; }, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(landYesTakenBack && { landYesTakenBack }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, get fastLane() { const value = fastLaneFacts(); Object.defineProperty(result, 'fastLane', { value, writable: true }); return value; }, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(repairOwed && !closed && { repairOwed }), ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // Its preflight asks for the unmet dependencies too, which the gates name only once READY is met.
@@ -2324,6 +2354,7 @@ export function snapshotFile(task) {
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'reopen' && a.counted) ? 'reopened by the PO'
   : own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
   : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
+  : own.some((a) => a.type === 'repair-owed' && a.counted) ? 'a repaired merge still fails a check'
   : own.some((a) => a.type === 'fast-lane' && a.attestation === 'full' && a.counted) ? 'return to full route'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
   : own.some((a) => a.type === 'recheck' && a.subject === 'task' && a.counted) ? 'task recheck'

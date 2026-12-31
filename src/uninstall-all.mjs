@@ -222,8 +222,10 @@ export function plan(project) {
   return { ...local, notes: pairsHere(project), counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
 }
 
-// DH-3175: a file of notes that hb cannot read stays, and the person learns what it may hold.
-const notesLeft = ({ problem }) => `${problem}; hb leaves that file, which may still hold texts of this project's notes`;
+// DH-3175: why the notes stay, or undefined: another working copy uses them, or hb cannot read their file, and the person
+// learns what that may hold.
+const notesLeft = ({ problem, usedIn }) => (usedIn ? `the notes between this project and others stay, because its working copy in ${usedIn} uses them`
+  : problem && `${problem}; hb leaves that file, which may still hold texts of this project's notes`);
 
 // The local part of the plan: what --yes removes first, before it reaches origin.
 function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [], listed = 0, notes = null }) {
@@ -234,7 +236,7 @@ function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [],
     ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
     ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes skips workspace removal: ${w.stays}; the records sweep can still delete it if nested inside the project state folder` : '--yes removes it with its artifacts, logs and state'}`)
       : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
-    ...(notes?.problem ? [notesLeft(notes)] : notes ? [`notes between this project and others in ${notesFile()}; --yes removes the agreement and every note with each:`, ...notes.others.map((dir) => `  ${dir}`)] : []),
+    ...(notes && notesLeft(notes) ? [notesLeft(notes)] : notes ? [`notes between this project and others in ${notesFile()}; --yes removes the agreement and every note with each:`, ...notes.others.map((dir) => `  ${dir}`)] : []),
     ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
     '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
   ];
@@ -417,7 +419,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
     // Found by the plan, while origin still named the project.
-    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notes.problem ? notesLeft(notes) : null,
+    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
       run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.
     ...(listed ? [{ name: "drop the project from hb's list of projects", skip: null,

@@ -412,7 +412,8 @@ export function identityOf(project) {
   if (!dir) return path.resolve(project);
   try {
     const url = fs.readFileSync(path.join(dir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=\s*(\S.*?)\s*$/m)?.[1];
-    if (url) return url;
+    // Git reads a relative address from the folder that holds .git, so its words alone name another repository per project.
+    if (url) return /^\.\.?[\\/]/.test(url) ? path.resolve(path.basename(dir) === '.git' ? path.dirname(dir) : project, url) : url;
   } catch { /* no config file: the folder names the project */ }
   return path.resolve(dir);
 }

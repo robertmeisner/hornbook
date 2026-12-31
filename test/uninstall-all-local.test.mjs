@@ -371,7 +371,7 @@ function allYes() {
   // DH-3175: the project has notes with other, and other has some with a third project that knows nothing of this one.
   const third = path.join(f.root, 'third');
   repo(third);
-  writeJson(statePath(third, 'active.json'), { release: 'test' });
+  for (const dir of [f.other, third]) writeJson(statePath(dir, 'active.json'), { release: 'test' });
   const by = { as: 'claude:coord', roles: () => ({ coordinator: 1 }) };
   sendNote(f.p, f.other, 'GOESTEXT', by);
   sendNote(f.other, third, 'STAYSTEXT', by);

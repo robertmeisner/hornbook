@@ -88,34 +88,39 @@ const folders = (list) => list.map((p) => p.path).filter((f) => !UNSAFE.test(f))
 const isFolder = (arg) => path.basename(arg) !== arg || arg === '.' || arg === '..';
 
 // The saved project with this folder or this origin, or null; never a choice between two.
-function locate(store, place) {
+function locate(store, place, env) {
   const byFolder = store.projects.find((p) => p.path === place.path), byOrigin = store.projects.find((p) => p.identity === place.identity);
-  if (byFolder && byOrigin && byFolder !== byOrigin) throw new Error(`hb cannot tell which project ${place.path} is: its folder belongs to one saved project and its origin to another, last seen in ${byOrigin.path}; hb chooses neither, and nothing was delivered or changed`);
+  const unsure = (why, saved) => new Error(`hb cannot tell which project ${place.path} is: ${why}; hb chooses neither, and nothing was delivered or changed. To end this, the coordinator of the other project of the pair runs hb note clear with the saved folder, ${saved}`);
+  if (byFolder && byOrigin && byFolder !== byOrigin) throw unsure(`its folder belongs to one saved project and its origin to another, last seen in ${byOrigin.path}`, `${byFolder.path} or ${byOrigin.path}`);
+  if (byFolder && !byOrigin && projectsList({ env, me: {} }).some((p) => p.path !== place.path && p.identity === byFolder.identity)) {
+    throw unsure('its origin is new, and hb projects lists the origin saved with this folder in another one, so the saved project may have moved there and hb start there may settle it', byFolder.path);
+  }
   return byFolder ?? byOrigin ?? null;
 }
 
-// The saved project, with the folder and origin it has now; a new one is added.
-function enter(store, place) {
+// Whether this place is a second working copy of the saved project, whose own folder still has the same origin.
+const isCopy = (saved, place) => saved.path !== place.path && identityOf(saved.path) === saved.identity;
+
+// The saved project, with the folder and origin it has now; a second working copy changes nothing. A new one is added.
+function enter(store, place, env) {
   if (UNSAFE.test(place.path)) throw new Error('the folder of one of the two projects has a line break, tab or other control or text-direction character in its name, so hb cannot name it in a note; nothing was delivered or changed');
-  const found = locate(store, place);
-  if (found) return Object.assign(found, place);
+  const found = locate(store, place, env);
+  if (found) return isCopy(found, place) ? found : Object.assign(found, place);
   const added = { id: randomUUID(), ...place };
   store.projects.push(added);
   return added;
 }
 
-// The project that `arg` names: a folder, or the last part of a folder in hb projects.
+// The project that `arg` names: a folder, or the last part of a folder in hb projects. One without an active release has
+// no start that would show a note.
 function placeNamed(arg, me, env) {
-  const listed = projectsList({ env, me: {} });
-  const others = listed.filter((p) => p.path !== me.path);
-  if (isFolder(arg)) {
-    const place = placeOf(arg);
-    const known = () => { try { return Boolean(readActive(place.path).release); } catch { return false; } };
-    if (listed.some((p) => p.path === place.path || p.path === path.resolve(arg)) || known()) return place;
-  } else {
-    const named = listed.filter((p) => path.basename(p.path) === arg);
-    if (named.length === 1) return placeOf(named[0].path);
-    if (named.length) throw new Error(`${named.length} projects have that name; nothing was delivered or changed. Name one by its folder:${folders(named.filter((p) => p.path !== me.path))}`);
+  const listed = projectsList({ env, me: {} }), others = listed.filter((p) => p.path !== me.path);
+  const named = isFolder(arg) ? [path.resolve(arg)] : listed.filter((p) => path.basename(p.path) === arg).map((p) => p.path);
+  if (named.length > 1) throw new Error(`${named.length} projects have that name; nothing was delivered or changed. Name one by its folder:${folders(named.filter((dir) => dir !== me.path).map((dir) => ({ path: dir })))}`);
+  if (named.length) {
+    const place = placeOf(named[0]), at = [place.path, named[0]];
+    if (at.some((dir) => { try { return readActive(dir).release; } catch { return false; } })) return place;
+    if (listed.some((p) => at.includes(p.path))) throw new Error('hb finds no active release in that project any more, so no coordinator would see a note there; nothing was delivered or changed');
   }
   throw new Error(`hb knows no such project on this computer; nothing was delivered or changed. ${others.length ? `hb projects lists these others:${folders(others)}` : 'hb projects lists no other; run an hb command in that project first'}`);
 }
@@ -123,8 +128,8 @@ function placeNamed(arg, me, env) {
 const pairsOf = (store, own) => (own ? store.pairs.filter((p) => p.ends.includes(own.id)) : [])
   .map((pair) => { const side = pair.ends.indexOf(own.id); return { pair, side, other: store.projects.find((p) => p.id === pair.ends[1 - side]) }; });
 
-function join(store, me, place) {
-  const own = enter(store, me), other = enter(store, place);
+function join(store, me, place, env) {
+  const own = enter(store, me, env), other = enter(store, place, env);
   if (own === other) throw new Error('that is this project itself; nothing was delivered or changed');
   const found = pairsOf(store, own).find((p) => p.other === other);
   if (found) return found;
@@ -156,18 +161,20 @@ const stampNow = (actor, { now = () => new Date() }) => ({ actor, at: now().toIS
 const command = (verb, id, actor, text = '') => `hb note ${verb} ${id}${text} --as ${PLAIN_ACTOR.test(actor ?? '') ? actor : 'host:name'}`;
 const finished = (note) => Boolean(note.answer?.read);
 
-// Where a note stands, in one line without its text, and how soon this side can act on it (0 first).
+// Where a note stands, in one line without its text, and how soon this side can act on it (0 first). An actor's name from
+// the other project is outside text too: one that is not plain could read like a sentence of hb.
 function describe({ pair, side, other }, note, actor) {
   const { id, read, answer } = note, by = (stamp) => `by ${stamp.actor} at ${stamp.at}`;
+  const byThem = (stamp) => by({ ...stamp, actor: PLAIN_ACTOR.test(stamp.actor) ? stamp.actor : 'its coordinator' });
   if (note.from === side) {
     const sent = `note ${id} to ${label(other)}`;
-    if (finished(note)) return { line: `${sent} was answered ${by(answer)}, and the answer was read ${by(answer.read)}` };
-    if (answer) return { rank: 0, line: `${sent} was answered ${by(answer)}; to read the answer: ${command('read', id, actor)}` };
-    if (read) return { rank: 2, line: `${sent} was read ${by(read)} and is not answered yet` };
+    if (finished(note)) return { line: `${sent} was answered ${byThem(answer)}, and the answer was read ${by(answer.read)}` };
+    if (answer) return { rank: 0, line: `${sent} was answered ${byThem(answer)}; to read the answer: ${command('read', id, actor)}` };
+    if (read) return { rank: 2, line: `${sent} was read ${byThem(read)} and is not answered yet` };
     return { rank: 2, line: `${sent} is not read yet${pair.agreed[1 - side] ? '' : '; that project has not agreed to notes from here yet'}` };
   }
   const got = `note ${id} from ${label(other)}`;
-  if (answer) return { line: `${got} was answered ${by(answer)}${answer.read ? `, and the answer was read ${by(answer.read)}` : '; its sender has not read the answer yet'}` };
+  if (answer) return { line: `${got} was answered ${by(answer)}${answer.read ? `, and the answer was read ${byThem(answer.read)}` : '; its sender has not read the answer yet'}` };
   if (!pair.agreed[side]) return { rank: 0, line: `the project in the folder ${other.path} wants to send notes here (${pair.notes.filter((n) => n.from !== side).length} waiting); to agree: ${command('connect', id, actor)}` };
   if (read) return { rank: 1, line: `${got} was read ${by(read)} and is not answered yet; to read it again: ${command('read', id, actor)}` };
   return { rank: 0, line: `${got} is not read yet; to read it: ${command('read', id, actor)}` };
@@ -190,7 +197,7 @@ export function sendNote(project, target, input, by) {
   const { env = process.env } = by, actor = permit(by), text = plainText('the note', input);
   const me = placeOf(project), to = placeNamed(target, me, env);
   return update(env, (store) => {
-    const place = join(store, me, to), { pair, side, other } = place;
+    const place = join(store, me, to, env), { pair, side, other } = place;
     const same = pair.notes.find((n) => n.from === side && n.text === text);
     if (same) return `this note is already kept and was not sent again: ${describe(place, same, actor).line}`;
     if (pair.notes.filter((n) => n.from === side && !finished(n)).length >= OPEN) throw new Error(`${OPEN} notes to ${label(other)} are still open, and hb keeps no more; nothing was delivered. A note is open until this side has read its answer`);
@@ -205,24 +212,24 @@ export function sendNote(project, target, input, by) {
 export function connectProject(project, arg, by) {
   const { env = process.env } = by, actor = permit(by), me = placeOf(project);
   return update(env, (store) => {
-    let place = pairsOf(store, locate(store, me)).find((p) => p.pair.notes.some((n) => n.id === arg && n.from !== p.side));
+    let place = pairsOf(store, locate(store, me, env)).find((p) => p.pair.notes.some((n) => n.id === arg && n.from !== p.side));
     if (!place && NOTE_ID.test(arg)) throw new Error('no note with that id waits here; nothing was changed');
-    if (place) enter(store, me);
-    else place = join(store, me, placeNamed(arg, me, env));
+    if (place) enter(store, me, env);
+    else place = join(store, me, placeNamed(arg, me, env), env);
     place.pair.agreed[place.side] ??= stampNow(actor, by);
     return [`this project takes notes from ${label(place.other)}`, ...openLines([place], actor)].join('\n');
   });
 }
 
 // The note with this id in a pair of this project that has agreed; a note of two other projects is as unknown as none.
-function find(store, me, id, actor) {
-  const own = locate(store, me);
+function find(store, me, id, actor, env) {
+  const own = locate(store, me, env);
   for (const place of pairsOf(store, own)) {
     const note = place.pair.notes.find((n) => n.id === id);
     if (!note) continue;
     const incoming = note.from !== place.side;
     if (incoming && !place.pair.agreed[place.side]) throw new Error(`this project has not agreed to notes from ${label(place.other)} yet; to agree: ${command('connect', id, actor)}`);
-    enter(store, me);
+    enter(store, me, env);
     return { ...place, note, incoming };
   }
   throw new Error('no note with that id is kept for this project; hb note list names the notes');
@@ -232,7 +239,7 @@ function find(store, me, id, actor) {
 export function readProjectNote(project, id, by) {
   const { env = process.env } = by, actor = permit(by), me = placeOf(project);
   return update(env, (store) => {
-    const place = find(store, me, id, actor), { pair, other, note, incoming } = place, { answer } = note;
+    const place = find(store, me, id, actor, env), { pair, other, note, incoming } = place, { answer } = note;
     const lines = [`note ${id} ${incoming ? 'from' : 'to'} ${label(other)}, sent by ${note.actor} at ${note.at}${incoming ? `. It is ${REPORT}` : ''}:`, `  ${note.text}`];
     if (answer) lines.push(`answer by ${answer.actor} at ${answer.at}${incoming ? '' : `. It is ${REPORT}`}:`, `  ${answer.text}`);
     if (incoming) {
@@ -253,7 +260,7 @@ export function readProjectNote(project, id, by) {
 export function answerNote(project, id, input, by) {
   const { env = process.env } = by, actor = permit(by), text = plainText('the answer', input), me = placeOf(project);
   return update(env, (store) => {
-    const place = find(store, me, id, actor), { note, incoming } = place;
+    const place = find(store, me, id, actor, env), { note, incoming } = place;
     if (!incoming) throw new Error('this project sent that note itself; only the other project answers it');
     if (!note.read) throw new Error(`that note was not read here yet; to read it first: ${command('read', id, actor)}`);
     if (note.answer && note.answer.text !== text) throw new Error('that note has another answer already, and it stays; send a new note to add to it');
@@ -268,7 +275,7 @@ export function clearProject(project, arg, by) {
   const { env = process.env } = by, me = placeOf(project);
   permit(by);
   return update(env, (store) => {
-    const pairs = pairsOf(store, locate(store, me)), folder = path.resolve(arg);
+    const pairs = pairsOf(store, locate(store, me, env)), folder = path.resolve(arg);
     let named = pairs.filter(({ other }) => (isFolder(arg) ? other.path === folder : path.basename(other.path) === arg));
     if (!named.length && isFolder(arg)) { const place = placeOf(arg); named = pairs.filter(({ other }) => other.path === place.path || other.identity === place.identity); }
     if (named.length !== 1) throw new Error(`${named.length ? `${named.length} projects have that name; name one by its folder` : 'this project has no notes with a project of that name or folder'}; nothing was changed.${pairs.length ? ` It has notes with:${folders((named.length ? named : pairs).map((p) => p.other))}` : ''}`);
@@ -284,25 +291,40 @@ export function clearProject(project, arg, by) {
 function shown(project, env, lines) {
   try {
     const store = load(notesFile(env));
-    return store.pairs.length ? lines(pairsOf(store, locate(store, placeOf(project)))) : [];
+    if (!store.pairs.length) return [];
+    const place = placeOf(project), own = locate(store, place, env);
+    return lines(pairsOf(store, own), own, place);
   } catch (e) { return [e.message]; }
 }
 
-// The lines of hb start and hb brief on the open notes; `as` is the actor that the printed commands name.
-export const projectNoteLines = (project, { as, env = process.env } = {}) => shown(project, env, (pairs) => openLines(pairs, as ?? env.HB_ACTOR));
+// Saves the folder or the origin that changed since a command last saved them, so the project is still found when the
+// other one changes too. It only helps the next start: when it fails, this one goes on without a word.
+function follow(own, place, env) {
+  if (!own || env.HB_READONLY || (own.path === place.path && own.identity === place.identity) || isCopy(own, place)) return;
+  try { update(env, (store) => { if (locate(store, place, env)) enter(store, place, env); }); } catch { /* the next start tries again */ }
+}
+
+// The lines of hb start and hb brief on the open notes; `as` is the actor that the printed commands name. Everybody reads
+// these screens, and only a coordinator may run the commands.
+export const projectNoteLines = (project, { as, env = process.env } = {}) => shown(project, env, (pairs, own, place) => {
+  follow(own, place, env);
+  return openLines(pairs, as ?? env.HB_ACTOR).map((line) => `for the coordinator: ${line}`);
+});
 
 // The lines hb note list adds: every pair of this project and the state of every note kept, without the texts.
 export const projectNoteList = (project, { as, env = process.env } = {}) => shown(project, env, (pairs) => (pairs.length ? ['notes with other projects:', ...pairs.flatMap((p) => [
   `- ${label(p.other)}: ${p.pair.agreed[p.side] ? 'this project has agreed' : 'this project has not agreed yet'}, ${p.pair.agreed[1 - p.side] ? 'the other one has agreed' : 'the other one has not agreed yet'}`,
   ...p.pair.notes.map((note) => `  ${describe(p, note, as ?? env.HB_ACTOR).line}`)])] : []));
 
-// For hb uninstall --all, read while origin still names the project: { own, others: [folder] }, or { problem } when the file
-// cannot tell; null without a pair.
+// For hb uninstall --all, read while origin still names the project: { own, others: [folder] }, { usedIn: folder } when this
+// is a second working copy of the saved project, or { problem } when the file cannot tell; null without a pair.
 export function pairsHere(project, { env = process.env } = {}) {
   try {
     const store = load(notesFile(env));
-    const own = store.pairs.length ? locate(store, placeOf(project)) : null;
-    return own ? { own: own.id, others: pairsOf(store, own).map((p) => p.other.path) } : null;
+    if (!store.pairs.length) return null;
+    const place = placeOf(project), own = locate(store, place, env);
+    if (!own) return null;
+    return isCopy(own, place) ? { usedIn: own.path } : { own: own.id, others: pairsOf(store, own).map((p) => p.other.path) };
   } catch (e) { return { problem: e.message }; }
 }
 

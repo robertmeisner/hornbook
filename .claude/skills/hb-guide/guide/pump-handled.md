@@ -38,6 +38,8 @@ This includes a claimed task whose branch stays on the old release after a relea
 
 Some requests about a run follow the run itself. The request about a run whose process is gone closes when the run goes on under the same id or has ended, also when it was released or cancelled. When the run stops again, the pump asks again; if the pump already tried once to release the run, it does not try a second time. The request about a build whose resume was refused closes when that build runs again or was cancelled. If the build fails again, the pump asks for the task's next step and does not resume it a second time.
 
+The request about a conflict repair whose recording, or the delivery of its merge, was refused three times closes in the first cycle after somebody recorded the run. The same pump then starts what the repair needs, a recheck or a build. While it is still refused, the request stays and nothing starts.
+
 A repaired task that needs a build and whose claim another agent holds is named to that agent; when the claim passes to someone else, the pump names the task again to the new holder.
 
 **What an open request says.** A request raised again shows its current text and its current tasks, and keeps the time it was first named. When only its text or its tasks changed, the pump prints no second line.

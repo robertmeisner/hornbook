@@ -22,7 +22,8 @@
 //   form: how a person's decision is recorded here, 'words' (also when unset) or 'summary' (state.mjs quotesForm),
 //   takeOver: whether the task was released with only the confirmation of a known defect left (state.mjs confirmationDue),
 //   repair: whether a REVIEW task waits for a repair build, claimed or not (state.mjs repairNext): of its accepted findings,
-//   or of a repaired merge that still fails a check, which failedMerge then names (state.mjs failedMergeText),
+//   or of a repaired merge that still fails a check, which failedMerge then names (state.mjs failedMergeText); undelivered:
+//   the passed build of that merge whose refused delivery is tried again before a new build, or null,
 //   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
 //   file: the task's path in the checkout }
 // Returns { mine, lines, held }: mine is true when the actor is the one who acts; held is true when the lines only name a
@@ -289,7 +290,7 @@ function stepFor(v) {
       }
       if (v.repair) {
         const due = v.failedMerge ? `${id} has a build to run again, because ${v.failedMerge}` : `${id} has accepted findings to repair`;
-        if (has('claimant')) return mine(...(v.failedMerge ? [`${due}:`] : []), ...build(v, as));
+        if (has('claimant')) return mine(...(v.failedMerge ? [`${due}:`] : []), ...(v.undelivered ? [`hb run --check ${v.undelivered} --as ${as}`] : []), ...build(v, as));
         if (v.claimant) return wait(`${due}; its claimant (${v.claimant}) repairs ${v.failedMerge ? 'it' : 'them'}: hb run hornbook-task --task ${id} --as ${v.claimant}`);
         return has('implementer') ? mine(`${due} and no claim; claim it, then build the repair:`, `hb task claim ${id} --as ${as}`, ...build(v, as))
           : wait(`${due} and no claim; its implementer (${v.implementer || 'none'}) claims it: hb task claim ${id} --as <an implementer>`);

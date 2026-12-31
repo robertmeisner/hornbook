@@ -639,7 +639,8 @@ const SECRETS = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<secret>'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
   [new RegExp(`\\b(${KEY}\\s*[:=]\\s*)(?:(?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), '$1<secret>'],
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1<secret>@'],
+  // Read back from the ://, as a very long word would else be read again from each of its parts (DH-3155).
+  [/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '<secret>@'],
 ];
 const PATHS = [
   [/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>|]*/g, '<path>'],
@@ -651,7 +652,8 @@ const PATHS = [
   [/(?<![\w.:/~@})\]-])\/(?!dev\/null\b|(?:usr\/(?:local\/)?)?bin\/|api\/|[\w-]+\/(?:[dgimsuvy]*(?:[\s'"`),;\]}]|\.[a-z]+\(|$)|[:{$<]))[\w.@-]+\/[^\s'"`]*/g, '<path>'],
   [/~\/[^\s'"`]*/g, '<path>'],
 ];
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+// The part behind the name is optional, so a very long word that is no address is passed over whole (DH-3155).
+const EMAIL = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})?/g;
 
 // In the name of a folder hb knows, U+FFFF stands for each space and quote while the rules above run: they hide what they hid,
 // and do not stop inside the name. It also stands before a last word that is a key itself, whose value they hide.
@@ -677,7 +679,7 @@ export function scrub(text) {
   const { known, left } = patterns();
   let out = String(text ?? '').replace(known, masked);
   for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
-  return out.replace(left, '<path>').replace(EMAIL, '<email>');
+  return out.replace(left, '<path>').replace(EMAIL, (word, domain) => (domain ? '<email>' : word));
 }
 
 // The first line of scrubbed text, one line with single spaces and at most max characters: the form evidence takes.

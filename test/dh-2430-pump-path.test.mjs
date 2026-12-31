@@ -79,6 +79,14 @@ test('the command list follows the project', () => {
   // No manifest, or checks declared none: git and node only.
   assert.deepEqual(neededCommands(project()), ['git', 'node']);
   assert.deepEqual(neededCommands(project({ checks: 'none' })), ['git', 'node']);
+  // DH-3155: variables set in front are skipped, and a command whose program hb cannot read adds nothing.
+  const named = (command) => neededCommands(project({ checks: { c: command } })).filter((name) => !['git', 'node'].includes(name));
+  for (const [command, program] of [
+    ['CI=1 npm test', 'npm'], ['A= B="x y" C=\'$z w\' D="$HOME/a:${B}" npm test', 'npm'], ['absent-tool --all', 'absent-tool'], ['./a=b/run', './a=b/run'], ['"./my tools/run" --all', './my tools/run'],
+  ]) assert.deepEqual(named(command), [program], command);
+  for (const command of ['cd tools && ./run', '(npm test)', './my\\ tools/run', 'CI=1', 'CI=1;npm test', 'A=$(git rev-parse HEAD) npm test', 'A=x\\ y npm test',
+    'PATH=./bin:$PATH run', 'if true; then npm test; fi', '! npm test', '{ npm test; }', '[ -f a ] && npm test', '$TOOLS/run', '"$TOOLS/my run"', '>out npm test', 'npm;true', '~zoe/run', "'unclosed run", '# npm test'])
+    assert.deepEqual(named(command), [], command);
 });
 
 test('doctor warns about a live pump that lists missing commands', () => {
@@ -92,6 +100,13 @@ test('doctor warns about a live pump that lists missing commands', () => {
   assert.equal(found.length, 1, String(found));
   assert.ok(found[0].includes('git-lfs') && found[0].includes('pnpm'), found[0]);
   assert.ok(found[0].includes('(see hb guide pump-detach#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys)'), found[0]);
+  assert.match(found[0], /cannot find git-lfs, pnpm on its PATH, .*restart the pump with your own PATH/);
+  // DH-3155: a program given with its folder is not looked for on the PATH, so the PATH is not blamed for it.
+  const [folder] = lines(status({ missingCommands: ['./my tools/run'] }));
+  assert.match(folder, /\.\/my tools\/run.* is not there/);
+  assert.doesNotMatch(folder, /PATH/);
+  const [both] = lines(status({ missingCommands: ['./run', 'git-lfs'] }));
+  assert.match(both, /cannot find git-lfs on its PATH, .*\.\/run.* is not there/);
   assert.deepEqual(lines(status({ missingCommands: [] })), []);
   assert.deepEqual(lines(status({})), []);
   assert.deepEqual(lines(status({ missingCommands: ['git-lfs'], phase: 'ended' })), []);

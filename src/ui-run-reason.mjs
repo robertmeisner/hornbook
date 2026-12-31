@@ -82,8 +82,10 @@ const plain = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replaceAll('`', '')
 const ABBREVIATION = /\b(?:e\.g|i\.e|vs|cf|approx)\.$/i;
 // A whole path outside the project says less than its file name; the fold keeps it.
 // After its label a log or a picture path may hold spaces: it ends at its own ending; elsewhere a space ends a
-// path, but for the folders hb knows (wording, below).
-const LOG_PATH = /\b(picture |output |log: )(?:[A-Za-z]:|~|\.{1,2})?[\\/][^;\r\n]*?[\\/]([^\\/;\r\n]+?\.(?:log|quiet\.txt))(?!\.?[\w\\/])/g;
+// path, but for the folders hb knows (wording, below). Its folder never runs on into the next path (DH-3155): not over the
+// start of one, nor over a file's ending with a comma, a colon, a quote or a whole word behind it.
+const NEXT_PATH = String.raw`[\s("'=:,>](?:[A-Za-z]:|~|\.{1,2})?[\\/]|\.[A-Za-z]\w*(?:[,:'"]\s|\s[^\s\\/]+\s)`;
+const LOG_PATH = new RegExp(String.raw`\b(picture |output |log: )(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:(?!${NEXT_PATH})[^;\r\n])*?[\\/]([^\\/;\r\n]+?\.(?:log|quiet\.txt))(?!\.?[\w\\/])`, 'g');
 const shortened = (s) => s.replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
 // A long text ends after a whole word.
 function cutWords(s, most = LONGEST) {
@@ -157,7 +159,8 @@ const TEST_FILE = String.raw`\.(?:test|spec)\.[cm]?[jt]sx?`;
 // Node's own `test at` line, also after the line before it on one line of text, holds nothing but the name: any relative path is whole.
 const TEST_LINE = String.raw`(?:(?:^|[\r\n…])[ \t]*|(?:ms\)|failing tests:) )test at ((?:file:\/\/\/?)?(?:[A-Za-z]:)?[^\r\n:❯✔✖]{1,500}?)`;
 const FAILING_TEST = new RegExp(String.raw`(?:${TEST_LINE}|(?:^|\s)at (\S+?)|(?:(?:^|[\r\n…])[ \t]*|\btest )at (${spacedFile(String.raw`[^\s:\\/]{0,100}`)})):\d+:\d+\s+✖ (.+?)(?: \([\d.]+m?s\)|\r?\n|$)`);
-const STACK_FILE = new RegExp(String.raw`\((${spacedFile('', '()')}${TEST_FILE}):\d+:\d+\)|(?<=(?:^|[\r\n…])[ \t]*|:\d+\)?\s)at (?:async )?(${spacedFile('', '()')}${TEST_FILE}):\d+:\d+|([^\s()]+${TEST_FILE}):\d+:\d+`);
+// The last form begins only where a word does, or a very long word would be read again from each of its characters (DH-3155).
+const STACK_FILE = new RegExp(String.raw`\((${spacedFile('', '()')}${TEST_FILE}):\d+:\d+\)|(?<=(?:^|[\r\n…])[ \t]*|:\d+\)?\s)at (?:async )?(${spacedFile('', '()')}${TEST_FILE}):\d+:\d+|(?<![^\s()])([^\s()]+${TEST_FILE}):\d+:\d+`);
 // The check, the first failing test with its file and the first line of its error, or else the cause, that a check's own
 // output names; null when it names none of them. The kept end of an output can begin after the line that names the test.
 function checkFailure(text, { firstLine, shortPaths }) {

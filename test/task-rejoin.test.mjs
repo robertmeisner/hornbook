@@ -21,9 +21,10 @@ function setCards(repo, ids, status) {
   assert.equal(files.length, ids.length);
   importCommits(repo, 'refs/heads/hb/backlog', [{ message: git(repo, 'log', '-1', '--format=%B', 'hb/backlog'), files: Object.fromEntries(files.map((file) => [file, git(repo, 'show', 'hb/backlog:' + file).replace(/^status: .*$/m, 'status: ' + status) + '\n'])) }]);
 }
-// DH-4 and DH-5 are finished, and so is DH-6, the parent of DH-5. The cards of DH-4 and DH-6 are stale.
+// DH-4 and DH-5 are finished, and so is DH-6, the parent of DH-5. The cards of DH-4 and DH-6 are stale. DH-7 is the
+// parent of DH-1, which only the isolated copy of pair() finishes.
 const common = () => snapshot('rejoin-base', () => {
-  const p = fixtures.tasks(6);
+  const p = fixtures.tasks(7);
   const { project } = p;
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
   for (const id of ['DH-4', 'DH-5']) {
@@ -32,6 +33,7 @@ const common = () => snapshot('rejoin-base', () => {
     advance(project, id, 'DONE');
   }
   assert.equal(link(project, 'DH-5', 'DH-6').status, 0);
+  assert.equal(link(project, 'DH-1', 'DH-7').status, 0);
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   advance(project, 'DH-2', 'VERIFY');
   setCards(p.remote, ['DH-4', 'DH-6'], 'READY');
@@ -81,14 +83,16 @@ const FAULTS = {
   'DH-6': 'decision requires shared owner authority', // its owner stands only in the isolated copy's role default
   'DH-7': 'isolated rejection conflicts with shared acceptance',
   'DH-8': 'completed card without acceptance evidence', // set to DONE by hand
+  'DH-9': 'completed card without acceptance evidence', // the parent of DH-8, set to DONE by hand like it
 };
 function faultyPair() {
-  const p = fixtures.tasks(8);
+  const p = fixtures.tasks(9);
   const { project, root } = p;
   const start = (dir, id, stage) => { task(dir, ['claim', id], { as: 'codex:w1' }); advance(dir, id, stage); };
   task(project, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
   refine(project, 'DH-6', as, { owner: '' });
-  for (const id of ['DH-1', ...Object.keys(FAULTS)]) makeReady(project, id);
+  for (const id of ['DH-1', ...Object.keys(FAULTS)].filter((id) => id !== 'DH-9')) makeReady(project, id);
+  assert.equal(link(project, 'DH-8', 'DH-9').status, 0);
   for (const id of ['DH-2', 'DH-3', 'DH-4', 'DH-5']) start(project, id, 'VERIFY');
   start(project, 'DH-7', 'ACCEPTANCE');
   const { source, other } = isolate(p);
@@ -121,7 +125,7 @@ function faultyPair() {
   start(other, 'DH-6', 'ACCEPTANCE');
   task(other, ['accept', 'DH-6', '--channel', 'test'], { as: 'human:other' });
 
-  setCards(source, ['DH-8'], 'DONE');
+  setCards(source, ['DH-8', 'DH-9'], 'DONE');
 
   for (const id of ['DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-7']) advance(project, id, 'DONE');
   bringCode(project, ['DH-1', 'DH-6']);
@@ -134,8 +138,10 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   const right = (repo) => ['dh-4', 'dh-6'].map((id) => /^status: (\w+)$/m.exec(git(repo, 'grep', '-h', '^status:', 'hb/backlog', '--', 'tasks/' + id + ' *'))[1]);
   setCards(p.source, ['DH-6'], 'DONE');
   assert.deepEqual(right(p.source), ['DONE', 'DONE']);
-  assert.deepEqual(preview(p).blocked, []);
-  for (const id of ['DH-4', 'DH-6']) {
+  const { blocked, omitted } = preview(p);
+  assert.deepEqual(blocked, []);
+  assert.match(omitted.join(), /DH-7: .*parent/);
+  for (const id of ['DH-4', 'DH-6', 'DH-7']) {
     const authorization = writeJsonFile(p.root, 'handover.json', {
       owner: 'human:robert', delegate: 'codex:new', roles: ['coordinator'], tasks: [id],
       words: 'Appoint codex:new as coordinator for ' + id + '.', source: 'fixture chat',
@@ -157,16 +163,18 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   assert.match(plan.omitted.join(), /optimisation/);
   assert.match(plan.omitted.join(), /DH-4: .*grant/);
   assert.match(plan.omitted.join(), /DH-6: .*grant/);
+  assert.match(plan.omitted.join(), /DH-7: .*grant/);
   assert.equal(ledgerTip(p.remote), before);
   task(p.project, apply(plan.digest), { as, cli: true });
   const after = ledgerTip(p.remote);
   assert.equal(git(p.remote, 'show', '-s', '--format=%P', after), before);
-  assert.equal(git(p.remote, 'diff', '--name-only', before, after, '--', 'optimisation.jsonl', 'receipts/DH-2', 'receipts/DH-4', 'versions'), '');
+  assert.equal(git(p.remote, 'diff', '--name-only', before, after, '--', 'optimisation.jsonl', 'receipts/DH-2', 'receipts/DH-4', 'receipts/DH-7', 'versions'), '');
   assert.equal(git(p.remote, 'diff', '--diff-filter=MD', '--name-only', before, after, '--', 'receipts'), '');
   assert.equal(git(p.project, 'diff', '--name-only', source, after, '--', 'receipts/DH-1'), '');
   assert.equal(task(p.project, ['verify', '--json'], { cli: true }).ok, true);
   const card = task(p.project, ['show', 'DH-1', '--json']);
   assert.equal(card.derived.stage, 'DONE');
+  assert.equal(task(p.project, ['show', 'DH-7', '--json']).derived.stage, 'DONE');
   assert.equal(card.sections.notes.match(/keep this note/g).length, 1);
   assert.match(card.sections.summary, /human:robert/);
   assert.doesNotMatch(JSON.stringify(offered(p)), /DH-1/);

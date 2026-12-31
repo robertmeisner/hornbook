@@ -9,6 +9,7 @@ import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, n
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
+import { conflictDelivery } from '../src/verdict-recording.mjs';
 import { advance, fixtures, git, ledgerTip, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { noHbPath } from './path-tools.mjs';
@@ -85,6 +86,49 @@ test('next-step names the run, the review step that could not run with its error
   git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
   git(project, 'fetch', '-q', 'origin');
   assert.doesNotMatch(next(), /--resume/);
+});
+
+// DH-3149: DH-1 at VERIFY, whose passed hornbook-conflict run delivered a clean merge of main that its review still covers.
+// `record(actor)` records that run as hb does; `failing()` leaves the check that still fails on the merge in its artifacts.
+const REPAIR = '00000000-0000-4000-8000-000000003149';
+function repairedMerge() {
+  const { project, root } = fixtures.at('VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  fs.writeFileSync(path.join(project, 'other.txt'), 'later work\n');
+  git(project, 'add', '-A', 'other.txt');
+  git(project, 'commit', '-qm', 'later work on main');
+  git(project, 'push', '-q', 'origin', 'main');
+  const branch = 'hb/hornbook-conflict-3149', artifacts = path.join(root, 'repair');
+  git(project, 'checkout', '-q', '-b', branch, 'origin/hb/task/DH-1');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'Merge main into the task branch', 'origin/main');
+  const merge = git(project, 'rev-parse', 'HEAD');
+  git(project, 'checkout', '-q', 'main');
+  fs.mkdirSync(artifacts);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: REPAIR, workflow: 'hornbook-conflict', deliveryLaunch: { task: 'DH-1', branch } })}\n`);
+  const read = (args, as) => run(project, args, { as, env: { HB_FETCH_WINDOW: '0' } }).stdout;
+  return {
+    project, merge,
+    failing: (found = { check: { name: 'changed' }, tests: ['test/a.test.mjs', 'test/b.test.mjs'] }) => writeJsonFile(artifacts, 'conflict-build.json', found),
+    record: (actor = 'claude:coord') => conflictDelivery(project, { run: REPAIR, verdict: 'passed', artifacts, provenance: { task: 'DH-1', branch } }, 'DH-1', actor),
+    next: (as) => read(['next-step', 'DH-1'], as),
+    line: () => read(['brief']).split('\n').find((l) => /^ *DH-1 .*(verify|repair|review|claim|run): /.test(l)) ?? '',
+  };
+}
+
+test('a repaired merge that still fails a check is built again before it can land, though its review covers it', () => {
+  const r = repairedMerge();
+  assert.equal(r.record().delivery.outcome, 'pushed');
+  assert.match(r.next('claude:coord'), /^next: hb lane prep DH-1$/m);
+  assert.match(r.line(), /verify: integrate into main/);
+  r.failing();
+  r.record();
+  for (const as of ['codex:w1', 'claude:coord']) {
+    const next = r.next(as);
+    for (const part of ['changed', 'test/a.test.mjs', 'test/b.test.mjs', 'hb run hornbook-task --task DH-1 --as codex:w1']) assert.ok(next.includes(part), `${as}: ${part} missing: ${next}`);
+    assert.doesNotMatch(next, /hb lane|land-yes/);
+  }
+  assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1/);
+  assert.doesNotMatch(r.line(), /integrate|land/);
 });
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';

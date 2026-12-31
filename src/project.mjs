@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
+import { differingSettings, engineHome, providerReceipts } from './archon-home.mjs';
 import { takeActivationLock } from './task-launch.mjs';
 import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { readRuns } from './evidence.mjs';
-import { pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
+import { pinnedArchon, pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
+import { HARNESS_GITIGNORE, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
@@ -33,6 +34,37 @@ export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexistin
 export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
+
+const historyOf = (active) => (Array.isArray(active.history) ? active.history : []);
+// The Archon engine of a release: as the history records it, else as the release folder names it where that is still there.
+// null: the release pins none, or its Archon component is off; undefined: nobody can tell. A recorded name becomes a folder
+// name, so any other is ignored.
+function engineReader(project, active) {
+  const known = new Map();
+  const note = (id, engine) => { if (engine === null || bareFileName(engine)) known.set(id, engine); };
+  for (const h of historyOf(active)) { note(h?.release, h?.engine); note(h?.from, h?.fromEngine); }
+  return (id) => {
+    if (known.has(id)) return known.get(id);
+    try { return pinnedArchon(readJson(path.join(releasePath(project, id), 'release.json')))?.version ?? null; } catch { return undefined; }
+  };
+}
+
+// The engine of the active release (`current`), and the last one other than `version` that the project used on this computer
+// (`before`): the current one or, going back through the history, the first whose folder is here. One without a folder never
+// ran here, as after a pull that brings two updates at once. null when there is none, and also when a release whose engine
+// nobody can tell comes first: an older known one is then no proof (DH-3172).
+export function projectEngines(project, version) {
+  const active = readActive(project);
+  const engineOf = engineReader(project, active);
+  const ids = new Set([active.release, ...[...historyOf(active)].reverse().flatMap((h) => [h?.release, h?.from])].filter(Boolean));
+  let before = null;
+  for (const id of ids) {
+    const engine = engineOf(id);
+    if (engine === undefined) break;
+    if (engine && engine !== version && exists(engineHome(engine))) { before = engine; break; }
+  }
+  return { before, current: engineOf(active.release) };
+}
 
 // A release that no recorded state names may be discarded and rebuilt at the same version (hb apply, hb upgrade). Unreadable
 // or malformed state counts as a name, so a damaged file never loses a release a run or a rollback may still need.
@@ -209,9 +241,12 @@ const nextLedger = (ledger, id, files, { preexisting, reused }) => ({ ...ledger,
 // stepCaps is the release's derived step-cap record, which a recovery rebuild reproduces instead of deriving again (DH-1051).
 // providerProfileCaps records the per-profile caps the variants were rendered with, so a recovery rebuild reproduces
 // them instead of deriving again after the run history changes (DH-1169).
-function nextActive(active, release, { by, action = 'activate', unreadRuns }) {
+// Each history entry names the engine of the release it activates and of the one it leaves, because an update takes the
+// older release's folder out of Git: a computer that pulls the update still knows which key the project used (DH-3172).
+function nextActive(project, active, release, { by, action = 'activate', unreadRuns }) {
   const { id } = release;
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
+  const fromEngine = engineReader(project, active)(active.release);
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), engine: pinnedArchon(release)?.version ?? null, ...(fromEngine !== undefined && { fromEngine }), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   const providerProfileCaps = release.providerProfiles?.profiles ? Object.fromEntries(release.providerProfiles.profiles.map((p) => [p.id, p.stepCaps])) : null;
   return { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(providerProfileCaps && { providerProfileCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history };
 }
@@ -277,7 +312,7 @@ export function setupPreview(project, built) {
   if (!noop) {
     const owned = Object.fromEntries([...next.desired].filter(([rel]) => !next.preexisting[rel]).map(([rel, src]) => [rel, hashFile(src)]));
     count(stateRel(project, 'ledger.json'), json(nextLedger(next.ledger, id, owned, next)));
-    count(stateRel(project, 'active.json'), json(nextActive(active, release, { by: activatingHb() })));
+    count(stateRel(project, 'active.json'), json(nextActive(project, active, release, { by: activatingHb() })));
   }
   const refused = [...new Set([
     ...(taken ? [`${id} already exists with different content; give the change a new version with hb build --bump patch, then run hb apply`] : []),
@@ -747,12 +782,24 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
   writeJson(ledgerFile(project), nextLedger(ledger, id, owned, { preexisting, reused }));
-  writeJsonAtomic(activeFile(project), nextActive(active, release, { by, action, unreadRuns }));
+  const { before } = projectEngines(project);
+  writeJsonAtomic(activeFile(project), nextActive(project, active, release, { by, action, unreadRuns }));
   onSwitch(id);
   fs.rmSync(pendingFile(project));
+  noteOtherSettings(before, pinnedArchon(release)?.version);
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
   } finally { releaseLaunch(); }
+}
+
+// Another engine has a folder of its own, so another key or setting may count from this switch on: said on stderr, one line
+// for each file. `before` is the last engine used on this computer, not always that of the release left just now. A folder
+// without a provider is not set up yet; its first setup compares (registerProviders, DH-3172).
+function noteOtherSettings(before, engine) {
+  if (!engine || !before || engine === before) return;
+  let ready = true;
+  try { ready = providerReceipts(engineHome(engine)).length > 0; } catch { /* a damaged receipt: the folder is in use */ }
+  if (ready) for (const line of differingSettings(before, engine)) console.error(line);
 }
 
 // What --force did to edited harness files, for the person: each path replaced or removed, and where the edits are kept.

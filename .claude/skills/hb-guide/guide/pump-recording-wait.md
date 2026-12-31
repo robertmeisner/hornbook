@@ -18,4 +18,15 @@ On a busy machine the recording can take a minute or more. Before, a pump that l
 
 **What hb brief shows.** While a run Archon shows as running has lost its process but a live process holds its record lock, `hb brief` lists it under "runs in progress" as `<run> <workflow> <task> running recording: being recorded by process <pid> on <host>`, or `being recorded by another process` when it cannot read the holder, and offers no command; `hb brief --json` gives the row `recording: { host, pid }` (both null for an unreadable holder) in place of `stale`, `why` and `next`. It reads the lock as the pump does, with no time bound. When the lock is free, its holder on this machine has gone or the read fails, the row stays `stale: its process is gone` with the way on: for a build `hb run --resume <run> --as <claimant>` and then `hb run --wait <run> --as <you>` to give it up, for any other workflow the wait alone. For integrations, `hb watch --all` also checks the run's record lock and follows the [host journal](runs.md) through completion. During handoff, ownership can be unconfirmed even after the engine exits. Keep watching until the journal says `done` or the watch gives recovery advice. `hb report` and `hb run --check` do not read the lock.
 
-**What is unchanged.** The record lock itself, its waits and how a run is recorded stay as they were. A check whose recording the ledger refused, and every other check error, keeps counting toward the three tries.
+**What is unchanged.** Runs that are not conflict repairs hold no task back. The record lock itself, its waits and how a run is recorded stay as they were. A check whose recording the ledger refused, and every other check error, keeps counting toward the three tries.
+
+## While a conflict repair is not recorded
+
+A finished conflict repair (`hornbook-conflict`) can leave a merge that needs a code recheck, or one that still fails a check and needs a build. Only the recorded run says which. So while the newest finished repair of a task is not recorded, because its recording still runs or was refused, or because its merge could not be delivered to the task branch, the pump:
+
+- takes the task into no landing, so no landing check is spent on a merge that may fail;
+- asks nobody to review the merge.
+
+Once the run is recorded, the pump goes on by itself with the recheck, the build or the landing. The hold also ends when a newer build or recheck of the task has started, or when the repair ended more than 24 hours ago, since the pump records no older runs.
+
+A refused delivery, for example because the branch moved or the claim is gone, counts like a refused recording. After three refusals the pump asks the coordinator to record the run, and names the cause. When that is done, the same pump goes on in its next cycle, and [the request goes away](pump-handled.md#where-an-open-request-stays-in-view).

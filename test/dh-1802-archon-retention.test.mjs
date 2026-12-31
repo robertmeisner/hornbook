@@ -3,33 +3,42 @@
 // provisions, and leaves a home's own retention setting and older engines' homes alone. Provider registration is stubbed;
 // the opt-in real-engine case (HB_DH1131_REAL_ARCHON_TEST=1) shows the lock's engine accepts the file hb wrote.
 // DH-3169: the first setup of a newer engine's folder also takes over the person's .env and config.yaml, once.
+// DH-3172: they come from the folder of the last engine the project used on this computer, which active.json names, and from
+// the newest older folder only when it names none. At a move to another engine hb says in one line per file that the two differ.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { applyProject } from '../src/apply.mjs';
 import { installTools } from '../src/archon.mjs';
 import { PROVIDER_RECEIPTS, engineHome } from '../src/archon-home.mjs';
+import { activate, readActive, releasePath } from '../src/project.mjs';
 import { signInElsewhere } from '../src/sign-in.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { writeJson } from '../src/util.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { enginePath, pinnedEngine } from './archon-fixtures.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 const OFF = 'retention:\n  days: false\n';
 
-// A project whose active release pins Archon `version`, with a stand-in binary installed, in a fresh HB_HOME and base.
-function setup(version) {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, `retention-${version}-`));
+const engineTool = (version) => ({ version, bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } });
+// A fresh HB_HOME and Archon base.
+function freshRoot(name) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, `retention-${name}-`));
   process.env.HB_HOME = path.join(root, 'hb-home');
   process.env.ARCHON_HOME = path.join(root, 'archon-base');
-  const tool = { version, bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
-  const p = path.join(root, 'p');
-  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-  writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', tools: { archon: tool }, archon: { provider: 'claude' } });
-  placeStandIn(toolPath('archon', tool));
+  return root;
+}
+const release = (p, id, version) => writeJson(path.join(p, `.harness/releases/${id}/release.json`), { id, tools: { archon: engineTool(version) }, archon: { provider: 'claude' } });
+// A project whose active release pins Archon `version`, with a stand-in binary installed, in a fresh HB_HOME and base.
+function setup(version, history) {
+  const p = path.join(freshRoot(version), 'p');
+  writeJson(path.join(p, '.harness/active.json'), { release: 'test', ...(history && { history }) });
+  release(p, 'test', version);
+  placeStandIn(toolPath('archon', engineTool(version)));
   return { p, home: engineHome(version) };
 }
 const provision = (p) => installTools(p, { exec: () => {}, announce: () => {} });
@@ -50,6 +59,9 @@ test("a 0.18.0 home's own retention setting is kept byte for byte, and other set
   fs.writeFileSync(config(own.home), mine);
   await provision(own.p);
   assert.equal(fs.readFileSync(config(own.home), 'utf8'), mine);
+  fs.writeFileSync(config(own.home), `\uFEFF${mine.slice(mine.indexOf('retention'))}`); // as an editor on Windows may save it
+  await provision(own.p);
+  assert.equal(fs.readFileSync(config(own.home), 'utf8'), '\uFEFFretention:\n  days: 30\n');
 
   // A commented or nested `retention:` is not the home's setting, so the key is appended after the existing text.
   const other = setup('0.18.0');
@@ -150,16 +162,289 @@ test('an engine folder that already has a provider gets no key later', async () 
   assert.ok(!fs.existsSync(path.join(home, '.env')));
 });
 
+const posix = process.platform !== 'win32'; // Windows asks for a right to link, and has no pipes or modes of this kind
+const locks = posix && process.getuid() !== 0; // root may enter every folder
 test('an old .env that cannot be read stops the setup, names the file and leaves no new folder', async () => {
-  const blocks = [(file) => fs.mkdirSync(file)];
-  if (process.platform !== 'win32') blocks.push((file) => fs.symlinkSync(`${file}-gone`, file)); // Windows asks for a right to link
+  const blocks = [
+    (file) => fs.mkdirSync(file),
+    // Copied without a word before DH-3172; only a file longer than the longest text of Node (600 MiB) gave a raw error.
+    (file) => fs.writeFileSync(file, `${ENV}#${'x'.repeat(1024 * 1024)}\n`),
+    ...(posix ? [(file) => fs.symlinkSync(`${file}-gone`, file), (file) => execFileSync('mkfifo', [file], { windowsHide: true })] : []),
+    ...(locks ? [(file) => { fs.writeFileSync(file, ENV); fs.chmodSync(path.dirname(file), 0o600); }] : []),
+  ];
   for (const block of blocks) {
     const { p, home } = setup('0.21.2');
-    const file = path.join(engineFolder(home, '0.20.2', { 'config.yaml': SETTINGS }), '.env');
+    const dir = engineFolder(home, '0.20.2', { 'config.yaml': SETTINGS });
+    const file = path.join(dir, '.env');
     block(file);
-    await assert.rejects(printed(p), (e) => e.message.includes(file));
-    assert.ok(!fs.existsSync(home));
+    try {
+      await assert.rejects(printed(p), (e) => e.message.includes(`cannot read ${file}, which hb takes over`), String(block));
+    } finally { fs.chmodSync(dir, 0o700); }
+    assert.ok(!fs.existsSync(home), String(block));
   }
+});
+
+const OTHER = 'ANTHROPIC_API_KEY=invented-other\n';
+const moved = (engine, from) => [{ release: 'test', from: 'gone', engine, fromEngine: from }];
+
+test('the engine the project used until now decides which key moves along', async () => {
+  // [the engine set up, the history, the old folders, the key the new folder gets, a release folder still there]
+  const rows = {
+    'the last other engine holds nothing': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.20.2': {}, '0.21.0': { '.env': OTHER } }, null],
+    'an older entry names no engine, its release folder does': ['0.21.2', [{ release: 'test', from: 'old' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, ENV, ['old', '0.20.2']],
+    'an entry nobody can tell comes before a known engine': ['0.21.2', [{ release: 'mid', from: 'old', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2' }], { '0.20.2': { '.env': ENV }, '0.21.0': { '.env': OTHER } }, OTHER],
+    'a name that is no folder name counts as none': ['0.21.2', moved('0.21.2', '../elsewhere'), { '0.21.0': { '.env': OTHER } }, OTHER],
+    'the last other engine was never set up on this computer': ['0.21.2', [{ release: 'mid', from: 'old', engine: '0.21.0', fromEngine: '0.20.2' }, { release: 'test', from: 'mid', engine: '0.21.2', fromEngine: '0.21.0' }], { '0.20.2': { '.env': ENV }, '0.20.5': { '.env': OTHER } }, ENV],
+    'no engine of the history was set up on this computer': ['0.21.2', moved('0.21.2', '0.20.2'), { '0.21.0': { '.env': OTHER } }, OTHER],
+    'a history that is no list': ['0.21.2', {}, { '0.21.0': { '.env': OTHER } }, OTHER],
+    'the engine used until now is newer': ['0.20.2', moved('0.20.2', '0.21.2'), { '0.21.2': { '.env': ENV }, '0.18.0': { '.env': OTHER } }, null],
+    'the engine used until now is Archon 0.14.0': ['0.21.2', moved('0.21.2', '0.14.0'), { '0.20.2': { '.env': OTHER } }, null],
+  };
+  for (const [name, [version, history, folders, key, left]] of Object.entries(rows)) {
+    const { p, home } = setup(version, history);
+    if (left) release(p, ...left);
+    for (const [folder, files] of Object.entries(folders)) engineFolder(home, folder, files);
+    await printed(p);
+    assert.equal(fs.existsSync(path.join(home, '.env')) ? read(home, '.env') : null, key, name);
+  }
+});
+
+test('a linked old .env is copied as a file of its own', { skip: !posix }, async () => {
+  const { p, home } = setup('0.21.2');
+  const dir = engineFolder(home, '0.20.2', { 'my-key': ENV });
+  fs.symlinkSync('my-key', path.join(dir, '.env'));
+  await printed(p);
+  assert.equal(read(home, '.env'), ENV);
+  assert.ok(fs.lstatSync(path.join(home, '.env')).isFile());
+});
+
+test('a setup that is cut off leaves no copy of a key, and the next one removes what a killed one left', async (t) => {
+  const { p, home } = setup('0.21.2');
+  engineFolder(home, '0.20.2', { '.env': ENV, 'config.yaml': SETTINGS });
+  const write = fs.writeFileSync;
+  const full = t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    if (!path.basename(String(file)).startsWith('config.yaml')) return write(file, ...rest);
+    write(file, '');
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+  });
+  await assert.rejects(printed(p), /ENOSPC/);
+  full.mock.restore();
+  assert.deepEqual(fs.readdirSync(home), []);
+
+  const GONE = 2 ** 22 + 12345; // above the largest pid Linux gives out
+  const atWork = `.env.hb-setup-${process.ppid}.tmp`;
+  const own = `config.yaml.${GONE}.tmp`; // a name a person may give a copy of their own
+  engineFolder(home, '0.21.2', { [`.env.hb-setup-${GONE}.tmp`]: ENV, [atWork]: ENV, [own]: SETTINGS });
+  const stuck = `config.yaml.hb-setup-${GONE}.tmp`;
+  fs.mkdirSync(path.join(home, stuck)); // a folder is not removed, which must not stop the setup
+  await printed(p);
+  assert.deepEqual(fs.readdirSync(home).sort(), ['.env', atWork, 'config.yaml', own, stuck].sort(), 'only the copy of an ended process goes');
+});
+
+test('the retention lines replace config.yaml as a whole, with its rights, and a link stays a link', async () => {
+  const { p, home } = setup('0.21.2');
+  engineFolder(home, '0.21.2', { 'config.yaml': SETTINGS });
+  fs.linkSync(config(home), path.join(home, 'reader'));
+  if (posix) fs.chmodSync(config(home), 0o664);
+  await provision(p);
+  assert.equal(read(home, 'reader'), SETTINGS, 'whoever has the old file open still reads all of it');
+  assert.equal(read(home, 'config.yaml'), `${SETTINGS}${OFF}`);
+  if (!posix) return;
+  assert.equal(fs.statSync(config(home)).mode & 0o777, 0o664);
+
+  for (const text of [SETTINGS, null]) { // null: the link leads to a file that is not there yet
+    const linked = setup('0.21.2');
+    engineFolder(linked.home, '0.21.2', text === null ? {} : { mine: text });
+    fs.symlinkSync('mine', config(linked.home));
+    await provision(linked.p);
+    assert.equal(fs.readlinkSync(config(linked.home)), 'mine');
+    assert.equal(read(linked.home, 'mine'), `${text ?? ''}${OFF}`);
+    assert.deepEqual(fs.readdirSync(linked.home).sort(), ['config.yaml', 'mine']);
+  }
+
+  // `..` behind a linked folder leads beside the folder that link names, never to the file of that name in the home.
+  const far = setup('0.21.2');
+  const away = path.join(path.dirname(far.p), 'away');
+  fs.mkdirSync(path.join(away, 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(away, 'mine'), SETTINGS);
+  engineFolder(far.home, '0.21.2', { mine: 'not for hb\n' });
+  fs.symlinkSync(path.join(away, 'deep'), path.join(far.home, 'sub'));
+  fs.symlinkSync('sub/../mine', config(far.home));
+  await provision(far.p);
+  assert.equal(read(far.home, 'mine'), 'not for hb\n');
+  assert.equal(read(away, 'mine'), `${SETTINGS}${OFF}`);
+});
+
+test('a config.yaml that cannot be replaced, or is larger than one hb takes over, still gets the retention lines', { skip: !posix }, async (t) => {
+  const refuse = (method, code) => () => t.mock.method(fs, method, () => { throw Object.assign(new Error(code), { code }); });
+  const rows = {
+    'a file larger than 1 MiB': [`${SETTINGS}#${'x'.repeat(1024 * 1024)}\n`],
+    'a single file mounted into a container': [SETTINGS, refuse('renameSync', 'EBUSY')],
+    'a file of another owner': [SETTINGS, refuse('chownSync', 'EPERM')],
+    ...(locks && { 'a folder without the right to write': [SETTINGS, (dir) => fs.chmodSync(dir, 0o500)] }),
+  };
+  for (const [name, [text, block]] of Object.entries(rows)) {
+    const { p, home } = setup('0.21.2');
+    const dir = engineFolder(home, '0.21.2/own', { mine: text });
+    fs.symlinkSync('own/mine', config(home));
+    const blocked = block?.(dir);
+    try { await provision(p); } finally { blocked?.mock.restore(); fs.chmodSync(dir, 0o700); }
+    assert.ok(read(home, 'config.yaml') === `${text}${OFF}`, name);
+    assert.deepEqual(fs.readdirSync(dir), ['mine'], name);
+  }
+});
+
+// One project with a release on each of two engines, built once: the first is active, the second installed. Its history
+// was written before a release named its engine. Every case below works in a copy.
+const [R1, R2] = ['shop-1.0.0', 'shop-2.0.0'];
+const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const applyOptions = { installTools: async () => ({}), doctor: () => ({ manual: [] }), actor: 'claude:test' };
+let template;
+before(async () => {
+  template = path.join(freshRoot('template'), 'p');
+  const git = (...args) => execFileSync('git', args, { stdio: 'pipe', windowsHide: true });
+  git('init', '-q', '-b', 'main', template);
+  git('init', '-q', '--bare', '-b', 'main', `${template}.git`);
+  for (const args of [['config', 'user.name', 'Test'], ['config', 'user.email', 'test@example.com'], ['remote', 'add', 'origin', `${template}.git`]]) git('-C', template, ...args);
+  for (const [id, engine] of [[R1, '0.20.2'], [R2, '0.21.2']]) {
+    writeJson(path.join(template, 'hornbook.json'), { name: 'shop', version: id.slice(5), agents: ['claude'], checks: { test: 'true' },
+      components: { policy: { kind: 'policy', source: { type: 'local', path: path.resolve(import.meta.dirname, '../components/policy') } } } });
+    await applyProject(template, applyOptions);
+    pinEngine(template, id, engine);
+  }
+  activate(template, R1);
+  const file = path.join(template, '.hornbook/active.json');
+  const active = readJson(file);
+  for (const entry of active.history) { delete entry.engine; delete entry.fromEngine; }
+  writeJson(file, active);
+});
+// release.json is outside the content hash, so the engine can be named after the build.
+function pinEngine(p, id, engine, enabled = true) {
+  const file = path.join(releasePath(p, id), 'release.json');
+  writeJson(file, { ...readJson(file), tools: { archon: engineTool(engine) }, archon: { provider: 'claude' }, ...(!enabled && { components: { archon: { enabled } } }) });
+}
+// The copy `p` then used `engine` last, after 0.20.2; the release names it also when its Archon component is off.
+function usedSince(p, engine, enabled) {
+  pinEngine(p, R1, engine, enabled);
+  const file = path.join(p, '.hornbook/active.json');
+  writeJson(file, { ...readJson(file), history: [{ release: R1, from: 'gone', fromEngine: '0.20.2' }] });
+}
+
+// A copy of that project, moving from `from` to `to`, with the files each engine's folder holds (null: no such folder).
+// The new folder has a provider unless `ready` is false.
+function switching(old, next, { from = '0.20.2', to = '0.21.2', ready = true } = {}) {
+  const p = path.join(freshRoot('switch'), 'p');
+  fs.cpSync(template, p, { recursive: true });
+  pinEngine(p, R1, from);
+  pinEngine(p, R2, to);
+  const [a, b] = [engineHome(from), engineHome(to)];
+  for (const [dir, files] of [[a, old], [b, next]]) if (files) engineFolder(path.join(path.dirname(dir), 'x'), path.basename(dir), files);
+  if (ready) writeJson(path.join(b, ...PROVIDER_RECEIPTS, 'claude', 'receipt.json'), { tag: `v${to}`, descriptor: { id: 'claude', protocol: 8 }, manifest: {} });
+  placeStandIn(toolPath('archon', engineTool(to)));
+  return { p, a, b, about: (text, file) => text.split('\n').filter((line) => line.includes(path.join(a, file)) && line.includes(path.join(b, file))) };
+}
+const hbActivate = (p, id = R2) => spawnSync(process.execPath, [HB, 'activate', id], { cwd: p, encoding: 'utf8', windowsHide: true });
+// What activate() prints in this process, for a row that needs no command of its own.
+function saidBy(t, fn) {
+  const said = t.mock.method(console, 'error', () => {});
+  try { fn(); return said.mock.calls.map((c) => c.arguments[0]).join('\n'); } finally { said.mock.restore(); }
+}
+const SECRET = /invented|ANTHROPIC|sonnet|assistants/;
+
+test('hb activate says in one line per file that another key or setting counts from now on', async (t) => {
+  const rows = {
+    'another key': [{ '.env': ENV }, { '.env': OTHER }, ['.env']],
+    'a key removed since': [{}, { '.env': ENV }, ['.env']],
+    'a key missing in the new folder': [{ '.env': ENV, 'config.yaml': SETTINGS }, { 'config.yaml': `${SETTINGS}${OFF}` }, ['.env']],
+    'another setting': [{ '.env': ENV, 'config.yaml': SETTINGS }, { '.env': ENV, 'config.yaml': OFF }, ['config.yaml']],
+  };
+  for (const [name, [old, next, differ]] of Object.entries(rows)) {
+    const { p, a, b, about } = switching(old, next);
+    const r = hbActivate(p);
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.equal(JSON.parse(r.stdout).id, R2);
+    for (const file of ['.env', 'config.yaml']) {
+      const lines = about(r.stderr, file);
+      assert.equal(lines.length, differ.includes(file) ? 1 : 0, `${name}, ${file}: ${r.stderr}`);
+      for (const line of lines) assert.match(line, /counts from now on/);
+    }
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, SECRET, name);
+    for (const [dir, files] of [[a, old], [b, next]]) for (const file of ['.env', 'config.yaml']) assert.equal(fs.existsSync(path.join(dir, file)) ? read(dir, file) : undefined, files[file], `${name}: ${file} is unchanged`);
+  }
+
+  // Back to an older engine, and to and from Archon 0.14.0, whose folder is the base itself.
+  for (const [from, to] of [['0.21.2', '0.20.2'], ['0.14.0', '0.21.2'], ['0.21.2', '0.14.0']]) {
+    const { p, about } = switching({ '.env': ENV }, { '.env': OTHER }, { from, to });
+    assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `${from} to ${to}`);
+  }
+
+  // Over an engine that was never set up here, and over a release whose Archon component is off.
+  for (const enabled of [true, false]) {
+    const { p, a, about } = switching({ '.env': ENV }, { '.env': OTHER });
+    if (!enabled) engineFolder(a, '0.21.0', { '.env': OTHER });
+    usedSince(p, '0.21.0', enabled);
+    assert.equal(about(saidBy(t, () => activate(p, R2)), '.env').length, 1, `over a release with its component ${enabled ? 'on' : 'off'}`);
+  }
+});
+
+test('a file that cannot be read at the switch is named as not compared and stops nothing', () => {
+  const { p, a, about } = switching({}, { '.env': ENV });
+  fs.mkdirSync(path.join(a, '.env'));
+  const r = hbActivate(p);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = about(r.stderr, '.env');
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /could not compare/);
+  assert.doesNotMatch(r.stderr, SECRET);
+});
+
+test('nothing is said when nothing changed for the person', async (t) => {
+  const rows = {
+    'comments, blank lines and the retention lines': [{ '.env': ENV, 'config.yaml': SETTINGS }, { '.env': `\r\n${ENV.replace('my key', 'the key').replaceAll('\n', '\r\n')}`, 'config.yaml': `# other\n${SETTINGS}\n${OFF}` }],
+    'a byte order mark': [{ '.env': ENV.slice(ENV.indexOf('\n') + 1) }, { '.env': `\uFEFF${ENV.slice(ENV.indexOf('\n') + 1)}` }],
+    'only comments on one side': [{ '.env': '# no key\n' }, { 'config.yaml': OFF }],
+    'no folder of the engine used until now on this computer': [null, { '.env': ENV }],
+  };
+  for (const [name, [old, next]] of Object.entries(rows)) {
+    const { p, a } = switching(old, next);
+    assert.ok(!saidBy(t, () => activate(p, R2)).includes(a), name);
+  }
+
+  // To a release whose Archon component is off, and back to the engine used before one that was never set up here.
+  const off = switching({ '.env': ENV }, { '.env': OTHER });
+  pinEngine(off.p, R2, '0.21.2', false);
+  assert.ok(!saidBy(t, () => activate(off.p, R2)).includes(off.b));
+  const back = switching({ '.env': OTHER }, { '.env': ENV }, { from: '0.18.0', to: '0.20.2' });
+  usedSince(back.p, '0.21.0');
+  assert.ok(!saidBy(t, () => activate(back.p, R2)).includes(back.b));
+
+  // hb apply switches first and sets the new folder up after that, so the comparison waits for the copy.
+  const { p, a, b, about } = switching({ '.env': ENV }, null, { ready: false });
+  const lines = [];
+  const said = t.mock.method(console, 'error', (line) => lines.push(line));
+  await applyProject(p, { ...applyOptions, installTools: (dir, options) => installTools(dir, { ...options, exec: () => {} }) });
+  said.mock.restore();
+  assert.equal(readActive(p).release, R2);
+  assert.equal(read(b, '.env'), ENV);
+  assert.equal(lines.filter((line) => line.includes(`took over .env from ${a}`)).length, 1);
+  assert.deepEqual(about(lines.join('\n'), '.env'), []);
+});
+
+test('the key of the engine used until now moves along on a computer that got the update by a pull', async () => {
+  const { p, a, b } = switching({ '.env': ENV }, null, { ready: false });
+  engineFolder(a, '0.21.0', { '.env': OTHER });
+  activate(p, R2);
+  fs.rmSync(releasePath(p, R1), { recursive: true }); // an update takes the older release's folder out of Git
+  await printed(p);
+  assert.equal(read(b, '.env'), ENV);
+});
+
+test('a first setup after Archon 0.14.0 copies nothing and says that the key in its folder no longer counts', async () => {
+  const { p, about } = switching({ '.env': ENV }, null, { from: '0.14.0', ready: false });
+  activate(p, R2);
+  const lines = (await printed(p)).join('\n');
+  assert.equal(about(lines, '.env').length, 1, lines);
+  assert.doesNotMatch(lines, SECRET);
 });
 
 const PIN = pinnedEngine().version;

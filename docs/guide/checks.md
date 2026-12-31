@@ -97,7 +97,7 @@ With Node's own test runner there are three ways:
 A real failure in the same file still makes it `failed`. That includes a file that breaks outside its tests: it throws while it loads, a later import fails, or an error arrives after a test has ended. A reporter that reads only the `test:fail` events of the tests can miss this, list the file as `passed` and so let a check recover although something broke. A reporter of your own therefore lists a file as `failed` when either of these events says so:
 
 - a `test:fail` event without a `todo` or `skip` field. When an `after` hook of the whole file fails, only this event shows it.
-- the `test:complete` event of the file itself, when its `details.passed` is `false`. Its `name` is the path of the file and its `nesting` is 0. Do not count the `test:complete` event of a single test: for a marked test that fails, it also says `false`.
+- the `test:complete` event of the file itself, when its `details.passed` is `false`. Its `nesting` is 0 and its `name` is the path of the file as Node was given it or found it, often relative to the working folder, while `data.file` is the full path. So compare `path.resolve(data.name)` with `data.file`: they are equal for the event of the file. In current Node versions the event of a single test also carries `data.entryFile`, and the event of the file does not. A file whose own process ends with a code other than 0 has `details.passed` set to `false` here and counts as `failed`, also when `node --test` itself ends with 0 because the only failed test in the file is marked. Do not count the `test:complete` event of a single test: for a marked test that fails, it also says `false`.
 
 ## Lane cleanup in Linux containers
 

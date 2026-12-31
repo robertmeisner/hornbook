@@ -22,10 +22,12 @@ function check(mode) {
   const script = path.join(rel, 'check.cjs'), events = path.join(p.root, 'events');
   fs.writeFileSync(script, `
     const fs = require('fs'), mode = ${JSON.stringify(mode)}, events = ${JSON.stringify(events)};
-    const result = process.env.HB_TEST_RESULTS, id = 'app.mjs';
-    const report = status => JSON.stringify([{id, status}]);
+    // Five broken files are the limit at which hb ends the command itself (DH-3142).
+    const ids = mode === 'unconfirmed' ? ['app.mjs', 'b.mjs', 'c.mjs', 'd.mjs', 'e.mjs'] : ['app.mjs'];
+    const result = process.env.HB_TEST_RESULTS, id = process.argv[2];
+    const report = status => JSON.stringify((id ? [id] : ids).map(id => ({id, status})));
     const log = line => fs.appendFileSync(events, line + '\\n');
-    if (['repeat', 'end-only'].includes(mode) && Object.hasOwn(process.env, 'LANE_CHECK_COUNTER')) log(process.argv[2] ? 'solo probe' : 'suite probe');
+    if (['repeat', 'end-only'].includes(mode) && Object.hasOwn(process.env, 'LANE_CHECK_COUNTER')) log(id ? 'solo probe' : 'suite probe');
     if (mode === 'pass') {
       log('passed');
       fs.writeFileSync(result, report('passed'));
@@ -33,8 +35,8 @@ function check(mode) {
     }
     const clock = events + '.clock';
     const advance = seconds => fs.writeFileSync(clock, String(Number(fs.readFileSync(clock)) + seconds));
-    if (process.argv[2]) {
-      if (process.argv[2] !== id) process.exit(2);
+    if (id) {
+      if (!ids.includes(id)) process.exit(2);
       const fail = ['repeat', 'unconfirmed', 'end-only'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
       if (mode !== 'missing') fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
       advance(1);
@@ -44,11 +46,6 @@ function check(mode) {
     if (mode === 'no-list') process.exit(1);
     // Inject a one-second solo run and a sixty-second suite. Only events advance this clock.
     fs.writeFileSync(clock, '0');
-    if (mode === 'repeat') process.on('SIGTERM', () => {
-      advance(1);
-      log('stopped');
-      process.exit(1);
-    });
     if (mode === 'unconfirmed') fs.writeFileSync(result + '.running', 'registry still pending');
     log('failure');
     if (mode === 'end-only') {
@@ -59,7 +56,7 @@ function check(mode) {
     const resultsDir = require('node:path').dirname(result);
     const retryPending = () => fs.readdirSync(resultsDir).some(name => name.endsWith('.json.log'));
     if (process.platform !== 'linux') finish();
-    if (!['repeat', 'unconfirmed'].includes(mode)) setInterval(() => {
+    if (mode !== 'unconfirmed') setInterval(() => {
       if (fs.readFileSync(events, 'utf8').endsWith('retry\\n') && !retryPending()) finish();
     }, 20);
     function finish() {
@@ -83,14 +80,13 @@ function check(mode) {
   return { p, prep, r, lines: r.lines.join('\n'), events: fs.existsSync(events) ? fs.readFileSync(events, 'utf8').trim().split('\n') : [] };
 }
 
-test('repeat failure stops before the slow file finishes and bisects', liveOnly, () => {
-  const { p, r, lines, events } = check('repeat');
+test('repeat failure lets the slow file finish and then bisects', liveOnly, () => {
+  const { r, lines, events } = check('repeat');
   assert.equal(r.ok, false, lines);
   assert.match(lines, /bisected: app.mjs .*DH-2/);
-  assert.ok(Number(fs.readFileSync(path.join(p.root, 'events.clock'))) <= 15, events.join(' '));
   // The retry, then the bisect at the base, DH-1's and DH-2's merges, and the base twice more before DH-2 is named (DH-2376);
   // DH-2's change is not linked to app.mjs, so two more runs at its merge reproduce the failure (DH-2416, an intended change).
-  assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
+  assert.deepEqual(events, ['failure', 'retry', '60', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
 });
 
 // DH-3142: a suite whose files end in `groups`: the next group starts once every failed file of the one before ran alone.
@@ -217,16 +213,19 @@ test('the real runner drains a registered detached child before the first bisect
     import { spawn } from 'node:child_process';
     import test from 'node:test';
     test('slow', () => new Promise(resolve => {
-      const code = "require('fs').writeFileSync(process.env.READY, String(process.pid)); setTimeout(() => {}, 30000)";
+      const code = "require('fs').writeFileSync(process.env.READY, String(process.pid)); setTimeout(() => {}, 90000)";
       spawn(process.execPath, ['-e', code], { env: { ...process.env, READY: ${JSON.stringify(pid)} }, detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      setTimeout(resolve, 20000);
+      setTimeout(resolve, 60000);
     }));`);
-  fs.writeFileSync(path.join(p.project, 'broken.test.mjs'), `
+  // hb ends the command itself only at its limit of five broken files (DH-3142), long before the slow file would end;
+  // the first waits until the slow one has started its child.
+  const broken = Array.from({ length: 5 }, (_, i) => `broken-${i + 1}.test.mjs`);
+  for (const file of broken) fs.writeFileSync(path.join(p.project, file), `
     import fs from 'node:fs';
     import test from 'node:test';
     test('broken', async () => {
       if (!fs.existsSync('src/dh-2/DH-2.txt')) return;
-      await new Promise(resolve => {
+      if (${file === broken[0]}) await new Promise(resolve => {
         const ready = ${JSON.stringify(pid)};
         const recheck = setInterval(check, 250);
         const deadline = setTimeout(done, 10000);
@@ -236,13 +235,18 @@ test('the real runner drains a registered detached child before the first bisect
       });
       throw Error('second merge');
     });`);
-  git(p.project, 'add', 'slow.test.mjs', 'broken.test.mjs');
+  git(p.project, 'add', 'slow.test.mjs', ...broken);
   git(p.project, 'commit', '-qm', 'unchanged tests');
   git(p.project, 'push', '-q', 'origin', 'main');
   const runner = path.resolve('test/run-suite.mjs');
-  const full = { test: `HB_HEAVY_WORKERS=2 "${process.execPath}" "${runner}" slow.test.mjs broken.test.mjs` };
+  const full = { test: `HB_HEAVY_WORKERS=2 "${process.execPath}" "${runner}" slow.test.mjs ${broken.join(' ')}` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
-  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, runner, '{test}'] }));
+  // The suite's end is under test, so the runs alone need no runner.
+  const alone = path.join(p.root, 'alone.cjs');
+  fs.writeFileSync(alone, `const fail = require('fs').existsSync('src/dh-2/DH-2.txt');
+    require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: fail ? 'failed' : 'passed' }]));
+    process.exit(fail ? 1 : 0);`);
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, alone, '{test}'] }));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const hook = path.join(p.project, '.git/hooks/post-checkout');
@@ -253,7 +257,8 @@ fi
 `, { mode: 0o755 });
   delete process.env.NODE_TEST_CONTEXT;
   const result = laneCheck(p.project);
-  assert.match(result.lines.join('\n'), /bisected: broken.test.mjs .*DH-2/);
+  assert.match(result.lines.join('\n'), /bisected: broken-\d.test.mjs .*DH-2/);
+  assert.equal(result.checks[0].broken.files.length, 5);
   assert.equal(fs.readFileSync(pid + '.checks', 'utf8').trim().split('\n')[0], 'gone');
   assert.match(fs.readFileSync(path.join(p.project, result.checks[0].output), 'utf8'), /leaked Node process .*stopped\)/);
 });
@@ -302,7 +307,7 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
       const status = laneStatus(p.project);
       assert.equal(status.head, r.head);
       assert.deepEqual(status.checkLines, r.lines);
-      assert.deepEqual(events, pending ? ['failure', 'retry'] : ['passed']);
+      assert.deepEqual(events, pending ? ['failure', ...Array(5).fill('retry')] : ['passed']);
       assert.equal(r.bisect, undefined);
       if (state !== 'Z') assert.doesNotMatch(lines, /--init|PID 1/);
       const lock = path.join(lockDirectory(), 'slot-1.lock');

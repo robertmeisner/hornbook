@@ -111,20 +111,20 @@ if (process.argv.includes('--supervise')) {
     fs.appendFileSync(f('operator.jsonl'), JSON.stringify([group, sub, ...args]) + '\\n');
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('held')) {
       fs.unlinkSync(f('held'));
-      reply({ receiptId: id, bindings: [{ disposition: null }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: null }] });
     }
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.refuse'))
-      reply({ receiptId: id, bindings: [{ disposition: { status: 'refused', reason: text('pending.refuse') } }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: { status: 'refused', reason: text('pending.refuse') } }] });
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('pending.withdrawn')) {
       // Told once: a follower that asks again is given a run, so its case fails at once and not at a time limit.
       fs.unlinkSync(f('pending.withdrawn'));
-      reply({ receiptId: id, bindings: [{ requestStatus: null, disposition: null, withdrawn: true }] });
+      reply({ id, bindings: [{ receiptId: id, requestStatus: null, disposition: null, withdrawn: true }] });
     }
     // holds lists the ended runs whose hold Archon keeps because a process of theirs went on.
     if (group === 'hold' && sub === 'list')
       reply({ ok: true, holds: (has('holds') ? JSON.parse(text('holds')) : []).map((runId) => ({ target: { scope: 'run', runId }, setBy: 'engine' })), allows: [] });
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
-      reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
+      reply({ id, bindings: [{ receiptId: id, disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');
     if (sub === 'run' || sub === 'try') {
       if (has('start.fails')) { fs.writeSync(1, text('start.fails')); process.exit(1); }

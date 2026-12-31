@@ -9,8 +9,9 @@ const doc = (title, body, head = '') => `<!doctype html><html lang="en"><head><m
 
 // One target's start, at most one at a time. `current()` is the address the page already uses, `ready(address)` sets it,
 // `found()` is the read-only probe for one that already runs (its address or null), `spawn()` starts one and returns
-// { address, child }, and `answers(address)` gives the address it answers at, or null, or throws when the start has failed.
-// It throws an error with `silent` for a target that runs on without an answer: the page says so, and a further try asks
+// { address, child, cause }, and `answers(address)` gives the address it answers at, or null, or throws when the start has failed.
+// `cause()`, where given, adds to the end of the child what the person can do about it, or null.
+// `answers` throws an error with `silent` for a target that runs on without an answer: the page says so, and a further try asks
 // the same one again while it lives (DH-3137). A started child goes to `started`, which the page ends when it stops.
 // `download()` is asked for each starting page: null when the program is on the computer, else { size, sure }, with `sure`
 // false where hb cannot tell whether it is being downloaded (DH-3109).
@@ -22,8 +23,8 @@ export function openTarget({ name, current, ready, found, spawn, answers, downlo
     try {
       const live = await found();
       if (live) return { address: live, ready: true };
-      const { address, child } = await spawn();
-      const entry = { address };
+      const { address, child, cause } = await spawn();
+      const entry = { address, cause };
       entry.gone = new Promise((resolve) => {
         child.on('error', (e) => { entry.error ??= e.message; resolve(); });
         child.once('exit', (code, signal) => { entry.error ??= `it exited (${signal ?? `code ${code}`})`; resolve(); });
@@ -44,22 +45,30 @@ export function openTarget({ name, current, ready, found, spawn, answers, downlo
       if (silent?.error) flight = null;
       silent = null;
       const first = !flight;
-      flight ??= begin();
-      const entry = await flight;
+      const mine = flight ??= begin();
+      // Another caller may have begun a new start since: only the one this caller waited for is done.
+      const done = () => { if (flight === mine) flight = null; };
+      const entry = await mine;
       // The first GET answers the starting page: a process just started does not answer yet. A probe that throws names
       // why the start failed (a board that never answers).
       let up = entry.ready ? entry.address : null;
       if (!up && !first && !entry.error) {
         try { up = await answers(entry.address); } catch (e) {
-          note(`hb: the ${name} ${e.silent ? e.message : `cannot start (${e.message})`}`);
-          if (e.silent) { silent = entry; return { silent: e.message }; }
-          entry.error = e.message;
+          // One that ended during that last question is not silent.
+          const quiet = e.silent && !entry.error;
+          if (!e.silent) entry.error = e.message;
+          note(`hb: the ${name} ${quiet ? e.message : `cannot start (${entry.error})`}`);
+          if (quiet) { silent = entry; return { silent: e.message }; }
         }
       }
       // A process that ends while its download is looked up is reported now, not after the look.
       const loading = up || entry.error ? null : await Promise.race([entry.gone, download()]);
-      if (entry.error) { flight = null; return { error: entry.error }; }
-      if (up) { flight = null; ready(up); return { to: up }; }
+      if (entry.error) {
+        done();
+        const cause = await entry.cause?.();
+        return { error: cause ? `${entry.error}. ${cause}` : entry.error };
+      }
+      if (up) { done(); ready(up); return { to: up }; }
       return { starting: true, download: loading };
     },
   };

@@ -13,8 +13,9 @@ export function consoleHost(host) {
   return ['0.0.0.0', '[::]'].includes(read) ? '127.0.0.1' : read;
 }
 
-// The hosts at which the console on `port` is asked, in order: the one hb recorded, then the one Archon's own server.json in
-// `home` names for that port (a console from before hb recorded it, or one whose HOST stands in Archon's settings).
+// The hosts at which the console on `port` is asked, in order: `address`, the one of hb's own record or start, then the one
+// Archon's own server.json in `home` names for that port (one whose HOST stands in Archon's settings, or one hb has no
+// record of, for which the caller gives no `address`).
 export function consoleHosts(port, { address, home }) {
   let server = null;
   try { server = home && readJson(path.join(home, 'server.json'), null); } catch { /* Archon is writing it, or it is damaged */ }

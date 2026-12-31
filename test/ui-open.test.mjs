@@ -9,9 +9,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { startUi } from './ui-page-helpers.mjs';
+import { startUi, until } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { readUiHealth } from '../src/archon.mjs';
+import { openTarget } from '../src/ui-open.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -190,10 +191,11 @@ for (const [name, { HOST, listens = '127.0.0.1', names, link = '127.0.0.1' }] of
   });
 }
 
-// DH-3137: a page whose console never answers, on an injected clock. `at` is the time in seconds.
+// DH-3137: a page whose console never answers, on an injected clock. `at` is the time in seconds, and `asked` runs while a
+// health question is open.
 async function silentConsole(t) {
-  const c = { at: 0, up: false };
-  c.page = await start(t, { before: (dir, b) => { c.home = homeOf(b); }, health: async () => (c.up ? { version: '0.17.1' } : null), extra: { consoleEnv: { HOST: '127.0.0.2' }, consoleClock: () => c.at * 1000 } });
+  const c = { at: 0, up: false, asked: () => {} };
+  c.page = await start(t, { before: (dir, b) => { c.home = homeOf(b); }, health: async () => { c.asked(); return c.up ? { version: '0.17.1' } : null; }, extra: { consoleEnv: { HOST: '127.0.0.2' }, consoleClock: () => c.at * 1000 } });
   c.open = (at) => { c.at = at; return get(route(c.page.url)); };
   c.starts = async (at, words = /until it answers\.<\/p><\/body>/) => {
     const { status, body } = await c.open(at);
@@ -245,4 +247,42 @@ test('after a console was reported as silent, a further try opens it when it was
   await ended.starts(1400);
   assert.equal(ended.page.cons.calls.length, 2, 'the person ended the first one');
   await ended.page.stop();
+});
+
+test('a console that ends while the last health question is open is reported as ended, with no command to end it', async (t) => {
+  const c = await silentConsole(t);
+  await c.starts(2000);
+  c.asked = () => { c.asked = () => {}; c.page.cons.calls[0].child.emit('exit', 3, null); };
+  const { status, body } = await c.open(2121);
+  assert.equal(status, 500);
+  for (const text of [body, c.page.out.noted.at(-1)]) {
+    assert.match(text, /it exited \(code 3\)/);
+    assert.doesNotMatch(text, /does not answer|leaves the console running|kill/);
+  }
+  await c.starts(2122);
+  assert.equal(c.page.cons.calls.length, 2, 'the next try starts a new one');
+  await c.page.stop();
+});
+
+test('two tabs that wait on a start that died lead to one new start', async () => {
+  const children = [], asked = [];
+  let hold = true;
+  const target = openTarget({
+    name: 'program', started: [], note: () => {}, current: () => null, ready: () => {}, found: async () => null, download: async () => null,
+    spawn: async () => { children.push(new EventEmitter()); return { address: `address ${children.length}`, child: children.at(-1) }; },
+    answers: (address) => (hold ? new Promise((resolve) => { asked.push(resolve); }) : address),
+  });
+  assert.ok((await target.open()).starting);
+  const tabs = [target.open(), target.open()];
+  await until(() => asked.length === 2, 'the question of both tabs');
+  children[0].emit('exit', 1, null);
+  asked[0](null);
+  assert.match((await tabs[0]).error, /it exited/);
+  assert.ok((await target.open()).starting, 'the first tab tries again');
+  asked[1](null);
+  assert.match((await tabs[1]).error, /it exited/);
+  hold = false;
+  const next = await target.open();
+  assert.equal(children.length, 2, 'the dead one and the new one');
+  assert.deepEqual(next, { to: 'address 2' });
 });

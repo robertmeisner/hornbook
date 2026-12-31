@@ -97,14 +97,18 @@ function npmCache({ cwd, env, started, endImpl }) {
 // Looks up npm's cache once and returns a check that only looks for one file there: true when the pinned version is on
 // the computer, false when it is missing, null when hb cannot tell. npx keeps a package in a folder named by the hash of
 // its name and version, and npm writes the lock file there after all the packages.
+// Its `half()` gives that folder when a download that broke off left it half filled, else null: it holds the package but no
+// package.json of its own, and npx then ends at every start (DH-3154).
 // shortcut: npx's own folder rule (npm 7 to 11), look again when a new npm names the folder another way.
-export async function boardVersion({ cwd, env = process.env, started, endImpl }) {
-  const cache = await npmCache({ cwd, env, started, endImpl });
+export async function boardVersion({ cwd, env = process.env, started, endImpl, cacheOf = npmCache }) {
+  const cache = await cacheOf({ cwd, env, started, endImpl });
   if (!cache) return () => null;
-  const lock = path.join(cache, '_npx', createHash('sha512').update(PACKAGE).digest('hex').slice(0, 16), 'node_modules', '.package-lock.json');
-  return () => {
-    try { fs.statSync(lock); return true; } catch (e) { return e.code === 'ENOENT' ? false : null; }
+  const folder = path.join(cache, '_npx', createHash('sha512').update(PACKAGE).digest('hex').slice(0, 16));
+  const has = (...file) => {
+    try { fs.statSync(path.join(folder, ...file)); return true; } catch (e) { return e.code === 'ENOENT' ? false : null; }
   };
+  const half = () => (has('package.json') === false && has('node_modules', 'backlog.md', 'package.json') ? folder : null);
+  return Object.assign(() => has('node_modules', '.package-lock.json'), { half });
 }
 
 // The `board` target: `open(key)` for the project with that key, with openTarget's answers.
@@ -134,12 +138,18 @@ export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSp
           const port = await loopbackPort();
           child = spawnImpl('npx', ['-y', '-p', PACKAGE, 'backlog', 'browser', '--port', String(port), '--no-open'], { cwd: scratch, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: DETACHED });
           const gone = () => { url = null; drop(); };
-          child.on('exit', gone);
+          let cause = null;
+          child.on('exit', (code) => {
+            gone();
+            // npm ends with the system's number for a missing file, 254 on Linux and never 1, so hb waits for npm's cache
+            // folder only then.
+            if (code > 1) cause = looked.then((there) => there.half?.()).then((folder) => folder && `A download that broke off left its folder in npm's cache half filled. Delete the whole folder ${folder} and try again.`);
+          });
           child.on('error', gone);
           began = now();
           since = null;
-          check = version({ cwd: scratch, started, endImpl }).catch(() => () => null);
-          return { address: `http://127.0.0.1:${port}/`, child };
+          const looked = check = version({ cwd: scratch, started, endImpl }).catch(() => () => null);
+          return { address: `http://127.0.0.1:${port}/`, child, cause: () => cause };
         } catch (e) {
           drop();
           throw e;

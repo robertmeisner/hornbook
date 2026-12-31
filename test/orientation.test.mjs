@@ -259,6 +259,14 @@ test('a project behind this hb keeps working on its active release', () => {
 
 const DECISIONS = ['accept', 'reject', 'ready', 'close', 'reopen', 'lesson', 'goal-fit', 'claim', 'release', 'heartbeat', 'interpret', 'delegate', 'role-default', 'set', 'save', 'new'];
 const NEWER_NOTICE = /a newer hb is available/;
+// DH-3173: hb guide <page> prints the page of the hb that is called, and says in one line when another hb built the release.
+const PAGE_NOTICE = /^hb: this page describes the hb you called, .*fx-1\.0\.0 .*, so the page can differ from what the project has$/gm;
+const guidePage = (hb) => {
+  const res = hb('guide', 'soak');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, fs.readFileSync(path.join(ROOT, 'docs/guide/soak.md'), 'utf8'));
+  return { stderr: res.stderr, notices: (res.stderr.match(PAGE_NOTICE) ?? []).length };
+};
 
 test('a project behind this hb: gate 1 refuses no command', () => {
   const project = tmp('gate');
@@ -319,6 +327,12 @@ test('a project behind this hb is told once that a newer hb is available', () =>
   assertNotice(changes.stderr);
   assert.doesNotMatch(read(agent), NEWER_NOTICE);
   assertNotice(read(unattended));
+  // A guide page: the notice of a session's first command says it already, later calls say it in a line of their own.
+  const reader = hbIn(project, withAgent());
+  const first = guidePage(reader), later = guidePage(reader);
+  assertNotice(first.stderr);
+  assert.doesNotMatch(later.stderr, NEWER_NOTICE);
+  assert.deepEqual([first.notices, later.notices], [0, 1]);
 
   const terminalEnv = { ...cleanEnv(), HB_HOME: tmp('terminal-home') };
   const terminalGate = (project, version, release, cmd = 'task') => releaseGate({
@@ -381,6 +395,11 @@ test('the decisions pass only the behind state of gate 1: ahead and branch refus
   const branch = hbIn(wt, noAgent())('task', 'new', 'x', '--as', 'claude:coord');
   assert.equal(branch.status, 1, branch.stderr);
   assert.match(branch.stderr, /git merge /);
+  // Only a page passes: the short guide without one is the release's own text, and the refusal names the way to the pages.
+  assert.equal(guidePage(hbIn(wt, noAgent())).notices, 1);
+  const branchGuide = hbIn(wt, noAgent())('guide');
+  assert.equal(branchGuide.status, 1);
+  assert.match(branchGuide.stderr, /git merge .*\n.*hb guide <page>/);
   const branchLand = hbIn(wt, noAgent())('lane', 'land', '--as', 'claude:coord');
   assert.equal(branchLand.status, 1);
   assert.match(branchLand.stderr, /git merge /);
@@ -483,6 +502,13 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
   assert.ok(ahead.stderr.includes(`nothing runs until hb itself is updated; nothing was written. The update: git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag). Check with node '${HB}' --version`), ahead.stderr);
   assert.ok(ahead.stderr.includes(`hb: who: whoever keeps the clone at ${clone}; then node '${HB}' start`), ahead.stderr);
   assert.doesNotMatch(ahead.stderr, /npm install/);
+  assert.equal(guidePage(hbIn(project, noAgent())).notices, 1);
+  const short = hbIn(project, noAgent())('guide');
+  assert.equal(short.status, 1);
+  assert.match(short.stderr, /nothing runs until hb itself is updated[^]*hb guide <page>/);
+  // Neither version is newer when the release names no builder: a page says so once; the hb that built the release says nothing.
+  assert.equal(guidePage(hbIn(releasedProject(null).project, noAgent())).stderr.match(/so hb cannot tell|so the page can differ/g).length, 1);
+  assert.equal(guidePage(hbIn(releasedProject(thisHb(), thisHb()).project, noAgent())).stderr, '');
 });
 
 test('an hb older than the active release refuses to make a release over it', () => {

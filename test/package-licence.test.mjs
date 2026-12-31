@@ -98,6 +98,24 @@ test('a build copies each upstream licence, writes LICENSES.md and keeps both ou
   assert.ok(walk(dir).filter(isLicenceFile).length >= 3);
 });
 
+// DH-3173: hb init switches egm off, and the workflows still copy its reviewer texts.
+test('a switched-off component whose files the workflows copy keeps its licence in the release; one that nothing copies has none', async () => {
+  const dir = project({
+    texts: { enabled: false, include: ['agents'], files: { 'agents/one.md': 'one\n', LICENSE: MIT_TEXT } },
+    idle: { enabled: false, files: { 'idle/SKILL.md': 'idle\n', LICENSE: MIT_TEXT } },
+  });
+  writeFile(path.join(dir, 'flows/.shared/note.md'), 'note\n');
+  const file = path.join(dir, 'harness.json'), manifest = readJson(file);
+  manifest.archon = { provider: 'claude', model: 'opus', effort: 'high' };
+  manifest.components.flows = { kind: 'workflows', source: { type: 'local', path: './flows' }, shared: { texts: 'texts:agents' } };
+  writeJson(file, manifest);
+  const release = (await buildRelease(dir)).dir;
+  assert.equal(fs.readFileSync(path.join(release, 'archon/hornbook/.shared/texts/one.md'), 'utf8'), 'one\n');
+  assert.equal(fs.readFileSync(path.join(release, LICENCE_DIR, 'texts/LICENSE'), 'utf8'), MIT_TEXT);
+  assert.match(fs.readFileSync(path.join(release, LICENCE_MANIFEST), 'utf8'), /^## texts [0-9a-f]{40}$/m);
+  assert.equal(fs.existsSync(path.join(release, LICENCE_DIR, 'idle')), false);
+});
+
 test('a build refuses a copied component with no licence file or an unlisted licence id, unless a licenseDecision is recorded', async () => {
   await assert.rejects(buildRelease(noLicence()), /^Error: c has no licence file/);
   const gpl = () => project({ g: { license: 'GPL-3.0-only', files: { 'g/SKILL.md': 'g\n', LICENSE: 'GNU GENERAL PUBLIC LICENSE\n' } } });

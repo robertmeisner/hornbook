@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { initProject } from '../src/edit.mjs';
+import { loadManifest } from '../src/manifest.mjs';
 import { DEFAULT_LIMITS, resolveLimits } from '../src/limits.mjs';
 import { manifestName, manifestPath } from '../src/names.mjs';
 
@@ -31,6 +32,20 @@ test('AC 2: an existing hornbook.json is left byte for byte unchanged', () => {
   fs.writeFileSync(manifest(dir), own);
   assert.equal(initProject(dir).manifest, 'exists');
   assert.equal(fs.readFileSync(manifest(dir), 'utf8'), own);
+});
+
+// DH-3173: the plugin's own commands and skills are 74 files that no workflow reads.
+test('a new hornbook.json leaves the egm plugin switched off, and hb component enable egm switches it on', () => {
+  const dir = project();
+  initProject(dir);
+  const own = () => JSON.parse(fs.readFileSync(manifest(dir), 'utf8')).components;
+  const enabled = () => loadManifest(dir, { offline: true }).components.egm.enabled;
+  assert.deepEqual(own(), { egm: { enabled: false } });
+  assert.equal(enabled(), false);
+  const on = spawnSync(process.execPath, [CLI, 'component', 'enable', 'egm', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  assert.equal(on.status, 0, on.stderr);
+  assert.deepEqual(own(), { egm: { enabled: true } });
+  assert.equal(enabled(), true);
 });
 
 test('AC 3: hb init prints one stderr line with the limits and how to raise them, only when it wrote the file', () => {

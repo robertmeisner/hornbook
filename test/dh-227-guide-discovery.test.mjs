@@ -1,6 +1,7 @@
 // DH-227, DH-2825: a session whose skill listing omits hb-guide finds the guide from its own checkout, and a workflow step, which
 // holds its rules already, is told where the guide is for a refused command and never to read it first.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
@@ -65,6 +66,17 @@ test('AC3: the installed implement prompt holds the node core and names no polic
     assert.equal(fs.readFileSync(file, 'utf8'), built, `${surface} holds the generated guide`);
     assert.ok(built.includes(id), `${surface} guide names this installation`);
   }
+});
+
+// DH-3173: a cloud session has the project alone, and the pages stay with hb.
+test('the built SKILL.md says how to get hb where none can be called, and its command prints a page from a project folder', () => {
+  const skill = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
+  assert.match(skill, /`git clone https:\/\/github\.com\/robertmeisner\/hornbook \.\.\/hornbook`/);
+  const command = /`node (\.\.\/hornbook\/bin\/hb\.mjs) guide <page>`/.exec(skill);
+  assert.ok(command, 'the command with its clone beside the project');
+  const run = spawnSync(process.execPath, [command[1].replace('../hornbook', repoRoot), 'guide', 'cloud-session'], { cwd: installed, encoding: 'utf8', windowsHide: true });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^# Hornbook guide: Cloud sessions and containers\n/);
 });
 
 test('AC4: README and docs/guide.md explain the same fallback, and neither stops a step without the guide', () => {

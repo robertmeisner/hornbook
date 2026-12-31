@@ -32,7 +32,7 @@ test('a release built from CRLF guide sources holds LF hb-guide files', async ()
   const guideSources = { agent: toCrlf(SEAM.agent), guide: toCrlf(SEAM.guide), topics: { 'a.md': toCrlf(SEAM.topics['a.md']) } };
   const { dir } = await buildRelease(fixture(), { outDir: path.join(TEST_TMP, 'crlf'), guideSources });
   const files = walk(path.join(dir, GUIDE_DIR));
-  assert.deepEqual(files, ['SKILL.md', 'guide.md', 'guide/a.md']);
+  assert.deepEqual(files, ['SKILL.md', 'guide.md']);
   for (const f of files) assert.equal(fs.readFileSync(path.join(dir, GUIDE_DIR, f)).includes(13), false, f);
   assert.equal(fs.readFileSync(path.join(dir, GUIDE_DIR, 'guide.md'), 'utf8'), SEAM.guide);
   assert.equal(fs.readFileSync(path.join(dir, 'model-guidance.json')).includes(13), false);
@@ -54,11 +54,11 @@ test('a repeated apply of the active release rewrites a line-ending-only copy in
   const project = fixture();
   const { dir } = await build(project, 'same');
   install(project, dir);
-  const file = path.join(project, '.agents/skills/hb-guide/guide/a.md');
+  const file = path.join(project, '.agents/skills/hb-guide/guide.md');
   crlf(file);
   const active = fs.readFileSync(statePath(project, 'active.json'));
   assert.equal(install(project, dir).noop, true);
-  assert.equal(Buffer.compare(fs.readFileSync(file), fs.readFileSync(path.join(dir, GUIDE_DIR, 'guide/a.md'))), 0);
+  assert.equal(Buffer.compare(fs.readFileSync(file), fs.readFileSync(path.join(dir, GUIDE_DIR, 'guide.md'))), 0);
   assert.equal(Buffer.compare(fs.readFileSync(statePath(project, 'active.json')), active), 0);
 });
 

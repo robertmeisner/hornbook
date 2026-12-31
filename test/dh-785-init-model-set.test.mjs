@@ -132,6 +132,7 @@ test('DoD 2: a release built from an init-written Claude-only hornbook.json repo
   assert.equal(manifest.modelSet, 'sonnet-only');
   // Keep the init-written selection while replacing the remote default profile with local workflow fixtures.
   manifest.extends = path.resolve(import.meta.dirname, 'fixtures/models');
+  delete manifest.components; // the fixture harness has no egm to switch off
   fs.writeFileSync(manifestPath(dir), JSON.stringify(manifest, null, 2));
   fs.writeFileSync(path.join(dir, 'README.md'), 'demo\n');
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });

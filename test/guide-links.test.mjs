@@ -1,14 +1,14 @@
 // DH-992: the guide is an index (docs/guide.md) plus topic files (docs/guide/*.md). Every relative link in the README and the
-// docs reaches an existing file and heading, the index names every section, and a built release ships the files byte for byte.
+// docs reaches an existing file and heading, the index names every section, and what a project gets names a page by its command (DH-3173).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { GUIDE_DIR, readTopics } from '../src/guide.mjs';
+import { GUIDE_DIR, readGuidePage, readTopics } from '../src/guide.mjs';
 import * as guideFile from '../src/guide-index.mjs';
-import { writeJson } from '../src/util.mjs';
+import { walk, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -126,9 +126,10 @@ test('the index links every heading of every topic file, and the topic file that
   assert.ok(generated.includes('so a change updates its own page and never edits this list by hand.'), 'the intro says the list is never edited by hand');
 });
 
-test('the agent guide says the guide is an index with its topic files under guide/', () => {
+test('the agent guide says the installed guide.md is the index and hb guide <page> prints a page', () => {
   const entry = read(path.join(DOCS, 'agent-guide.md')).split('\n').find((l) => l.startsWith('- `guide.md`'));
-  assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
+  assert.match(entry, /index of the full user guide/);
+  assert.match(entry, /`hb guide <page>`/);
 });
 
 // DH-2873: a project that uses hb has no docs/guide/, so a message names the command. These files use the path as a path.
@@ -166,16 +167,31 @@ test('no message names a guide page by its path, and every page and section name
   assert.ok(sections.size > 7, `only ${sections.size} sections named`);
 });
 
-test('an offline build ships guide.md and the topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {
+// DH-3173: a project holds no page file, so a link to one there would lead nowhere. Pictures and documents that hb guide does not print stay links.
+test('an offline build ships the index and no page file, and the installed texts and each page hb guide prints name every page by a command that works', async () => {
   const project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude'], components: { policy: { kind: 'policy', source: { type: 'local', path: path.join(ROOT, 'components/policy') } } } });
-  const release = await buildRelease(project);
-  const skill = path.join(release.dir, GUIDE_DIR);
-  assert.equal(Buffer.compare(fs.readFileSync(path.join(skill, 'guide.md')), fs.readFileSync(path.join(DOCS, 'guide.md'))), 0);
-  assert.deepEqual(fs.readdirSync(path.join(skill, 'guide')).sort(), [...TOPIC_FILES].sort());
-  for (const name of TOPIC_FILES) assert.equal(Buffer.compare(fs.readFileSync(path.join(skill, 'guide', name)), fs.readFileSync(path.join(DOCS, 'guide', name))), 0, name);
-  const links = [...read(path.join(skill, 'guide.md')).matchAll(/\]\((guide\/[^)#\s]+)(?:#[^)\s]*)?\)/g)].map((m) => m[1]);
-  assert.ok(links.length >= TOPIC_FILES.length);
-  for (const link of links) assert.ok(fs.existsSync(path.join(skill, link)), link);
-  assert.doesNotThrow(() => guideText(skill));
+  const skill = path.join((await buildRelease(project)).dir, GUIDE_DIR);
+  assert.deepEqual(walk(skill), ['SKILL.md', 'guide.md']);
+  const pages = new Map([['guide', read(GUIDE)], ...TOPIC_FILES.map((f) => [f.slice(0, -3), read(path.join(DOCS, 'guide', f))])]);
+  const texts = [['SKILL.md', 'guide.md'], ['guide.md', 'guide.md']].map(([file, from]) => [file, from, read(path.join(skill, file))]);
+  for (const page of pages.keys()) texts.push([`hb guide ${page}`, page === 'guide' ? 'guide.md' : `guide/${page}.md`, readGuidePage(page)]);
+  const links = [], broken = [];
+  let commands = 0;
+  for (const [where, from, text] of texts) {
+    for (const [no, line] of prose(text, true)) {
+      for (const [, target] of line.matchAll(/\]\(([^)\s#]+)(?:#[^)\s]*)?\)/g)) {
+        if (/^guide(\/[^/]+)?\.md$/.test(path.posix.join(path.posix.dirname(from), target))) links.push(`${where}:${no} ${target}`);
+      }
+    }
+    for (const [named, page, section] of text.matchAll(/`hb guide ([\w-]+)(?:#([^`\s]+))?`/g)) {
+      commands++;
+      if (!pages.has(page) || (section && guideFile.guideSection(pages.get(page), section) === null)) broken.push(`${where}: ${named}`);
+    }
+  }
+  assert.deepEqual([links.length, links.slice(0, 5)], [0, []], 'links to page files');
+  assert.deepEqual(broken, []);
+  assert.ok(commands > 1000, `only ${commands} commands`);
+  const installed = read(path.join(skill, 'guide.md'));
+  assert.deepEqual([...pages.keys()].filter((page) => page !== 'guide' && !installed.includes(`\`hb guide ${page}\``)), [], 'the installed index names every page');
 });

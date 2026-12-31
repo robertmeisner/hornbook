@@ -14,8 +14,8 @@ import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-// The guide's topic files (DH-992); each ships beside guide.md on both skill surfaces.
-const topicFiles = fs.readdirSync(path.join(repoRoot, 'docs/guide')).filter((f) => f.endsWith('.md'));
+// The guide's index as this hb builds it into a release: docs/guide.md with each link to a page as its command.
+const builtIndex = () => Buffer.from(renderGuide(facts(), readGuideSources()).guide.replace(/\r\n/g, '\n'));
 const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
@@ -91,11 +91,11 @@ const buildOf = (dir) => ({ dir: statePath(dir, 'build', path.basename(base.rele
 // The release's own skill folder, not the builder's documents, is what hb guide prints.
 const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true });
 
-test('AC1: an offline build carries the guide, byte for byte, with the skill registered without a component', async () => {
+test('AC1: an offline build carries the index of the guide, with the skill registered without a component', async () => {
   const dir = base.dir;
   const release = base.release;
   const guide = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'));
-  assert.equal(Buffer.compare(guide, fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0);
+  assert.equal(Buffer.compare(guide, builtIndex()), 0);
   assert.ok(fs.existsSync(path.join(release.dir, GUIDE_DIR, 'SKILL.md')));
   const rel = releaseOf(release);
   assert.deepEqual(rel.skills['hb-guide'], { surfaces: readJson(path.join(dir, 'harness.json')).agents, reuse: false });
@@ -428,21 +428,25 @@ test('AC12: hb guide with no active release exits 1 and names the missing step',
   assert.match(none.stderr, /no active release in this project; run hb apply first/);
 });
 
-test('DH-2873: hb guide prints one page or one section of it, from the active release', () => {
+test('DH-2873: hb guide prints one page or one section of it, from the hb that is called and not from the release', () => {
   const dir = copyOf(base.dir);
   const release = buildOf(dir);
   install(dir, release.dir);
-  const pages = path.join(projectArchive(dir), releaseOf(release).id, GUIDE_DIR, 'guide');
-  const soak = path.join(pages, 'soak.md');
-  fs.appendFileSync(soak, '\nA line only this release holds.\n');
+  // DH-3173: an older release keeps its own copies of the pages and of the index.
+  const old = path.join(projectArchive(dir), releaseOf(release).id, GUIDE_DIR);
+  for (const f of ['guide.md', 'guide/soak.md']) writeFile(path.join(old, f), 'An older text.\n');
   const print = (page) => {
     const run = hb(dir, 'guide', page);
     assert.equal(run.status, 0, run.stderr);
+    assert.doesNotMatch(run.stderr, /this page describes/, 'this hb built the release');
     return run.stdout;
   };
-  const copy = fs.readFileSync(soak, 'utf8');
+  const copy = fs.readFileSync(path.join(repoRoot, 'docs/guide/soak.md'), 'utf8');
   for (const page of ['soak', 'docs/guide/soak.md', 'docs\\guide\\soak.md']) assert.equal(print(page), copy, page);
-  assert.equal(print('guide'), fs.readFileSync(path.join(pages, '../guide.md'), 'utf8'), 'the index');
+  assert.equal(print('guide'), builtIndex().toString(), 'the index');
+  // A link to another page is the command that prints it; a place on the same page stays a link.
+  assert.ok(print('cloud-session').includes('one from that list (Landing privacy (`hb guide landing-privacy`)).'));
+  assert.ok(print('cloud-session#from-an-empty-folder-to-a-landed-task').includes('`checkSetup` (`hb guide checks#check-setup`)'));
 
   const setup = print('checks#check-setup');
   assert.ok(setup.startsWith('## Check setup\n'), setup.slice(0, 80));
@@ -456,12 +460,12 @@ test('DH-2873: hb guide prints one page or one section of it, from the active re
   assert.equal(print('soak#no-such-section'), copy, 'a section the page lacks gives the whole page');
 });
 
-test('DH-2873: hb guide <page> prints the copy of hb itself where the release has none, and lists the pages for an unknown name', () => {
+test('DH-2873: hb guide <page> needs no release and no release folder, and lists the pages for an unknown name', () => {
   const none = guideProject();
-  const own = (page) => fs.readFileSync(path.join(repoRoot, 'docs/guide', page), 'utf8');
-  const first = hb(none, 'guide', 'getting-started');
+  const own = fs.readFileSync(path.join(repoRoot, 'docs/guide/soak.md'), 'utf8');
+  const first = hb(none, 'guide', 'soak');
   assert.equal(first.status, 0, first.stderr);
-  assert.equal(first.stdout, own('getting-started.md'));
+  assert.equal(first.stdout, own);
   for (const page of ['nosuch', '../../package', 'guide/', '']) {
     const refused = hb(none, 'guide', page);
     assert.equal(refused.status, 1, page);
@@ -473,10 +477,8 @@ test('DH-2873: hb guide <page> prints the copy of hb itself where the release ha
   const release = buildOf(dir);
   install(dir, release.dir);
   const stored = path.join(projectArchive(dir), releaseOf(release).id);
-  fs.rmSync(path.join(stored, GUIDE_DIR, 'guide/soak.md'));
-  assert.equal(hb(dir, 'guide', 'soak').stdout, own('soak.md'), 'a release without the page');
   fs.rmSync(stored, { recursive: true });
-  assert.equal(hb(dir, 'guide', 'soak').stdout, own('soak.md'), 'a release whose folder is missing');
+  assert.equal(hb(dir, 'guide', 'soak').stdout, own, 'a release whose folder is missing');
   assert.equal(fs.existsSync(stored), false, 'reading a page rebuilds nothing');
 });
 
@@ -524,7 +526,7 @@ test('C1: a same-id rebuild with newer guide documents keeps the release folder 
   assert.equal(again.guideDiffers, true);
   assert.equal(again.dir, buildOf(dir).dir);
   assert.equal(releaseOf(again).content, releaseOf(base.release).content);
-  assert.equal(Buffer.compare(fs.readFileSync(path.join(again.dir, GUIDE_DIR, 'guide.md')), fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0, 'the stored guide is not rewritten');
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(again.dir, GUIDE_DIR, 'guide.md')), builtIndex()), 0, 'the stored guide is not rewritten');
   assert.equal(skillOf(again).includes('# Newer guide'), false);
 });
 
@@ -537,7 +539,7 @@ test('C1: a same-id install with newer guide documents leaves the stored release
   assert.deepEqual(install(dir, newer.dir, { activateNow: false }), { id, activated: false });
   const again = install(dir, newer.dir);
   assert.equal(again.noop, true, 'the same release is not activated again');
-  const builder = fs.readFileSync(path.join(repoRoot, 'docs/guide.md'));
+  const builder = builtIndex();
   assert.equal(Buffer.compare(fs.readFileSync(path.join(projectArchive(dir), id, GUIDE_DIR, 'guide.md')), builder), 0);
   assert.equal(Buffer.compare(fs.readFileSync(path.join(dir, '.claude/skills/hb-guide/guide.md')), builder), 0);
   assert.deepEqual(verify(dir), []);
@@ -587,7 +589,7 @@ test('AC14: a release built from seam sources has the same content, and recovery
   fs.rmSync(path.join(projectArchive(dir), releaseOf(seamed).id), { recursive: true, force: true });
   assert.equal(await recoverRelease(dir), true);
   const restored = path.join(projectArchive(dir), releaseOf(seamed).id);
-  assert.equal(Buffer.compare(fs.readFileSync(path.join(restored, GUIDE_DIR, 'guide.md')), fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0);
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(restored, GUIDE_DIR, 'guide.md')), builtIndex()), 0);
   assert.ok(skillOf({ dir: restored }).includes('## This release'));
 });
 
@@ -612,7 +614,7 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   // The ledger a run's baseline commit holds: its guide copies as they were installed then.
   const baseline = readLedger(dir);
   const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
-  assert.equal(guideKeys.length, 4 + 2 * topicFiles.length, 'the ledger holds both surfaces of the guide and its topic files');
+  assert.equal(guideKeys.length, 4, 'the ledger holds the short guide and the index on both surfaces');
   // A guide changed together with its own ledger is accepted as well: no release attests the guide's text, so the
   // run's baseline and the gate's drift check are its evidence (see ledgerProblems).
   const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
@@ -621,6 +623,11 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   const found = readRelease(dir, rel.id);
   assert.deepEqual(ledgerProblems(found.release, found.dir, older), []);
   assert.deepEqual(ledgerProblems(found.release, found.dir, baseline), []);
+  // DH-3173: an older hb installed the pages too, and the release rebuilt by this one holds none. Any other extra file still counts.
+  const listing = (...rels) => ({ ...baseline, files: { ...baseline.files, ...Object.fromEntries(rels.map((rel) => [rel, 'f'.repeat(64)])) } });
+  assert.deepEqual(ledgerProblems(found.release, found.dir, listing('.claude/skills/hb-guide/guide/soak.md', '.agents/skills/hb-guide/guide/soak.md')), []);
+  const extra = ['.claude/skills/hb-guide/guide/soak.sh', '.claude/skills/hb-guide/extra.md', '.claude/skills/my-skill/guide/soak.md'];
+  assert.deepEqual(ledgerProblems(found.release, found.dir, listing(...extra)), extra);
   const changed = { ...baseline, files: { ...baseline.files, '.claude/skills/my-skill/SKILL.md': 'f'.repeat(64) } };
   assert.deepEqual(ledgerProblems(found.release, found.dir, changed), ['.claude/skills/my-skill/SKILL.md']);
 });
@@ -696,7 +703,7 @@ test('DH29-01: a release folder without its built-in guide, with a ledger that o
   fs.cpSync(release.dir, bare, { recursive: true });
   fs.rmSync(path.join(bare, GUIDE_DIR), { recursive: true, force: true });
   const baseline = readLedger(dir);
-  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !k.includes('/hb-guide/'))) }; // the topic files' keys go too
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !k.includes('/hb-guide/'))) };
   assert.deepEqual(ledgerProblems(rel, bare, without).sort(), [...guide].sort());
 });
 
@@ -781,12 +788,11 @@ test('DH-177: the generated and installed hb-guide and playbook carry the update
   };
   const generated = skillOf(release);
   assertCarries(generated, 'the generated hb-guide SKILL.md');
-  const guideDoc = guideText(path.join(release.dir, GUIDE_DIR));
-  assertCarries(guideDoc, 'the generated hb-guide guide.md');
+  assertCarries(hb(dir, 'guide', 'updating').stdout, 'hb guide updating');
   for (const surface of ['.agents', '.claude']) {
     const skills = path.join(dir, surface, 'skills');
     assert.equal(fs.readFileSync(path.join(skills, 'hb-guide/SKILL.md'), 'utf8'), generated, `${surface}: the installed SKILL.md is the generated one`);
-    assertCarries(guideText(path.join(skills, 'hb-guide')), `${surface} hb-guide guide.md`);
+    assert.ok(fs.readFileSync(path.join(skills, 'hb-guide/guide.md'), 'utf8').includes('`hb guide updating`'), `${surface}: the index names the page`);
     const playbook = surface === '.claude' ? 'hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'hb-delivery/coordinator-playbook.md';
     assertCarries(fs.readFileSync(path.join(skills, playbook), 'utf8'), `${surface} coordinator playbook`);
     assert.match(fs.readFileSync(path.join(skills, playbook), 'utf8'), /Existing task roles and recorded owner or delegate authority continue to govern acceptance/, `${surface}: recorded acceptance authority is preserved`);

@@ -9,16 +9,32 @@ import { git } from './util.mjs';
 
 const GUIDE = 'hb guide pump-detach#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys';
 
-// The commands the pump's checks and lanes need: git, node, the program of each configured check (its first word, or a
-// quoted path whole, without the quotes), and git-lfs when the index tracks Git LFS files (counted as hb doctor counts
-// them). Sorted, without repeats.
+// The words a shell runs itself, in sh or in bash: none of them has to be a program on the PATH.
+const SHELL_WORDS = new Set(('. : alias bg bind break builtin caller case cd command compgen complete compopt continue coproc declare dirs disown do '
+  + 'done echo elif else enable esac eval exec exit export false fc fg fi for function getopts hash help history if in jobs kill let local logout '
+  + 'mapfile popd printf pushd pwd read readarray readonly return select set shift shopt source suspend test then time times trap true type typeset '
+  + 'ulimit umask unalias unset until wait while').split(' '));
+// Variables set in front of a command; a value may name other variables. A command that sets its own PATH stays unread, because
+// its program is looked for where hb does not look.
+const SET = /^(?:(?!PATH\+?=)[A-Za-z_]\w*\+?=(?:"(?:[^"\\`$]|\$(?:\w|\{\w+\}))*"|'[^']*'|\$(?:\w|\{\w+\})|[^\s"'\\`$;&|<>(){}])*\s+)+/;
+// The program: a word or a quoted path, whole, with nothing in it that only a shell can read.
+const PROGRAM = /^(?![A-Za-z_]\w*\+?=|~(?!\/))(?:"[^"\\`$]*"|'[^']*'|[^\s"'\\`$;&|<>(){}[\]*?!#])+(?=\s|$)/;
+// The program a command starts, without its quotes, or null where hb cannot read it (DH-3155): a false name would send the
+// person to the wrong place, and the check itself says in its own words what it misses.
+function programOf(command) {
+  const name = PROGRAM.exec(command.trim().replace(SET, ''))?.[0].replace(/"([^"]*)"|'([^']*)'/g, '$1$2');
+  return name && !SHELL_WORDS.has(name) ? name : null;
+}
+
+// The commands the pump's checks and lanes need: git, node, the program of each configured check that hb can read, and git-lfs
+// when the index tracks Git LFS files (counted as hb doctor counts them). Sorted, without repeats.
 export function neededCommands(project) {
   const names = new Set(['git', 'node']);
   try {
     const { checks } = loadManifest(project, { offline: true });
     for (const command of checks && typeof checks === 'object' ? Object.values(checks) : []) {
-      const first = /^(?:"[^"]*"|'[^']*'|\S)*/.exec(String(command).trim())[0].replace(/"([^"]*)"|'([^']*)'/g, '$1$2');
-      if (first) names.add(first);
+      const program = programOf(String(command));
+      if (program) names.add(program);
     }
   } catch { /* no readable manifest: the pump's own checks are all that is known */ }
   if (git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').some(Boolean)) names.add('git-lfs');
@@ -28,7 +44,7 @@ export function neededCommands(project) {
 const executable = (file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } };
 
 // The names no folder of pathValue holds an executable of, sorted. A program given with a folder is looked for there alone, from
-// the project folder. shortcut: one given through a variable ($TOOLS/run) counts as missing; read it when a project needs that.
+// the project folder.
 export function missingCommands(names, pathValue, project) {
   const folders = String(pathValue ?? '').split(path.delimiter).filter(Boolean);
   const found = (name) => (name.includes('/') ? executable(path.resolve(project, name.replace(/^~(?=\/)/, os.homedir())))
@@ -46,5 +62,9 @@ export function pumpMissing(project, pathValue) {
 export function pumpPathWarning(status, { alive }) {
   const missing = status?.missingCommands;
   if (!status || typeof status !== 'object' || ['ended', 'handoff'].includes(status.phase) || !alive || !Array.isArray(missing) || !missing.length) return null;
-  return `pump: process ${status.pid} cannot find ${missing.join(', ')} on its PATH, so its landing checks fail on a missing tool; restart the pump with your own PATH (see ${GUIDE})`;
+  const files = missing.filter((name) => /\//.test(name)), tools = missing.filter((name) => !files.includes(name));
+  return `pump: process ${status.pid} ${[
+    tools.length && `cannot find ${tools.join(', ')} on its PATH, so its landing checks fail on a missing tool; restart the pump with your own PATH (see ${GUIDE})`,
+    files.length && `cannot start ${files.join(', ')}: the file is not there or not executable, so the landing check that starts it fails; put it there or correct that check, then restart the pump`,
+  ].filter(Boolean).join('; it also ')}`;
 }

@@ -4,15 +4,15 @@
 // Without an owned restart path the banner and the 409 answer give the exact command. src/ui.mjs stops the page and
 // calls execve; this file holds the command, the guard, the execve arguments and the banner's client script.
 
+import { printedArg } from './project.mjs';
+
 // The banner script polls `/hb-ui/release` this many times, this often, for a new boot id before it shows the failure.
 export const RESTART_POLLS = 30;
 export const RESTART_POLL_MS = 2000;
 
-export const arg = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
-
 // Display only. The original remote addresses belong only in the executable arguments below.
 export const restartCommand = ({ named, remotes = [], port, legacyConsole }) => [
-  'hb ui', ...named.map((dir) => `--project ${arg(dir)}`), ...remotes.map(() => '--remote <URL>'),
+  'hb ui', ...named.map((dir) => `--project ${printedArg(dir)}`), ...remotes.map(() => '--remote <URL>'),
   ...(port !== 3090 ? [`--port ${port}`] : []), ...(legacyConsole ? ['--legacy-console'] : []),
 ].join(' ');
 

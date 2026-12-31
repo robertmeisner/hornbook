@@ -23,6 +23,7 @@ import { enabledTools, installMissing, providerPlan, releaseProviders, toolPath 
 import { exists, git, readJson, run, sha256, treeHash } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
+import { deriver, heldMoves } from './upgrade-held.mjs';
 import { markUpgrade } from './upgrade-mark.mjs';
 import { commonDir, openCache, readAnswers } from '../components/backlog/lib/cache.mjs';
 import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
@@ -107,13 +108,13 @@ export async function checkLedger(project, active, candidate, { preview = false,
       if (typeof reader.ledger.pointReader === 'function') model.point = reader.ledger.pointReader(project);
       else model.history = (at) => reader.ledger.readLedger(project, at, null);
       if (preview) return deriveFacts(reader.state, model, project, !!patches, beforeDiff);
-      const memo = new Map();
-      return new Map([...model.tasks.keys()].map((id) => {
-        const d = reader.state.deriveTask(model, id, { repo: project, memo });
+      const memo = new Map(), read = deriver(reader.state, model, project, memo);
+      return Object.assign(new Map([...model.tasks.keys()].map((id) => {
+        const d = read(id);
         if (typeof d.stage !== 'string') throw new Error(`${id}: missing stage`);
         // Only the stage is every reader's; the rest is for the refusal, so another version may lack it.
         return [id, { stage: d.stage, claimant: d.claim?.actor?.id ?? null, paused: d.condition === 'PAUSED', blocking: Array.isArray(d.open?.task) && Array.isArray(d.open?.code) ? [...d.open.task, ...d.open.code, ...(Array.isArray(d.open.owed) ? d.open.owed : [])].map((e) => `${e.receipt}#${e.finding}`) : null }];
-      }));
+      })), { derive: read });
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
   // Readers with the same bin/lib bytes cannot derive different stages.
@@ -139,7 +140,7 @@ export async function checkLedger(project, active, candidate, { preview = false,
   // Every task at once, so a coordinator can settle them all before the next try (issue #459).
   const lines = tasks.map((t) => `backlog task ${t.id}: active stage ${t.active ?? 'missing'}, candidate stage ${t.candidate ?? 'missing'}${t.claimant ? `; claimed by ${t.claimant}` : ''}${t.paused ? '; paused: a person must resume it before a decision on it counts' : ''}${t.noLongerBlocking?.length ? `; findings that would no longer block: ${t.noLongerBlocking.join(', ')}` : ''}`);
   throw Object.assign(new Error(`${lines.join('\n')}\nThe new release would read ${tasks.length} task(s) at another stage, so nothing was activated. Finish or settle each under the active release, then run hb upgrade again.`),
-    { stageChanges: { ledger: commit, active: active.release, candidate: path.basename(candidate), tasks } });
+    { stageChanges: { ledger: commit, active: active.release, candidate: path.basename(candidate), tasks }, held: heldMoves(a.derive, b.derive, tasks) });
 }
 
 const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree').stdout.trim() === 'true';
@@ -154,9 +155,11 @@ function pushTarget(project) {
   if (!urls.length) return { ok: false, why: 'origin has no push URL' };
   const off = urls.find((url) => path.resolve(project, url) !== local);
   if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
-  const rules = git(project, 'config', '--get-regexp', '^url\\..*\\.(pushInsteadOf|insteadOf)$');
-  for (const line of rules.ok ? rules.stdout.split('\n').filter(Boolean) : []) {
-    const rule = /^(\S+)\s+(.*)$/.exec(line);
+  // -z ends the name at a line end, so an address may hold a space. The pattern leaves the address out, because Git's own
+  // matching passes over one that is not UTF-8.
+  const rules = git(project, 'config', '-z', '--get-regexp', '\\.(pushInsteadOf|insteadOf)$');
+  for (const line of rules.ok ? rules.stdout.split('\0').filter(Boolean) : []) {
+    const rule = /^(url\.[^\n]*)\n([^]*)$/.exec(line);
     if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
   }
   return { ok: true };
@@ -269,10 +272,12 @@ function registerEngine(project, built, dir, exec) {
 }
 
 // What nobody may accept of the moves { id, active, candidate }: a task that would finish or open again, or that one
-// release cannot read. Returns the sentence that says so, or null.
-export function neverAccepted(moves) {
-  const ids = moves.filter((t) => !t.active || !t.candidate || ended(t.active) || ended(t.candidate)).map((t) => t.id);
-  return ids.length ? `This cannot be accepted: ${ids.join(', ')} would finish or open again, or cannot be read by one of the releases.` : null;
+// release cannot read. `held` (heldMoves) takes out the accepted tasks that only waited for a dependency (DH-3136).
+// Returns the sentence that says so, with a line for each wait the person can settle, or null.
+export function neverAccepted(moves, held = new Map()) {
+  const never = moves.filter((t) => (!t.active || !t.candidate || ended(t.active) || ended(t.candidate)) && !held.get(t.id)?.covered);
+  const waits = new Set(never.flatMap((t) => held.get(t.id)?.waits ?? []).map(({ task, dependency, stage }) => `${task} waits for ${dependency}, which is ${stage}. Settle that under the active release: hb task override ${task} --dependency ${dependency} --reason "<why>" --as <name>`));
+  return never.length ? [`This cannot be accepted: ${never.map((t) => t.id).join(', ')} would finish or open again, or cannot be read by one of the releases.`, ...waits].join('\n') : null;
 }
 
 // What an acceptance covers (DH-3062): the candidate, the facts of each moved task the refusal lists, and the replay's
@@ -411,7 +416,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     if (activateNow) {
       const report = replay(project, { limit: 20, release: candidate });
       const tasks = moved?.stageChanges.tasks ?? [];
-      const never = neverAccepted(tasks);
+      const never = neverAccepted(tasks, moved?.held);
       const fingerprint = never || (!moved && report.ok) ? null : acceptanceOf(candidate, tasks, report);
       // The options that decide which release is built are repeated: another candidate has another fingerprint.
       // So is the project when the person stands elsewhere, or the command would upgrade the one of that folder.

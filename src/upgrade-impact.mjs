@@ -121,7 +121,7 @@ export function formatImpact(r) {
 function howToAccept(changes) {
   const moves = changes.filter((c) => c.before.stage !== c.after.stage).map((c) => ({ id: c.id, active: c.before.stage, candidate: c.after.stage }));
   if (!moves.length) return null;
-  return neverAccepted(moves) ?? 'hb upgrade stops on a changed stage. Settle the tasks first, or accept the change with the command it prints: hb upgrade --accept <fingerprint> --reason "<why>" --as <coordinator or PO>';
+  return neverAccepted(moves, new Map(changes.map((c) => [c.id, c.held]))) ?? 'hb upgrade stops on a changed stage. Settle the tasks first, or accept the change with the command it prints: hb upgrade --accept <fingerprint> --reason "<why>" --as <coordinator or PO>';
 }
 
 function describe(facts) {

@@ -13,7 +13,7 @@ import { exists } from './util.mjs';
 import { statePath } from './names.mjs';
 
 export const COPY_KIND = 'workflow-copy';
-const OPEN = ['pending', 'queued', 'running', 'paused'];
+export const OPEN = ['pending', 'queued', 'running', 'paused'];
 // The recorded verdicts of a failed run (src/clean.mjs verdicts): it may still be resumed while Archon has it failed.
 const FAILED = ['blocked', 'repaired', 'interrupted', 'retired'];
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
@@ -25,7 +25,7 @@ function entries(dir) {
 }
 
 // Every run id a line of this project's runs.jsonl names.
-function projectRuns(project) {
+export function projectRuns(project) {
   const file = statePath(project, 'runs.jsonl');
   const ids = new Set();
   if (!exists(file)) return ids;

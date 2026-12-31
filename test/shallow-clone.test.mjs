@@ -27,10 +27,11 @@ const landedPair = () => sharedSnapshot('shallow clone landed pair', () => {
   }
   return p;
 });
-// A clone of the newest commit only. Git ignores --depth for a clone by path, so it reads a file:// address.
+// A clone of the newest commit only. Git ignores --depth for a clone by path, so it reads a file:// address,
+// with the literal path: a private workflow remote takes no percent escape.
 const shallow = (root, remote, options = []) => {
   const dir = path.join(root, 'shallow');
-  git(root, 'clone', '-q', '--depth', '1', ...options, pathToFileURL(remote).href, dir);
+  git(root, 'clone', '-q', '--depth', '1', ...options, decodeURI(pathToFileURL(remote).href), dir);
   for (const [key, value] of [['user.name', 'tester'], ['user.email', 'tester@example.com'], ['core.autocrlf', 'false'], ['maintenance.auto', 'false']]) git(dir, 'config', key, value);
   fs.cpSync(COMPONENT, path.join(dir, '.harness/bin'), { recursive: true });
   assert.equal(git(dir, 'rev-parse', '--is-shallow-repository'), 'true');
@@ -119,6 +120,18 @@ test('a shallow clone of all branches names the fetch for landed and other work'
   execSync(FETCH, { cwd: dir, stdio: 'ignore', windowsHide: true });
   assert.equal(status(dir, 'DH-1').stage, 'ACCEPTANCE');
   assert.equal(status(dir, 'DH-2').stage, 'VERIFY');
+});
+
+test('a write in a shallow clone leaves the card of a task that was sent back as it is (DH-3136)', () => {
+  const { root, remote, project } = landedPair();
+  task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'look again', '--channel', 'chat: no'], { as: 'human:robert' });
+  commitsOnMain(project, 2);
+  const dir = shallow(root, remote, ['--no-single-branch']);
+  const card = () => /^status: (\w+)$/m.exec(git(remote, 'grep', '-h', '^status:', 'hb/backlog', '--', 'tasks/dh-1 *'))[1];
+  assert.equal(card(), 'REVIEW');
+  assert.equal(status(dir, 'DH-1').stage, 'IMPLEMENTING', 'the shallow clone reads another stage');
+  task(dir, ['new', 'Another task'], { as: COORD });
+  assert.equal(card(), 'REVIEW');
 });
 
 test('on a private route a shallow clone of all branches names the private remote', () => {

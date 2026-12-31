@@ -6,10 +6,11 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
+import { runSync } from '../components/backlog/task.mjs';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { advance, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, importCommits, link, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -830,6 +831,104 @@ test('an accepted change of stage activates the release and leaves a record; any
   const clean = await outcome(upgrade(p, { ...options, ...accept(idea.error.fingerprint) }));
   assert.equal(clean.result?.activated, true, clean.message);
   assert.equal(tip(), settled);
+});
+
+// The rule before DH-3111, as 0.12.873 has it: a dependency that is sent back or closed holds a landed task back too.
+const beforeLanded = (dir) => {
+  const file = path.join(dir, 'lib/state.mjs'), text = fs.readFileSync(file, 'utf8');
+  const old = text.replace('const holdingBack = (first) => {', '$& return dependencyReasons(first);');
+  assert.notEqual(old, text);
+  fs.writeFileSync(file, old);
+  beforeRecord(dir);
+};
+
+test('an update goes through although finished tasks wait for a repair, and their cards show it (DH-3136)', async () => {
+  const { checkLedger, upgrade } = await import('../src/upgrade.mjs');
+  const { formatImpact } = await import('../src/upgrade-impact.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject(), remote = path.join(path.dirname(p), 'remote.git');
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  useReader(p, movingReader(p, 'reader-873', 'd.stage', beforeLanded));
+  const options = { validate: () => ({ ok: true, results: [] }), replay: () => ({ ok: true, changes: [], fingerprint: null }), bump: 'patch', stageSetup: false };
+  const first = await upgrade(p, options);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  const make = (id, fields) => { task(p, ['new', 'Task ' + id], { as: 'claude:coord' }); refine(p, id, 'claude:coord', fields); };
+  // Delivered outside the workflows, which needs no claim and no run: its record then names the dependency.
+  const direct = (id) => {
+    git(p, 'checkout', '-q', 'main');
+    git(p, 'pull', '-q', 'origin', 'main');
+    const base = git(p, 'rev-parse', 'HEAD');
+    writeFile(path.join(p, 'work', id + '.txt'), 'done\n');
+    git(p, 'add', 'work');
+    git(p, 'commit', '-qm', 'work on ' + id);
+    git(p, 'push', '-q', 'origin', 'main');
+    const head = git(p, 'rev-parse', 'HEAD'), dir = tmp();
+    task(p, ['record', id, 'review', '--file', writeJsonFile(dir, 'r.json', { base, head, verdict: 'approve', findings: [] })], { as: 'claude:reviewer' });
+    const { status, stderr } = runSync(['direct', id, '--range', base + '..' + head, '--implementer', 'claude:builder', '--channel', 'chat: do it directly', '--checks', writeJsonFile(dir, 'c.json', { commit: head, checks: [{ name: 'test', command: 'npm test', exitCode: 0 }] }), '--as', 'human:robert'],
+      { project: p, cwd: p, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '' }, live: [] });
+    assert.equal(status, 0, stderr);
+  };
+  const accepted = (id) => task(p, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' });
+  make('DH-1');
+  direct('DH-1');
+  for (const [id, stage] of [['DH-2', 'DONE'], ['DH-3', 'ACCEPTANCE']]) {
+    make(id, { dependencies: '[DH-1]' });
+    makeReady(p, id);
+    task(p, ['claim', id], { as: 'codex:w1' });
+    advance(p, id, stage);
+  }
+  // DH-4 waits for DH-1 only through DH-2; DH-6 is the only child of DH-7 and depends on DH-5, which is closed below.
+  make('DH-4', { dependencies: '[DH-2]' });
+  direct('DH-4');
+  make('DH-5');
+  direct('DH-5');
+  make('DH-6', { dependencies: '[DH-5]' });
+  direct('DH-6');
+  accepted('DH-6');
+  make('DH-7');
+  assert.equal(link(p, 'DH-6', 'DH-7').status, 0);
+  // The active release sends both back itself, so it is what moves the cards of the finished tasks.
+  for (const id of ['DH-1', 'DH-5']) task(p, ['reject', id, '--to', 'REFINING', '--reason', 'broken', '--channel', 'chat: no'], { as: 'human:robert', cli: true });
+  task(p, ['close', 'DH-5', '--kind', 'obsolete', '--reason', 'not needed'], { as: 'human:robert', cli: true });
+  const cards = () => Object.fromEntries(git(remote, 'grep', '-h', '-E', '^(id|status):', 'hb/backlog', '--', 'tasks').replaceAll(/^\w+: /gm, '').split('\n').reduce((rows, v, i) => (i % 2 ? rows.at(-1).push(v) : rows.push([v]), rows), []));
+  const old = cards();
+  assert.deepEqual([old['DH-2'], old['DH-3']], ['READY', 'READY']);
+
+  // A release that finishes DH-3 and DH-4 without the owner's acceptance: that is never accepted, and the refusal says how
+  // the wait of each ends, for DH-4 at the task that depends on the repaired one directly.
+  useReader(p, movingReader(p, 'reader-forced', "['DH-3', 'DH-4'].includes(args[1]) ? 'DONE' : d.stage"));
+  // Another bump than below: one process would read a second release with the same number from the first one's modules.
+  const { message, error } = await outcome(upgrade(p, { ...options, bump: 'minor' }));
+  assert.equal(readActive(p).release, first.release);
+  assert.equal(error.fingerprint, null);
+  assert.doesNotMatch(message, /--accept/);
+  const sentence = message.slice(message.indexOf('This cannot be accepted'));
+  assert.equal(sentence, ['This cannot be accepted: DH-3, DH-4 would finish or open again, or cannot be read by one of the releases.',
+    ...['DH-3', 'DH-2'].map((id) => id + ' waits for DH-1, which is REFINING. Settle that under the active release: hb task override ' + id + ' --dependency DH-1 --reason "<why>" --as <name>')].join('\n'));
+  const preview = await checkLedger(p, readActive(p), statePath(p, 'build', error.stageChanges.candidate), { preview: true });
+  assert.ok(formatImpact({ status: 'changes', ...preview }).includes(sentence), 'the preview says the same');
+
+  // The release that keeps a landed task landed: the usual command accepts every finished task, and it works as printed.
+  accepted('DH-4');
+  useReader(p, components('backlog'));
+  const waiting = await outcome(upgrade(p, options));
+  assert.deepEqual(waiting.error.stageChanges.tasks.map((t) => [t.id, t.active, t.candidate]), [
+    ['DH-2', 'READY', 'DONE'], ['DH-3', 'READY', 'ACCEPTANCE'], ['DH-4', 'REFINING', 'DONE'], ['DH-6', 'REFINING', 'DONE'], ['DH-7', 'REFINING', 'DONE']]);
+  assert.doesNotMatch(waiting.message, /cannot be accepted/);
+  const [, fingerprint] = waiting.message.match(/accept exactly these: hb upgrade .*--accept ([0-9a-f]{64}) --reason "<why>" --as <name>$/);
+  const taken = await outcome(upgrade(p, { ...options, actor: 'claude:coord', accept: { fingerprint, reason: 'they had landed' } }));
+  assert.equal(taken.result?.activated, true, taken.message);
+
+  // The next write of any task shows them on the board, and does so again when a computer on the old release moved the cards back.
+  const shown = { 'DH-2': 'DONE', 'DH-3': 'ACCEPTANCE', 'DH-4': 'DONE', 'DH-6': 'DONE', 'DH-7': 'DONE' };
+  const read = () => { const now = cards(); return Object.fromEntries(Object.keys(shown).map((id) => [id, now[id]])); };
+  task(p, ['new', 'Another task'], { as: 'claude:coord', cli: true });
+  assert.deepEqual(read(), shown);
+  const files = git(remote, 'ls-tree', '-r', '--name-only', 'hb/backlog', '--', 'tasks').split('\n').filter((file) => /^tasks\/dh-[23] /.test(file));
+  importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(files.map((file) => [file, git(remote, 'show', 'hb/backlog:' + file).replace(/^status: .*$/m, 'status: READY') + '\n'])), message: 'an old release writes' }]);
+  assert.equal(read()['DH-2'], 'READY');
+  task(p, ['new', 'One more task'], { as: 'claude:coord', cli: true });
+  assert.deepEqual(read(), shown);
 });
 
 test('an upgrade never opens a finished task again, whatever is accepted', async () => {

@@ -436,10 +436,10 @@ function endpoint(cwd, url, git, alias) {
   }
   try {
     const fileUrl = /^file:\/\//i.test(url);
-    // Git file transports differ in their handling of URL escaping. Accept a literal local path or an unescaped file URL.
+    // Git file transports differ in their handling of URL escaping. Accept a literal local path or a file URL that holds the literal path.
     if (url.startsWith('~') || url.split(/[\\/]/).includes('..') || (fileUrl && /[%?#]/.test(url))) throw new Error();
     let target = fileUrl ? fileURLToPath(url) : url;
-    if (fileUrl && pathToFileURL(target).href !== url) throw new Error();
+    if (fileUrl && decodeURI(pathToFileURL(target).href) !== url) throw new Error();
     if (!path.isAbsolute(target)) {
       const top = git(cwd, ['rev-parse', '--show-toplevel'], { allowFail: true, bytes: true });
       if (!top.ok) throw new Error();

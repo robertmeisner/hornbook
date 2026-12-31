@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { clone, git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
 import { cleanFinished } from '../src/clean-finished.mjs';
 import { cleanRemove, retireRun, worktreeRemoveCommand } from '../src/clean.mjs';
@@ -162,8 +163,7 @@ test('the two commands the line names work as printed and leave the candidate on
   const m = / with (git .+) and (git branch -D \S+)$/.exec(line);
   assert.ok(m, line);
   for (const cmd of [m[1], m[2]]) {
-    const [bin, ...args] = cmd.split(' ');
-    const r = spawnSync(bin, args, { cwd: s.project, encoding: 'utf8', windowsHide: true });
+    const r = spawnSync(cmd, { shell: true, cwd: s.project, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
   }
   assert.ok(!fs.existsSync(l.wt), 'the worktree folder is gone');
@@ -173,6 +173,7 @@ test('the two commands the line names work as printed and leave the candidate on
 
 test('the worktree removal command allows long paths on Windows only', () => {
   assert.equal(worktreeRemoveCommand('/w/x', { force: true, platform: 'win32' }), 'git -c core.longpaths=true worktree remove --force /w/x');
+  assert.equal(worktreeRemoveCommand('C:\\w\\my app', { force: true, platform: 'win32' }), 'git -c core.longpaths=true worktree remove --force "C:\\w\\my app"');
   assert.equal(worktreeRemoveCommand('/w/x', { force: true, platform: 'linux' }), 'git worktree remove --force /w/x');
   assert.equal(worktreeRemoveCommand('/w/x', { platform: 'linux' }), 'git worktree remove /w/x');
 });
@@ -286,8 +287,8 @@ for (const [cause, proves] of [['no landing record, with the commit on origin', 
     const line = worktreeLine(retireRun(s.project, l.run, l.wt), l.wt);
     assert.ok(line.includes(CAUSES[cause].says(l)), line);
     const commands = [...line.matchAll(/`(git [^`]+)`/g)].map((m) => m[1]);
-    assert.deepEqual(commands, [`git -C ${l.wt} fetch ${PRIVATE} main`, `git -C ${l.wt} log --oneline FETCH_HEAD..HEAD`], line);
-    const [fetched, log] = commands.map((command) => spawnSync('git', command.split(' ').slice(1), { cwd: s.project, encoding: 'utf8', windowsHide: true }));
+    assert.deepEqual(commands, [`git -C ${projectArg(l.wt)} fetch ${PRIVATE} main`, `git -C ${projectArg(l.wt)} log --oneline FETCH_HEAD..HEAD`], line);
+    const [fetched, log] = commands.map((command) => spawnSync(command, { shell: true, cwd: s.project, encoding: 'utf8', windowsHide: true }));
     assert.deepEqual([fetched.status, log.status], [0, 0], fetched.stderr + log.stderr);
     assert.equal(log.stdout === '', proves, log.stdout);
   });

@@ -40,9 +40,10 @@ function copyOf(project, remote, name) {
   git(dir, 'remote', 'set-url', 'origin', `${dir}.git`);
   return dir;
 }
+// The literal folder: a private workflow remote takes no percent escape, and TEST_TMP has a space.
 const cloneOf = (remote, name, ...options) => {
   const dir = fresh(name);
-  git(TEST_TMP, 'clone', '-q', ...options, pathToFileURL(remote).href, dir);
+  git(TEST_TMP, 'clone', '-q', ...options, decodeURI(pathToFileURL(remote).href), dir);
   return identify(dir);
 };
 

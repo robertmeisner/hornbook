@@ -93,6 +93,19 @@ A copy is listed for removal when its run's last verdict is passed, or is blocke
 
 A run whose copy is gone is not proved again by a later check: before it records a verdict, `hb run --check` may read the copy to prove an older run's billing cohort or a groom's surfaces, but a copy goes only after the verdict is recorded, and a repeated check records nothing new. Run artifacts, logs, `runs.jsonl`, `archon.db`, the engine homes and programs and the shared `store/` stay.
 
+## Message folders that runs left behind
+
+hb hands a long run message to Archon through a file in a small folder of its own, `hb-run-message-<random>` in the temporary folder ([the message file](runs.md#long-run-messages-and-the-message-file)). The folder normally goes when the run is over. It stays when the process that watched the run ended first, or could not learn how the run ended.
+
+`hb clean` lists such a folder as `message-folder`, in its own `clean: message-folders` progress phase, with its run and size, and `hb clean --yes` removes it. It finds the folder through the message Archon recorded for each run a line of this project's `runs.jsonl` names, so runs started on an older release are covered too. It lists the folder for removal once hb has recorded the run's result. It is kept, with the reason, when:
+
+- hb has not recorded a verdict for the run;
+- Archon lists the run pending, queued, running or paused;
+- the run has an unresolved operator stop;
+- it is no longer exactly what hb made: it is a link, holds anything besides `message.md`, or its `message.md` does not have the recorded digest.
+
+Every one of these is checked again right before the removal. A failed run may lose its folder: `hb run --resume` and `hb run --answer` put the file back from the copy in the run's artifacts.
+
 ## Old engine folders and programs
 
 Each Archon engine version a machine ran keeps its own home, `<base>/hornbook-engines/<version>`, and its own program, `<hb home>/tools/archon/<version>`, and both stay after every project has moved to a newer engine. `hb clean`, `hb clean --yes` and `--json` (under `engines`) report them, in their own `clean: engines` progress phase, after the listing. A version counts as used when the active release of this project or of any project `hb projects` lists pins it; used homes and programs are not named.

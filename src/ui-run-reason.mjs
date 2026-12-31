@@ -90,7 +90,9 @@ function firstSentence(text) {
 const firstLine = (text) => firstSentence(text.split(/\r?\n/).find((line) => line.trim()) ?? '');
 const firstParagraph = (text) => firstSentence(text.trim().split(/\r?\n\s*\r?\n/)[0]);
 // A whole path outside the project says less than its file name; the fold keeps it.
-const shortPaths = (s) => s.replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
+// After its label a log or a picture path may hold spaces: it ends at its own ending, elsewhere a space ends a path.
+const LOG_PATH = /\b(picture |output |log: )(?:[A-Za-z]:|~|\.{1,2})?[\\/][^;\r\n]*?[\\/]([^\\/;\r\n]+?\.(?:log|quiet\.txt))(?!\.?[\w\\/])/g;
+const shortPaths = (s) => s.replace(LOG_PATH, '$1$2').replace(/(^|[\s("'=])(?:[A-Za-z]:|~|\.{1,2})?[\\/](?:[\w.@~-]+[\\/])+([\w.@~-]+)/g, '$1$2');
 // A long text ends after a whole word.
 function cutWords(s, most = LONGEST) {
   if (s.length <= most) return s;

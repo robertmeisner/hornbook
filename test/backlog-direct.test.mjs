@@ -418,7 +418,7 @@ test('direct refuses a range off the integration branch, empty or reversed, a re
   refused(['DH-1', '--range', `nope..${p.commits[1]}`, ...named], /DH-1: nope is not a commit in this repository/);
   refused(['DH-1', ...range(p, 1), '--checks', p.json('c0.json', { commit: p.commits[0], checks: [{ name: 'unit tests', command: 'npm test', exitCode: 0 }] })], /DH-1: the checks ran on [0-9a-f]{40}, which is neither its head nor a commit on origin\/main that contains it/);
   refused(['DH-1', ...range(p, 1), '--checks', p.json('red.json', { commit: p.commits[1], checks: [{ name: 'unit tests', command: 'npm test', exitCode: 1 }] })], /checks unit tests \(exit 1\) did not pass/);
-  refused(['DH-1', ...range(p, 1), '--checks', p.json('bad.json', { checks: [] })], /the checks file \S+ is JSON \{"commit"/);
+  refused(['DH-1', ...range(p, 1), '--checks', p.json('bad.json', { checks: [] })], /the checks file .+ is JSON \{"commit"/);
   refused(['DH-1', ...range(p, 1), '--review', 'r.md'], /usage: direct <id> --range <base>\.\.<head>/);
   refused(['DH-1', 'DH-2', ...range(p, 1)], /usage: direct <id> --range <base>\.\.<head>/);
   assert.equal(stageOf(p.project, 'DH-1'), 'REFINING');

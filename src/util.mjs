@@ -170,8 +170,8 @@ export function unlockFolders(dir) {
 
 // A temporary folder holding a worktree records the process that made it, so hb clean keeps that worktree while the
 // process lives and removes it once a kill left it behind (DH-1499). Returns dir.
-export function markTempOwner(dir) {
-  fs.writeFileSync(path.join(dir, 'owner.json'), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`);
+export function markTempOwner(dir, pid = process.pid) {
+  fs.writeFileSync(path.join(dir, 'owner.json'), `${JSON.stringify({ pid, host: os.hostname() })}\n`);
   return dir;
 }
 

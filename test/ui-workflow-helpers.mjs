@@ -38,7 +38,7 @@ export function spacedProject(dir) {
   return spaced;
 }
 
-export const projectArg = (dir) => /^[\w@%+=:,./-]+$/.test(dir) ? dir : "'" + dir.replaceAll("'", "'\\''") + "'";
+export { projectArg } from './project-arg.mjs';
 
 export const box = (name) => ({ root: fs.mkdtempSync(path.join(TEST_TMP, `ui-wf-${name}-`)) });
 export const output = () => { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; };

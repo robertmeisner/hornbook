@@ -3,12 +3,13 @@
 // reads only the verified local release: no provider call, no sign-in check, and never an account reference, a key name or a folder.
 // Beside it, the line that tells a coordinator how to start a stopped pump.
 import fs from 'node:fs';
-import { briefMonitor, pumpLine } from './brief.mjs';
-import { landPump } from './brief-moves.mjs';
+import { briefMonitor, pumpLine, pumpSettingsOf, yesSetting } from './brief.mjs';
+import { landPump, pumpFirst } from './brief-moves.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
 import { currentWorkflow, workflowFile } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
+import { pumpRequests } from './pump-requests.mjs';
 import { routeOf } from './release-target.mjs';
 
 // [the word shown, workflow, its steps (null for all), whether a release without them says so]
@@ -84,11 +85,23 @@ export function modelPlanLines(project) {
   ];
 }
 
+// Whether a pump runs is known without Archon's runs, so they are not asked for.
+const pumpRead = (project) => briefMonitor(project, { archon: { runs: () => ({ runs: [] }) } });
+
 // hb brief's pump line for `actor` while no pump runs, else null: also when that cannot be read, and on a private route,
-// where a pump lands nothing (DH-3132). A stopped pump is known without Archon's runs, so they are not asked for.
-export async function stoppedPumpLine(project, actor) {
+// where a pump lands nothing (DH-3132). `named`: the screen above has given the command already.
+export async function stoppedPumpLine(project, actor, named) {
   const { route } = routeOf(project);
   if (!route || route.key) return null;
-  const monitor = await briefMonitor(project, { archon: { runs: () => ({ runs: [] }) } });
-  return monitor.pump?.state === 'stopped' ? pumpLine(monitor, landPump(actor)) : null;
+  const monitor = await pumpRead(project);
+  return monitor.pump?.state === 'stopped' ? pumpLine(monitor, named ? null : landPump(actor)) : null;
+}
+
+// The start screen's text whose next step, when it is a finished task, begins with the pump as hb brief does (DH-3136).
+export async function startWithPump(project, text, actor) {
+  const [block, head, steps] = /^(next, for \S+ at VERIFY:\n)((?: {2}.*\n)+)/m.exec(text) ?? [];
+  const { route } = block ? routeOf(project) : {};
+  if (!route || route.key) return text;
+  const lines = pumpFirst(steps.trimEnd().split('\n').map((l) => l.slice(2)), { read: await pumpRead(project), yes: yesSetting(pumpSettingsOf(project)), requests: pumpRequests(project), as: actor });
+  return text.replace(block, () => `${head}${lines.map((l) => `  ${l}\n`).join('')}`);
 }

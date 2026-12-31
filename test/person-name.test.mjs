@@ -59,7 +59,7 @@ test('an agent session: a dry run, a read and a write under a person are refused
   assert.match(eq.stderr, REFUSED);
   const viaEnv = hb(env('agent', { HB_ACTOR: 'human:pat' }), 'task', 'list');
   assert.equal(viaEnv.status, 1, viaEnv.stderr);
-  assert.match(viaEnv.stderr, /^hb: an agent session cannot act under a person's name; show the person this line to type: hb task list --project \S+ --as human:pat\n$/);
+  assert.match(viaEnv.stderr, /^hb: an agent session cannot act under a person's name; show the person this line to type: hb task list --project '[^']+' --as human:pat\n$/);
   assert.equal(tip(), before, 'the ledger is unchanged');
 });
 
@@ -110,7 +110,7 @@ test('a repeated, empty or = form actor option cannot hide a person from the che
   assert.doesNotMatch(agent({}, 'task', 'list', '--as', 'human:pat', '--as', 'claude:x'), REFUSED);
   assert.match(agent({}, 'task', 'list', '--as', 'claude:x', '--as', 'human:pat'), REFUSED);
   // an empty --as falls back to HB_ACTOR in the task script
-  assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as', ''), /show the person this line to type: hb task list --as '' --project \S+ --as human:pat\n$/);
+  assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as', ''), /show the person this line to type: hb task list --as '' --project '[^']+' --as human:pat\n$/);
   // a task script from before DH-2700 does not read --as=<v>, so HB_ACTOR is the actor there
   assert.match(agent({ HB_ACTOR: 'human:pat' }, 'task', 'list', '--as=claude:x'), REFUSED);
 });

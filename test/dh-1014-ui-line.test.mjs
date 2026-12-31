@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { report, render } from '../src/report.mjs';
 import { pageRecordPath, uiState } from '../src/ui-state.mjs';
@@ -22,7 +23,7 @@ function fixture(name) {
   return dir;
 }
 
-const command = (dir) => `hb ui --project ${path.resolve(dir)}`;
+const command = (dir) => `hb ui --project ${projectArg(path.resolve(dir))}`;
 
 // The DH-1035 page start record: the page process, its bound port and the project it serves.
 const record = (dir, fields) => ({ pid: process.pid, port: 3090, project: path.resolve(dir), host: 'fixture-host', startedAt: NOW, ...fields });
@@ -86,11 +87,12 @@ test('no page record shows the proposal', async () => {
   await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });
 
-test('no ui-page.json at all shows the proposal with the bare command', async () => {
+test('no ui-page.json at all shows the proposal with the folder in quotes', async () => {
   const dir = fixture('no file (v1.0) [ui]');
   const ui = await uiState(dir);
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
-  assert.equal(ui.command, `hb ui --project ${path.resolve(dir)}`, 'the bare command is printed exactly');
+  const quote = process.platform === 'win32' ? '"' : "'";
+  assert.equal(ui.command, `hb ui --project ${quote}${path.resolve(dir)}${quote}`, 'the command is printed exactly');
   await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });
 

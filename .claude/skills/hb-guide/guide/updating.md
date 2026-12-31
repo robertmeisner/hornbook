@@ -108,8 +108,8 @@ To use a fresh checkout, clone hb into a new folder, check out the commit that t
 
 | JSON `status` | Exit | Meaning |
 | --- | --- | --- |
-| `changes` | 0 | Complete comparison with changes to active tasks |
-| `agreement` | 0 | Complete comparison with no active task changes |
+| `changes` | 0 | Complete comparison with changes to active tasks, or to a finished task that would move between DONE and CLOSED |
+| `agreement` | 0 | Complete comparison with no such change |
 | `no backlog` | 0 | No ledger ref here, so no task comparison |
 | `unavailable` | 1 | Incomplete or incompatible evidence. Read `reason` and any `gaps` |
 | `unavailable` | 2 | Invalid invocation. Use `--candidate` only with preview and omit upgrade actions and component names |
@@ -118,10 +118,10 @@ To use a fresh checkout, clone hb into a new folder, check out the commit that t
 
 - `active` and `candidate` give `kind` (`installed` or `prospective`), release `id` (null for prospective), builder Git `revision`, `sourceRevision` (the commit the reader's source is pinned to; for an installed release, only when its backlog component itself is pinned from Git; null when that component comes with a pinned base or from a local folder, or when the release's lock cannot be read), `builderHash` (host fingerprint), `readerHash` (Hornbook SHA-256 tree hash of the reader), and `activation` (the integration commit proving the installation).
 - `ledger` and `integration` give commit IDs. `route` is `origin` or `private:<route key>`. `refsDigest` is SHA-256 of compact UTF-8 JSON containing `[ref name, object ID]` pairs sorted by full ref name in JavaScript string order. The map includes local heads, origin tracking refs and the selected private namespace.
-- `changes` is ordered by task ID, empty on agreement and null when no comparison ran. Tasks DONE or CLOSED on both sides are omitted. Each item has `id`, `direction` (`advance`, `regress`, `unchanged`, `closed` or `reopened`), `advancesWhileClaimed`, `before`, `after` and `findings`. An item into or out of DONE or CLOSED also has `held`: `{ "covered": true }` when only dependencies held an accepted task back, so `--accept` covers it, else `waits`, the list of each `task`, its `dependency` and that dependency's `stage`, empty when it waits for none. `held` is absent when a release does not give its reasons. Each side shows `stage`, `condition`, `taskTip`, `claim` (holder and receipt), `pause` (time, or `unknown` when an older release tells only that the task is paused; that alone is no change), `groomHold` and `startHold` (by, at and until). A null claim, pause or hold means none applies.
+- `changes` is ordered by task ID, empty on agreement and null when no comparison ran. A task that both releases read as DONE, or both as CLOSED, is omitted. Each item has `id`, `direction` (`advance`, `regress`, `unchanged`, `closed` or `reopened`), `advancesWhileClaimed`, `before`, `after` and `findings`. An item into or out of DONE or CLOSED also has `held`: `{ "covered": true }` when only dependencies held an accepted task back, so `--accept` covers it, else `waits`, the list of each `task`, its `dependency` and that dependency's `stage`, empty when it waits for none. A dependency that has no card any more has no `stage`. `held` is absent when a release does not give its reasons. Each side shows `stage`, `condition`, `taskTip`, `claim` (holder and receipt), `pause` (time, or `unknown` when an older release tells only that the task is paused; that alone is no change), `groomHold` and `startHold` (by, at and until). A null claim, pause or hold means none applies. For a finished task that moves between DONE and CLOSED, each side shows only `stage` and there is no `held`, because its old evidence may be gone.
 - Each finding has a full `ref` (`receipts/<task>/<file>.json#<finding>`, with unusual characters in the finding ID percent-encoded, so `a/b` reads `a%2Fb`) and a `change` of `newly blocking`, `no longer blocking` or `moved to advice`. Only the last confirms advice, on the word of the release that reads it so. On incomplete evidence, `gaps` lists affected task IDs with the reason and any known before and after facts. Matching stages alone do not prove agreement.
 
-Preview grants no approval. If a stage would change, the text names what `hb upgrade` will ask: [settle the tasks first, or accept the change](#when-the-new-release-reads-a-task-at-another-stage). It says so too when a change [cannot be accepted](#when-the-new-release-reads-a-task-at-another-stage) and then gives the same lines as the upgrade: the task, the dependency it waits for, that dependency's stage and the command that settles it. When ready, run a fresh guarded `hb upgrade --locked --bump patch` to keep matching external pins, or `hb upgrade --bump patch` to refresh them. Both take their own evidence.
+Preview grants no approval. If a stage would change, the text names what `hb upgrade` will ask: [settle the tasks first, or accept the change](#when-the-new-release-reads-a-task-at-another-stage). It says so too when a change [cannot be accepted](#when-the-new-release-reads-a-task-at-another-stage) and then gives the same lines as the upgrade: the task, the dependency it waits for, that dependency's stage (or that it has no card any more) and the command that settles it. When ready, run a fresh guarded `hb upgrade --locked --bump patch` to keep matching external pins, or `hb upgrade --bump patch` to refresh them. Both take their own evidence.
 
 #### Building and activating an upgrade
 
@@ -177,7 +177,7 @@ Three things can need your hand:
 
 Three answers are new:
 
-- A cancel can find that Archon is still stopping the run. hb waits up to half a minute and otherwise asks you to give the same command again ([cancelling such a run](runs.md#a-run-archon-is-still-stopping)).
+- A cancel can find that Archon is still stopping the run. hb waits up to half a minute and otherwise asks you to give the same command again, which goes on with the cancel once nothing can still be stopping the run ([cancelling such a run](runs.md#a-run-archon-is-still-stopping)).
 - A start that somebody withdraws while it waits ends with that reason, like any other refused start.
 - A `WEB_UI_ORIGIN` without `http://` or `https://` in hb's environment is refused before the console starts. Write the whole address, such as `https://console.example.org`, or with `http://` when you open the console without encryption.
 
@@ -202,12 +202,14 @@ if the listed changes are intended, accept exactly these: hb upgrade --bump mino
 
 **A finished task that waits for another one.** Its owner accepted it, and the old release still holds it back only because a task it depends on was sent back, was closed or waits itself. When the new release reads such a task as finished, that is a change like any other: the printed command accepts it.
 
-**What cannot be accepted.** Every other task that would finish or close, a finished or closed task that would open again, and a task one of the two releases cannot read. The refusal says so and prints no command that accepts. When such a task also waits for a dependency, the refusal names that dependency, its stage and the command that settles the wait under the active release:
+**What cannot be accepted.** Every other task that would finish or close, a finished or closed task that would open again or move between DONE and CLOSED, and a task one of the two releases cannot read. The refusal says so and prints no command that accepts. When such a task also waits for a dependency, the refusal names that dependency, its stage and the command that settles the wait under the active release:
 
 ```text
 This cannot be accepted: APP-3 would finish or open again, or cannot be read by one of the releases.
 APP-3 waits for APP-1, which is REFINING. Settle that under the active release: hb task override APP-3 --dependency APP-1 --reason "<why>" --as <name>
 ```
+
+When the dependency no longer exists in the backlog, the line says `which has no card any more` instead of a stage and names the same command.
 
 In a chain it names the task that depends directly on the one sent back or closed. Settle the task under the active release, then run `hb upgrade` again; or stay on that release and report the difference.
 
@@ -262,7 +264,7 @@ An upgrade can push the current branch automatically only to the exact local bar
 
 On a matching branch, review the outgoing history and use the printed push command only if authorized. Shell-sensitive names appear as data. On another branch, have the coordinator bring only the intended changes to integration. With detached HEAD or unreadable settings, preserve the setup and verify the target first. The `main` fallback for permissions cannot prove the destination. Refresh the workflow refs and check the [default task's release](release-target.md) with `hb doctor --all`.
 
-It also reads the project's integration journals: one refused before its update `intent` is closed and named with its refusal code, so a new launch may start; one an older release left before `intent` without a refusal is closed as `abandoned by hb upgrade: task <id> is DONE and run <id> is <status>` when the ledger shows its task DONE and the Archon home that owns its run shows the run ended, and otherwise is left with a line that also names `hb run --check <run> --close --as <coordinator>`, which the task's coordinator or PO may run once the run has ended; one at `intent` or later, or one that names no known phase, is left and named with the `hb run --check <run> --as <actor>` command that finishes it, and one that cannot be read is named and never removed. `--no-activate`, and a folder that is not a Git work tree, add none of these lines. An activated upgrade leaves the commit to you. `setup.staged` in `--json` reports `ok`, the commands that ran and, when one fails, the failed command and its error.
+It also reads the project's integration journals: one refused before its update `intent` is closed together with its base branch and named with its refusal code, so a new launch may start, but it stays open, with the command that finishes it, while its run still goes on, and when no engine home tells how the run stands the line names the branch that stays and the command that removes it later; one an older release left before `intent` without a refusal is closed as `abandoned by hb upgrade: task <id> is DONE and run <id> is <status>` when the ledger shows its task DONE and the Archon home that owns its run shows the run ended, and otherwise is left with a line that also names `hb run --check <run> --close --as <coordinator>`, which the task's coordinator or PO may run once the run has ended; one at `intent` or later, or one that names no known phase, is left and named with the `hb run --check <run> --as <actor>` command that finishes it, and one that cannot be read is named and never removed. `--no-activate`, and a folder that is not a Git work tree, add none of these lines. An activated upgrade leaves the commit to you. `setup.staged` in `--json` reports `ok`, the commands that ran and, when one fails, the failed command and its error.
 
 **Upgrading one outside component on purpose** runs in this order:
 

@@ -22,7 +22,7 @@ import { removeMessageFile, removeTempDir } from './run-preflight.mjs';
 import { completeRunListing, prepareRun } from './run-prepare.mjs';
 import { archonJson, archonTry, stopMessage } from './archon.mjs';
 import { statusAsker } from './run-wait.mjs';
-import { engineCommand } from './engine-command.mjs';
+import { homeCommand } from './engine-command.mjs';
 import { checkSpend } from './run-costs.mjs';
 import { appendAdvice, cancelRun, cleanupResult, unconfirmedCleanup } from './run-cancel.mjs';
 
@@ -247,7 +247,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       };
       const cancelStopped = () => {
         const { status, text } = cancel(runId);
-        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: ${engineCommand(bin)} workflow get ${runId}`, text));
+        if (status === null || ACTIVE.includes(status)) console.error(appendAdvice(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: ${homeCommand(bin, plain.ARCHON_HOME)} workflow get ${runId}`, text));
       };
       poller = setInterval(poll, pollMs);
       if (attempt) visibilityTimer = setInterval(confirmVisibility, 1000);
@@ -280,7 +280,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     goingOn = !stop.status || UNFINISHED_RUN.includes(stop.status) ? stop.id : null;
     if (launch) cancelLaunch(project, launch, stop.id, stop.status);
     if (!stop.id) dropBranch();
-    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: appendAdvice(`${stopMessage(stop, bin, log, plain)}; ${stop.id ? cleanupResult(bin, project, stop.id, plain, queryTimeout) : unconfirmedCleanup()}`, stop.text) };
   }
   // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
   restoreBaseView(project, prep.view, null, true);

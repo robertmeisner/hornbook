@@ -1,12 +1,19 @@
 // DH-1354 (GitHub issue #110): the groom, weighing and build runs hb deliver starts run under the detached supervisor
 // hb run uses, so ending hb deliver ends only its wait. The supervisor and the wait are injected; no process is started.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
 import * as delivery from '../src/deliver.mjs';
+import { withArchonHome } from '../src/archon-home.mjs';
+import { journals } from '../src/integrate.mjs';
+import { waitRun } from '../src/run-wait.mjs';
+import { storeDir, writeJson } from '../src/util.mjs';
 
 const ACTOR = 'codex:worker';
 const dirs = [];
@@ -110,6 +117,30 @@ test('interrupted wait', async () => {
   assert.equal(ended.outcome, 'blocked');
   assert.match(ended.reason, /did not produce a reviewed task/);
   assert.doesNotMatch(ended.reason, /hb run --wait/);
+});
+
+// DH-3159: the wait on the landing is the real one, against an Archon that no longer holds its run.
+test('a landing whose run no engine home knows stops the delivery with the command that closes it', async (t) => {
+  const dir = project(), home = path.join(dir, 'home'), shim = path.join(dir, 'archon.cjs');
+  const env = { HB_HOME: home, NODE_OPTIONS: requireShim(shim.replaceAll('\\', '/')) };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  t.after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+  Object.assign(process.env, env);
+  const bin = placeStandIn(path.join(storeDir(), 'tools/archon/0.14.0/archon-stand-in.exe'), { source: nodeProgram() });
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { require('fs').writeSync(1, JSON.stringify({ ok: false, runId: process.argv[3], error: 'not_found' })); process.exit(1); }`);
+  writeJson(path.join(dir, '.hornbook/integration/landing-1.json'), { v: 1, run: 'landing-1', task: 'DH-1', actor: ACTOR, integration: 'main', phase: 'running' });
+  const signals = new EventEmitter();
+  const base = parts({
+    readJournals: journals, launch: () => assert.fail('an unfinished landing starts nothing'),
+    // Today's wait would poll for ever, so the test ends it when it goes to sleep.
+    resume: (at, run, actor) => withArchonHome({ home: process.env.ARCHON_HOME, bin }, () => waitRun(at, run, actor, { signals, readMs: 30000, lineMs: 1, say: () => {}, onPause: () => signals.emit('SIGTERM') })),
+  }).deps;
+  const { task } = base;
+  const result = await delivery.deliver(dir, 'DH-1', ACTOR, { ...base, task: (...args) => { const answer = task(...args); return answer.stage ? { ...answer, stage: 'VERIFY' } : answer; } });
+  assert.equal(result.outcome, 'blocked', JSON.stringify(result));
+  assert.match(result.reason, /no engine home knows run landing-1/);
+  assert.ok(result.reason.includes(`hb run --check landing-1 --close --as ${ACTOR}`), result.reason);
+  assert.equal(result.integration.exitCode, 1);
 });
 
 test('second call waits', async () => {

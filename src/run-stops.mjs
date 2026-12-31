@@ -9,7 +9,7 @@ import { releasePath, shellArg } from './project.mjs';
 import { exists, git, readJson, writeJsonAtomic } from './util.mjs';
 import { currentWorkflow } from './names.mjs';
 import { ACTIVE } from './task-launch.mjs';
-import { engineCommand } from './engine-command.mjs';
+import { homeCommand } from './engine-command.mjs';
 import { lossOf, unsavedFiles } from './unsaved-files.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { sleepsOf } from './run-sleep.mjs';
@@ -17,7 +17,8 @@ import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, set
 import { withRunHome } from './run-listings.mjs';
 import { runArtifactsOf, startProblems } from './run-verify.mjs';
 import { adoptionOf, appendRunsLine, conflictAnchor, deliveryLaunchOf, handoffBase, journalLines, profileOf, withRecordLock, writeDeliveryLine } from './verdict-recording.mjs';
-import { STATUS_READ_MS, activeRelease, archonBinFor, archonJson, runRelease } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBinFor, archonJson, recordedHome, runRelease } from './archon.mjs';
+import { engineHome } from './archon-home.mjs';
 import { RUN_UUID } from './run-resume.mjs';
 
 export const OPERATOR_STOP_WORKFLOWS = ['hornbook-task', 'hornbook-groom', 'hornbook-selftest'];
@@ -206,7 +207,7 @@ function checkoutLoss(project, { noWorktree, workingPath }) {
   }
 }
 
-export function operatorStopResult(project, hold, actor, detail) {
+export function operatorStopResult(project, hold, actor, detail, platform) {
   const { run: id, workflow, artifacts, workingPath } = hold;
   detail = matchesOperatorStop(hold, detail) ? detail : undefined;
   const adopters = [adoptionOf(project, id), ...(Array.isArray(detail?.leave_behind?.adopted_by) ? detail.leave_behind.adopted_by : [])]
@@ -220,9 +221,10 @@ export function operatorStopResult(project, hold, actor, detail) {
   let archon = '<pinned Archon>';
   let selector = id;
   try {
-    const bin = archonBinFor(readJson(path.join(releasePath(project, hold.release), 'release.json')));
+    const release = readJson(path.join(releasePath(project, hold.release), 'release.json'));
+    const bin = archonBinFor(release);
     selector = runSelector(toolVersion(bin), id).join(' ');
-    archon = engineCommand(bin);
+    archon = homeCommand(bin, recordedHome(project, id) ?? engineHome(release.tools.archon.version), platform);
   } catch { /* The hold is still readable if its Archon binary is unavailable. */ }
   const abandon = `${archon} workflow abandon ${selector}`;
   const resume = currentWorkflow(workflow) === 'hornbook-task'

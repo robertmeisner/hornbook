@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, archonEnv, archonJson, goneNext, installTools, runHomeFor, staleRuns } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, archonEnv, archonJson, forgottenRun, goneNext, installTools, runHomeFor, staleRuns } from '../src/archon.mjs';
 import { confirmedTryout, groomCheckLine, proposalRouteLine } from '../src/run-proposal.mjs';
 import { answerRun, untilStarted } from '../src/run-answer.mjs';
 import { staleReport, waitRun } from '../src/run-wait.mjs';
@@ -43,8 +43,8 @@ import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { taskScript, notStartedLine, runRoute } from '../src/task-branch.mjs';
 import { checkRun, checkTimingLine, recordedHere, journalLines, runBillings, settledRunLine, storedRunVerdict, withRecordLock, conflictAnchor, protectedControl, protectedLaunchOf } from '../src/verdict-recording.mjs';
-import { recordLaunchFailure } from '../src/launch-failure.mjs';
-import { recoverLaunch } from '../src/integrate.mjs';
+import { launchFailureOf, recordLaunchFailure } from '../src/launch-failure.mjs';
+import { INTEGRATE, beforeIntent, forgottenAnswer, landingOf, recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
@@ -350,12 +350,25 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // A pre-cutover run stays in the legacy home, so its owning home is found before the run is read (DH-1152). Without
     // one, the selected route answers and its refusal stands, as before.
     const found = runHomeFor(project, id);
-    const detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release);
+    // The release and baseline a landing's own journal pinned, held against the activation committed at its target (DH-3159).
+    const pinned = (j) => hostRelease(project, { baseline: j.target, query: true });
+    let detail;
+    try { detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release); }
+    catch (e) {
+      const j = opts.close && landingOf(project, id);
+      if (j) return { bound: pinned(j), detail: { id, workflow_name: INTEGRATE, status: null }, query };
+      throw forgottenRun(project, id).forgotten ? new Error(forgottenAnswer(project, id, opts.as ?? process.env.HB_ACTOR)) : e;
+    }
     const artifacts = runArtifactsOf(detail, id);
     const file = artifacts && path.join(artifacts, 'provenance.json');
     let provenance;
     try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch {
+      // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for good.
+      const j = TERMINAL_RUN.includes(detail.status) && !launchFailureOf(detail) && landingOf(project, id);
+      if (j && beforeIntent(j)) {
+        try { const bound = pinned(j); if (bound.release.id === j.release) return { bound, detail, query }; } catch { /* the refusal below stands */ }
+      }
       // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
       // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
       // An ended run's error carries the detail too, so --check and --wait can record a launch failure (DH-1128).

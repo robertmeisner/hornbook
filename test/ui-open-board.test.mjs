@@ -180,12 +180,13 @@ test('a board that never answers within the wait is ended, its scratch folder re
 });
 
 // One board on an injected clock, with no page around it. `at` is the time in seconds, and `open()` is one load of its page.
-function clocked({ there = () => true, version = async () => there } = {}) {
+// `platform` is the system hb takes itself to run on, and `end` stands in for the ending of a board.
+function clocked({ there = () => true, version = async () => there, platform = 'linux', end = async (child) => { child.emit('exit', null, 'SIGTERM'); } } = {}) {
   const c = { at: 0, up: false, ended: [], tmp: fs.mkdtempSync(path.join(TEST_TMP, 'board-clock-')), board: fakeConsole() };
   const target = boards.boardTarget({
-    byKey: new Map([['shop', {}]]), started: [], note: () => {}, archive: async () => {}, tmp: c.tmp, version,
+    byKey: new Map([['shop', {}]]), started: [], note: () => {}, archive: async () => {}, tmp: c.tmp, version, platform,
     spawnImpl: c.board.spawn, probe: async () => c.up, now: () => c.at * 1000,
-    endImpl: async (child) => { c.ended.push(child); child.emit('exit', null, 'SIGTERM'); },
+    endImpl: (child) => { c.ended.push(child); return end(child); },
   });
   c.open = () => answerOpen({ board: target }, { parts: ['p', 'shop', 'open', 'board'], method: 'GET', headers: {} });
   c.starts = async (at, words) => {
@@ -230,6 +231,30 @@ test('a download has no limit of hb, a silent board has two minutes from the mom
   }
 });
 
+test('a board opened in a second tab keeps its copy and its address, however late the silent one before it ends', async () => {
+  // The first ending is held; the second one returns at once, before the end of the process is told.
+  let release;
+  const endings = [new Promise((resolve) => { release = resolve; })];
+  const c = clocked({ end: () => endings.shift() });
+  await c.starts(0, /Starting the Backlog board/);
+  c.at = 121;
+  const held = c.open();
+  await until(() => c.ended.length === 1, 'the ending of the first board');
+  assert.equal((await c.open()).status, 500, 'the second tab reports the silent board too');
+  await c.starts(122, /Starting the Backlog board/);
+  const [first, second] = c.board.calls;
+  release();
+  assert.equal((await held).status, 500);
+  assert.deepEqual(scratches(c.tmp), [path.basename(second.opts.cwd)], 'the copy of the second board is the only one left');
+  c.up = true;
+  const { location } = await c.open();
+  assert.equal(location, `http://127.0.0.1:${second.args[second.args.indexOf('--port') + 1]}/`);
+  first.child.emit('exit', null, 'SIGTERM');
+  assert.equal((await c.open()).location, location, 'the late end of the first board leaves the address of the second');
+  assert.deepEqual(scratches(c.tmp), [path.basename(second.opts.cwd)]);
+  assert.equal(c.board.calls.length, 2, 'two starts in all');
+});
+
 // The folder npx gives the pinned version: the first 16 hex digits of the SHA-512 of its name with the version.
 function npxHash() {
   const pin = fs.readFileSync(path.join(import.meta.dirname, '../src/ui-open-board.mjs'), 'utf8').match(/'(backlog\.md@[\d.]+)'/)[1];
@@ -249,16 +274,16 @@ test('an npx that ends or cannot start while hb still looks for the version is r
   }
 });
 
-test('an npx that ends because its folder in npm\'s cache is half filled names that folder to delete; another end keeps its words', async () => {
+test('an npx that ends because its folder in npm\'s cache is half filled says to wait and try again, and only then to delete that folder; another end keeps its words', async () => {
   const cache = fs.mkdtempSync(path.join(TEST_TMP, 'board-half-'));
   const folder = path.join(cache, '_npx', npxHash());
   const own = path.join(folder, 'package.json');
   writeFile(path.join(folder, 'node_modules', 'backlog.md', 'package.json'), '{}');
   // npx ends before npm has named its cache folder.
-  const ends = async (code, named = cache) => {
+  const ends = async (code, { named = cache, platform } = {}) => {
     let answer;
     const cacheOf = new Promise((resolve) => { answer = resolve; });
-    const c = clocked({ version: (where) => boards.boardVersion({ ...where, cacheOf: () => cacheOf }) });
+    const c = clocked({ platform, version: (where) => boards.boardVersion({ ...where, cacheOf: () => cacheOf }) });
     const page = c.open();
     await until(() => c.board.calls.length, 'the start of npx');
     c.board.calls[0].child.emit('exit', code, null);
@@ -267,11 +292,16 @@ test('an npx that ends because its folder in npm\'s cache is half filled names t
     assert.equal(status, 500);
     return body;
   };
-  const half = await ends(254);
-  assert.match(half, /The Backlog board cannot start: it exited \(code 254\)\. /);
-  assert.ok(half.includes(`Delete the whole folder ${folder} and try again`), half);
+  // Windows gives code 1 for a program it cannot find; elsewhere 1 is an end like any other.
+  for (const [code, platform] of [[254, 'linux'], [1, 'win32']]) {
+    const half = await ends(code, { platform });
+    assert.ok(half.includes(`The Backlog board cannot start: it exited (code ${code}). `), half);
+    const wait = half.indexOf('may be downloading it now: wait a few minutes and try again'), remove = half.indexOf(`delete the whole folder ${folder} and try again`);
+    assert.ok(wait > 0 && remove > wait, half);
+  }
+  assert.match(await ends(1, { platform: 'linux' }), /cannot start: it exited \(code 1\)<\/p>/);
   const PLAIN = /cannot start: it exited \(code 254\)<\/p>/;
-  assert.match(await ends(254, null), PLAIN, 'npm names no cache folder');
+  assert.match(await ends(254, { named: null }), PLAIN, 'npm names no cache folder');
   writeFile(own, '{}');
   assert.match(await ends(254), PLAIN, 'the folder is complete');
   fs.rmSync(own);

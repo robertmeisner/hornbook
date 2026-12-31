@@ -13,9 +13,13 @@ export default async function* testResults(source) {
     if (!data.file) continue;
     const id = path.relative(process.cwd(), data.file).replaceAll('\\', '/');
     // File wrappers complete in execution order even when Node buffers the ordered pass/fail stream.
-    if (type === 'test:complete' && destination && !data.entryFile && data.nesting === 0 && path.resolve(data.name) === data.file) {
-      live.set(id, data.details.passed ? 'passed' : 'failed');
-      fs.writeFileSync(destination.replace(/\.pending$/, '') + '.live', encode(live));
+    if (type === 'test:complete' && !data.entryFile && data.nesting === 0 && path.resolve(data.name) === data.file) {
+      // DH-3165: an error outside every test may show only here, a failed after hook of the whole file only as test:fail; either fails it.
+      if (!data.details.passed) status.set(id, 'failed');
+      if (destination) {
+        live.set(id, data.details.passed ? 'passed' : 'failed');
+        fs.writeFileSync(destination.replace(/\.pending$/, '') + '.live', encode(live));
+      }
     }
     if (type !== 'test:pass' && type !== 'test:fail') continue;
     // DH-3151: a failure Node marks todo or skipped fails no run, so it fails no file; the mark is true or the test's own text.

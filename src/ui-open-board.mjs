@@ -97,8 +97,8 @@ function npmCache({ cwd, env, started, endImpl }) {
 // Looks up npm's cache once and returns a check that only looks for one file there: true when the pinned version is on
 // the computer, false when it is missing, null when hb cannot tell. npx keeps a package in a folder named by the hash of
 // its name and version, and npm writes the lock file there after all the packages.
-// Its `half()` gives that folder when a download that broke off left it half filled, else null: it holds the package but no
-// package.json of its own, and npx then ends at every start (DH-3154).
+// Its `half()` gives that folder when it is half filled, else null: it holds the package but no package.json of its own, and
+// npx then ends (DH-3154). A download that broke off leaves it so, and with npm 10 one that still runs looks the same.
 // shortcut: npx's own folder rule (npm 7 to 11), look again when a new npm names the folder another way.
 export async function boardVersion({ cwd, env = process.env, started, endImpl, cacheOf = npmCache }) {
   const cache = await cacheOf({ cwd, env, started, endImpl });
@@ -113,42 +113,42 @@ export async function boardVersion({ cwd, env = process.env, started, endImpl, c
 
 // The `board` target: `open(key)` for the project with that key, with openTarget's answers.
 // The limits count by the steady clock, because the time of day can leap.
-export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, version = boardVersion, tmp = os.tmpdir(), waitMs = 120000, now = () => performance.now() }) {
+export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSpawn, probe = boardProbe, archive = copyLedger, version = boardVersion, tmp = os.tmpdir(), waitMs = 120000, now = () => performance.now(), platform = process.platform }) {
   const boards = new Map();
   const one = (project) => {
-    let url = null, child = null, drop = () => {};
-    // The start, the check for the version, and since when the version is known to be there.
-    let began = 0, check = null, since = null;
-    const look = async () => {
-      if (since !== null) return true;
-      const there = (await check)();
-      if (there) since = now();
+    // The last start: its `child`, its `url` once it answers, `drop` for its copy, when it `began`, the `check` for the
+    // version, and `since` when the version is known to be there. A start before it can end later and touches only its own.
+    let last = null;
+    const look = async (start) => {
+      if (start.since !== null) return true;
+      const there = (await start.check)();
+      if (there) start.since = now();
       return there;
     };
     return openTarget({
       name: NAME, started, note,
-      current: () => url,
-      ready: (address) => { url = address; },
+      current: () => last?.url ?? null,
+      ready: (address) => { last.url = address; },
       found: async () => null,
       spawn: async () => {
         const scratch = fs.mkdtempSync(path.join(tmp, 'hb-backlog-board-'));
-        drop = () => fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+        const drop = () => fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
         try {
           await archive(project, path.join(scratch, 'backlog'));
           const port = await loopbackPort();
-          child = spawnImpl('npx', ['-y', '-p', PACKAGE, 'backlog', 'browser', '--port', String(port), '--no-open'], { cwd: scratch, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: DETACHED });
-          const gone = () => { url = null; drop(); };
+          const child = spawnImpl('npx', ['-y', '-p', PACKAGE, 'backlog', 'browser', '--port', String(port), '--no-open'], { cwd: scratch, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: DETACHED });
+          const start = { child, drop, url: null, began: now(), since: null };
+          const gone = () => { start.url = null; drop(); };
           let cause = null;
           child.on('exit', (code) => {
             gone();
-            // npm ends with the system's number for a missing file, 254 on Linux and never 1, so hb waits for npm's cache
-            // folder only then.
-            if (code > 1) cause = looked.then((there) => there.half?.()).then((folder) => folder && `A download that broke off left its folder in npm's cache half filled. Delete the whole folder ${folder} and try again.`);
+            // For a half-filled folder npm 11 ends with the system's number for a missing file, 254 on Linux, and npm 10 with
+            // the shell's for a missing program, which is 1 only for cmd.exe. Only then hb waits for npm's cache folder.
+            if (code > (platform === 'win32' ? 0 : 1)) cause = start.check.then((there) => there.half?.()).then((folder) => folder && `The folder of this version in npm's cache is half filled. Another board or program may be downloading it now: wait a few minutes and try again. Only if that does not help, delete the whole folder ${folder} and try again.`);
           });
           child.on('error', gone);
-          began = now();
-          since = null;
-          const looked = check = version({ cwd: scratch, started, endImpl }).catch(() => () => null);
+          start.check = version({ cwd: scratch, started, endImpl }).catch(() => () => null);
+          last = start;
           return { address: `http://127.0.0.1:${port}/`, child, cause: () => cause };
         } catch (e) {
           drop();
@@ -156,19 +156,19 @@ export function boardTarget({ byKey, started, note, endImpl, spawnImpl = boardSp
         }
       },
       answers: async (address) => {
+        const start = last;
         if (await probe(address)) return address;
-        const there = await look();
+        const there = await look(start);
         if (there === false) return null;
         const limit = there ? waitMs : UNKNOWN_MS;
-        if (now() - (there ? since : began) < limit) return null;
-        const silent = child;
-        if (started.includes(silent)) started.splice(started.indexOf(silent), 1);
-        await endImpl(silent);
-        drop();
+        if (now() - (there ? start.since : start.began) < limit) return null;
+        if (started.includes(start.child)) started.splice(started.indexOf(start.child), 1);
+        await endImpl(start.child);
+        start.drop();
         throw new Error(`it did not answer within ${Math.round(limit / 1000)} s`);
       },
       download: async () => {
-        const there = await look();
+        const there = await look(last);
         return there ? null : { size: SIZE, sure: there === false };
       },
     });

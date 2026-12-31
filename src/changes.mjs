@@ -407,11 +407,11 @@ export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
 // URL, else the git folder), the hb that last ran there, its active release and when. Machine-local, never committed.
 export const projectsFile = (env = process.env) => path.join(storeDir(env), 'projects.json');
 
-function identityOf(project) {
+export function identityOf(project) {
   const dir = commonDir(project);
   if (!dir) return path.resolve(project);
   try {
-    const url = fs.readFileSync(path.join(dir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=\s*(\S+)/)?.[1];
+    const url = fs.readFileSync(path.join(dir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=\s*(\S.*?)\s*$/m)?.[1];
     if (url) return url;
   } catch { /* no config file: the folder names the project */ }
   return path.resolve(dir);
@@ -420,8 +420,9 @@ function identityOf(project) {
 const LOCK_WAIT_MS = 3000;
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-// withLock refuses at once a lock another process holds; the list's writers wait for it a bounded few seconds instead.
-function withProjectsLock(file, fn) {
+// withLock refuses at once a lock another process holds; the writers of the project list and of the
+// notes between projects wait for it a bounded few seconds instead.
+export function withProjectsLock(file, fn) {
   const deadline = performance.now() + LOCK_WAIT_MS;
   for (;;) {
     try { return withLock(file, fn); } catch (e) {

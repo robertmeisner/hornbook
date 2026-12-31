@@ -1904,6 +1904,13 @@ test('repaired for a build, also when a person started the repair: a pump withou
   const full = conflictLanes([], { land: false, runs: [repair()], recorded: { 'repair-1': 'passed' }, builds: 0, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
   await full.cycle();
   assert.deepEqual([full.built(), full.p.needs()], [[], []], full.p.lines.join('\n'));
+  // A pump that holds the claim but is neither coordinator nor PO of the task starts nothing, so it says what is owed.
+  const other = conflictLanes([], { land: false, runs: [repair()], recorded: { 'repair-1': 'passed' }, builds: 0, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
+  other.p.io.roles = () => ({ coordinator: 'claude:other', po: 'human:po' });
+  await other.cycle();
+  await other.cycle();
+  assert.equal(other.built().length, 0);
+  assert.equal(other.p.needs().filter((l) => /still fails the check changed .*hb run hornbook-task --task DH-5/.test(l)).length, 1, other.p.lines.join('\n'));
 });
 
 test('repaired for a build under the claim of another actor: one request names the check and the build command, and nothing starts', async () => {
@@ -1940,6 +1947,27 @@ test('repaired without a failing check: a repair its supervisor recorded keeps i
   refused.p.io.check = (id) => (id === 'by-hand' ? { verdict: 'passed', proposal: { text: JSON.stringify({ run: id, subject: 'code', selected: [], newFindings: [] }), digest: 'sha-by-hand' } } : { verdict: 'passed', recorded: { refused: 'unknown receipt type repair-owed' } });
   await refused.cycle();
   assert.deepEqual(refused.p.calls.filter((c) => c.startsWith('confirm ')), ['confirm by-hand sha-by-hand'], refused.p.lines.join('\n'));
+});
+
+test('repaired, its record refused to the run\'s own supervisor: the pump checks the run again, asks after three refusals and starts no recheck', async () => {
+  // What the supervisor left, read by the real projectIo: a verdict line, and a run record marked unfinished.
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-repair-refused-'));
+  try {
+    const record = path.join(dir, 'run-record.json');
+    fs.mkdirSync(statePath(dir, ''), { recursive: true });
+    fs.writeFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'repair-1', workflow: 'hornbook-conflict', verdict: 'passed', artifacts: dir })}\n`);
+    fs.writeFileSync(record, JSON.stringify({ verdict: 'passed', unfinished: 'delivery or receipts refused' }));
+    const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], builds: 1, claims: [['DH-5', ACTOR]] });
+    p.io.recorded = projectIo(dir, ACTOR).recorded;
+    p.io.check = (id) => { p.calls.push(`check ${id}`); return { verdict: 'passed', recorded: { task: 'DH-5', refused: 'unknown receipt type repair-owed' } }; };
+    for (let i = 0; i < 4; i++) await cycle();
+    assert.equal(rechecks().length, 0, p.lines.join('\n'));
+    assert.equal(p.calls.filter((c) => c === 'check repair-1').length, 3, p.lines.join('\n'));
+    assert.equal(p.needs().filter((l) => l.includes('repair-1') && l.includes('unknown receipt type repair-owed')).length, 1, p.lines.join('\n'));
+    // Recorded since, its verdict line counts.
+    fs.writeFileSync(record, JSON.stringify({ verdict: 'passed' }));
+    assert.equal(p.io.recorded().get('repair-1'), 'passed');
+  } finally { removeFolder(dir); }
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

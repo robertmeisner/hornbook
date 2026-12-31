@@ -146,23 +146,63 @@ test('a repaired merge has one record, whoever records its run again, also when 
   assert.match(r.next('codex:w1'), /a check whose name hb could not read[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/);
 });
 
+// Pushes what `work` leaves on the run's branch to the task branch, as a refresh, a person or a later repair does.
+function moveBranch(r, work) {
+  git(r.project, 'checkout', '-q', 'hb/hornbook-conflict-3149');
+  work();
+  git(r.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(r.project, 'checkout', '-q', 'main');
+}
+// origin's main gets one more commit of `file`, for the next merge into the task branch.
+function mainGets(r, file) {
+  fs.mkdirSync(path.dirname(path.join(r.project, file)), { recursive: true });
+  fs.writeFileSync(path.join(r.project, file), 'main again\n');
+  git(r.project, 'add', '-A', file);
+  git(r.project, 'commit', '-qm', `main changes ${file}`);
+  git(r.project, 'push', '-q', 'origin', 'main');
+}
+const recordBuild = (r, fields = {}) => task(r.project, ['record', 'DH-1', 'run', '--file',
+  writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer', ...fields })], { as: 'codex:w1' });
+
 for (const [name, change] of [
-  ['a build passed on the same commit', (r) => task(r.project, ['record', 'DH-1', 'run', '--file',
-    writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' })],
-  ['the task branch moved on', (r) => {
-    git(r.project, 'checkout', '-q', 'hb/hornbook-conflict-3149');
-    git(r.project, 'commit', '-q', '--allow-empty', '-m', 'repaired by hand');
-    git(r.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
-    git(r.project, 'checkout', '-q', 'main');
+  ['a build passed on the same commit', (r) => recordBuild(r)],
+  ['the task branch moved on', (r) => moveBranch(r, () => git(r.project, 'commit', '-q', '--allow-empty', '-m', 'repaired by hand'))],
+  ['a later merge of main had a conflict to resolve', (r) => {
+    const file = git(r.project, 'diff', '--name-only', 'origin/main', r.merge).split('\n')[0];
+    mainGets(r, file);
+    moveBranch(r, () => {
+      assert.throws(() => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'), 'the task branch conflicts with main');
+      fs.writeFileSync(path.join(r.project, file), 'both\n');
+      git(r.project, 'commit', '-qam', 'Merge main, resolved by hand');
+    });
   }],
 ]) test(`a repaired merge owes no build any more once ${name}`, () => {
   const r = repairedMerge();
   r.failing();
   r.record();
-  assert.equal(repairOwed(r.project).head, r.merge);
+  assert.equal(repairOwed(r.project)?.head, r.merge);
   change(r);
   assert.equal(repairOwed(r.project), undefined);
   assert.doesNotMatch(r.next('claude:coord'), /still fails/);
+});
+
+test('a repaired merge still owes its build after a clean refresh of the task branch and after a build that was not delivered', () => {
+  const owesBuild = (r, when) => {
+    assert.match(r.next('claude:coord'), /still fails the check changed[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/, when);
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project).head], ['REVIEW', r.merge], when);
+  };
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  for (const file of ['release-1.txt', 'release-2.txt']) {
+    mainGets(r, file);
+    moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
+    owesBuild(r, `after the merge of ${file}`);
+  }
+  recordBuild(r, { delivery: { outcome: 'refused', reason: 'the task branch moved' } });
+  owesBuild(r, 'after a build whose delivery was refused');
+  recordBuild(r, { delivery: { outcome: 'pushed' } });
+  assert.equal(repairOwed(r.project), undefined, 'the same build, delivered');
 });
 
 test('a task released while its repaired merge owes a build keeps its review, and the next holder claims it for that build', () => {

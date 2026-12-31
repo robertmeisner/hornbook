@@ -168,19 +168,26 @@ for (const found of ['at the start of the page', 'at a click']) {
     let up = found !== 'at a click';
     const s = await start(t, {
       port: 6652, health: async (p) => (up && p === 6652 ? { version: '0.17.1' } : null),
-      before: (dir, b) => { recordConsole(dir, { pid: child.pid, port: 6652, pin: '0.17.1', home: homeOf(b) }); writeJournal(dir, b, [{ run: 'run-0002-shop' }]); },
+      before: (dir, b) => {
+        recordConsole(dir, { pid: child.pid, port: 6652, pin: '0.17.1', home: homeOf(b) });
+        writeJournal(dir, b, [{ run: 'run-0002-shop' }]);
+        writeFile(path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'name: hornbook-task\nnodes:\n  - id: implement\n    prompt: do it\n');
+      },
     });
-    const address = 'http://127.0.0.1:6652/', quiet = 'No console is running';
+    const address = 'http://127.0.0.1:6652/';
+    // The run list has the link `Open Archon`, the page of a run the transcript of each step.
+    const pages = ['/p/shop/workflows', '/p/shop/workflows/run/run-0002-shop'];
     up = true;
     assert.equal((await get(route(s.url))).location, address);
-    assert.ok((await page(s.url, '/p/shop/workflows')).includes(address), 'Workflows links the console while it runs');
-    assert.ok(!(await page(s.url, '/p/shop/workflows/run/run-0002-shop')).includes(quiet));
+    for (const at of pages) assert.ok((await page(s.url, at)).includes(`href="${address}`), `${at} links the console while it runs`);
     up = false;
     child.stdin.end();
     await exited;
-    assert.ok(!(await page(s.url, '/p/shop/workflows')).includes(address), 'Workflows no longer links it');
-    const run = await page(s.url, '/p/shop/workflows/run/run-0002-shop');
-    assert.ok(run.includes(quiet) && !run.includes(address), 'the page of a run says that no console runs');
+    for (const at of pages) {
+      const body = await page(s.url, at);
+      assert.ok(!body.includes(address), `${at} no longer links it`);
+      assert.ok(body.includes('href="/p/shop/open/console"'), `${at} has the link that starts one`);
+    }
     const next = await get(route(s.url));
     assert.equal(next.status, 200, `the console has ended: ${next.location}`);
     assert.match(next.body, /Starting the Archon console/);

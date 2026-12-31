@@ -80,3 +80,20 @@ for (const [name, set, port, expected] of [
     } finally { removeFolder(dir); }
   });
 }
+
+// DH-3135: an address without its scheme opens a console nobody can use, so hb says the right form and starts nothing.
+for (const [given, right] of [['console.example.org', 'https://console.example.org'], ['app://console.example.org', 'https://console.example.org'], ['localhost:3099', 'https://localhost:3099']]) {
+  test(`the console is not started with the address ${given}`, () => {
+    const dir = project();
+    try {
+      let started = false;
+      const start = (env) => consoleChild(dir, 3099, { env, spawnImpl: () => { started = true; return new EventEmitter(); } });
+      const said = (error) => error.message.includes(`"${given}"`) && error.message.includes(right);
+      withVar('WEB_UI_ORIGIN', given, () => {
+        assert.throws(() => start(), said);
+        assert.throws(() => start({ ...archonEnv(), ARCHON_HOME: path.join(TEST_TMP, 'own-home') }), said);
+      });
+      assert.equal(started, false);
+    } finally { removeFolder(dir); }
+  });
+}

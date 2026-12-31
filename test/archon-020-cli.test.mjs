@@ -15,7 +15,7 @@ import { COORD, fixture, integrate, journal, journalDir, journalFiles } from './
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson, writeJsonAtomic } from '../src/util.mjs';
-import { archonEnv, archonProjects, gone } from '../src/archon.mjs';
+import { archonEnv, archonProjects, gone, stopMessage } from '../src/archon.mjs';
 import { cancelRun } from '../src/run-cancel.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { launchDetached } from '../src/detach.mjs';
@@ -151,6 +151,15 @@ test('an accepted start held past five minutes remains supervised until completi
   assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--timeout', '3600', '--json']]);
 });
 
+test('a start withdrawn while it waited ends with the refusal exit code and names no run', async t => {
+  put(t, 'pending', '');
+  put(t, 'pending.withdrawn', '');
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2, output);
+  assert.match(output, /^Archon refused: withdrawn: /m);
+  assert.doesNotMatch(output, RUN_ID);
+});
+
 // DH-2852: the engine runs the workflow in a session of its own, not in the follower's; the run names that process once
 // it is no longer pending.
 test('the session of the process that executes the run gets the lowered niceness', { skip: process.platform === 'win32' && 'Windows has no session groups' }, async t => {
@@ -267,6 +276,42 @@ test('a run that does not begin in half a minute is left as it is, and the same 
   assert.equal(later.status, 0, later.stdout + later.stderr);
   assert.equal(JSON.parse(later.stdout).status, 'cancelled');
 });
+// DH-3135: Archon 0.21 may answer that it is still stopping the run; hb waits for the end and never abandons meanwhile.
+test('a run Archon is still stopping is cancelled once it has ended', async t => {
+  await startedRun(t, []);
+  put(t, 'cancel.stopping', '3');
+  const { status, stdout, stderr } = cancelCli();
+  assert.equal(status, 0, stdout + stderr);
+  assert.equal(JSON.parse(stdout).status, 'cancelled');
+  assert.deepEqual([asked('cancel'), asked('abandon')], [1, 0]);
+});
+test('a run Archon cannot stop in half a minute is left as it is, and the same command cancels it later', async t => {
+  await startedRun(t, []);
+  put(t, 'cancel.stopping', 'null');
+  const early = cancelCli();
+  assert.equal(early.status, 1, early.stdout + early.stderr);
+  assert.match(early.stderr, new RegExp(`^(hb: )?Archon is still stopping run ${id}; hb left the run and its folder alone; give hb run --cancel ${id} again in a moment\\s*$`));
+  assert.deepEqual([asked('cancel'), asked('abandon')], [1, 0]);
+  assert.ok(asked('get') > 10 && asked('get') < 25, `${asked('get')} reads`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(TEST_TMP, 'state.json'), 'utf8')).runs[0].status, 'running');
+  writeFile(path.join(TEST_TMP, 'cancel.stopping'), '0');
+  const later = cancelCli();
+  assert.equal(later.status, 0, later.stdout + later.stderr);
+  assert.equal(JSON.parse(later.stdout).status, 'cancelled');
+});
+test('after a signal, advice about a run Archon is still stopping never names abandon', t => {
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
+  put(t, 'cancel.stopping', 'null');
+  writeFile(log, '');
+  let skipped = 0;
+  const now = performance.now.bind(performance);
+  t.mock.method(performance, 'now', () => now() + skipped);
+  const stop = { signal: 'SIGINT', id, ...cancelRun(bin, project, id, process.env, 5000, { wait: ms => { skipped += ms; } }) };
+  assert.equal(stop.status, 'running');
+  assert.equal(asked('abandon'), 0);
+  assert.match(stopMessage(stop, bin, 'a.log'), new RegExp(`^hb: Archon is still stopping run ${id} after SIGINT`));
+  assert.doesNotMatch(stopMessage(stop, bin, 'a.log') + stop.text, /workflow abandon/);
+});
 test('a failure without a reason names the exit code', async t => {
   put(t, 'start.fails', '');
   const { code, output } = await launch('run', 'demo', 'hello world');
@@ -313,6 +358,12 @@ test('start refusal exits 2 and preserves its code', async t => {
   await assert.rejects(start, { message: 'Archon refused: not_permitted' });
   put(t, 'refuse', rename.replaceAll('/', '\\'));
   await assert.rejects(start, { message: 'Archon refused: not_permitted: ' + hint });
+  // Archon 0.21.2's words for a level the model does not offer; hb adds where it takes the level from.
+  put(t, 'refuse', "The start of workflow 'demo' was refused. Fix the cause, then start it again with runStart and the same input (on the CLI: `archon workflow run` with the same flags). The cause: preparing its launch failed: node 'review' sets effort 'max' on codex model 'gpt-5.5', which the model does not offer. Offered: low, medium, high, xhigh. Change the effort or the model in the workflow file.");
+  const effort = "Archon refused: not_permitted: preparing its launch failed: node 'review' sets effort 'max' on codex model 'gpt-5.5', which the model does not offer. Offered: low, medium, high, xhigh. Change the effort or the model in the workflow file; "
+    + 'hb takes the level from the task card, the model mapping, the provider profile or archon.effort in hornbook.json; a change to any but the task card takes effect with the next activated release';
+  await assert.rejects(start, { message: effort });
+  assert.equal((await launchDetached(project, 'demo', 'hello world', opts)).error, effort);
   fs.unlinkSync(path.join(TEST_TMP, 'refuse'));
   put(t, 'pending', '');
   put(t, 'pending.refuse', rename);
@@ -324,6 +375,34 @@ test('start refusal exits 2 and preserves its code', async t => {
     assert.doesNotMatch(error.message, /private-marker|cross-device/);
     return true;
   });
+});
+
+// DH-3135: Archon 0.21.2 refuses a start in the folder of an ended run with words that name no run.
+test('a folder an ended run still holds is answered with the command that withdraws its hold', async t => {
+  const opts = startOptions();
+  const slot = "The start of workflow 'demo' was refused: its slot is full, and --no-queue refuses to queue it. Its queued request r-1 was withdrawn.";
+  const words = 'Archon refused: not_permitted: ' + slot.slice(0, -1);
+  const command = `ARCHON_HOME="${process.env.ARCHON_HOME}" "${bin}" hold withdraw --run ${id}`;
+  put(t, 'refuse', slot);
+  put(t, 'holds', JSON.stringify([id]));
+  const detached = async () => (await launchDetached(project, 'demo', 'hello world', opts)).error;
+  const run = (status, working_path) => writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, workflow_name: 'demo', status, working_path }] });
+  run('cancelled', project);
+  const advice = await detached();
+  assert.ok(advice.startsWith(`Archon refused: not_permitted: an ended run (cancelled) holds this checkout; stop the processes it left, then withdraw its hold: ${command}`), advice);
+  await assert.rejects(runWorkflow(project, 'demo', 'hello world', opts), { message: advice });
+  // Another folder's hold, or a holder that still works, is not this start's reason.
+  run('cancelled', TEST_TMP);
+  assert.equal(await detached(), words);
+  run('running', project);
+  assert.equal(await detached(), words);
+  // A resume is told the holder's id.
+  run('failed', TEST_TMP);
+  put(t, 'refuse', 'The checkout of run a is held by run b. The run stays failed; resume it once that run ends.');
+  put(t, 'refuse.holder', id);
+  const { code, output } = await launch('resume', id);
+  assert.equal(code, 2, output);
+  assert.ok(output.includes(command), output);
 });
 
 test('a foreground integration keeps its pending journal and recovery command with the storage remedy', async t => {

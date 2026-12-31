@@ -25,7 +25,7 @@ import { resumeText } from './reading.mjs';
 import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
-const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
+const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify', 'repair-owed']);
 
 // Whether the workflow remote's task branch or its integration branch holds `head`; a lane candidate dropped before it landed is held by neither.
 function workflowHolds(model, id, head) {
@@ -303,7 +303,7 @@ function wordsToPutIn(t, derived) {
 }
 
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', ...HANDOVER_TYPES, 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'upgrade-accepted', ...SUMMARY_TYPES.keys()];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', ...HANDOVER_TYPES, 'landing', 'groom-hold', 'start-hold', 'still-waits', 'land-yes', 'evidence', 'upgrade-accepted', 'repair-owed', ...SUMMARY_TYPES.keys()];
 
 export default {
 
@@ -318,7 +318,7 @@ export default {
     // The hint asks for the words where the setting cannot be read.
     const form = () => { try { return quotesForm(load(opts)); } catch { return 'words'; } };
     const yours = ['resume', 'landing'].includes(type) && channelOption(form(), '<your words>');
-    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} ${yours} --as <you>`, landing: `: hb task landed <id>... --on <branch> --commit <sha> ${yours} --as <coordinator>`, evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} ${yours} --as <you>`, landing: `: hb task landed <id>... --on <branch> --commit <sha> ${yours} --as <coordinator>`, 'repair-owed': ': hb run --check <the hornbook-conflict run> --as <you> writes it', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = readJson(opts.file, 'file');
     const lost = ['grill', 'recheck', 'review'].includes(type) ? lostReview(type, fields) : null;
@@ -414,7 +414,10 @@ export default {
       };
       const conflicts = [];
       const incoming = [];
+      // A merge that still fails a check has one record per run: the one that is there stays, whoever records the run again (DH-3149).
+      const kept = (r) => r.type === 'repair-owed' && exists(r);
       for (const r of batch.receipts ?? []) {
+        if (kept(r)) continue;
         const recorded = [...matching(r), ...incoming.filter((x) => sameNode(x, r))];
         incoming.push(r);
         for (const x of recorded) {
@@ -491,8 +494,8 @@ export default {
       }
       for (const r of batch.receipts ?? []) {
         if (!BATCH_TYPES.has(r.type)) throw new Error(`record-batch does not write ${r.type} receipts`);
-        // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
-        const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
+        // A run's receipts are bound to the node that produced them; the run, verify and repair-owed receipts to the recorder.
+        const expected = ['run', 'verify', 'repair-owed'].includes(r.type) ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         const previous = earlier.findLast((x) => sameNode(x, r)) ?? exists(r);
         if (previous && !retry(previous, r)) continue;

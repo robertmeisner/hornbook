@@ -930,26 +930,13 @@ export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } 
   return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
 }
 
-// DH-1862: a VERIFY task is built again while the newest finished passed hornbook-conflict run of it left
-// conflict-build.json (its delivered merge still fails a check) and no hornbook-task run of it has passed since. A run's
-// task is the one its launch line names.
-export function repairBuildOwed(project, task) {
-  const rows = journalLines(project);
-  const taskOf = new Map();
-  for (const r of rows) if (typeof r.run === 'string' && (r.deliveryLaunch?.task ?? r.task)) taskOf.set(r.run, r.deliveryLaunch?.task ?? r.task);
-  const passed = (r, workflow) => r.verdict === 'passed' && currentWorkflow(r.workflow) === workflow && taskOf.get(r.run) === task;
-  const finished = (r) => { try { return !readJson(path.join(r.artifacts, 'run-record.json'), null)?.unfinished; } catch { return false; } };
-  const at = rows.findLastIndex((r) => passed(r, CONFLICT) && typeof r.artifacts === 'string' && finished(r));
-  return at >= 0 && exists(path.join(rows[at].artifacts, 'conflict-build.json'))
-    && !rows.slice(at + 1).some((r) => passed(r, 'hornbook-task'));
-}
-
 // A passed hornbook-conflict run hands its merge to hb/task/<id> as a build's delivery does: fast-forward only, on the run's
 // route, while the task is claimed, and only with the host launch proof `hb run` recorded for this task and run branch on
-// that route. It records no receipt; a failed run delivers nothing and its conflict-handoff.json says why (DH-1360). A
-// delivered run that left conflict-build.json carries `build`: the failed check and the build command (DH-1789).
+// that route. A failed run delivers nothing and its conflict-handoff.json says why (DH-1360). A delivered run that left
+// conflict-build.json carries `build`: the failed check and the build command (DH-1789), and is recorded on the task once,
+// as a repair-owed receipt, so the task waits for that build (DH-3149).
 const CONFLICT_BRANCH = /^hb\/hornbook-conflict-\d+$/;
-export function conflictDelivery(project, record, trustedId) {
+export function conflictDelivery(project, record, trustedId, actor) {
   if (!trustedId) return { skipped: `${CONFLICT} run names no task; nothing delivered` };
   if (record.verdict !== 'passed') return { task: trustedId, skipped: `${CONFLICT} did not pass; nothing delivered${record.artifacts ? ` (see ${path.join(record.artifacts, 'conflict-handoff.json')})` : ''}` };
   const provenanceId = leadingTaskId(record.provenance?.task);
@@ -963,12 +950,18 @@ export function conflictDelivery(project, record, trustedId) {
   const head = cause ? null : resolved.stdout.trim();
   const status = cause ? {} : taskScript(project, ['status', trustedId, '--json']);
   const delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause, route);
-  // DH-1789: a delivered merge that still fails a check names the build that fixes it, which hb pump --land starts.
   let failed = null;
   // An unreadable file still names a build: the merge it describes was delivered.
   if (delivery.outcome !== 'refused' && record.artifacts) try { failed = readJson(path.join(record.artifacts, 'conflict-build.json'), null); } catch { failed = {}; }
   const build = failed && { check: failed.check?.name ?? null, next: `hb run hornbook-task --task ${trustedId} --as ${status.claim?.actor?.id ?? '<claimant>'}` };
-  return { task: trustedId, delivery, ...(build && { build }) };
+  if (!build) return { task: trustedId, delivery };
+  const tests = Array.isArray(failed.tests) ? failed.tests : [];
+  const file = path.join(record.artifacts, 'receipts-batch.json');
+  writeJsonAtomic(file, { message: `Record run ${record.run}: the repaired merge of ${trustedId} still fails a check`, receipts: [{ task: trustedId, run: record.run, type: 'repair-owed', node: 'run',
+    actor: actorOf(actor, record.run), role: 'coordinator', head, ...(build.check && { check: build.check }), ...(tests.length && { tests }) }] });
+  try { taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']); }
+  catch (e) { return { task: trustedId, refused: `${e.message}; the merge was delivered and still fails ${build.check ? `the check ${build.check}` : 'a check'}, so do not land it: build it with ${build.next}. If this project's active hb release does not know this record, upgrade it (hb upgrade), then record the run again: hb run --check ${record.run} --as ${actor}`, delivery, build }; }
+  return { task: trustedId, delivery, build };
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
@@ -979,7 +972,7 @@ function recordRun(project, record, actor, trustedId, message, recovery) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
     return { skipped: 'run has no artifacts' };
   }
-  if (currentWorkflow(record.workflow) === CONFLICT) return conflictDelivery(project, record, trustedId);
+  if (currentWorkflow(record.workflow) === CONFLICT) return conflictDelivery(project, record, trustedId, actor);
   const namedId = batchTask(record.workflow, message);
   if (!namedId) {
     if (currentWorkflow(record.workflow) === 'hornbook-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };

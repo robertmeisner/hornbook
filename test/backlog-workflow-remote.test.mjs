@@ -9,6 +9,7 @@ import { clearRefs, fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { thisHb } from '../src/changes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { projectArg } from './project-arg.mjs';
 
 const REMOTE = 'hb-private';
 const LEDGER = 'refs/heads/hb/backlog';
@@ -94,8 +95,18 @@ test('local aliases of origin and multiple push URLs are refused before any tran
   git(project, 'config', '--add', `remote.${REMOTE}.pushurl`, publicRepo);
   assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*one fetch and one push/);
   git(project, 'config', '--unset-all', `remote.${REMOTE}.pushurl`);
-  git(project, 'remote', 'set-url', REMOTE, decodeURI(pathToFileURL(publicRepo).href));
-  assert.match(run(project, ['list'], { env: evidence.env }).stderr, /routing refused.*distinct from origin/);
+  // The folder's literal name, with the space of TEST_TMP and with a letter outside plain English; %20 stays refused.
+  const accented = path.join(root, 'für alle.git');
+  fs.cpSync(publicRepo, accented, { recursive: true });
+  for (const [repo, address, refusal] of [
+    [publicRepo, decodeURI(pathToFileURL(publicRepo).href), /routing refused.*distinct from origin/],
+    [accented, decodeURI(pathToFileURL(accented).href), /routing refused.*distinct from origin/],
+    [publicRepo, pathToFileURL(publicRepo).href, /routing refused.*local Git endpoint for hb-private could not be resolved/],
+  ]) {
+    git(project, 'remote', 'set-url', 'origin', repo);
+    git(project, 'remote', 'set-url', REMOTE, address);
+    assert.match(run(project, ['list'], { env: evidence.env }).stderr, refusal, address);
+  }
   const ambiguous = publicRepo.slice(0, -'.git'.length);
   fs.mkdirSync(ambiguous);
   git(project, 'remote', 'set-url', REMOTE, ambiguous);
@@ -169,7 +180,7 @@ test('a file URL with a trailing space refuses before pushing to the repository 
   const spaced = `${privateRepo} `;
   fs.renameSync(publicRepo, spaced);
   git(spaced, 'update-ref', 'refs/heads/origin-probe', 'main');
-  git(project, 'remote', 'set-url', 'origin', `${pathToFileURL(privateRepo).href} `);
+  git(project, 'remote', 'set-url', 'origin', `${decodeURI(pathToFileURL(privateRepo).href)} `);
   git(project, 'remote', 'set-url', REMOTE, spaced);
   assert.match(git(project, 'ls-remote', '--heads', 'origin'), /refs\/heads\/origin-probe/);
 
@@ -575,17 +586,17 @@ test('private-route host commands and unsupported task commands refuse before co
   assert.doesNotMatch(result.stderr, /routing refused/);
   assert.match(result.stderr, /a policy component is required/);
   const contacted = evidence.contacts().length;
-  const belowRoot = /workflowRemote routing refused: hb apply runs from the checkout root on a private workflow route/;
+  const belowRoot = (stderr, checkout) => assert.ok(stderr.includes(`workflowRemote routing refused: hb apply runs from the checkout root on a private workflow route; select it with --project ${projectArg(fs.realpathSync.native(checkout))}\n`), stderr);
   const emptyMarker = path.join(project, 'empty-marker');
   fs.mkdirSync(path.join(emptyMarker, '.git'), { recursive: true });
-  assert.match(host('apply', '--project', emptyMarker).stderr, belowRoot);
+  belowRoot(host('apply', '--project', emptyMarker).stderr, project);
   const linked = path.join(root, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
   const nested = path.join(linked, 'subdir');
   fs.mkdirSync(nested);
   const fromSubdir = host('apply', '--project', nested);
   assert.equal(fromSubdir.status, 1, fromSubdir.stderr);
-  assert.match(fromSubdir.stderr, belowRoot);
+  belowRoot(fromSubdir.stderr, linked);
   fs.mkdirSync(path.join(nested, '.git'));
   const deeper = path.join(nested, 'deeper');
   fs.mkdirSync(deeper);
@@ -593,7 +604,7 @@ test('private-route host commands and unsupported task commands refuse before co
   const pastEmptyGit = host('apply', '--project', deeper);
   assert.equal(evidence.contacts().length, contacted);
   assert.equal(pastEmptyGit.status, 1, pastEmptyGit.stderr);
-  assert.match(pastEmptyGit.stderr, belowRoot);
+  belowRoot(pastEmptyGit.stderr, linked);
   const other = clone(root, publicRepo, 'ordinary');
   // hb ui is supported on a private route: the route guard passes both projects and the port is what refuses.
   assert.match(host('ui', '--project', project, '--project', other, '--port=65536').stderr, /usage: hb ui/);

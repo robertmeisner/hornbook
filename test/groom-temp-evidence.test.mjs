@@ -84,9 +84,9 @@ test('save-synthesis warns on temp citations', () => {
 });
 
 test('no warning inside the run', () => {
-  // Both folders lie under os.tmpdir(), where a real run's checkout or artifacts folder may also be.
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-checkout-'));
-  const art = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-artifacts-'));
+  // Both folders lie under os.tmpdir(), where a real run's checkout or artifacts folder may also be, with a space of their own.
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-checkout '));
+  const art = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-artifacts '));
   const dir = groomDir(cwd, art);
   const cited = path.join(art, 'step-evidence', 'grill-risk-r1', 'result.json');
   const finding = { id: 'R1', severity: 'should', text: `proposal.md Scope "a rule": see ${cited} and ${path.join(cwd, 'src', 'a.mjs')}` };

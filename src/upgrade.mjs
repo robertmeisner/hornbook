@@ -154,9 +154,11 @@ function pushTarget(project) {
   if (!urls.length) return { ok: false, why: 'origin has no push URL' };
   const off = urls.find((url) => path.resolve(project, url) !== local);
   if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
-  const rules = git(project, 'config', '--get-regexp', '^url\\..*\\.(pushInsteadOf|insteadOf)$');
-  for (const line of rules.ok ? rules.stdout.split('\n').filter(Boolean) : []) {
-    const rule = /^(\S+)\s+(.*)$/.exec(line);
+  // -z ends the name at a line end, so an address may hold a space. The pattern leaves the address out, because Git's own
+  // matching passes over one that is not UTF-8.
+  const rules = git(project, 'config', '-z', '--get-regexp', '\\.(pushInsteadOf|insteadOf)$');
+  for (const line of rules.ok ? rules.stdout.split('\0').filter(Boolean) : []) {
+    const rule = /^(url\.[^\n]*)\n([^]*)$/.exec(line);
     if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
   }
   return { ok: true };

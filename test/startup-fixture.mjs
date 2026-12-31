@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 
 export const inspect = text => assert.doesNotMatch(text, /planted-credential/);
@@ -37,7 +38,7 @@ export function fixture() {
     syncBuiltinESMExports();
   `);
   const env = { HOME: home, PATH: process.env.PATH, NODE_TEST_CONTEXT: 'child-v8', HB_PROC_START: '1',
-    NODE_OPTIONS: '--import=' + mock, WSL_DISTRO_NAME: 'Ubuntu', ANTHROPIC_API_KEY: 'planted-credential' };
+    NODE_OPTIONS: '--import=' + pathToFileURL(mock).href, WSL_DISTRO_NAME: 'Ubuntu', ANTHROPIC_API_KEY: 'planted-credential' };
   const git = (...args) => execFileSync('git', ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
     '-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { windowsHide: true, cwd: project, env });
   git('init', '-q');

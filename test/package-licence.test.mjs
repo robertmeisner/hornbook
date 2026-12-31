@@ -127,7 +127,11 @@ test('activation owns .hornbook/LICENSES.md: it equals the release manifest, ver
 
 test('the package holds only its closed list, and its archive builds a minimal project', () => {
   // On Windows npm is a .cmd file, which needs a shell; a shell would cut Node's own path at the space in C:\Program Files.
-  const run = (cmd, args, options) => execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', shell: cmd === 'npm' && process.platform === 'win32', ...options, windowsHide: true });
+  // Node does not quote what it hands to a shell, and the test folder has a space, so each argument is quoted here.
+  const run = (cmd, args, options) => {
+    const shell = cmd === 'npm' && process.platform === 'win32';
+    return execFileSync(cmd, shell ? args.map((arg) => `"${arg}"`) : args, { encoding: 'utf8', stdio: 'pipe', shell, ...options, windowsHide: true });
+  };
   const [{ files }] = JSON.parse(run('npm', ['pack', '--dry-run', '--json'], { cwd: builderRoot }));
   const listed = ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs/guide.md', 'docs/guide', 'docs/agent-guide.md', 'docs/model-guidance.json', 'test/fixtures/probe', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'TRADEMARKS.md', 'package.json', 'README.md'];
   const outside = files.map((f) => f.path).filter((f) => !listed.some((p) => f === p || f.startsWith(`${p}/`)));

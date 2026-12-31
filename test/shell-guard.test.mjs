@@ -14,6 +14,11 @@ import { readJson, writeJson } from '../src/util.mjs';
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GUARD = path.join(repoRoot, 'components/hb-shell-guard/hooks/guard.mjs');
 const WINDOWS = process.platform === 'win32';
+// The system temporary folder of this file has no space, unlike TEST_TMP: an unquoted path with a space is two paths, and
+// the cases below would be refused for that and no longer for the rule they name.
+const plainTmp = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'shell-guard-tmp-'));
+for (const key of ['TMPDIR', 'TMP', 'TEMP']) process.env[key] = plainTmp;
+process.on('exit', () => removeFolder(plainTmp));
 const realTmp = fs.realpathSync.native(os.tmpdir());
 const END = 'If the person asked for this exact command, they run it in their own shell.';
 const PROCESS = /pid you got when you started it/;
@@ -40,6 +45,7 @@ const removeLink = (p) => {
 before(() => {
   scratch = fs.mkdtempSync(path.join(realTmp, 'hb-guard-'));
   fs.mkdirSync(path.join(scratch, 'sub'));
+  fs.mkdirSync(path.join(scratch, 'my sub'));
   target = fs.mkdtempSync(path.join(TEST_TMP, 'guard-target-')); // outside the system temporary folder
   link = path.join(realTmp, `hb-guard-link-${process.pid}`);
   removeLink(link);
@@ -111,6 +117,8 @@ test('refuses git state changes and names the safer calls', () => {
 test('refuses recursive deletes that fail the location rule', () => {
   for (const command of [
     `rm -rf ${path.join(realTmp, 'victim')}`,
+    `rm -rf "${path.join(realTmp, 'my victim')}"`,
+    `rm -rf ${path.join(scratch, 'my sub')}`, // without quotes this also names the folder `sub`
     `rm -rf ${realTmp}`,
     'rm -rf folder',
     `rm -rf ${realTmp}${path.sep}hb-*`,
@@ -169,6 +177,7 @@ test('allows the safer forms and every other command', () => {
     `rm -rf ${scratch}`,
     `rm -rf "${scratch}"`,
     `rm -rf ${path.join(scratch, 'sub')}`,
+    `rm -rf "${path.join(scratch, 'my sub')}"`,
   ]) allowed(command);
 });
 

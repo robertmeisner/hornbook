@@ -56,8 +56,8 @@ function landingOf(l, time) {
     tests: { done: l.passed, total: 240, failed }, share: l.passed / 240, minutes: Math.round((time - l.from) / MINUTE), minutesLeft: left, failed,
     words: `${what} has ${failed.length ? `a failed test: ${failed.join(', ')}` : `passed ${l.passed} of 240 test files`}${l.also ?? ''}` };
 }
-const OTHERS = [{ key: 'mill', name: 'Old mill', release: '3.1', needsYou: 0, agents: 2, stopped: 0, landing: false, failed: 0, open: 9, done: 41 },
-  { key: 'orchard', name: 'Orchard', release: null, needsYou: 1, agents: 0, stopped: 1, landing: false, failed: 0, open: 4, done: null }];
+const OTHERS = [{ key: 'mill', name: 'Wobblemere mill', release: '3.1', needsYou: 0, agents: 2, stopped: 0, landing: false, failed: 0, open: 9, done: 41 },
+  { key: 'orchard', name: 'Pippinfold orchard', release: null, needsYou: 1, agents: 0, stopped: 1, landing: false, failed: 0, open: 4, done: null }];
 
 /** What nobody wrote down is not known of an hour that has passed: see "The past" in STATE.md. */
 function forgotten(state) {
@@ -71,7 +71,7 @@ function forgotten(state) {
 }
 
 /** now: { time, tasks: Map key → { title, station, priority, holder, since }, agents, landing, needsYou, release, moves: [{ time, task, from, to }] } */
-function stateOf({ time, project = { key: 'bakery', name: 'Corner bakery' }, tasks, agents = [], landing = null, needsYou = 0, release = '1.4', moves = [],
+function stateOf({ time, project = { key: 'bakery', name: 'Quillcrust bakery' }, tasks, agents = [], landing = null, needsYou = 0, release = '1.4', moves = [],
   others = OTHERS, work = finished }) {
   const people = agents.map((a) => agentOf(a, tasks, time)), l = landingOf(landing, time), busy = people.filter((a) => !a.stopped).length;
   const open = [...tasks].map(([k, t]) => { const by = people.find((a) => a.task === k);
@@ -143,7 +143,7 @@ export const moments = {
     at: [...spread('refine', [1]), ['build', 0, 14, { stopped: 'the oven did not answer', quiet: 14 }], ...spread('build', [0, 2]), ...spread('review', [1])],
     went: { 'ready>build': 3, 'build>review': 2, 'review>build': 2, 'waiting>landing': 3 } }),
   begun: standing({ here: { idea: 2, refine: 1 }, at: [['refine', 0, 2]], went: { 'idea>refine': 1 }, first: 1, source: [],
-    release: null, others: [], project: { key: 'tea-room', name: 'Tea room' } }),
+    release: null, others: [], project: { key: 'tea-room', name: 'Teaspindle room' } }),
   past: standing({ past: true, time: OPENS - 89 * HOUR, first: 53, release: '1.3', others: [],
     here: { idea: 3, refine: 1, ready: 2, build: 3, waiting: 1, landing: 2, accept: 1 }, landing: { passed: 0 },
     at: [...spread('refine', [0]), ...spread('build', [0, 0, 0])],

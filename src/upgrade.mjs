@@ -276,7 +276,7 @@ function registerEngine(project, built, dir, exec) {
 // Returns the sentence that says so, with a line for each wait the person can settle, or null.
 export function neverAccepted(moves, held = new Map()) {
   const never = moves.filter((t) => (!t.active || !t.candidate || ended(t.active) || ended(t.candidate)) && !held.get(t.id)?.covered);
-  const waits = new Set(never.flatMap((t) => held.get(t.id)?.waits ?? []).map(({ task, dependency, stage }) => `${task} waits for ${dependency}, which is ${stage}. Settle that under the active release: hb task override ${task} --dependency ${dependency} --reason "<why>" --as <name>`));
+  const waits = new Set(never.flatMap((t) => held.get(t.id)?.waits ?? []).map(({ task, dependency, stage }) => `${task} waits for ${dependency}, which ${stage ? `is ${stage}` : 'has no card any more'}. Settle that under the active release: hb task override ${task} --dependency ${dependency} --reason "<why>" --as <name>`));
   return never.length ? [`This cannot be accepted: ${never.map((t) => t.id).join(', ')} would finish or open again, or cannot be read by one of the releases.`, ...waits].join('\n') : null;
 }
 

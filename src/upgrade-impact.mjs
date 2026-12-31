@@ -126,6 +126,8 @@ function howToAccept(changes) {
 
 function describe(facts) {
   if (!facts) return 'unavailable';
+  // Of a task finished in both releases only the stage is compared, so nothing else is known here.
+  if (!Object.hasOwn(facts, 'claim')) return facts.stage;
   const held = h => h ? `${h.by} at ${h.at}${h.until ? ' until ' + h.until : ''}` : 'none';
   const claim = facts.claim ? facts.claim.holder + ' ' + facts.claim.receipt : 'none';
   return `${facts.stage} claim ${claim}, condition ${facts.condition ?? 'none'}, pause ${facts.pause ?? 'none'}, groom hold ${held(facts.groomHold)}, start hold ${held(facts.startHold)}, task tip ${facts.taskTip ?? 'none'}`;

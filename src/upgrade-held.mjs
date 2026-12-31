@@ -13,11 +13,11 @@ export const deriver = (state, model, repo, memo, ask = (id, read) => read()) =>
 });
 
 // The dependencies the first gate that does not pass waits for, whether it waits for nothing else, and the task's stage
-// once they are finished.
+// once they are finished. A dependency without a card has no stage and is never read as finished.
 function waitsOf(derive, id) {
   const reasons = derive(id).gates?.find((g) => !g.ok)?.reasons ?? [];
-  const waits = reasons.map((r) => /^(?:direct record \S+: )?dependency (\S+) is ([A-Z]+)(?=$|,)/.exec(r)).filter(Boolean).map(([, dependency, stage]) => ({ task: id, dependency, stage }));
-  return waits.length ? { waits, only: waits.length === reasons.length, then: derive(id, waits.map((w) => w.dependency)).stage } : null;
+  const waits = reasons.map((r) => /^(?:direct record \S+: )?dependency (\S+) (?:is ([A-Z]+)(?=$|,)|does not exist$)/.exec(r)).filter(Boolean).map(([, dependency, stage]) => ({ task: id, dependency, ...(stage && { stage }) }));
+  return waits.length ? { waits, only: waits.length === reasons.length, then: derive(id, waits.filter((w) => w.stage).map((w) => w.dependency)).stage } : null;
 }
 
 // For the moves { id, active, candidate } into or out of an ended stage: a map of id to { covered: true }, or to { waits }
@@ -36,6 +36,7 @@ export function heldMoves(active, candidate, moves) {
   };
   // In a chain the wait to settle is the one of the task that depends on the repaired or closed one directly.
   const settle = (derive, id, seen = new Set()) => (seen.has(id) || !seen.add(id) ? [] : (waitsOf(derive, id)?.waits ?? []).flatMap((w) => {
+    if (!w.stage) return [w];
     const before = waitsOf(derive, w.dependency);
     return before && landed(before.then) ? settle(derive, w.dependency, seen) : [w];
   }));

@@ -13,7 +13,7 @@ function checked(value, ok) {
 const token = (s) => checked(s, typeof s === 'string' && /^[\w.-][\w.:-]*$/.test(s) && !s.includes('..'));
 // The ledger takes any text as a finding's ID, such as S1+S2 or a/b.
 const findingId = (s) => encodeURIComponent(String(checked(s, s != null)).toWellFormed()).replace(/%(3A|2B)/g, decodeURIComponent);
-const receipt = (s, id) => checked(s, typeof s === 'string' && s.startsWith(`receipts/${id}/`) && /^receipts\/[\w-]+\/[\w.-]+\.json$/.test(s));
+const receipt = (s, id) => checked(s, typeof s === 'string' && s.startsWith(`receipts/${id}/`) && /^receipts\/[\w-]+(?:\.\d+)*\/[\w.-]+\.json$/.test(s));
 const list = (a) => checked(a, Array.isArray(a));
 const optional = (a) => a === undefined ? [] : list(a);
 const time = (s) => checked(s, typeof s === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s));
@@ -81,7 +81,7 @@ function cutOff(project, pairs) {
 export function deriveFacts(state, model, repo, trackPatches, beforeDiff) {
   const memo = new Map(), tasks = new Map();
   for (const id of model.tasks.keys()) {
-    checked(id, typeof id === 'string' && /^[\w-]+-\d+$/.test(id));
+    checked(id, typeof id === 'string' && /^[\w-]+-\d+(?:\.\d+)*$/.test(id));
     tasks.set(id, { commits: new Set(), denied: new Set(), patches: trackPatches ? new Set() : null });
   }
   let stack, current;
@@ -144,10 +144,17 @@ export function deriveFacts(state, model, repo, trackPatches, beforeDiff) {
   return Object.assign(tasks, { derive });
 }
 
+const directionOf = (before, after) => before === after ? 'unchanged' : after === 'CLOSED' ? 'closed' : before === 'CLOSED' ? 'reopened'
+  : STAGE[before] < STAGE[after] ? 'advance' : 'regress';
+
 export function compareTasks(project, a, b, patches) {
-  const changes = [], gaps = [];
-  const ids = [...new Set([...a.keys(), ...b.keys()])]
-    .filter(id => !ended(a.get(id)?.stage) || !ended(b.get(id)?.stage)).sort();
+  const changes = [], gaps = [], ids = [];
+  for (const id of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+    const before = a.get(id)?.stage, after = b.get(id)?.stage;
+    if (!ended(before) || !ended(after)) ids.push(id);
+    // A task finished on both sides may lack old evidence, so only its two stages are compared.
+    else if (before !== after) changes.push({ id, before: { stage: before }, after: { stage: after }, direction: directionOf(before, after), advancesWhileClaimed: false, findings: [] });
+  }
   const moves = ids.map(id => ({ id, active: a.get(id)?.facts?.stage, candidate: b.get(id)?.facts?.stage })).filter(m => m.active !== m.candidate);
   const held = a.derive && b.derive ? heldMoves(a.derive, b.derive, moves) : new Map();
   const commits = new Set(), denied = new Set();
@@ -186,9 +193,8 @@ export function compareTasks(project, a, b, patches) {
     const paused = before.condition === 'PAUSED' && after.condition === 'PAUSED' && [before, after].some(f => f.pause === 'unknown');
     const same = f => JSON.stringify(paused ? { ...f, pause: null } : f);
     if (!findings.length && same(before) === same(after)) continue;
-    const direction = before.stage === after.stage ? 'unchanged' : after.stage === 'CLOSED' ? 'closed' : before.stage === 'CLOSED' ? 'reopened'
-      : STAGE[before.stage] < STAGE[after.stage] ? 'advance' : 'regress';
+    const direction = directionOf(before.stage, after.stage);
     changes.push({ id, before, after, direction, advancesWhileClaimed: !!before.claim && direction === 'advance', findings, ...(held.has(id) && { held: held.get(id) }) });
   }
-  return { changes, gaps };
+  return { changes: changes.sort((x, y) => x.id < y.id ? -1 : 1), gaps };
 }

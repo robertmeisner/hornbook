@@ -514,8 +514,13 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   const patches = new Set();
   const result = compareTasks(root, before, after, patches);
   assert.deepEqual(result.gaps.map(g => g.id), ['DH-4']);
-  assert.deepEqual(result.changes.map(c => c.id), ['DH-3']);
+  assert.deepEqual(result.changes.map(c => c.id), ['DH-2', 'DH-3']);
   assert.equal(patches.size, 0);
+  // Another finished stage is reported from the two stages alone, and nothing is said about the rest.
+  assert.deepEqual(result.changes[0], { id: 'DH-2', before: { stage: 'DONE' }, after: { stage: 'CLOSED' }, direction: 'closed', advancesWhileClaimed: false, findings: [] });
+  assert.equal(formatImpact({ status: 'changes', changes: result.changes.slice(0, 1), gaps: [] }).split('\nActive ')[0], [
+    'Upgrade preview — changes', 'DH-2 DONE -> CLOSED (closed)', '  before DONE', '  after CLOSED',
+    'This cannot be accepted: DH-2 would finish or open again, or cannot be read by one of the releases.'].join('\n'));
   // The stage alone decides that, also where a receipt cannot be shown.
   const derived = (stage, more) => {
     const open = { task: [], code: [{ receipt: 'elsewhere', finding: 'S1' }], owed: [] };
@@ -539,6 +544,11 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   const reasons = (a, b) => compareTasks(root, derived(a), derived(b), patches).gaps.map(g => g.reason);
   assert.deepEqual(reasons('CLOSED', 'DONE'), []);
   assert.deepEqual(reasons('DONE', 'VERIFY'), ['incompatible reader evidence']);
+  // A dotted task somebody claimed is compared like any other.
+  const claimed = (stage) => deriveFacts({ deriveTask: () => ({ id: 'DH-3.1', stage, claim: { actor: { id: 'codex:w1' }, receipt: 'receipts/DH-3.1/20260102T030405000Z-claim-1.json' },
+    inputs: {}, gates: [], open: { task: [], code: [], owed: [] } }) }, { tasks: new Map([['DH-3.1', {}]]), ask: {} }, root, false);
+  const dotted = compareTasks(root, claimed('IMPLEMENTING'), claimed('REVIEW'), null);
+  assert.deepEqual([dotted.gaps, dotted.changes.map(c => [c.id, c.after.stage, c.after.claim.holder])], [[], [['DH-3.1', 'REVIEW', 'codex:w1']]]);
   // An older reader says that a task is paused but not since when: unknown, and no change while both sides say paused.
   const at = '2026-01-02T03:04:05.000Z';
   const paused = (since, stage = 'VERIFY') => derived(stage, { open: { task: [], code: [], owed: [] }, condition: 'PAUSED', ...(since && { paused: { at: since } }) });
@@ -581,6 +591,8 @@ test('a preview refuses a finished task only for more than a dependency, and the
     ['no acceptance once the wait ends', { 'DH-1': closed, 'DH-2': { stage: 'ACCEPTANCE', deps: ['DH-1'] } }, { 'DH-1': closed, 'DH-2': done }, [never('DH-2'), settle('DH-2', 'DH-1', 'CLOSED')]],
     ['a chain of which only the end is refused', { 'DH-1': sent, 'DH-2': on('DH-1'), 'DH-3': { ...on('DH-2'), more: ['no active claim'] } }, { 'DH-1': sent, 'DH-2': done, 'DH-3': done }, [never('DH-3'), settle('DH-2', 'DH-1', 'REFINING')]],
     ['no reasons at all', { 'DH-1': sent, 'DH-2': { ...on('DH-1'), reasons: [] } }, { 'DH-1': sent, 'DH-2': done }, [never('DH-2')]],
+    ['a dependency without a card', { 'DH-2': { stage: 'DONE', reasons: ['dependency DH-9 does not exist'] } }, { 'DH-2': done }, [never('DH-2'),
+      /^DH-2 waits for DH-9, which has no card any more\. Settle that under the active release: hb task override DH-2 --dependency DH-9 --reason "<why>" --as <name>$/]],
     ['no dependency', { 'DH-2': { stage: 'DONE', more: ['no active claim'] } }, { 'DH-2': done }, [never('DH-2')]],
     ['a finished task that would open again', { 'DH-1': sent, 'DH-2': done }, { 'DH-1': sent, 'DH-2': on('DH-1') }, [never('DH-2'), settle('DH-2', 'DH-1', 'REFINING')]],
   ]) {

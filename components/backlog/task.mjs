@@ -435,17 +435,21 @@ export function write(opts, actor, prepare, saved, fetched) {
     }
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
-    // An open copy of a task that has landed, or of its parent, may come from an older release that let a dependency hold it
-    // back (DH-3136). The names of the receipts tell the few that can have landed; every other copy stays as it is, also
-    // in a shallow clone, which may read another stage.
-    for (const t of after.tasks.values()) {
-      if (landed(t.meta.status) || ended(t.meta.status) || !after.receipts.marks(t.id).some(([file]) => /-(?:verify|direct)-[^/]*$/.test(file))) continue;
-      for (let id = t.id; id && landed(after.derived(id).stage); id = after.parents.get(id)) touched.add(id);
-    }
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
     // The status field is not part of a task's version, so the copies written below do not change what it compares.
+    // It reads the stages before the stale copies below do: in a circle of dependencies the task read first decides what the
+    // others read, so a read of `after` alone would look like a move that this write makes.
     const input = guardInput(model, after, changes);
     for (const id of input.ids) if (input.before.get(id) !== input.after.get(id)) touched.add(id);
+    // An open copy of a task that has landed, or of its parent, may come from an older release that let a dependency hold it
+    // back (DH-3136). The names of the receipts tell the few that can have landed, and a parent, which has none of its own,
+    // is looked at when the copies of all its children say so; every other copy stays as it is, also in a shallow clone,
+    // which may read another stage.
+    const settled = (t) => landed(t.meta.status) || ended(t.meta.status);
+    for (const t of after.tasks.values()) {
+      if (settled(t) || !(after.children.get(t.id)?.every((id) => settled(after.tasks.get(id))) || after.receipts.marks(t.id).some(([file]) => /-(?:verify|direct)-[^/]*$/.test(file)))) continue;
+      for (let id = t.id; id && landed(after.derived(id).stage); id = after.parents.get(id)) touched.add(id);
+    }
     // Each touched file gets its derived status, then its ticks and Final Summary record from its owner decision.
     const viewed = new Set();
     for (const id of touched) {

@@ -18,6 +18,12 @@ Reports go through GitHub private vulnerability reporting on this repository: th
 
 The latest release is supported. Older releases are fixed only at maintainer discretion.
 
+## Dependencies
+
+- We check what Hornbook depends on, optional components included, for known vulnerabilities every week.
+- When we find one, we work out the fix privately with the maintainers of that project.
+- When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves.
+
 ## Response expectations
 
 - We acknowledge a report within a few days.

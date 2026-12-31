@@ -19,7 +19,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { archonJson, forgottenRun, gone } from './archon.mjs';
+import { STATUS_READ_MS, archonJson, forgottenRun, gone } from './archon.mjs';
 import { actorOf } from './run-proposal.mjs';
 import { NEVER_STARTED_MS } from './run-cancel.mjs';
 import { integrationFix } from './run-preflight.mjs';
@@ -1251,18 +1251,16 @@ export function closeIntegrate(project, runId, actor) {
   });
 }
 
-// How long the sweep below waits for one answer of an engine home; a home that hangs would otherwise hold the upgrade.
-const SWEEP_READ_MS = 10000;
 // The readiness sweep an upgrade runs once it activated or found the release current: a refused integration that never
 // reached its update intent is closed, so it cannot block a new launch, and every other open journal is named with the
 // command that finishes it. An upgrade is not the launch actor, and a refusal before intent moved nothing, so the close
 // takes the target lock and reads the journal again. It asks Archon only while the base branch is there (DH-3159): the
-// branch goes with the journal once its run has ended or no home knows it, and a run still going keeps both. Its questions
-// have a short limit, and a home that gave no answer is not asked again. A journal an
+// branch goes with the journal once its run has ended or no home knows it, and a run still going keeps both. A home that
+// gave no answer is not asked again, so one that hangs costs one wait in all. A journal an
 // older release left before intent is closed as abandoned only when the ledger shows its task DONE and the Archon home
 // that owns its run shows the run ended (DH-1344); one no home holds stays. A journal it cannot read is named and left in
 // place. Each outcome is one line; nothing here fails the upgrade.
-export function readyIntegrations(project, { timeout = SWEEP_READ_MS } = {}) {
+export function readyIntegrations(project, { timeout = STATUS_READ_MS } = {}) {
   const lines = [];
   const quiet = new Set();
   const ask = (runId) => forgottenRun(project, runId, { timeout, quiet });

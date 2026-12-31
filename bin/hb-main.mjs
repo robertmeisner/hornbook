@@ -353,9 +353,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // The release and baseline a landing's own journal pinned, held against the activation committed at its target (DH-3159).
     const pinned = (j) => hostRelease(project, { baseline: j.target, query: true });
     // `here` marks what this hb does itself, because the release that started the landing may lack the rule or be gone, as its
-    // target commit may be: a close before the update intent, and the final refusal of an ended landing without a record.
+    // target commit may be: a close before the update intent, and the final refusal of a landing without a record whose run
+    // failed or was cancelled. A landing whose run completed is finished by its own release, also without that record.
     const closing = opts.close && landingOf(project, id);
-    const here = closing && beforeIntent(closing);
+    const here = cmd === 'run' && closing && beforeIntent(closing);
     let detail;
     try { detail = found ? found.detail : archonJson(project, ['workflow', 'get', id, '--verbose'], undefined, query.release); }
     catch (e) {
@@ -369,11 +370,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     let provenance;
     try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch {
-      // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for good.
+      // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for
+      // good, or finishes it when its run completed.
       const j = !launchFailureOf(detail) && landingOf(project, id);
       if (j && beforeIntent(j) && TERMINAL_RUN.includes(detail.status)) {
-        try { const bound = pinned(j); if (bound.release.id === j.release) return { bound, here: true }; }
-        catch (gone) { if (gone.retirable) return { gone, here: true }; /* else the refusal below stands */ }
+        const completed = detail.status === 'completed';
+        try { const bound = pinned(j); if (bound.release.id === j.release) return completed ? { bound, detail, query } : { bound, here: true }; }
+        catch (gone) { if (gone.retirable && !completed) return { gone, here: true }; /* else the refusal below stands */ }
       }
       // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
       // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.

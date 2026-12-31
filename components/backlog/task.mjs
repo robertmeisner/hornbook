@@ -433,11 +433,15 @@ export function write(opts, actor, prepare, saved, fetched) {
     if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && /^delegation(-summary)?$/.test(JSON.parse(c).type))) {
       for (const t of after.tasks.values()) if ((after.receipts.get(t.id) ?? []).some((r) => r.type === 'owner-decision')) touched.add(t.id);
     }
-    // An open copy of a task that has landed may come from an older release that let a dependency hold it back (DH-3136).
-    // Few tasks have one, so only those are derived: the ones sent back keep their copy.
-    for (const t of after.tasks.values()) if (!landed(t.meta.status) && !ended(t.meta.status) && after.receipts.get(t.id)?.some((r) => r.type === 'verify' || r.type === 'direct')) touched.add(t.id);
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
+    // An open copy of a task that has landed, or of its parent, may come from an older release that let a dependency hold it
+    // back (DH-3136). The names of the receipts tell the few that can have landed; every other copy stays as it is, also
+    // in a shallow clone, which may read another stage.
+    for (const t of after.tasks.values()) {
+      if (landed(t.meta.status) || ended(t.meta.status) || !after.receipts.marks(t.id).some(([file]) => /-(?:verify|direct)-[^/]*$/.test(file))) continue;
+      for (let id = t.id; id && landed(after.derived(id).stage); id = after.parents.get(id)) touched.add(id);
+    }
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
     // The status field is not part of a task's version, so the copies written below do not change what it compares.
     const input = guardInput(model, after, changes);

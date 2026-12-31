@@ -14,7 +14,6 @@ import { readLedger } from '../components/backlog/lib/ledger.mjs';
 import { hostRelease } from '../src/host.mjs';
 import { formatImpact, previewUpgrade } from '../src/upgrade-impact.mjs';
 import { compareTasks, deriveFacts } from '../src/upgrade-findings.mjs';
-import { heldMoves } from '../src/upgrade-held.mjs';
 import { checkLedger, ledgerInputs } from '../src/upgrade.mjs';
 import { previewGit } from '../src/upgrade-preview-git.mjs';
 import { runRoute } from '../src/task-branch.mjs';
@@ -550,7 +549,7 @@ test('only tasks finished on both sides can omit missing evidence', () => {
   assert.equal(compareTasks(root, paused(null), resumed, null).changes.length, 1, 'a resumed task did change');
 });
 
-test('a preview refuses a finished task only for more than a dependency, and then names what settles the wait (DH-3136)', () => {
+test('a preview refuses a finished task only for more than a dependency, and then names what settles the wait (DH-3136)', async () => {
   // One release's reader over a small table: a task waits for the dependencies in deps that have not landed, beside
   // other reasons of its own (more), and has the stage of its row without them.
   const facts = (rows) => deriveFacts({ deriveTask(model, id, { memo }) {
@@ -590,6 +589,7 @@ test('a preview refuses a finished task only for more than a dependency, and the
     lines.forEach((line, i) => assert.match(got[i], line, name));
   }
   // The upgrade itself also reads a dependency whose id has a dot.
+  const { heldMoves } = await import('../src/upgrade-held.mjs');
   const waits = { stage: 'READY', gates: [{ into: 'IMPLEMENTING', ok: false, reasons: ['dependency DH-1.1 is REFINING'] }] };
   assert.deepEqual(heldMoves((id, finished) => (finished ? done : waits), () => done, [{ id: 'DH-2', active: 'READY', candidate: 'DONE' }]).get('DH-2'), { covered: true });
 });

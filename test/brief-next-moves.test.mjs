@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { flowFacts } from '../src/flow-pace.mjs';
-import { nextMoves, pumpFirst, rankMoves } from '../src/brief-moves.mjs';
+import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -135,7 +135,7 @@ test('split move: a groom that waits for its split ranks after the runs to recor
   assert.ok(moves[1].reason);
 });
 
-test('the first line for a finished task is the pump: how to start a stopped one, or that a running one lands it (DH-3136)', () => {
+test('the first line for a finished task is the pump: how to start a stopped one, or that a running one lands it (DH-3136)', async () => {
   const PUMP = 'hb pump --as claude:coord --land --continuous --detach';
   const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
   const now = new Date().toISOString();
@@ -179,6 +179,7 @@ test('the first line for a finished task is the pump: how to start a stopped one
     requests();
     assert.match(first(project, 'idle'), /nothing to do by hand$/);
   }
+  const { pumpFirst } = await import('../src/brief-moves.mjs');
   assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
   // On a private route a pump lands nothing, whether it runs or not.
   writeJsonFile(one.project, 'harness.json', {});

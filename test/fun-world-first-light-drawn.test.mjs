@@ -88,22 +88,31 @@ describe('the world First Light, drawn', { skip: lookup.reason ?? false }, () =>
         assert.ok(x - r > 0 && x + r < width && y - r > 0 && y + r < height, `${says}: whole in the picture`); assert.equal(chosen, 'needs', says); }
     });
 
-    test(`the chosen one of 370 tasks is the largest of its pile, ${width} pixels wide, its label keeps off it, and both stay in sight until the review`, async () => {
+    test(`the chosen one of 370 tasks is the largest of its pile, ${width} pixels wide, its label keeps off it, and both stay in sight on the way to the review`, async () => {
       const sample = crowded(370, 'ready'), id = 'task:MANY-200', at = (station) => { const s = structuredClone(sample); s.state.tasks.find((t) => t.id === id).station = station; return s; };
-      const rows = await inWorld(`still=1&size=${width}x${height}`, async ({ sample, id, steps }, { stage, own }) => {
-        fun.show(sample); const { live, spot, go } = await own(), rows = [];
+      const rows = await inWorld(`size=${width}x${height}`, async ({ sample, id, steps }, { stage, own }) => {
+        fun.show(sample); const { live, kit, spot, go } = await own(), rows = [];
         const look = (when) => {
           const { mesh } = live.crew.gems, m = mesh.instanceMatrix.array, gem = live.crew.tasks.get(id).at, own = spot(gem, 1), sizes = Array.from({ length: mesh.count }, (_, i) => ({ size: m[i * 16], own: Math.hypot(m[i * 16 + 12] - gem.x, m[i * 16 + 13] - gem.y, m[i * 16 + 14] - gem.z) < 0.01 }));
-          const size = sizes.find((g) => g.own)?.size ?? 0; rows.push({ when, size, others: Math.max(...sizes.filter((g) => !g.own).map((g) => g.size)), x: own.x, y: own.y, r: own.r * size, label: stage.info().labels.find((l) => l.id === id) ?? null });
+          const size = sizes.find((g) => g.own)?.size ?? 0; rows.push({ when, now: kit.now, size, others: Math.max(...sizes.filter((g) => !g.own).map((g) => g.size)), x: own.x, y: own.y, r: own.r * size, label: stage.info().labels.find((l) => l.id === id) ?? null });
         };
         await go(0.5); stage.choose(id); await go(5); look('ready');
-        for (const [to, next] of steps) { fun.show(next, [{ kind: 'move', target: id, task: id.slice(5), to, time: next.state.time }]); await go(5); look(to); }
+        for (const [to, next] of steps) {
+          fun.show(next, [{ kind: 'move', target: id, task: id.slice(5), to, time: next.state.time }]);
+          let under = true; const watch = () => { if (under) { look('on the way'); requestAnimationFrame(watch); } }; requestAnimationFrame(watch); await go(3.5); under = false; look(to);
+        }
         return rows;
       }, { sample, id, steps: [['build', at('build')], ['review', at('review')]] }, width);
-      assert.equal(rows.length, 3); assert.ok(rows[0].size >= 0.59 * 1.5 && rows[0].size >= rows[0].others * 1.8, `the largest of its pile: ${rows[0].size} beside ${rows[0].others}`);
-      for (const { when, x, y, r, label } of rows) {
-        assert.ok(x - r > 0 && x + r < width && y - r > 0 && y + r < height, `${when}: in sight at ${x}, ${y}`); assert.match(label?.text ?? 'no label', /MANY-200/, when);
-        const [l, t, right, b] = label.box, far = Math.hypot(Math.max(l - x, 0, x - right), Math.max(t - y, 0, y - b)); assert.ok(far >= r * 0.9, `${when}: the label at ${label.box} covers the gem at ${x}, ${y} with ${r} around it`);
+      const [first] = rows, way = rows.filter((r) => r.when === 'on the way'); assert.ok(way.length > 60 && rows.length === way.length + 3, `${way.length} pictures of the way`);
+      assert.ok(first.size >= 0.59 * 1.5 && first.size >= first.others * 1.8, `the largest of its pile: ${first.size} beside ${first.others}`);
+      let read = first.now;
+      for (const { when, now, size, x, y, r, label } of rows) {
+        const moves = when === 'on the way', says = `${when}, after ${now - first.now} seconds`; assert.ok(size >= 0.59 * 1.5, `${says}: as large as ${size}`);
+        assert.ok(x - r > 0 && x + r < width && y - r > 0 && y + r < height, `${says}: in sight at ${x}, ${y}`);
+        // a label that comes to the edge of the picture fades and stands at once at another side
+        if (label) read = now; else { assert.ok(moves && now - read < 0.4, `${says}: no number for ${now - read} seconds`); continue; }
+        assert.match(label.text, /MANY-200/); const [l, t, right, b] = label.box, far = Math.hypot(Math.max(l - x, 0, x - right), Math.max(t - y, 0, y - b));
+        assert.ok(far >= r * (moves ? 0.6 : 0.9), `${says}: the label at ${label.box} covers the gem at ${x}, ${y} with ${r} around it`);
       }
     });
 

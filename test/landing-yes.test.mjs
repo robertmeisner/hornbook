@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
+import { statePath } from '../src/names.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
 import { advance, git, makeReady, run, setup, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
@@ -41,6 +42,7 @@ const headOf = (p, id) => git(p.project, 'ls-remote', p.alias, `refs/heads/hb/ta
 const review = (p, id) => task(p.project, ['record', id, 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status(p, id).batchBaseline, head: headOf(p, id), findings: [] })], { as: 'claude:reviewer' });
 const yes = (p, named, as = COORD) => run(p.project, ['land-yes', ...named], { as });
 const given = (p, id) => status(p, id).landYes ?? null;
+const back = (id, reason = 'a measurement raised a doubt') => [id, '--take-back', '--reason', reason];
 const accepted = (r) => assert.equal(r.status, 0, r.stderr);
 const refused = (p, named, as, pattern) => {
   const before = tip(p);
@@ -50,7 +52,7 @@ const refused = (p, named, as, pattern) => {
   assert.equal(tip(p), before);
 };
 
-onEach('a yes counts for the reviewed commit it names and for no later one', (p) => {
+onEach('a yes counts for the reviewed commit it names and for no later one, and until it is taken back', async (p) => {
   const [one, two] = [headOf(p, 'DH-1'), headOf(p, 'DH-2')];
   accepted(yes(p, [`DH-1@${one}`, `DH-2@${two.slice(0, 12)}`]));
   const { at, ...said } = given(p, 'DH-1');
@@ -59,6 +61,16 @@ onEach('a yes counts for the reviewed commit it names and for no later one', (p)
   assert.equal(given(p, 'DH-2').commit, two);
   const rows = task(p.project, ['list', '--json']).tasks;
   assert.deepEqual(rows.map((r) => [r.id, r.reviewedHead, r.landYes?.commit]), [['DH-1', one, one], ['DH-2', two, two], ['DH-3', undefined, undefined]]);
+  // Taken back, the task waits for a yes again, for the pump too, until it is given again.
+  const b = pumpOf(p);
+  await b.cycle(0, { last: true });
+  accepted(yes(p, back('DH-1')));
+  assert.deepEqual([given(p, 'DH-1'), given(p, 'DH-2').commit], [null, two]);
+  await b.cycle(1, { last: true });
+  assert.ok(b.lines.some((l) => l.startsWith('NEEDS COORDINATOR:') && l.includes(`hb task land-yes DH-1@${one} --as ${COORD}`)), b.lines.join('\n'));
+  accepted(yes(p, [`DH-1@${one}`]));
+  await b.cycle(2, { last: true });
+  assert.deepEqual(b.landed, [['DH-1', 'DH-2'], ['DH-2'], ['DH-1', 'DH-2']]);
   // A new commit goes through its own review, and its landing waits for a yes of its own.
   git(p.project, 'checkout', '-q', '--detach', one);
   fs.appendFileSync(path.join(p.project, 'src/dh-1/DH-1.txt'), 'more\n');
@@ -70,7 +82,7 @@ onEach('a yes counts for the reviewed commit it names and for no later one', (p)
   refused(p, [`DH-1@${one}`], COORD, /DH-1: .* is not its reviewed commit/);
 });
 
-onEach('a yes is refused as a whole for a wrong actor, commit or stage; a recorded delegate of the coordinator may give it', (p) => {
+onEach('a yes is refused as a whole for a wrong actor, commit or stage, and a take-back that could not count too; a recorded delegate of the coordinator may give and take back', (p) => {
   const [one, two] = [headOf(p, 'DH-1'), headOf(p, 'DH-2')];
   refused(p, [`DH-1@${one}`], 'codex:w1', /DH-1: codex:w1 may not/);
   refused(p, [`DH-1@${one}`], 'human:robert', /DH-1: human:robert may not/);
@@ -86,6 +98,24 @@ onEach('a yes is refused as a whole for a wrong actor, commit or stage; a record
   refused(p, [`DH-1@${one}`, `DH-2@${two}`], 'claude:deputy', /DH-1: claude:deputy may not/);
   accepted(yes(p, [`DH-2@${two}`], 'claude:deputy'));
   assert.equal(given(p, 'DH-2').by, 'claude:deputy');
+  accepted(yes(p, back('DH-2'), 'claude:deputy'));
+  assert.equal(given(p, 'DH-2'), null);
+
+  refused(p, back('DH-2'), 'claude:deputy', /DH-2: there is no yes to its reviewed commit/);
+  refused(p, back('DH-1'), COORD, /DH-1: there is no yes to its reviewed commit/);
+  refused(p, back('DH-3'), COORD, /DH-3: it is REVIEW, not VERIFY/);
+  accepted(yes(p, [`DH-1@${one}`]));
+  refused(p, back('DH-1'), 'codex:w1', /DH-1: codex:w1 may not/);
+  refused(p, ['DH-1', '--take-back'], COORD, /--reason "<why>"/);
+  refused(p, back('DH-1', ' '), COORD, /--reason "<why>"/);
+  refused(p, [`DH-1@${one}`, '--reason', 'a doubt'], COORD, /--take-back/);
+  const lane = statePath(p.project, 'integration/lane/current.json');
+  fs.mkdirSync(path.dirname(lane), { recursive: true });
+  fs.writeFileSync(lane, JSON.stringify({ id: 'lane-1', preparedBy: 'pump', steps: [{ task: 'DH-1', reviewedHead: one }], pushed: 'f'.repeat(40) }));
+  refused(p, back('DH-1'), COORD, /DH-1: lane lane-1 .*pushed/);
+  fs.rmSync(lane);
+  task(p.project, ['pause', 'DH-1', '--reason', 'hold it'], { as: COORD });
+  refused(p, back('DH-1'), COORD, /DH-1: it is paused/);
 });
 
 onEach('hb brief lists the tasks that wait for a yes with the command that gives it, only while the setting is on', (p) => {
@@ -94,6 +124,8 @@ onEach('hb brief lists the tasks that wait for a yes with the command that gives
   assert.ok(text().includes(`hb task land-yes DH-1@${one} DH-2@${two} --as ${COORD}`), text());
   accepted(yes(p, [`DH-1@${one}`]));
   assert.ok(text().includes(`hb task land-yes DH-2@${two} --as ${COORD}`), text());
+  accepted(yes(p, back('DH-1')));
+  assert.ok(text().includes(`hb task land-yes DH-1@${one} DH-2@${two} --as ${COORD}`), text());
   setting(p, undefined);
   assert.doesNotMatch(text(), /land-yes/);
 });

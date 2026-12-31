@@ -1900,10 +1900,15 @@ test('repaired for a build, also when a person started the repair: a pump withou
     assert.equal(rechecks().length, 0, p.lines.join('\n'));
     assert.deepEqual(p.needs(), [], p.lines.join('\n'));
   }
-  // Without a free build place it waits, and nobody is asked for it.
-  const full = conflictLanes([], { land: false, runs: [repair()], recorded: { 'repair-1': 'passed' }, builds: 0, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
-  await full.cycle();
-  assert.deepEqual([full.built(), full.p.needs()], [[], []], full.p.lines.join('\n'));
+  // A build place that another live build takes comes free, so nobody is asked; a pump without build places says once what is owed (DH-3161).
+  for (const [builds, asked] of [[1, 0], [0, 1]]) {
+    const full = conflictLanes([], { land: false, runs: [repair(), run('elsewhere', 'task', 'DH-7')], recorded: { 'repair-1': 'passed' }, builds, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
+    await full.cycle();
+    await full.cycle();
+    assert.equal(full.built().length, 0, full.p.lines.join('\n'));
+    assert.equal(full.p.needs().filter((l) => /^NEEDS COORDINATOR: DH-5 .*the check changed .*hb run hornbook-task --task DH-5/.test(l)).length, asked, full.p.lines.join('\n'));
+    assert.equal(full.p.needs().length, asked);
+  }
   // A pump that holds the claim but is neither coordinator nor PO of the task starts nothing, so it says what is owed.
   const other = conflictLanes([], { land: false, runs: [repair()], recorded: { 'repair-1': 'passed' }, builds: 0, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
   other.p.io.roles = () => ({ coordinator: 'claude:other', po: 'human:po' });
@@ -1911,6 +1916,52 @@ test('repaired for a build, also when a person started the repair: a pump withou
   await other.cycle();
   assert.equal(other.built().length, 0);
   assert.equal(other.p.needs().filter((l) => /still fails the check changed .*hb run hornbook-task --task DH-5/.test(l)).length, 1, other.p.lines.join('\n'));
+});
+
+// DH-3161: the ledger's part (whether the merge still owes its build) is in test/next-step.test.mjs.
+test('repaired for a build whose review found something: accepted findings get one more build, also while the merge still owes one; without them the coordinator is asked once', async () => {
+  for (const [name, { settled, open }, builds, asked] of [
+    ['stopped by its findings only, which were accepted', { settled: true, open: { owed: [{ finding: 'F1' }] } }, 2, 0],
+    ['a check failed too, and the findings were accepted', { open: { owed: [{ finding: 'F1' }] } }, 2, 0],
+    ['a check failed too, and the findings were rejected', { open: { owed: [] } }, 1, 1],
+    ['a check failed too, and only a finding kept from an earlier holder is open', { open: { owed: [{ finding: 'F1', kept: true }] } }, 1, 1],
+  ]) {
+    const { p, runs, cycle, built } = conflictLanes([], { land: false, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], recorded: { 'repair-1': 'passed' }, builds: 1, owes: { run: 'repair-1' }, claims: [['DH-5', ACTOR]] });
+    await cycle();
+    assert.equal(built().length, 1, `${name}: ${p.lines.join('\n')}`);
+    finish(runs.find((r) => r.workflow === 'hornbook-task'));
+    runs.push(run('weighed', 'adjudicate', 'DH-5', 'completed', 5));
+    const status = p.io.status;
+    p.io.status = (id) => ({ ...status(id), open, ...(settled && { repairOwed: null }) });
+    for (let i = 0; i < 3; i++) {
+      await cycle();
+      for (const r of runs) if (r.live) finish(r);
+    }
+    assert.deepEqual([built().length, p.needs().filter((l) => l.includes('hb run hornbook-task --task DH-5')).length], [builds, asked + (builds > 1 ? 1 : 0)], `${name}: ${p.lines.join('\n')}`);
+  }
+});
+
+test('repaired for a build that a person cancelled: a new pump starts none and asks once; one that hb released is started again', async () => {
+  const world = (recorded, more = []) => conflictLanes([], { land: false, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20), run('build-1', 'task', 'DH-5', 'cancelled', 10), ...more],
+    recorded: { 'repair-1': 'passed', ...recorded }, builds: 1, owes: { run: 'repair-1', at: at(15) }, claims: [['DH-5', ACTOR]] });
+  const cancelled = world({});
+  await cancelled.cycle();
+  await cancelled.cycle();
+  assert.equal(cancelled.built().length, 0, cancelled.p.lines.join('\n'));
+  assert.equal(cancelled.p.needs().length, 1, cancelled.p.lines.join('\n'));
+  assert.match(cancelled.p.needs()[0], /DH-5 .*last build build-1 was cancelled.*hb run hornbook-task --task DH-5 --as/);
+  // The interrupted line in the run journal is what hb writes when it releases a run (DH-1972).
+  const freed = world({ 'build-1': 'interrupted' });
+  await freed.cycle();
+  await freed.cycle();
+  assert.deepEqual([freed.built().length, freed.p.needs()], [1, []], freed.p.lines.join('\n'));
+  // Findings accepted after the cancel are a new reason to build.
+  const weighed = world({ weighed: 'passed' }, [run('weighed', 'adjudicate', 'DH-5', 'completed', 5)]);
+  const status = weighed.p.io.status;
+  weighed.p.io.status = (id) => ({ ...status(id), open: { owed: [{ finding: 'F1' }] } });
+  await weighed.cycle();
+  await weighed.cycle();
+  assert.equal(weighed.built().length, 1, weighed.p.lines.join('\n'));
 });
 
 test('repaired for a build under the claim of another actor: one request names the check and the build command, and nothing starts', async () => {
@@ -1975,6 +2026,66 @@ test('repaired, its record refused to the run\'s own supervisor: the pump checks
     assert.equal(rechecks().length, 1, p.lines.join('\n'));
     assert.ok(!open.includes('refused:repair-1'), open.join(' '));
   } finally { removeFolder(dir); }
+});
+
+// DH-3161: while the ledger does not know the outcome of a repair, nobody can tell whether its merge owes a build. Either
+// its record is still being written (the record lock is held), or the ledger refused it.
+const answers = (recorded) => (io) => { const { check } = io; io.check = () => ({ verdict: 'passed', recorded }); return () => { io.check = check; }; };
+for (const [name, hold, cause] of [
+  ['is still being recorded', (io) => { io.recording = () => ({ pid: 9, host: 'host' }); return () => { delete io.recording; }; }],
+  ['was refused its record', answers({ refused: 'the ledger is busy' }), 'the ledger is busy'],
+  // hb run --check then answers without a refused record, and io.recorded leaves the run out as its record is unfinished.
+  ['was refused its delivery', answers({ task: 'DH-5', delivery: { outcome: 'refused', reason: 'DH-5 has no active claim' } }), 'DH-5 has no active claim'],
+]) test(`repaired while the repair ${name}: no landing check and no review request for its task, and the pump goes on once it is recorded`, async () => {
+  const repair = (minutes) => run('repair-1', 'conflict', 'DH-5', 'completed', minutes);
+  const world = (options) => {
+    const w = conflictLanes([], { builds: 1, claims: [['DH-5', ACTOR]], ...options });
+    const { lane } = w.p.io, landed = [];
+    w.p.io.lane = (sub, tasks) => { if (sub === 'prep') landed.push(tasks.join(' ')); return lane(sub, tasks); };
+    return { ...w, landed, release: hold(w.p.io) };
+  };
+  const verify = world({ runs: [repair(20)] });
+  await verify.cycle();
+  verify.release();
+  await verify.cycle();
+  assert.deepEqual(verify.landed, ['DH-1', 'DH-1 DH-5'], verify.p.lines.join('\n'));
+  // A repair of more than a day ago, or one that a later recheck followed, holds nothing back.
+  for (const runs of [[repair(25 * 60)], [repair(20), run('recheck-1', 'recheck', 'DH-5', 'completed', 10)]]) {
+    const old = world({ runs });
+    await old.cycle();
+    assert.deepEqual(old.landed, ['DH-1 DH-5'], old.p.lines.join('\n'));
+  }
+
+  const review = world({ conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [repair(20)] });
+  const { brief } = review.p.io;
+  review.p.io.brief = () => ({ ...brief(), next: [{ id: 'DH-5', stage: 'REVIEW', action: 'review: task branch head is not covered; run hb run hornbook-recheck --task DH-5 --subject code' }] });
+  // After three refused checks a person is asked once, and records the run.
+  for (let i = 0; i < (cause ? 4 : 1); i++) await review.cycle();
+  assert.deepEqual([review.rechecks().length, review.p.needs().filter((l) => l.includes('hornbook-recheck'))], [0, []], review.p.lines.join('\n'));
+  const asked = review.p.needs().filter((l) => l.includes('repair-1'));
+  assert.equal(asked.length, cause ? 1 : 0, review.p.lines.join('\n'));
+  if (cause) assert.ok(asked[0].includes('in 3 checks') && asked[0].includes(cause) && asked[0].includes('hb run --check repair-1'), asked[0]);
+  review.release();
+  if (cause) review.p.io.check('repair-1');
+  await review.cycle();
+  assert.equal(review.rechecks().length, 1, review.p.lines.join('\n'));
+});
+
+test('repaired, and the first check broke off after its verdict line: the pump checks the run a second time before its recheck starts', async () => {
+  const { p, cycle, rechecks } = conflictLanes([], { conflicts: () => [{ task: 'DH-5', at: at(30) }], verify: ['DH-1'], stages: { 'DH-5': 'REVIEW' }, runs: [run('repair-1', 'conflict', 'DH-5', 'completed', 20)], builds: 1, claims: [['DH-5', ACTOR]] });
+  const { check } = p.io;
+  let first = true;
+  p.io.check = (id) => {
+    const out = check(id);
+    if (!first || id !== 'repair-1') return out;
+    first = false;
+    return { status: null, verdict: null, problems: ['the check broke off'] };
+  };
+  await cycle();
+  await cycle();
+  assert.equal(p.calls.filter((c) => c === 'check repair-1').length, 2, p.lines.join('\n'));
+  await cycle();
+  assert.equal(rechecks().length, 1, p.lines.join('\n'));
 });
 
 test('restart: a recheck started after the repair ended keeps a fresh pump from starting another; one started before it does not', async () => {

@@ -1239,9 +1239,14 @@ const NOT_CODE_ROUTE = (id) => `; if the repair is not code, run hb run hornbook
 const REPAIR_ROUTE = (id) => `; repair them with hb run hornbook-task --task ${id} --as <claimant>, whose independent review gives the evidence${NOT_CODE_ROUTE(id)}`;
 export const OWED_REPAIR = 'accepted findings need independent repair evidence';
 
-// What still fails on the repaired merge a task owes a build for (`repairOwed` of the derived status, DH-3149).
-export const failedMergeText = ({ head, check, tests }) => `the repaired merge ${head.slice(0, 12)} still fails ${check ? `the check ${check}` : 'a check whose name hb could not read'}${
-  tests.length ? ` (test files: ${tests.slice(0, 5).join(', ')}${tests.length > 5 ? ` and ${tests.length - 5} more` : ''})` : ''}`;
+// How the last build of a repaired merge ended that did not settle it (`repairOwed.build`, DH-3161).
+export const laterBuildText = ({ run, verdict, undelivered, retry }) => (undelivered
+  ? `build ${run} passed since, but its commits did not reach the task branch${retry ? `; hb run --check ${run} --as <you> tries that again` : ''}`
+  : `build ${run} ended ${verdict} since; hb run --check ${run} --as <you> shows why`);
+// What fails on the repaired merge a task owes a build for (`repairOwed` of the derived status, DH-3149). Once a build of
+// that merge has ended, the merge's failed check is history: that build may have repaired it.
+export const failedMergeText = ({ head, check, tests, build }) => `the repaired merge ${head.slice(0, 12)} ${build ? 'failed' : 'still fails'} ${check ? `the check ${check}` : 'a check whose name hb could not read'}${
+  tests.length ? ` (test files: ${tests.slice(0, 5).join(', ')}${tests.length > 5 ? ` and ${tests.length - 5} more` : ''})` : ''}${build ? `, and ${laterBuildText(build)}` : ''}`;
 const failedMergeReason = (id, owed, claimant) => `${failedMergeText(owed)}; build it again with hb run hornbook-task --task ${id} --as ${claimant ?? '<claimant>'}`;
 
 // A REVIEW task whose only VERIFY gap is a repaired merge that still fails a check or owed repair evidence, with no finding left to weigh: its next step is the repair
@@ -2051,15 +2056,36 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   // DH-3149: a delivered merge that still fails a check owes a build, also when the earlier review covers the merge: while the
   // task branch stands at that commit or only clean merges of the integration branch follow it, as a refresh makes them, and
-  // until a build of the task has passed and been delivered or its work has landed since. Only a branch that can be read
-  // shows where it stands, so the readings from receipts alone leave it out.
+  // until a build has settled it or its work has landed since. Only a branch that can be read shows where it stands, so the
+  // readings from receipts alone leave it out.
+  // DH-3161: only a delivered build that contains the merge settles it, when it passed or when nothing but its own review
+  // findings stopped it, because its checks had passed by then. The newest build that passed or that findings or a check
+  // stopped decides. The commits of one that a check stopped take the merge's place.
+  // A build whose delivery was refused has no head in its receipt: the commit it started from shows whether it is a build of
+  // the merge, and whether its delivery can still be a fast-forward of the task branch. It settles nothing.
   const branchHead = ledgerOnly || historical ? null : gitSha(model, branchRef);
-  const failedMerge = review && branchHead && !verify && !of('direct').length
-    ? last(of('repair-owed', (r) => mergeLine(ask(), { from: r.head, head: branchHead, integrationTip }))) : null;
-  const settledSince = failedMerge && list.some((r) => r.order > failedMerge.order && !ignored.some((x) => x.receipt === r.file)
-    && (r.type === 'verify' || r.type === 'direct' || (r.type === 'run' && ['pass', 'passed'].includes(r.verdict) && r.delivery?.outcome !== 'refused')));
+  const containsCommit = (head, commit) => head === commit || (!!head && ask().isAncestor(commit, head));
+  const passedRun = (r) => ['pass', 'passed'].includes(r.verdict);
+  const undeliveredRun = (r) => r.delivery?.outcome === 'refused';
+  const recordedAfter = (merge) => list.filter((r) => r.order > merge.order && !ignored.some((x) => x.receipt === r.file));
+  const buildsOf = (merge) => recordedAfter(merge).filter((r) => r.type === 'run'
+    && containsCommit(undeliveredRun(r) ? r.checkout_baseline : r.head, merge.head));
+  const follows = (from, head) => !!mergeLine(ask(), { from, head, integrationTip });
+  const standsAt = (merge) => {
+    const heads = [merge.head];
+    for (const r of buildsOf(merge)) if (r.stopCause === 'checks' && !undeliveredRun(r) && (!r.checkout_baseline || heads.some((h) => follows(h, r.checkout_baseline)))) heads.push(r.head);
+    return heads.some((h) => follows(h, branchHead));
+  };
+  const failedMerge = review && branchHead && !verify && !of('direct').length ? last(of('repair-owed', standsAt)) : null;
+  const deciding = failedMerge && buildsOf(failedMerge).findLast((r) => !undeliveredRun(r) && (passedRun(r) || ['findings', 'checks'].includes(r.stopCause)));
+  const settledSince = failedMerge && (recordedAfter(failedMerge).some((r) => r.type === 'verify' || r.type === 'direct')
+    || (!!deciding && deciding.stopCause !== 'checks'));
+  const laterBuild = failedMerge && !settledSince ? buildsOf(failedMerge).at(-1) : null;
+  const undelivered = !!laterBuild && passedRun(laterBuild) && undeliveredRun(laterBuild);
   const repairOwed = failedMerge && !settledSince
-    ? { run: failedMerge.run, head: failedMerge.head, check: failedMerge.check ?? null, tests: failedMerge.tests ?? [], receipt: failedMerge.file, at: failedMerge.at } : null;
+    ? { run: failedMerge.run, head: failedMerge.head, check: failedMerge.check ?? null, tests: failedMerge.tests ?? [], receipt: failedMerge.file, at: failedMerge.at,
+      // A refused delivery can be tried again while the task branch can still move forward to that build's commits.
+      ...(laterBuild && { build: { run: laterBuild.run, verdict: laterBuild.verdict, ...(undelivered && { undelivered, retry: containsCommit(laterBuild.checkout_baseline, branchHead) }) } }) } : null;
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);

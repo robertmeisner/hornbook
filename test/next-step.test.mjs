@@ -9,6 +9,7 @@ import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, n
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
+import { actorOf } from '../src/run-proposal.mjs';
 import { conflictDelivery } from '../src/verdict-recording.mjs';
 import { advance, fixtures, git, ledgerTip, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -163,9 +164,40 @@ function mainGets(r, file) {
 }
 const recordBuild = (r, fields = {}) => task(r.project, ['record', 'DH-1', 'run', '--file',
   writeJsonFile(path.dirname(r.project), 'build.json', { run: 'build-3149', head: r.merge, verdict: 'passed', claimant: 'codex:w1', role: 'implementer', ...fields })], { as: 'codex:w1' });
+// A build whose delivery hb refused: its receipt names the commit it started from and no head or tree of its own.
+const recordUndelivered = (r, fields = {}) => recordBuild(r, { head: null, tree: null, checkout_baseline: r.merge,
+  delivery: { outcome: 'refused', reason: 'the claim could not be read' }, ...fields });
+// One commit of a build on top of the task branch, delivered to it; answers the new head.
+const buildCommits = (r, message = 'work of the build') => {
+  moveBranch(r, () => git(r.project, 'commit', '-q', '--allow-empty', '-m', message));
+  return git(r.project, 'rev-parse', 'origin/hb/task/DH-1');
+};
+// A build that ended blocked and its independent review, in one batch as hb records them (DH-3161).
+const recordReviewed = (r, { run = 'build-3161', head = r.merge, findings = [], ...fields }) => {
+  const common = { task: 'DH-1', run, head, tree: git(r.project, 'rev-parse', `${head}^{tree}`) };
+  task(r.project, ['record-batch', '--file', writeJsonFile(path.dirname(r.project), 'batch.json', { message: 'Record a build', snapshots: [], receipts: [
+    { ...common, type: 'run', node: 'run', actor: actorOf('claude:coord', run), role: 'coordinator', checkout_baseline: r.merge, verdict: 'blocked', claimant: 'codex:w1', implementers: [`archon:${run}:implement`], delivery: { outcome: head === r.merge ? 'unchanged' : 'pushed' }, ...fields },
+    { ...common, type: 'review', node: 'review-r1', actor: actorOf(`archon:${run}:review-r1`, run), role: 'reviewer', base: task(r.project, ['status', 'DH-1', '--json']).batchBaseline, verdict: findings.length ? 'changes' : 'approve', findings },
+  ] })], { as: 'claude:coord' });
+};
 
 for (const [name, change] of [
   ['a build passed on the same commit', (r) => recordBuild(r)],
+  ['a build that contains it passed and was delivered', (r) => recordBuild(r, { head: buildCommits(r), checkout_baseline: r.merge, delivery: { outcome: 'pushed' } })],
+  // DH-3161: other ends with delivered commits leave the new head to its review, as before.
+  ...[['a person cancelled', 'interrupted'], ['an outage stopped', 'provider']].map(([who, stopCause]) => [`${who} a build that had delivered commits`, (r) => {
+    const head = buildCommits(r);
+    recordBuild(r, { head, checkout_baseline: r.merge, verdict: 'blocked', stopCause, delivery: { outcome: 'pushed' } });
+    assert.deepEqual([repairOwed(r.project), stageOf(r.project, 'DH-1')], [undefined, 'REVIEW']);
+    assert.match(r.line(), new RegExp(`review: task branch head ${head.slice(0, 12)} is not covered`));
+    task(r.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(path.dirname(r.project), 'recheck.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+    assert.equal(stageOf(r.project, 'DH-1'), 'VERIFY');
+  }]),
+  ['a commit by hand followed a build that a check stopped', (r) => {
+    recordReviewed(r, { head: buildCommits(r), stopCause: 'checks' });
+    assert.equal(repairOwed(r.project)?.head, r.merge);
+    buildCommits(r, 'repaired by hand');
+  }],
   ['the task branch moved on', (r) => moveBranch(r, () => git(r.project, 'commit', '-q', '--allow-empty', '-m', 'repaired by hand'))],
   ['a later merge of main had a conflict to resolve', (r) => {
     const file = git(r.project, 'diff', '--name-only', 'origin/main', r.merge).split('\n')[0];
@@ -199,10 +231,75 @@ test('a repaired merge still owes its build after a clean refresh of the task br
     moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
     owesBuild(r, `after the merge of ${file}`);
   }
-  recordBuild(r, { delivery: { outcome: 'refused', reason: 'the task branch moved' } });
-  owesBuild(r, 'after a build whose delivery was refused');
+  // DH-3161: a build recorded late whose commits lie before the merge says nothing about the merge.
+  recordBuild(r, { run: 'build-early', head: git(r.project, 'rev-parse', `${r.merge}^1`), delivery: { outcome: 'unchanged' } });
+  owesBuild(r, 'after a passed build without the merge');
+  assert.doesNotMatch(r.next('codex:w1'), /build-early|hb run --check/);
+  recordUndelivered(r, { run: 'build-early-2', checkout_baseline: git(r.project, 'rev-parse', `${r.merge}^1`) });
+  owesBuild(r, 'after a passed build that started before the merge and was not delivered');
+  assert.doesNotMatch(r.next('codex:w1'), /build-early|hb run --check/);
+  recordUndelivered(r);
+  assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project).head], ['REVIEW', r.merge], 'after a build whose delivery was refused');
   recordBuild(r, { delivery: { outcome: 'pushed' } });
   assert.equal(repairOwed(r.project), undefined, 'the same build, delivered');
+});
+
+// DH-3161: what the next step says after a build of the merge that did not settle it.
+test('after a build that a check stopped, the merge still owes its build, and the next step tells the merge\'s failure as history and names the build', () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  const head = buildCommits(r);
+  recordReviewed(r, { head, stopCause: 'checks' });
+  const owes = (when) => {
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project)?.head], ['REVIEW', r.merge], when);
+    for (const said of [r.next('codex:w1'), r.next('claude:coord'), r.line()]) {
+      assert.match(said, /the repaired merge [0-9a-f]{12} failed the check changed \(test files: test\/a\.test\.mjs, test\/b\.test\.mjs\), and build build-3161 ended blocked since; hb run --check build-3161 --as <you> shows why/, when);
+      assert.match(said, /hb run hornbook-task --task DH-1 --as codex:w1/, when);
+      assert.doesNotMatch(said, /still fails|integrate/, when);
+    }
+  };
+  owes('after the build');
+  mainGets(r, 'release-3.txt');
+  moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
+  owes('after a clean refresh');
+});
+
+test('after a passed build whose delivery was refused, that delivery is tried again before a new build, as long as the task branch has not moved', () => {
+  const r = repairedMerge();
+  r.failing();
+  r.record();
+  // A blocked one is told as history and settles nothing either, whatever stopped it.
+  for (const stopCause of ['findings', 'checks']) {
+    recordUndelivered(r, { run: `build-${stopCause}`, verdict: 'blocked', stopCause });
+    assert.deepEqual([stageOf(r.project, 'DH-1'), repairOwed(r.project)?.head], ['REVIEW', r.merge], stopCause);
+    assert.match(r.next('codex:w1'), new RegExp(`build build-${stopCause} ended blocked since`));
+  }
+  recordUndelivered(r);
+  assert.match(r.next('codex:w1'), /build build-3149 passed since[\s\S]*^ *(?:next: )?hb run --check build-3149 --as codex:w1$[\s\S]*hb run hornbook-task --task DH-1 --as codex:w1/m);
+  assert.match(r.line(), /^ *DH-1 REVIEW repair: .*hb run --check build-3149 .*hb run hornbook-task --task DH-1 --as codex:w1/);
+  mainGets(r, 'release-4.txt');
+  moveBranch(r, () => git(r.project, 'merge', '-q', '--no-edit', 'origin/main'));
+  for (const said of [r.next('codex:w1'), r.line()]) {
+    assert.match(said, /build build-3149 passed since/);
+    assert.match(said, /hb run hornbook-task --task DH-1 --as codex:w1/);
+    assert.doesNotMatch(said, /hb run --check/);
+  }
+});
+
+test('a build of a repaired merge stopped by its own review only leaves its findings to decide what comes next, unless a check stopped a later build', () => {
+  // The newest build decides: one that a check stopped before the findings were weighed leaves the build owed.
+  for (const [disposition, later] of [['accepted'], ['rejected'], ['rejected', { run: 'build-later', verdict: 'blocked' }]]) {
+    const r = repairedMerge();
+    r.failing();
+    r.record();
+    recordReviewed(r, { stopCause: 'findings', findings: [{ id: 'F1', severity: 'blocker', text: 'a wrong bound' }] });
+    const receipt = JSON.parse(run(r.project, ['history', '--task', 'DH-1', '--json']).stdout).history.filter((e) => e.type === 'review').at(-1).receipt;
+    if (later) recordReviewed(r, { run: later.run, stopCause: 'checks' });
+    task(r.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(path.dirname(r.project), 'a.json', { subject: 'code', dispositions: [{ receipt, finding: 'F1', disposition, ...(disposition === 'rejected' && { reason: 'the bound is right' }) }] })], { as: 'claude:coord' });
+    assert.deepEqual([repairOwed(r.project)?.build, stageOf(r.project, 'DH-1')], [later, disposition === 'accepted' || later ? 'REVIEW' : 'VERIFY'], disposition);
+    if (disposition === 'accepted') assert.match(r.line(), /repair: hb run hornbook-task --task DH-1 --as codex:w1$/);
+  }
 });
 
 test('a task released while its repaired merge owes a build keeps its review, and the next holder claims it for that build', () => {

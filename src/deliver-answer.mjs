@@ -1,6 +1,7 @@
 // What hb deliver prints for a person (DH-3065): the result document without its two largest parts, and the two plain
 // lines every stop ends with, the outcome and the one next step. --json prints the whole document; the lines stay.
 import { LANE_QUESTION } from '../components/backlog/lib/next-step.mjs';
+import { YES_TOGETHER } from './pump-gather.mjs';
 
 const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
@@ -9,9 +10,9 @@ export const shortResult = ({ status, taskDetails, ...rest }) => rest;
 
 // A next action up to the end of its first command, so the condition before it stays and later steps go; the whole text
 // when it holds no command. A command ends at punctuation before a space, outside quotes and brackets; the three dots of
-// a form (`<task>...`) belong to it.
+// a form (`<task>...`) belong to it. The words about giving every yes at once are no part of one (DH-3161).
 export function firstStep(text) {
-  const all = flat(text);
+  const all = flat(text).replace(YES_TOGETHER, '');
   const at = /(?<![\w"'.-])(?:hb|git|claude|codex) (?=[a-z-])/.exec(all);
   if (!at) return { text: all, command: null };
   let end = at.index, quote = null, open = 0;

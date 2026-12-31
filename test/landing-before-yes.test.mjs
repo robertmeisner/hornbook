@@ -511,12 +511,15 @@ test('the last cycle and a hand-over do not wait for a yes; the new pump checks 
   assert.deepEqual(w.took(), [], text(w));
 });
 
+// DH-3161: what stands after the command when more than one yes is missing.
+const TOGETHER = 'give all of them at once, because a yes for only some can end this landing and repeat its check';
+
 test("the pump's log says that the check runs, then that it has passed, and that only the yes is missing, with the tasks and the command", async () => {
   const w = world();
   w.hold = true;
   const running = new Promise((resolve) => { w.running = resolve; });
   const command = `hb task land-yes DH-1@${head('DH-1')} DH-2@${head('DH-2')} --as ${COORD}`;
-  const said = (state) => w.lines.filter((l) => state.test(l) && l.includes(`only the yes is missing for DH-1 DH-2: ${command}`)).length;
+  const said = (state) => w.lines.filter((l) => state.test(l) && l.includes(`only the yes is missing for DH-1 DH-2: ${command} (${TOGETHER})`)).length;
   const { landing } = await w.begin(0);
   await Promise.race([running, landing]);
   await w.begin(1);
@@ -584,7 +587,7 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
   const status = () => laneStatus(p.project).lines.join('\n');
   const briefed = () => briefText(brief(p.project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: COORD }));
   const command = (...ids) => `hb task land-yes ${ids.map((id) => `${id}@${headOf(p, id)}`).join(' ')} --as ${COORD}`;
-  const both = new RegExp(`has passed and only the yes is missing for DH-1 DH-2: ${command('DH-1', 'DH-2')}`);
+  const both = new RegExp(`has passed and only the yes is missing for DH-1 DH-2: ${command('DH-1', 'DH-2')} \\(${TOGETHER}\\)`);
   for (const said of [status(), briefed()]) {
     assert.match(said, both);
     assert.doesNotMatch(said, /hb lane land/);
@@ -599,6 +602,7 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
   assert.equal(laneStatus(p.project).steps.length, 2);
   yes(p, 'DH-1');
   assert.match(status(), new RegExp(`only the yes is missing for DH-2: ${command('DH-2')}`));
+  for (const said of [status(), briefed()]) assert.doesNotMatch(said, /all of them at once/);
   for (const said of await elsewhere()) assert.match(said, new RegExp(`only the yes is missing for DH-2: ${command('DH-2')}`));
   assert.match(message(() => land(p)), /DH-2 .*yes/);
   assert.equal(originMain(p), main);

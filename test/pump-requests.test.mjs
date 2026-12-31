@@ -216,6 +216,33 @@ test('the request after a completed conflict repair goes when it is dealt with b
   }
 });
 
+// DH-3151, DH-3161: the ledger refused the record of a repair three times, and a person records it after all.
+test('the request about a repair that was not recorded goes once a person recorded it, and the same pump starts what comes next', async () => {
+  for (const [next, over, expected] of [
+    ['recheck', { status: () => ({ stage: 'REVIEW', condition: null }), verifying: () => [] }, 'hornbook-recheck DH-2'],
+    ['build', owes(() => COORD), 'hornbook-task DH-2'],
+  ]) {
+    const { project } = fixture();
+    const runs = [], started = [], seen = [], recorded = new Map();
+    const refused = () => open(project).filter(([, text]) => text.includes('run repair-1 of DH-2 was not recorded in 3 checks')).length;
+    const io = repaired(project, 'completed', runs, {
+      ...over, recorded: () => new Map(recorded), check: () => ({ verdict: 'passed', recorded: { refused: 'the ledger is busy' } }),
+      start: (workflow, task) => {
+        started.push(`${workflow} ${task}`);
+        runs.push({ id: 'next-1', workflow, task, status: 'running', live: true, stale: false, started: Date.now(), ended: Date.now() });
+        return { run: 'next-1' };
+      },
+    });
+    // The ledger holds the record of a build only once the run is recorded.
+    if (next === 'build') io.status = () => ({ ...over.status(), ...(!recorded.size && { repairOwed: null }) });
+    if (next === 'build') io.brief = () => ({ ...over.brief(), ...(!recorded.size && { next: [] }) });
+    const look = () => { seen.push([refused(), started.length]); };
+    const lines = await pump(project, io, [() => {}, () => {}, look, () => { look(); recorded.set('repair-1', 'passed'); }, look, look], { builds: 1 });
+    assert.deepEqual(seen, [[1, 0], [1, 0], [0, 1], [0, 1]], `${next}: ${lines.join('\n')}`);
+    assert.deepEqual(started, [expected]);
+  }
+});
+
 // A landing whose one lane of both tasks fails its check: the pump says so once and holds both. The facts a said-once
 // request compares come from the real ledger, so real receipts decide what closes it.
 const failedLane = (project, runs) => {

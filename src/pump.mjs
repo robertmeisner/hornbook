@@ -472,8 +472,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // A check that recorded nothing may still have written the run's verdict line: this pump reads the run as not recorded.
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
   // DH-3151: so does a conflict repair that io.recorded lists, as it leaves out one whose own record says it is unfinished.
-  for (const id of refused.keys()) {
-    if (recorded.has(id) && runs.find((r) => r.id === id)?.workflow === CONFLICT_RUN) { refused.delete(id); requests.settle([`refused:${id}`]); }
+  for (const [id, times] of refused) {
+    if (times >= RECORD_CHECKS && recorded.has(id) && runs.find((r) => r.id === id)?.workflow === CONFLICT_RUN) { refused.delete(id); requests.settle([`refused:${id}`]); }
     else if (recorded.get(id) !== 'retired') recorded.delete(id);
   }
   const of = (r) => (r.task ? ` of ${r.task}` : '');
@@ -569,13 +569,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // A check that failed while the lock was taken between the look above and the check counts no try.
     if (out?.status === null && !out.recorded?.refused && beingRecorded(r)) { memo.tried.delete(`check:${r.id}`); continue; }
     // hb run --check prints a verdict also when nothing reached the ledger: its receipts write was refused, or the
-    // check threw and hb printed its error summary, the only answer whose status is null.
-    const cause = out?.recorded?.refused ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
+    // check threw and hb printed its error summary, the only answer whose status is null. A conflict repair whose merge
+    // did not reach the task branch stays unrecorded as well (DH-3161).
+    const delivery = r.workflow === CONFLICT_RUN && out?.recorded?.delivery?.outcome === 'refused' ? `its merge did not reach the task branch: ${String(out.recorded.delivery.reason).split('; fix the cause and retry')[0]}` : null;
+    const cause = out?.recorded?.refused ?? delivery ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
     if (cause && olderRoute(r, cause)) continue;
     if (cause) {
       const n = (refused.get(r.id) ?? 0) + 1, why = String(cause).slice(0, 200);
       refused.set(r.id, n);
-      say(`not recorded ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out.verdict ?? 'no verdict'}; ${out.recorded?.refused ? 'its recording was refused' : 'its check failed'} (${why})${n < RECORD_CHECKS ? '; this pump checks it again next cycle' : ''}`);
+      say(`not recorded ${r.task ?? 'run'} ${r.workflow} ${r.id.slice(0, 8)}: ${out.verdict ?? 'no verdict'}; ${out.recorded?.refused ? 'its recording was refused' : delivery ? 'its delivery was refused' : 'its check failed'} (${why})${n < RECORD_CHECKS ? '; this pump checks it again next cycle' : ''}`);
       if (n < RECORD_CHECKS) memo.tried.delete(`check:${r.id}`);
       else needOnce([r.task], `refused:${r.id}`, `run ${r.id}${of(r)} was not recorded in ${RECORD_CHECKS} checks (${why}); fix the cause, then run hb run --check ${r.id} --as ${actor}`);
       continue;
@@ -657,6 +659,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
   const released = (r) => r.status === 'cancelled' && interrupted.has(r.id);
   const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && (r.status !== 'cancelled' || released(r)) && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
+  // A task whose finished conflict repair is not recorded yet: nobody can tell whether its merge owes a build, so its landing
+  // and its review wait, until a later build or recheck of it starts or a day has passed (DH-3161).
+  const unrecordedRepair = (task) => {
+    const r = last(CONFLICT_RUN, task);
+    return r?.status === 'completed' && !recorded.has(r.id) && now - r.ended <= RECENT_MS
+      && !['hornbook-recheck', 'hornbook-task'].some((w) => last(w, task)?.started >= r.ended);
+  };
   const conflicts = new Set();
   // A landing can request a repair while another cycle is launching a job.
   const launch = async (dispatch) => {
@@ -1106,17 +1115,25 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // that still fails a check, gets its repair build, once per pump or failed merge, within the build limit and only when
     // no build of it started since its last adjudication or that merge's record (DH-1705, DH-3149). A repair build that
     // ended keeps the last-build line below, the existing failure handling.
-    const owed = n.action?.startsWith('repair:') ? readStatus(n.id)?.repairOwed : null;
+    // DH-3161: a merge that still owes its build gets one more once findings of the build were accepted, and again when hb
+    // released that build; a build that a person cancelled since is theirs to start again.
+    const status = n.action?.startsWith('repair:') ? readStatus(n.id) : null, owed = status?.repairOwed;
+    let cancelled = null;
     if (n.stage === 'REVIEW' && n.action?.startsWith('repair:') && holders.get(n.id) === actor) {
-      const build = last('hornbook-task', n.id), weighed = last('hornbook-adjudicate', n.id), key = `repair:${n.id}:${owed?.run ?? ''}`;
-      if ((!build || weighed?.started > build.started || Date.parse(owed?.at) > build.started) && !memo.tried.has(key)) {
+      const build = last('hornbook-task', n.id), adjudicated = last('hornbook-adjudicate', n.id), recordedAt = Date.parse(owed?.at);
+      const weighed = !owed || status.open?.owed?.some((f) => !f.kept) ? adjudicated?.started : undefined;
+      cancelled = owed && runs.find((r) => r.workflow === 'hornbook-task' && r.task === n.id && r.status === 'cancelled' && !released(r)
+        && r.started >= recordedAt && !(weighed > r.started) && !(build?.started > r.started));
+      const again = weighed > build?.started ? adjudicated.id : !build || recordedAt > build.started ? '' : owed && released(build) ? build.id : null;
+      const key = `repair:${n.id}:${owed ? `${owed.run}:${again}` : ''}`;
+      if (again !== null && !cancelled && !memo.tried.has(key)) {
         if (buildFree(n.id) && mine(n.id, 'its repair build') && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
           once(key);
           const result = await started(owed ? `repair build (${failedMergeText(owed)})` : 'repair build', 'hornbook-task', n.id);
           if (result === true) continue;
           // A paced, deferred or waiting start is tried again in a later cycle; a refused one has said its line.
           if (result !== false) { memo.tried.delete(key); continue; }
-        } else if (owed && holdsRole(n.id)) continue; // it waits for a place or the end of a hold, and nobody is asked
+        } else if (owed && (economy || builds > 0) && holdsRole(n.id)) continue; // it waits for a place or the end of a hold, and nobody is asked
       }
     }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
@@ -1173,9 +1190,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         }
       }
     }
+    if (n.stage === 'REVIEW' && n.action?.startsWith('review:') && unrecordedRepair(n.id)) continue;
     // A REVIEW task with a completed conflict repair is asked after repairConflicts(), which may start its recheck (DH-2147).
     if (n.stage === 'REVIEW' && !build && !owed && last(CONFLICT_RUN, n.id)?.status === 'completed') { afterRepairs.push(n); continue; }
-    ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:${build?.id ?? ''}${owed ? `:${holders.get(n.id)}` : ''}`, `${n.id} is ${n.stage}${owed ? `, because ${failedMergeText(owed)}` : ''}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
+    ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:${(cancelled || build)?.id ?? ''}${owed ? `:${holders.get(n.id)}` : ''}`,
+      // The action itself holds the reason once a build of the merge has ended.
+      `${n.id} is ${n.stage}${owed && !n.action.includes(failedMergeText(owed)) ? `, because ${failedMergeText(owed)}` : ''}${
+        cancelled ? ` and its last build ${cancelled.id.slice(0, 8)} was cancelled` : build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
   // Under the ledger setting pumpConfirm, an adjudication that accepts and defers no finding needs no judgement: when
@@ -1776,7 +1797,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     for (const row of [...verifying].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))) {
       const { id, condition } = row;
       // A paused task cannot be rechecked and waits by definition, so it joins no lane until it is resumed (DH-1338).
-      if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
+      if (set.length >= size || busy(id) || condition === 'PAUSED' || unrecordedRepair(id)) continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
         const newYes = held.yes !== undefined && row.landYes?.commit === held.head && row.landYes.at !== held.yes;

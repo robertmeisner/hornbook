@@ -155,7 +155,13 @@ function nextAction(model, t, d, wait) {
   if (d.stage === 'REVIEW') {
     // A claimed task owing only repair evidence for accepted findings, or a build of a merge that still fails a check, gets
     // its repair build (DH-1705, DH-3149).
-    if (d.claim && repairDue(d)) return `repair: hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`;
+    if (d.claim && repairDue(d)) {
+      const build = `hb run hornbook-task --task ${id} --as ${d.claim.actor.id}`, later = d.repairOwed?.build;
+      if (!later) return `repair: ${build}`;
+      // What a build of the merge left behind is said with the command, and a delivery to try again before it (DH-3161).
+      const history = failedMergeText(d.repairOwed);
+      return later.retry ? `repair: ${history}; if that is refused too, ${build}` : `repair: ${build} (${history})`;
+    }
     if (!d.claim && repairNext(d)) return `claim: hb task claim ${id} --as <you> (${d.repairOwed ? failedMergeText(d.repairOwed) : 'accepted findings to repair'})`;
     // Findings kept over a change of hands were weighed already: they wait for the build and its review (DH-3060).
     if (d.open.code.length || d.open.owed.some((f) => !f.kept)) return `adjudicate: hb run hornbook-adjudicate --task ${id} --subject code --as <coordinator>`;

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { statePath } from '../src/names.mjs';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { ledgerPush } from './lock-race.mjs';
-import { advance, clone, fixtures, git, importCommits, ledgerTip, makeReady, refine, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, fixtures, git, importCommits, ledgerTip, link, makeReady, refine, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0',
   GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
@@ -15,15 +15,26 @@ const args = ['rejoin', '--trusted-source', 'isolated', '--trusted-destination',
 const preview = p => task(p.project, args, { as, cli: true });
 const apply = digest => [...args, '--confirm', digest];
 const offered = p => task(p.project, ['next', '--parallel', '1', '--json'], { as: 'codex:w1' }).tasks;
+// Writes the stage `status` into the cards of `ids`, as an older release leaves them: in a commit with hb's own message.
+function setCards(repo, ids, status) {
+  const files = git(repo, 'ls-tree', '-r', '--name-only', 'hb/backlog', '--', 'tasks').split('\n').filter((file) => ids.includes(/^tasks\/(dh-\d+) /.exec(file)?.[1].toUpperCase()));
+  assert.equal(files.length, ids.length);
+  importCommits(repo, 'refs/heads/hb/backlog', [{ message: git(repo, 'log', '-1', '--format=%B', 'hb/backlog'), files: Object.fromEntries(files.map((file) => [file, git(repo, 'show', 'hb/backlog:' + file).replace(/^status: .*$/m, 'status: ' + status) + '\n'])) }]);
+}
+// DH-4 and DH-5 are finished, and so is DH-6, the parent of DH-5. The cards of DH-4 and DH-6 are stale.
 const common = () => snapshot('rejoin-base', () => {
-  const p = fixtures.tasks(4);
+  const p = fixtures.tasks(6);
   const { project } = p;
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
-  makeReady(project, 'DH-4');
-  task(project, ['claim', 'DH-4'], { as: 'codex:w1' });
-  advance(project, 'DH-4', 'DONE');
+  for (const id of ['DH-4', 'DH-5']) {
+    makeReady(project, id);
+    task(project, ['claim', id], { as: 'codex:w1' });
+    advance(project, id, 'DONE');
+  }
+  assert.equal(link(project, 'DH-5', 'DH-6').status, 0);
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   advance(project, 'DH-2', 'VERIFY');
+  setCards(p.remote, ['DH-4', 'DH-6'], 'READY');
   return p;
 });
 
@@ -69,9 +80,10 @@ const FAULTS = {
   'DH-5': 'invalid or incomplete counted verification and acceptance', // a check that timed out and failed with exit code 0
   'DH-6': 'decision requires shared owner authority', // its owner stands only in the isolated copy's role default
   'DH-7': 'isolated rejection conflicts with shared acceptance',
+  'DH-8': 'completed card without acceptance evidence', // set to DONE by hand
 };
 function faultyPair() {
-  const p = fixtures.tasks(7);
+  const p = fixtures.tasks(8);
   const { project, root } = p;
   const start = (dir, id, stage) => { task(dir, ['claim', id], { as: 'codex:w1' }); advance(dir, id, stage); };
   task(project, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
@@ -109,6 +121,8 @@ function faultyPair() {
   start(other, 'DH-6', 'ACCEPTANCE');
   task(other, ['accept', 'DH-6', '--channel', 'test'], { as: 'human:other' });
 
+  setCards(source, ['DH-8'], 'DONE');
+
   for (const id of ['DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-7']) advance(project, id, 'DONE');
   bringCode(project, ['DH-1', 'DH-6']);
   return { ...p, source, other };
@@ -116,11 +130,18 @@ function faultyPair() {
 
 test('preview, preservation and completion on diverged private ledgers', () => {
   const p = pair();
-  const authorization = writeJsonFile(p.root, 'handover.json', {
-    owner: 'human:robert', delegate: 'codex:new', roles: ['coordinator'], tasks: ['DH-4'],
-    words: 'Appoint codex:new as coordinator for DH-4.', source: 'fixture chat',
-  });
-  task(p.other, ['handover', 'DH-4', '--authorization', authorization], { as: 'codex:new' });
+  // The isolated copy's own writes set the stale cards of finished tasks right again; an older release leaves the parent's.
+  const right = (repo) => ['dh-4', 'dh-6'].map((id) => /^status: (\w+)$/m.exec(git(repo, 'grep', '-h', '^status:', 'hb/backlog', '--', 'tasks/' + id + ' *'))[1]);
+  setCards(p.source, ['DH-6'], 'DONE');
+  assert.deepEqual(right(p.source), ['DONE', 'DONE']);
+  assert.deepEqual(preview(p).blocked, []);
+  for (const id of ['DH-4', 'DH-6']) {
+    const authorization = writeJsonFile(p.root, 'handover.json', {
+      owner: 'human:robert', delegate: 'codex:new', roles: ['coordinator'], tasks: [id],
+      words: 'Appoint codex:new as coordinator for ' + id + '.', source: 'fixture chat',
+    });
+    task(p.other, ['handover', id, '--authorization', authorization], { as: 'codex:new' });
+  }
   const before = ledgerTip(p.remote), source = ledgerTip(p.source);
   assert.match(JSON.stringify(offered(p)), /DH-1/);
   const plan = preview(p);
@@ -135,6 +156,7 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   assert.match(plan.omitted.join(), /DH-3.*claim/);
   assert.match(plan.omitted.join(), /optimisation/);
   assert.match(plan.omitted.join(), /DH-4: .*grant/);
+  assert.match(plan.omitted.join(), /DH-6: .*grant/);
   assert.equal(ledgerTip(p.remote), before);
   task(p.project, apply(plan.digest), { as, cli: true });
   const after = ledgerTip(p.remote);

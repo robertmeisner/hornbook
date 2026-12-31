@@ -924,11 +924,37 @@ test('an update goes through although finished tasks wait for a repair, and thei
   const read = () => { const now = cards(); return Object.fromEntries(Object.keys(shown).map((id) => [id, now[id]])); };
   task(p, ['new', 'Another task'], { as: 'claude:coord', cli: true });
   assert.deepEqual(read(), shown);
-  const files = git(remote, 'ls-tree', '-r', '--name-only', 'hb/backlog', '--', 'tasks').split('\n').filter((file) => /^tasks\/dh-[23] /.test(file));
-  importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(files.map((file) => [file, git(remote, 'show', 'hb/backlog:' + file).replace(/^status: .*$/m, 'status: READY') + '\n'])), message: 'an old release writes' }]);
-  assert.equal(read()['DH-2'], 'READY');
-  task(p, ['new', 'One more task'], { as: 'claude:coord', cli: true });
-  assert.deepEqual(read(), shown);
+  const setBack = (ids) => {
+    const files = git(remote, 'ls-tree', '-r', '--name-only', 'hb/backlog', '--', 'tasks').split('\n').filter((file) => ids.includes(/^tasks\/(dh-\d+) /.exec(file)?.[1].toUpperCase()));
+    importCommits(remote, 'refs/heads/hb/backlog', [{ files: Object.fromEntries(files.map((file) => [file, git(remote, 'show', 'hb/backlog:' + file).replace(/^status: .*$/m, 'status: READY') + '\n'])), message: 'an old release writes' }]);
+    for (const id of ids) assert.equal(cards()[id], 'READY');
+  };
+  // The parent alone too: it has no finishing receipt of its own.
+  for (const ids of [['DH-2', 'DH-3'], ['DH-7']]) {
+    setBack(ids);
+    task(p, ['new', 'One more task'], { as: 'claude:coord', cli: true });
+    assert.deepEqual(read(), shown, ids.join());
+  }
+
+  // DH-8 finished on top of DH-9, which was sent back and now depends on DH-8: a circle whose finished card is read first.
+  refine(p, 'DH-9', 'claude:coord');
+  direct('DH-9');
+  refine(p, 'DH-8', 'claude:coord', { dependencies: '[DH-9]' });
+  direct('DH-8');
+  accepted('DH-8');
+  task(p, ['reject', 'DH-9', '--to', 'REFINING', '--reason', 'broken', '--channel', 'chat: no'], { as: 'human:robert' });
+  refine(p, 'DH-9', 'claude:coord', { dependencies: '[DH-8]' });
+  makeReady(p, 'DH-9');
+  task(p, ['claim', 'DH-9'], { as: 'codex:w1' });
+  setBack(['DH-8']);
+  const { status, stderr } = run(p, ['accept', 'DH-8', '--channel', 'chat'], { as: 'claude:coord' });
+  assert.equal(status, 1);
+  assert.match(stderr, /refused: this write would move DH-8 from DONE to ACCEPTANCE/);
+  for (const stale of [['DH-8'], ['DH-8', 'DH-9']]) {
+    setBack(stale);
+    task(p, ['heartbeat', 'DH-9'], { as: 'codex:w1' });
+    assert.deepEqual([cards()['DH-8'], cards()['DH-9']], ['DONE', 'IMPLEMENTING'], stale.join());
+  }
 });
 
 test('an upgrade never opens a finished task again, whatever is accepted', async () => {

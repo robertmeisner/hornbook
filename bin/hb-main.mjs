@@ -364,13 +364,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     let provenance;
     try { if (!file) throw new Error('no artifacts folder'); provenance = JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch {
-      // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
-      // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
       // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for good.
       const j = TERMINAL_RUN.includes(detail.status) && !launchFailureOf(detail) && landingOf(project, id);
       if (j && beforeIntent(j)) {
         try { const bound = pinned(j); if (bound.release.id === j.release) return { bound, detail, query }; } catch { /* the refusal below stands */ }
       }
+      // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
+      // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
       // An ended run's error carries the detail too, so --check and --wait can record a launch failure (DH-1128).
       throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
     }

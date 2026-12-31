@@ -69,14 +69,43 @@ export const engineTag = (version) => `v${version}`;
 // and hb reads them for run pages, costs, metrics and evidence (DH-1802). So a 0.18.0 or later home gets
 // `retention.days: false`, and a home whose config.yaml already sets a top-level `retention:` keeps its owner's choice.
 // The file is replaced as a whole, so no other command reads half of it. Where that cannot be done (a folder without the
-// right to write, a single file mounted into a container, another owner's file, a device), the lines are added to its end.
+// right to write, a single file mounted into a container, another owner's file, a device) or would part a file from its
+// second name (a hard link), the lines are added to its end. A full disk stops the setup and leaves the file as it was (DH-3177).
 // shortcut: a line match, since hb has no YAML parser; upgrade if hb ever writes other keys into this file.
+// shortcut: a replaced file loses its access list (ACL), which Node cannot read; add the lines to such a file if someone needs it.
 const RETENTION_ENGINE = '0.18.0';
+const DISK_FULL = ['ENOSPC', 'EDQUOT'];
 export function keepRunRecords(home, version) {
   if (!version || compareVersions(version, RETENTION_ENGINE) < 0) return false;
   const file = path.join(home, 'config.yaml');
-  let bytes = null;
+  const { stat, bytes, lines } = readConfig(file);
+  if (!lines) return false;
+  if (!stat || (stat.isFile() && !(stat.nlink > 1))) {
+    try {
+      placeWhole([{ file: linkTarget(file), bytes: Buffer.concat([bytes ?? Buffer.alloc(0), lines]), mode: stat && stat.mode & 0o777, owner: stat }]);
+      return true;
+    } catch (e) {
+      if (DISK_FULL.includes(e.code)) throw cannotWrite(file, e);
+    }
+  }
+  const now = readConfig(file); // a replacement can be done although it answered with an error
+  if (!now.lines) return true;
+  try { fs.appendFileSync(file, now.lines); } catch (e) {
+    // Half a line would count as the owner's own setting from then on.
+    if (DISK_FULL.includes(e.code)) {
+      if (now.bytes) fs.truncateSync(file, now.bytes.length);
+      else if (fs.existsSync(file)) fs.rmSync(linkTarget(file));
+    }
+    throw cannotWrite(file, e);
+  }
+  return true;
+}
+const cannotWrite = (file, e) => new Error(`cannot write Archon config ${file}: ${e.message}`, { cause: e });
+
+// A home's config.yaml, neither `stat` nor `bytes` when it is missing, and the retention lines it lacks: null when it sets them.
+function readConfig(file) {
   let stat;
+  let bytes = null;
   try {
     stat = fs.statSync(file);
     if (stat.isFIFO()) throw new Error('it is a named pipe'); // reading one waits for ever
@@ -85,16 +114,8 @@ export function keepRunRecords(home, version) {
     if (e.code !== 'ENOENT') throw new Error(`cannot read Archon config ${file}: ${e.message}`);
   }
   const text = textOf(bytes);
-  if (/^retention[ \t]*:/m.test(text)) return false;
-  const lines = Buffer.from(`${text && !text.endsWith('\n') ? '\n' : ''}retention:\n  days: false\n`);
-  if (!stat || stat.isFile()) {
-    try {
-      placeWhole([{ file: linkTarget(file), bytes: Buffer.concat([bytes ?? Buffer.alloc(0), lines]), mode: stat && stat.mode & 0o777, owner: stat }]);
-      return true;
-    } catch { /* added below, which also tells why when that fails too */ }
-  }
-  fs.appendFileSync(file, lines);
-  return true;
+  const lines = /^retention[ \t]*:/m.test(text) ? null : Buffer.from(`${text && !text.endsWith('\n') ? '\n' : ''}retention:\n  days: false\n`);
+  return { stat, bytes, lines };
 }
 
 // The two files a person writes in an engine's home: a key, and Archon's own settings.
@@ -160,26 +181,52 @@ export function dropCopies(home, gone) {
 // What a person set in one of these files: its lines without blank ones, comments and the lines keepRunRecords writes.
 const settingsOf = (bytes) => textOf(bytes).replace(/^retention:\r?\n  days: false\r?$/m, '').split(/\r?\n/).filter((line) => !/^\s*(?:#|$)/.test(line)).join('\n');
 
+// Whether a version was set up on this computer (DH-3177): its home holds a provider receipt or one of the person's files. A
+// home alone proves nothing, because an engine makes one also to read runs. The legacy base may belong to an Archon used
+// without hb, so only a receipt of that version counts there. What hb cannot tell counts as set up, so nobody's key is passed
+// over without a word: a home it may not enter, a link that leads nowhere, a damaged receipt.
+export function setUpHere(version) {
+  const home = engineHome(version);
+  const entry = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+  try {
+    if (entry(home)) fs.statSync(home); // throws for a link that leads nowhere
+    const receipts = providerReceipts(home);
+    if (isLegacyEngine(version)) return receipts.some((r) => r.tag === engineTag(LEGACY_ENGINE));
+    return receipts.length > 0 || PERSON_FILES.some((name) => entry(path.join(home, name)));
+  } catch { return true; }
+}
+
+// The newest version older than `version` that was set up on this computer.
+function newestOlder(version) {
+  let names;
+  try { names = fs.readdirSync(path.join(archonBase(), ENGINE_DIR)); } catch { return null; }
+  return names.filter((name) => /^\d+\.\d+\.\d+$/.test(name) && compareVersions(name, version) < 0 && setUpHere(name))
+    .sort((a, b) => compareVersions(b, a))[0] ?? null;
+}
+
 // Every engine has a home of its own, so a key or setting of the person would stop counting at an update (DH-3169). The
 // first setup of a home, while it has no provider, takes over what it lacks of these files from the home of the last engine
 // the project used on this computer (`before`), also when that holds neither; a newer engine's or the legacy base gives
-// nothing, so no key of another project comes in (DH-3172). Only when the project names no such engine it is the newest
-// older engine's home. A home in use gets nothing later: a key would change which account pays. Both files are read before
-// anything is written, so one that cannot be read stops the setup and the same command tries it again. Returns the
-// names and the old home, never a content. The legacy base may belong to an Archon used without hb and is left alone.
+// nothing, so no key of another project comes in (DH-3172). Only when the project names no such engine it is the home of
+// the newest older engine that was set up here. A home in use gets nothing later: a key would change which account pays.
+// Both files are read before anything is written, so one that cannot be read stops the setup and the same command tries it
+// again. Returns the names and the old home, never a content. The legacy base may belong to an Archon used without hb and is
+// left alone.
 export function takeOverSettings(home, version, before = null) {
   if (isLegacyEngine(version) || providerReceipts(home).length) return null;
   if (before && (isLegacyEngine(before) || compareVersions(before, version) > 0)) return null;
-  const from = before ? engineHome(before) : engineHomes()
-    .filter((h) => path.basename(path.dirname(h.home)) === ENGINE_DIR && /^\d+\.\d+\.\d+$/.test(h.version) && compareVersions(h.version, version) < 0)
-    .sort((a, b) => compareVersions(b.version, a.version))[0]?.home;
-  if (!from) return null;
+  const used = before ?? newestOlder(version);
+  if (!used) return null;
+  const from = engineHome(used);
   const files = [];
   for (const name of PERSON_FILES) {
     if (fs.lstatSync(path.join(home, name), { throwIfNoEntry: false })) continue;
     const file = path.join(from, name);
     let bytes;
-    try { bytes = readPersonFile(file); } catch (e) {
+    try {
+      fs.statSync(from); // a home that is a link and leads nowhere is not one without these files
+      bytes = readPersonFile(file);
+    } catch (e) {
       throw new Error(`cannot read ${file}, which hb takes over into the new engine folder ${home}: ${e.message}. Nothing was changed there; make the file readable, or move it away if you no longer need it, then run the same command again`, { cause: e });
     }
     if (settingsOf(bytes)) files.push({ name, file: path.join(home, name), bytes, mode: 0o600 });

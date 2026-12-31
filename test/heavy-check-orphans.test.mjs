@@ -13,15 +13,18 @@ const linux = { skip: process.platform !== 'linux' };
 const term = [10000, 103, 'SIGTERM'];
 const kill = [15000, 103, 'SIGKILL'];
 
-function observe(change, at) {
+// `capped` is a landing that the landing cap holds back: the limit, the leftover's place and the living checks' kinds by place;
+// `pause` is the poll at which the leftover's record cannot be read, so its place does not count toward the cap.
+function observe(change, at, capped) {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-orphans-'));
-  const slot = change === 'other slot' ? 2 : 1;
-  const env = { HB_HOME: home, HB_TEST_PROC_ROOT: path.join(home, 'proc'), HB_HEAVY_CHECKS: String(slot) };
+  const other = change === 'other slot';
+  const slot = capped?.slot ?? (other ? 2 : 1);
+  const env = { HB_HOME: home, HB_TEST_PROC_ROOT: path.join(home, 'proc'), HB_HEAVY_CHECKS: String(capped?.limit ?? slot) };
   const file = path.join(lockDirectory(env), slotName(slot));
   const first = path.join(lockDirectory(env), slotName(1));
   const custody = randomBytes(16).toString('hex');
   const meta = { version: 2, slot, custody, released: true, run: 'old', project: 'p',
-    pid: 101, start: 1, supervisor: { pid: 102, start: 2 } };
+    pid: 101, start: 1, supervisor: { pid: 102, start: 2 }, ...(capped && { kind: 'lane' }) };
   const stat = start => `103 (node) S 1 ${'0 '.repeat(17)}${start}`;
   const marker = `HB_HEAVY_CUSTODY=${custody}\0`;
   const signals = [];
@@ -31,8 +34,16 @@ function observe(change, at) {
   const guarded = () => now >= at && fs.existsSync(file + '.custody-reclaim');
   try {
     fs.mkdirSync(lockDirectory(env), { recursive: true });
-    if (slot === 2) fs.writeFileSync(first, JSON.stringify({ ...meta, slot: 1, start: null, released: false }));
+    if (other) fs.writeFileSync(first, JSON.stringify({ ...meta, slot: 1, start: null, released: false }));
     fs.writeFileSync(file, JSON.stringify(meta));
+    // Each living check has a marked helper of its own, which must never get a signal.
+    for (const [n, kind] of Object.entries(capped?.living ?? {})) {
+      const pid = 200 + Number(n), token = randomBytes(16).toString('hex'), folder = path.join(env.HB_TEST_PROC_ROOT, String(pid));
+      fs.writeFileSync(path.join(lockDirectory(env), slotName(n)), JSON.stringify({ ...meta, slot: Number(n), custody: token, released: false, run: 'living', kind, pid: 106, start: 6 }));
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, 'stat'), stat(7).replace('103', String(pid)));
+      fs.writeFileSync(path.join(folder, 'environ'), `HB_HEAVY_CUSTODY=${token}\0`);
+    }
     const helper = path.join(env.HB_TEST_PROC_ROOT, '103');
     fs.mkdirSync(helper, { recursive: true });
     fs.writeFileSync(path.join(helper, 'stat'), stat(3));
@@ -45,7 +56,7 @@ function observe(change, at) {
     Atomics.wait = () => {
       if (now >= 15000) throw new Error('end of observation');
       now += 1000;
-      if (slot === 2 && now === 11000) fs.unlinkSync(first);
+      if (other && now === 11000) fs.unlinkSync(first);
       if (change === 'new helper' && now === 5000) {
         const late = path.join(env.HB_TEST_PROC_ROOT, '105');
         fs.mkdirSync(late);
@@ -55,11 +66,14 @@ function observe(change, at) {
     };
     process.kill = (pid, signal) => {
       if (signal !== 0) { signals.push([now, pid, signal]); return true; }
+      if (pid === 106) return true;
       if (guarded() && ((change?.endsWith('holder') && pid === 101) || (change?.endsWith('supervisor') && pid === 102))) return true;
       throw Object.assign(new Error('gone'), { code: 'ESRCH' });
     };
     fs.readFileSync = (name, ...args) => {
       if (name === file && guarded() && change === 'lock') return JSON.stringify({ ...meta, run: 'new' });
+      if (name === file && capped && now === capped.pause) throw Object.assign(new Error('unreadable'), { code: 'EIO' });
+      if (name === '/proc/106/stat') return stat(6);
       if (name === '/proc/105/stat') return stat(5).replace('103', '105');
       if (name === '/proc/105/environ') return Buffer.from(marker);
       if (name === '/proc/104/environ') throw new Error('unreadable');
@@ -76,14 +90,14 @@ function observe(change, at) {
       }
       return readFileSync(name, ...args);
     };
-    if (slot === 2) {
+    if (other) {
       const lines = [];
       const holder = acquireHeavyCheckSync({ env, short: true, log: line => lines.push(line) });
       assert.equal(holder.slot, 1);
       assert.deepEqual(signals, [term]);
       return lines.filter(line => line.includes('cleanup'));
     }
-    assert.throws(() => acquireHeavyCheckSync({ env, log() {} }), /end of observation/);
+    assert.throws(() => acquireHeavyCheckSync({ env, log() {}, ...(capped && { kind: 'landing' }) }), /end of observation/);
     return signals;
   } finally {
     fs.readFileSync = readFileSync;
@@ -111,6 +125,16 @@ test('host reports cleanup of slot 2 even when slot 1 opens first', linux, () =>
 
 test('a helper born during grace receives SIGTERM alongside the original helper', linux, () => {
   assert.deepEqual(observe('new helper'), [term, [10000, 105, 'SIGTERM'], kill, [15000, 105, 'SIGKILL']]);
+});
+
+test('a landing held back by the landing cap ends the leftovers in the places that hold it back', linux, async (t) => {
+  const late = [[13000, 103, 'SIGTERM']];
+  for (const [name, capped, expected] of [
+    ['only a leftover holds it back', { limit: 3, slot: 1 }, [term, kill]],
+    ['a living landing holds it back too', { limit: 4, slot: 2, living: { 1: 'landing' } }, [term, kill]],
+    ['the cap was free for one poll', { limit: 3, slot: 4, living: { 1: 'build', 2: 'build' }, pause: 2000 }, late],
+    ['the place did not count for one poll while others kept the cap full', { limit: 4, slot: 3, living: { 1: 'landing', 2: 'landing' }, pause: 2000 }, late],
+  ]) await t.test(name, () => assert.deepEqual(observe(undefined, undefined, capped), expected));
 });
 
 // DH-2695: newer kernels answer ESRCH for the environment of a kernel thread (S) and of an ended, uncollected process (Z).

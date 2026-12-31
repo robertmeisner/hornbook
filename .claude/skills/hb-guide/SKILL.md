@@ -61,7 +61,7 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 - **A task branch built on an older release.** A damaged journal or pending run ID [blocks refresh](guide/run-records.md#when-the-journal-blocks-work). `hb run` and `hb deliver` use `hb task refresh` before launch. A conflict names the files and stops the build. For stale branches, (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push, and for a merge that conflicts, `hb run hornbook-conflict --task <id> --as <you>`, which takes a branch on any older release (a stale task at VERIFY included) and checks it against the merged integration head; (c) activate the active release on integration first. `hb pump` can retry refresh after a failed start. Actor: the claimant, and the PO for the second approval.
 - **An integration conflict.** Run `hb run hornbook-conflict --task <id> --as <you>`, which merges the integration branch's head into the task branch. If that run cannot do it, merge by hand. Resolve only the files that conflict and run the checks. Either way, ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
-- **Stopping a run.** `hb run` prints the run ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. Use `hb run --cancel <run-id>` for your own run and check the result. After a forced kill, `hb run` saves work and prints the abandon command. Actor: the operator.
+- **Stopping a run.** `hb run` prints the ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. `hb run --cancel <run-id>` stops your own run; check the result. After a forced kill, hb saves work and prints the abandon command unless Archon still stops it. Actor: the operator.
 - **Abandoning a run left without an owner.** Resume a `hornbook-task` build instead with `hb run --resume <run-id> --as <claimant>`, before another release is activated. Otherwise: `hb run` says the run is marked running but its owner process has gone, with `"<archon>" workflow abandon <run-id>`; hb itself abandons only a run it just cancelled, a stale one the pump releases or a paused old-version build it clears, and only when [no file in its folder would be lost](guide/cut-off-files.md). It first delivers a build's commits the task branch lacks, naming any undelivered, then commits its claim files; abandon deletes the rest, ignored files too (listed): copy them out. Check it is yours and run it. Actor: the run's owner.
 - **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Do not wait for them; wait only for a landing run (`hornbook-integrate`) or a run started with `--no-worktree`, because activation refuses while one runs or is paused. Actor: the coordinator.
 - **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Until they exist, `hb task ready <parent>` refuses while its last groom left drafts at its current version and names this command. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.883`.
-- Lock fingerprint: `7fd73e35064db13383a6c573c2000fb806a64f2f19cf2becfdc49087e21780ad`.
-- Builder version: `0.12.883`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.884`.
+- Lock fingerprint: `517b721158ea567ed1db04b94742b8998a36f17d9f47708aca11ea16d4feb7e2`.
+- Builder version: `0.12.884`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -91,9 +91,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `fun-worlds`: worlds, version local-be1e3560955f, enabled.
 - `policy`: policy, version local-9d0d383582a0, enabled.
-- `backlog`: backlog, version local-ef78fef7b30d, enabled.
+- `backlog`: backlog, version local-3e59438dd0f5, enabled.
 - `delivery`: plugin, version local-f8cb52af77a5, enabled.
-- `workflows`: workflows, version local-ae298d62946c, enabled.
+- `workflows`: workflows, version local-d5667305f8d7, enabled.
 - `authoring`: skills, version local-4d70f563e226, enabled.
 
 ### Workflows

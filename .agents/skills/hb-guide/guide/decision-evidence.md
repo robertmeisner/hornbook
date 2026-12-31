@@ -40,6 +40,8 @@ These count as an absolute path:
 - a Windows path with its drive letter, a network share and a path that starts with `~/`;
 - any other path from a root with at least one folder, such as `/srv/client/plan.txt`, the route `/shop/cart` or the link `/docs/guide/tasks`: it cannot be told from a private folder.
 
+A path ends at the first space or quote. Your home folder, the temporary folder and the current project folder are the exception: hb knows their names, so a space in one of them does not end the path. With a user name of two words, `<path>` replaces both words and the rest of the path, and the text after the path stays. That holds with either kind of slash, with doubled backslashes, with `\/` and with a backslash before the space. In any other folder, also a home folder of another computer, only the part before the space counts as the path.
+
 This ordinary code does not, and the file is kept:
 
 - an import alias (`@/lib/catalog`), and the rest of a path behind a variable or a bracket (`${root}/_shared/file.ts`, `$(pwd)/a/b`, `@/app/[id]/edit/page`);

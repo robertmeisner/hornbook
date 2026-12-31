@@ -34,7 +34,7 @@ import { readActive, releasePath } from './project.mjs';
 import { dropBacklog } from './task-reads.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJsonAtomic } from './util.mjs';
-import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { brokenOf, limitLine, loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { lateNumber, sequencesAt } from './lane-numbers.mjs';
@@ -861,11 +861,11 @@ function hostChecks(project, at, candidate, execution) {
     // Each check gets its own results file under host-checks/<run>; a failed one whose failed test files all pass alone
     // through singleTest counts as passed, as in hb lane check (DH-1397). The rerun notes have no output channel here.
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
-    // DH-1420: the file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
-    // file the target lacks, a target that cannot run it or a pass there leaves the record as it is; the verdict never reads it.
-    const atTarget = (rec, results, retryEnv) => {
-      const id = rec.failedAlone;
-      if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return rec;
+    // DH-1420: each file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
+    // file the target lacks, a target that cannot run it or a pass there gives no failure; the verdict never reads it.
+    // One that runs out of time ends these runs: the next file could take the whole time limit again.
+    const atTarget = (id, results, retryEnv) => {
+      if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return null;
       if (target.wt === undefined) {
         const twt = path.join(markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-'))), 'wt');
         target.wt = run('git', ['worktree', 'add', '-q', '--detach', twt, j.target], { cwd: project, allowFail: true, env }).ok ? twt : null;
@@ -878,9 +878,10 @@ function hostChecks(project, at, candidate, execution) {
           target.ready = setup.cleanupConfirmed && setup.exitCode === 0 && !setup.timedOut;
         } else target.ready = !!target.wt;
       }
-      if (!target.ready) return rec;
+      if (!target.ready) return null;
       const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: retryEnv });
-      return r.passed || r.timedOut ? rec : { ...rec, targetFailure: { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 } };
+      if (r.timedOut) target.ready = false;
+      return r.passed || r.timedOut ? null : { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 };
     };
     return Object.entries(j.checks).map(([name, command], index) => {
       fs.mkdirSync(folder, { recursive: true });
@@ -890,7 +891,9 @@ function hostChecks(project, at, candidate, execution) {
         try { log = fs.readFileSync(path.join(project, rec.output), 'utf8'); } catch { return rec; }
         const retryEnv = hostCheckEnv({ ...env, ...admitted }, execution.hostCheckOmitEnv, name);
         const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env: retryEnv });
-        return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results, retryEnv) : out;
+        // DH-3142: targetFailure is the first of them, for older readers.
+        const targetFailures = (out.broken?.files ?? []).map(({ file }) => atTarget(file, results, retryEnv)).filter(Boolean);
+        return targetFailures.length ? { ...out, targetFailure: targetFailures[0], targetFailures } : out;
       };
       return integrationProgress(`check ${index + 1}`, () => keptHostCheck(project, j.run, {
         name, command, cwd: wt, candidate, execution, setup: j.hostSetup,
@@ -1053,7 +1056,11 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const checks = reused ?? hostChecks(project, at, candidate, execution);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
-    const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');
+    // DH-3142: every file that failed in the check and again alone, with those the target has the same fault in.
+    const filesOf = (c) => brokenOf(c)?.files ?? [], failsThere = (c, file) => c.targetFailures?.some((x) => x.id === file);
+    const onTarget = (c) => filesOf(c).map(({ file }) => (failsThere(c, file)
+      ? `; ${file} also fails alone on ${j.integration} at ${j.target.slice(0, 12)}, so the target needs the fix` : `; ${file} fails alone too`)).join('')
+      + (c.broken?.limit ? `; ${limitLine(c.broken.limit)}` : '');
     if (failed.length) {
       const said = checkFailedMessage(failed, onTarget);
       mark('check-failed', said, at);
@@ -1061,8 +1068,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       // claimant decides only the form of the steps, so a ledger that cannot be read now gives them by hand.
       let claimant = null;
       try { claimant = taskScript(project, ['show', j.task, '--json']).derived.claim?.actor?.id ?? null; } catch { /* by hand */ }
-      const steps = landingSteps({ ...j, run: runId, claimant, onTarget: failed.every((c) => c.targetFailure) });
-      throw new Refusal('check-failed', `${said}${failed.filter((c) => c.quiet?.picture).map((c) => `; picture ${c.quiet.picture}`).join('')}${checkSays(failed.map((c) => ({ name: c.name, log: c.output })), project)}; next: ${steps}`, at.file);
+      const steps = landingSteps({ ...j, run: runId, claimant, onTarget: failed.every((c) => filesOf(c).length && filesOf(c).every(({ file }) => failsThere(c, file))) });
+      throw new Refusal('check-failed', `${said}${failed.filter((c) => c.quiet?.picture).map((c) => `; picture ${c.quiet.picture}`).join('')}${failed.flatMap(filesOf).map(({ file, output }) => `; output of ${file} alone: ${output}`).join('')}${checkSays(failed.map((c) => ({ name: c.name, log: c.output })), project)}; next: ${steps}`, at.file);
     }
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);

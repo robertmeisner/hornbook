@@ -126,8 +126,8 @@ test('a file that does not pass alone fails the lane: the record stays as the su
     ['singleTest exits non-zero', failing(FLAKY), { [FLAKY]: { exit: 1 } }, [FLAKY], ['failed']],
     ['singleTest writes a failed entry and exits 0', failing(FLAKY), { [FLAKY]: { status: 'failed' } }, [FLAKY], ['failed']],
     ['singleTest writes no entry', failing(FLAKY), { [FLAKY]: { status: null } }, [FLAKY], ['failed']],
-    // The literal id is one argument, with no shell; the first file passes, the second fails, so the lane fails and the rest are not run.
-    ['the second of two files fails alone', failing(odd, FLAKY, 'test/never.test.mjs'), { [FLAKY]: { exit: 1 } }, [odd, FLAKY], ['passed', 'failed']],
+    // The literal id is one argument, with no shell; the second file fails, so the lane fails, and the rest still run (DH-3142).
+    ['the second of three files fails alone', failing(odd, FLAKY, 'test/later.test.mjs'), { [FLAKY]: { exit: 1 } }, [odd, FLAKY, 'test/later.test.mjs'], ['passed', 'failed', 'passed']],
   ];
   for (const [what, suite, plan, ran, outcomes] of cases) {
     fs.rmSync(process.env.FAKE_ALONE_LOG, { force: true });

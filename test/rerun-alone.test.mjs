@@ -112,6 +112,20 @@ test('20 failed files are the most that run alone: each runs once, in the order 
   assert.deepEqual([settled.exitCode, settled.loadSensitive?.map((x) => x.id), ids(lane.runs)], [0, files(20), files(20).filter((id) => id !== early)]);
 });
 
+// DH-3142: a check that ended by itself names every file that fails alone too, up to five, and says how many did not run.
+test('files that fail alone too are all named up to five, and one whose run is unclear or passes is not', () => {
+  const six = files(6), hopeless = setup(six, undefined, failing(...six));
+  const out = rerunAlone(hopeless.dir, 'run', { exitCode: 1 }, hopeless.opts);
+  assert.deepEqual([out.exitCode, out.failedAlone, out.broken.files.map((x) => x.file), out.broken.limit, ids(hopeless.runs)], [1, six[0], six.slice(0, 5), { left: 1 }, six.slice(0, 5)]);
+  assert.ok(out.broken.files.every((x) => x.output) && out.failedOutput === out.broken.files[0].output);
+  // Beside a check that a lane watched: two files ran while it went on, one of them without an answer, and the rest run now.
+  const four = files(4), watched = setup([four[3]], undefined, failing(...four));
+  const early = (more) => ({ passed: false, listed: null, exitCode: 1, timedOut: false, durationMs: 1, output: 'early.log', outputSha256: 'early', ...more });
+  const retries = [[four[0], early()], [four[1], early({ listed: 'failed' })]];
+  const later = rerunAlone(watched.dir, 'run', { exitCode: 1 }, { ...watched.opts, progress: { retries, confirmed: four[1], cleanupConfirmed: true } });
+  assert.deepEqual([later.exitCode, later.broken.files.map((x) => x.file), later.broken.limit, ids(watched.runs)], [1, [four[1], four[3]], undefined, [four[2], four[3]]]);
+});
+
 // DH-1079: a failed leak guard is no test to run alone; the files its hook failures name are. The log is what the spec reporter
 // prints for the guard's hook: `owners` as the outer suite prints them, after the summary of a suite a test ran itself.
 const GUARD = 'test/process-leaks.mjs';

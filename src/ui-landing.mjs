@@ -11,7 +11,8 @@ import { medianMs } from './metrics-flow.mjs';
 import { duration } from './ui-numbers.mjs';
 import { namesTask } from './ui-run-reason.mjs';
 import { runCells, usualBar, workflowLink } from './ui-run-row.mjs';
-import { QUIET_ADVICE, closedLanes, failedReasonOf, failedTaskOf, failedTestOf, laneState, quietCheckOf } from './lane.mjs';
+import { QUIET_ADVICE, brokenFilesOf, closedLanes, failedReasonOf, failedTaskOf, failedTestOf, laneState, quietCheckOf } from './lane.mjs';
+import { limitLine } from './rerun-alone.mjs';
 import { shortReason } from './failure-reason.mjs';
 import { landedTasks } from './metrics-landings.mjs';
 import { landingPicture, landingPictureView, landingQuiet } from './ui-landing-picture.mjs';
@@ -102,8 +103,9 @@ export function landingFacts(state, now, pump, failed = '', usual = () => null) 
   const [action, command = primary] = {
     checking: ['Nothing to do.', ''],
     'checks passed': passAction(pump),
-    // DH-2932: nothing failed in a check that stood still, so the advice is the command line's (timeLimitLine).
-    'checks failed': state.quiet ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? (guilty ? `The coordinator takes ${esc(guilty)} out of the lane.` : 'The coordinator splits the lane to isolate the failure.') : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
+    // DH-2932: nothing failed in a check that stood still, so the advice is the command line's (timeLimitLine), unless a
+    // test file had failed before (DH-3142).
+    'checks failed': state.quiet && !state.broken ? [`${QUIET_ADVICE.replace(/hb build --bump patch|hb apply/g, '<code>$&</code>')}. Then the coordinator reruns the checks.`, 'hb lane check'] : [split ? (guilty ? `The coordinator takes ${esc(guilty)} out of the lane.` : 'The coordinator splits the lane to isolate the failure.') : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
     empty: conflicts.length ? ['The coordinator drops the lane before resolving conflicts.', 'hb lane drop'] : [primary === 'hb lane drop' ? 'The coordinator drops the lane.' : 'The coordinator adds tasks to the lane.'],
@@ -135,6 +137,7 @@ export function openLane(project, now) {
     const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null), own = lane?.id === state.lane ? lane : null;
     state.at = own?.at ?? null;
     state.failedTest = failedTestOf(own);
+    state.broken = brokenFilesOf(own);
     state.failedReason = failedReasonOf(own);
     state.quiet = quietCheckOf(own);
     // For partial landings laneState dates the receipts, not the failed rerun.
@@ -242,11 +245,15 @@ export function findLanding(project, id, now) {
 }
 
 // DH-2690: the test file that failed a landing's checks and the task it points to; nothing where the lane keeps neither.
-function failedRow(project, failed) {
+// DH-3142: with several, the task stands at the first, the only one it was searched for.
+function failedRow(project, failed, broken) {
   if (!failed) return '';
   const { file, task, uncertain } = failed;
   const link = !task ? 'No single change can be named' : uncertain ? `May point to ${taskLink(project.key, task)}, but the link is uncertain` : `Points to ${taskLink(project.key, task)}`;
-  return `<dt>Failed test</dt><dd>${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}</dd>`;
+  const first = `${file ? `<code>${esc(file)}</code>` : 'Not named by the checks'}<br>${link}`, others = (broken?.files ?? []).filter((x) => x.file !== file);
+  const notes = [others.length && broken.searched && 'The guilty task was searched for the first file only.', broken?.limit && `${word(limitLine(broken.limit))}.`].filter(Boolean).map((note) => `<br><span class="muted">${esc(note)}</span>`).join('');
+  if (!others.length) return `<dt>Failed test</dt><dd>${first}${notes}</dd>`;
+  return `<dt>Failed tests</dt><dd><ul class="ld-later">${[first, ...others.map((x) => `<code>${esc(x.file)}</code>`)].map((x) => `<li>${x}</li>`).join('')}</ul>${notes.replace('<br>', '')}</dd>`;
 }
 
 // DH-2977: the failed case and what it said, else the check's last output: its start, the rest behind Show all, and where
@@ -286,7 +293,7 @@ function broughtIn(project, { lane, outcome }) {
 // What /p/<project>/workflows/landing/<id> shows.
 export function landingView(project, record, { read, now, pump }) {
   const { lane, open } = record, failedTest = open ? lane.failedTest : failedTestOf(lane);
-  const failed = quietRow(project, record) + failedRow(project, failedTest) + reasonRows(open ? lane.failedReason : failedReasonOf(lane));
+  const failed = quietRow(project, record) + failedRow(project, failedTest, open ? lane.broken : brokenFilesOf(lane)) + reasonRows(open ? lane.failedReason : failedReasonOf(lane));
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add the times the lane recorded and where a dropped task went.
   const check = open ? null : closedCheck(lane);

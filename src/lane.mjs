@@ -38,7 +38,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ordinaryPumpLane, takenBackWays } from '../components/backlog/lib/pump-landing.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { failureReason, shortReason } from './failure-reason.mjs';
-import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
+import { brokenLines, brokenOf, loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { hostCheckEnv, hostCheckOmissions } from './host-check-env.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
@@ -70,8 +70,14 @@ export const QUIET_ADVICE = 'If it was still working without printing, set a lar
 export const timeLimitLine = ({ name, seconds, output, quiet }) => quiet
   ? `the check ${name} ${stoodStill(quiet)} and was ended (output ${output}). ${quiet.picture ? `The picture ${quiet.picture} shows what it was waiting for. ` : ''}${QUIET_ADVICE}`
   : `the check ${name} was ended at its time limit of ${seconds} s (output ${output}). If that output shows it was still going on, set a larger checkLimitSeconds in hornbook.json, then run hb build --bump patch and hb apply; otherwise the same check may pass when the computer is less busy`;
+// DH-3142: a file that failed alone in a check that searched no guilty task fails again in the next check; shared by the
+// lane's next steps and the pump's request.
+export const failsAlone = (r) => {
+  const files = brokenOf(r)?.files.map((x) => x.file) ?? [];
+  return files.length ? `. ${files.join(', ')} ${files.length === 1 ? 'fails' : 'fail'} alone too, so another check fails until that is repaired` : '';
+};
 // Its closing line and next step. Only an unpushed lane of several tasks can be split.
-const timeLimitNext = (lane, r) => `${timeLimitLine(r.timedOut)}; next: hb lane check${!r.onOrigin && lane.steps.length > 1 ? '. Only to find a task that makes the check hang: hb lane split <task>... leaves the named tasks out' : ''}`;
+const timeLimitNext = (lane, r) => `${timeLimitLine(r.timedOut)}${failsAlone(r)}; next: hb lane check${!r.onOrigin && lane.steps.length > 1 ? '. Only to find a task that makes the check hang: hb lane split <task>... leaves the named tasks out' : ''}`;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 // The contained tasks (DH-2199); a lane from before them has none.
@@ -944,8 +950,13 @@ export function laneCheck(project, request = null) {
               if (report) return rec;
               const retryEnv = hostCheckEnv(cmdEnv, execution.hostCheckOmitEnv, name);
               const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...retryEnv, ...admitted } });
-              // A failed check ends the checks, so at most one settle bisects.
-              if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted, hostCheckEnv(env, execution.hostCheckOmitEnv, name));
+              // A failed check ends the checks, so at most one settle bisects, for its first broken file (DH-3142). One that ran
+              // out of time or was killed searches no further and says so, and nothing runs beside processes that may still be there.
+              if (out.failedAlone && cleanupConfirmed && singleTest && !k && steps.length > 1) {
+                const cut = out.quiet ? 'was ended because it printed nothing' : out.timedOut ? 'was ended at its time limit' : progress?.interrupted ? 'was killed' : null;
+                if (cut) bisectSkipped = { file: out.failedAlone, reason: `the check ${cut}, so no guilty task was searched for` };
+                else bisectOf(out.failedAlone, admitted, hostCheckEnv(env, execution.hostCheckOmitEnv, name));
+              }
               return out;
             },
           });
@@ -1091,6 +1102,9 @@ export function laneCheck(project, request = null) {
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, timing, at: now(), onOrigin: k > 0 };
       const late = setup?.timedOut ? { ...setup, name: 'setup' } : records.find((r) => r.timedOut);
       if (late) lane.result.timedOut = { name: late.name, seconds: execution.limitSeconds, output: late.output, ...(late.quiet && { quiet: late.quiet }) };
+      const named = ownFailed ? { files: [{ file: ownFailed, output: failureLog }] } : brokenOf(records.find((r) => r.failedAlone));
+      const broken = named && { ...named, ...(bisect && { searched: bisect.file }) };
+      if (broken) lane.result.broken = broken;
       if (tiers?.reportOnly) lane.result.tierDigest = tierDigest(tiers);
       if (report) {
         lane.result.reportBase = report.reportBase;
@@ -1103,6 +1117,7 @@ export function laneCheck(project, request = null) {
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
       const noSetup = ownFailed && !ownSetup(checkSetup) ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
       if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`, ...(noSetup ? [noSetup] : []));
+      else lines.push(...brokenLines(broken));
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push(records.at(-1).timing?.wholeSuite ? 'the whole suite ran in the changed tier (afterFix) and failed' : 'the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base or is unsteady),
@@ -1136,10 +1151,10 @@ export function laneCheck(project, request = null) {
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
         : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
-          ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
+          ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed${bisectSkipped ? failsAlone(lane.result) : ''}`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
           : bisect?.unsteady ? `${unsteadyLine(bisect)}; nothing shows that ${lane.integration} or a task needs a repair. If the test stays unsteady, give it a task of its own; next: when the computer is less busy, run hb lane check again`
           : bisect ? `${bisect.file} already fails at the lane's base, so a split does not remove the failure; next: fix the cause on the target and run hb lane check again`
-          : bisectSkipped ? `No task is named because the bisect did not run (see the bisect not run: line); before any split, ${skippedRun}: a file that fails there is not removed by a split; otherwise next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)`
+          : bisectSkipped ? `No task is named because the bisect did not run (see the bisect not run: line)${failsAlone(lane.result)}; before any split, ${skippedRun}: a file that fails there is not removed by a split; otherwise next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)`
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       // DH-2222: what the check printed, through its verdict, stays with its result; hb lane status shows it, also once closed.
       lane.result.lines = [...lines];
@@ -1149,16 +1164,17 @@ export function laneCheck(project, request = null) {
         const file = ownFailed ?? records.find((r) => r.failedAlone)?.failedAlone ?? bisect?.file ?? null, task = suspects.length === 1 ? suspects[0] : null;
         lane.result.failedTest = { file, task, uncertain: !!task && !(bisect && !bisect.possiblyFlaky) };
         // DH-2977: why it failed, best read from the run of the file alone: a suite stopped early prints no reason.
-        const output = records.find((r) => r.failedOutput)?.failedOutput ?? failureLog;
+        // One that ran out of time says it itself.
+        const output = (!late && records.find((r) => r.failedOutput)?.failedOutput) || failureLog;
         let log = failure;
         if (output && output !== failureLog) try { log = fs.readFileSync(path.join(project, output), 'utf8'); } catch { /* the check's own output stands in */ }
         const reason = output && failureReason(log, { file, tail: !!late });
         if (reason) lane.result.failedReason = { ...reason, output };
         // DH-3013: what the pump holds the tasks by, for one that finds this result later.
-        if (lane.beforeYes) lane.result.failure = { suspects, ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }) };
+        if (lane.beforeYes) lane.result.failure = { suspects, ...(broken && { broken }), ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }) };
       }
       save(project, lane);
-      return { ok, head: candidate, checks: records, suspects, ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
+      return { ok, head: candidate, checks: records, suspects, ...(broken && { broken }), ...(late && { timedOut: lane.result.timedOut }), ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
     });
   }));
 }
@@ -1507,7 +1523,7 @@ function stateOf(lane, clock = Date.now(), rows = null, back = []) {
           : checks === 'passed' ? (back.length ? `${takenBackText(back)}: ${takenBackWays(yesCommand(back))}` : 'hb lane land --as <coordinator>')
           : checks === 'failed' && r.timedOut ? timeLimitNext(lane, r)
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
-          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check');
+          : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : failedTaskOf(r.failedTest) ? `hb lane split ${r.failedTest.task} (the failed test points to it; it is excluded and waits for a later lane)` : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)' + (r.broken && !r.broken.searched ? failsAlone(r) : '')) : 'hb lane check');
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
   const [stage, since] = lane.recorded ? ['landed', r?.at] : lane.partial ? ['landed in part', lane.partial.at] : lane.pushed ? ['pushed', r?.at]
     : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
@@ -1551,6 +1567,8 @@ export function laneState(project, clock) {
 export const failedTestOf = (lane) => (lane?.result?.failedTest && stateOf(lane).checks === 'failed' ? lane.result.failedTest : null);
 // DH-2977: the same for why it failed, { case, message, output } (failureReason and the path of the whole output).
 export const failedReasonOf = (lane) => (lane?.result?.failedReason && stateOf(lane).checks === 'failed' ? lane.result.failedReason : null);
+// DH-3142: every file such a lane's check names, as brokenOf gives them.
+export const brokenFilesOf = (lane) => (failedTestOf(lane) ? brokenOf(lane.result) : null);
 // The task a failedTest points to without doubt, or null.
 export const failedTaskOf = (failed) => (failed?.task && !failed.uncertain ? failed.task : null);
 // DH-2909: the check whose silence failed the lane's last checks, with its `quiet`, or null.

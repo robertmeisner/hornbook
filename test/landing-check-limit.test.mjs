@@ -102,6 +102,32 @@ const recorded = setInterval(() => {
   assert.deepEqual(JSON.parse(fs.readFileSync(results)), [{ id: 'app.mjs', status: 'failed' }]);
 });
 
+// DH-3142: a file that failed in the check and again alone stays named when the check hangs later. Linux only: elsewhere
+// no file runs alone while the check runs.
+test('a check that hangs after a confirmed failure says both the time limit and the file', { skip: process.platform !== 'linux' && 'live lane monitoring requires Linux' }, () => {
+  const p = limited(['DH-1', 'DH-2'], (ready, { root }) => `const fs = require('fs'), path = require('path');
+const list = process.env.HB_TEST_RESULTS, retried = ${JSON.stringify(path.join(root, 'retried'))}, report = (file) => fs.writeFileSync(file, JSON.stringify([{ id: 'app.mjs', status: 'failed' }]));
+if (process.argv[2]) { report(list); fs.writeFileSync(retried, ''); process.exit(1); }
+report(list + '.live');
+setInterval(() => {
+  if (fs.existsSync(retried) && !fs.readdirSync(path.dirname(list)).some((name) => name.endsWith('.json.log'))) fs.writeFileSync(${JSON.stringify(ready)}, '');
+}, 20);
+setTimeout(() => process.exit(0), ${HANG_MS});
+`);
+  const checked = p.check(), text = checked.lines.join('\n'), [record] = checked.checks;
+  assert.equal(checked.ok, false, text);
+  assert.ok(checked.lines.some((l) => l.startsWith(`test: timed out after ${LIMIT} s; output `)), text);
+  assert.deepEqual(record.broken?.files.map((x) => x.file), ['app.mjs'], text);
+  assert.ok(checked.lines.some((l) => l.startsWith(`failed test file: app.mjs (output ${record.broken.files[0].output}`)), text);
+  // The guilty task is not searched for after a time limit, and the next step says that running again alone does not help.
+  assert.deepEqual([checked.suspects, checked.bisect], [[], undefined], text);
+  saysTimeLimit(p, checked, record.output);
+  assert.match(laneState(p.project).next, /app\.mjs fails alone too/);
+  const skipped = checked.lines.filter((l) => l.startsWith('bisect not run:'));
+  assert.equal(skipped.length, 1, text);
+  assert.match(skipped[0], /app\.mjs: the check was ended at its time limit/);
+});
+
 // DH-2852: a runner that prints every file it starts names each task's files, which says nothing about why it hung.
 test('a hanging check that printed every file name accuses no task', () => {
   const p = limited(['DH-1', 'DH-2'], (ready) => `console.log(require('child_process').execFileSync('git', ['ls-files'], { encoding: 'utf8', windowsHide: true }));

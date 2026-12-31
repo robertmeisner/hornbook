@@ -5,7 +5,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+import { laneCheck, laneLand, lanePrep, laneState, laneStatus } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { sweepLaneCheckTemps } from '../src/clean.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
@@ -22,10 +22,12 @@ function check(mode) {
   const script = path.join(rel, 'check.cjs'), events = path.join(p.root, 'events');
   fs.writeFileSync(script, `
     const fs = require('fs'), mode = ${JSON.stringify(mode)}, events = ${JSON.stringify(events)};
-    const result = process.env.HB_TEST_RESULTS, id = 'app.mjs';
-    const report = status => JSON.stringify([{id, status}]);
+    // Five broken files are the limit at which hb ends the command itself (DH-3142).
+    const ids = mode === 'unconfirmed' ? ['app.mjs', 'b.mjs', 'c.mjs', 'd.mjs', 'e.mjs'] : ['app.mjs'];
+    const result = process.env.HB_TEST_RESULTS, id = process.argv[2];
+    const report = status => JSON.stringify((id ? [id] : ids).map(id => ({id, status})));
     const log = line => fs.appendFileSync(events, line + '\\n');
-    if (['repeat', 'end-only'].includes(mode) && Object.hasOwn(process.env, 'LANE_CHECK_COUNTER')) log(process.argv[2] ? 'solo probe' : 'suite probe');
+    if (['repeat', 'end-only'].includes(mode) && Object.hasOwn(process.env, 'LANE_CHECK_COUNTER')) log(id ? 'solo probe' : 'suite probe');
     if (mode === 'pass') {
       log('passed');
       fs.writeFileSync(result, report('passed'));
@@ -33,8 +35,8 @@ function check(mode) {
     }
     const clock = events + '.clock';
     const advance = seconds => fs.writeFileSync(clock, String(Number(fs.readFileSync(clock)) + seconds));
-    if (process.argv[2]) {
-      if (process.argv[2] !== id) process.exit(2);
+    if (id) {
+      if (!ids.includes(id)) process.exit(2);
       const fail = ['repeat', 'unconfirmed', 'end-only'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
       if (mode !== 'missing') fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
       advance(1);
@@ -44,11 +46,6 @@ function check(mode) {
     if (mode === 'no-list') process.exit(1);
     // Inject a one-second solo run and a sixty-second suite. Only events advance this clock.
     fs.writeFileSync(clock, '0');
-    if (mode === 'repeat') process.on('SIGTERM', () => {
-      advance(1);
-      log('stopped');
-      process.exit(1);
-    });
     if (mode === 'unconfirmed') fs.writeFileSync(result + '.running', 'registry still pending');
     log('failure');
     if (mode === 'end-only') {
@@ -59,7 +56,7 @@ function check(mode) {
     const resultsDir = require('node:path').dirname(result);
     const retryPending = () => fs.readdirSync(resultsDir).some(name => name.endsWith('.json.log'));
     if (process.platform !== 'linux') finish();
-    if (!['repeat', 'unconfirmed'].includes(mode)) setInterval(() => {
+    if (mode !== 'unconfirmed') setInterval(() => {
       if (fs.readFileSync(events, 'utf8').endsWith('retry\\n') && !retryPending()) finish();
     }, 20);
     function finish() {
@@ -83,14 +80,124 @@ function check(mode) {
   return { p, prep, r, lines: r.lines.join('\n'), events: fs.existsSync(events) ? fs.readFileSync(events, 'utf8').trim().split('\n') : [] };
 }
 
-test('repeat failure stops before the slow file finishes and bisects', liveOnly, () => {
-  const { p, r, lines, events } = check('repeat');
+test('repeat failure lets the slow file finish and then bisects', liveOnly, () => {
+  const { r, lines, events } = check('repeat');
   assert.equal(r.ok, false, lines);
   assert.match(lines, /bisected: app.mjs .*DH-2/);
-  assert.ok(Number(fs.readFileSync(path.join(p.root, 'events.clock'))) <= 15, events.join(' '));
   // The retry, then the bisect at the base, DH-1's and DH-2's merges, and the base twice more before DH-2 is named (DH-2376);
   // DH-2's change is not linked to app.mjs, so two more runs at its merge reproduce the failure (DH-2416, an intended change).
-  assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
+  assert.deepEqual(events, ['failure', 'retry', '60', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
+});
+
+// DH-3142: a suite whose files end in `groups`: the next group starts once every failed file of the one before ran alone.
+// `failed` fail in the suite and `alone` also run alone, there only with DH-2's change. The suite ends with `exit` and the
+// results in `last`, by default those it had written while it ran.
+function several(groups, failed, alone, { exit = 1, last = null } = {}) {
+  const p = fixture();
+  const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
+  const script = path.join(rel, 'several.cjs'), events = path.join(p.root, 'events');
+  fs.writeFileSync(script, `
+    const fs = require('fs'), path = require('path'), events = ${JSON.stringify(events)};
+    const [groups, failed, alone, last] = ${JSON.stringify([groups, failed, alone, last])}, result = process.env.HB_TEST_RESULTS, file = process.argv[2];
+    if (file) {
+      const fail = alone.includes(file) && fs.existsSync('src/dh-2/DH-2.txt');
+      fs.writeFileSync(result, JSON.stringify([{ id: file, status: fail ? 'failed' : 'passed' }]));
+      fs.appendFileSync(events, 'retry ' + file + '\\n');
+      process.exit(fail ? 1 : 0);
+    }
+    const list = [];
+    fs.writeFileSync(events, '');
+    const retried = () => !fs.readdirSync(path.dirname(result)).some(name => name.endsWith('.json.log'))
+      && list.every(x => x.status === 'passed' || fs.readFileSync(events, 'utf8').includes('retry ' + x.id + '\\n'));
+    const next = () => {
+      if (list.length && process.platform === 'linux' && !retried()) return;
+      const group = groups.shift();
+      if (!group) {
+        fs.writeFileSync(result, JSON.stringify(last ?? list));
+        process.exit(${exit});
+      }
+      fs.appendFileSync(events, 'suite ' + group.join(' ') + '\\n');
+      list.push(...group.map(id => ({ id, status: failed.includes(id) ? 'failed' : 'passed' })));
+      fs.writeFileSync(result + '.new', JSON.stringify(list));
+      fs.renameSync(result + '.new', result + '.live');
+    };
+    setInterval(next, 20);
+    setTimeout(() => process.exit(3), 15000);
+  `);
+  const full = { test: `"${process.execPath}" "${script}"` };
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.ok(prep.ok, prep.lines.join('\n'));
+  const r = laneCheck(p.project);
+  assert.equal(r.ok, false, r.lines.join('\n'));
+  return { p, r, lines: r.lines.join('\n'), named: r.checks[0].broken?.files.map(x => x.file), limit: r.checks[0].broken?.limit, events: fs.readFileSync(events, 'utf8').trim().split('\n') };
+}
+const others = (count) => Array.from({ length: count }, (_, i) => `other-${i + 1}.mjs`);
+
+test('a check goes on past a confirmed file and names each file that fails alone too, with its output', () => {
+  const { r, lines, named, limit, events } = several([['app.mjs'], ['b.mjs'], ['c.mjs']], ['app.mjs', 'b.mjs', 'c.mjs'], ['app.mjs', 'c.mjs']);
+  assert.ok(events.includes('suite c.mjs') && events.includes('retry b.mjs'), `the check ended at its first failure: ${events.join(', ')}`);
+  assert.deepEqual(named, ['app.mjs', 'c.mjs'], lines);
+  assert.equal(limit, undefined);
+  const outputs = r.checks[0].broken.files.map(x => x.output);
+  assert.ok(outputs.every(Boolean) && outputs[0] !== outputs[1], outputs.join(' '));
+  r.checks[0].broken.files.forEach(({ file, output }) => assert.ok(lines.includes(`failed test file: ${file} (output ${output})`), lines));
+  // The first file keeps its fields for older readers, and only for it the guilty task is searched.
+  assert.deepEqual([r.checks[0].failedAlone, r.checks[0].failedOutput], ['app.mjs', outputs[0]]);
+  assert.match(lines, /bisected: app.mjs .*DH-2/);
+  assert.doesNotMatch(lines, /bisected: c.mjs/);
+  assert.match(lines, /the guilty task was searched for app.mjs only/);
+});
+
+test('a file that passes alone after a confirmed one is not named as failed', () => {
+  const { lines, named, events } = several([['app.mjs'], ['b.mjs']], ['app.mjs', 'b.mjs'], ['app.mjs']);
+  assert.ok(events.includes('suite b.mjs'), `the check ended at its first failure: ${events.join(', ')}`);
+  assert.deepEqual(named, ['app.mjs'], lines);
+  assert.doesNotMatch(lines, /failed test file: b.mjs/);
+});
+
+test('a hopeless check ends early and says what it left out', liveOnly, () => {
+  // Five files confirmed: eight of the twelve had finished and three of those failed ones did not run again.
+  const twelve = ['app.mjs', ...others(11)];
+  // One file confirmed and more than twenty failed: a broken helper, not many separate failures.
+  const many = ['app.mjs', ...others(21)];
+  for (const [groups, all, names, finished, left] of [
+    [[twelve.slice(0, 8), twelve.slice(8)], twelve, twelve.slice(0, 5), 8, 3],
+    [[many.slice(0, 1), many.slice(1), ['last.mjs']], [...many, 'last.mjs'], ['app.mjs'], 22, 21],
+  ]) {
+    const { lines, named, limit, events } = several(groups, all, all);
+    for (const name of names) assert.ok(lines.includes(`${name}: failed alone`), `${name} did not run alone: ${lines}`);
+    assert.deepEqual(named, names, lines);
+    assert.deepEqual(limit, { finished, left }, lines);
+    assert.ok(!events.includes(`suite ${groups.at(-1).join(' ')}`), events.join(', '));
+    assert.ok(lines.includes(`the check ended early: ${finished} test files had finished, ${left} failed ones did not run again alone`), lines);
+  }
+});
+
+// A command such as `npm test | tee log` ends with 0 whatever its tests did, and its final list can leave the file out.
+test('a confirmed file fails the check whatever exit code and final list the command ends with', liveOnly, () => {
+  for (const last of [[{ id: 'app.mjs', status: 'passed' }], [{ id: 'b.mjs', status: 'passed' }]]) {
+    const { p, r, lines, named } = several([['app.mjs'], ['b.mjs']], ['app.mjs'], ['app.mjs'], { exit: 0, last });
+    assert.deepEqual(named, ['app.mjs'], lines);
+    assert.match(lines, /failed test file: app.mjs/);
+    assert.match(lines, /bisected: app.mjs .*DH-2/);
+    assert.match(fs.readFileSync(path.join(p.project, r.checks[0].output), 'utf8'), /ended with exit code 0/);
+    const main = git(p.project, 'ls-remote', 'origin', 'refs/heads/main');
+    assert.throws(() => laneLand(p.project, { actor: COORD }), /the checks did not pass/);
+    assert.equal(git(p.project, 'ls-remote', 'origin', 'refs/heads/main'), main);
+  }
+});
+
+test('a check that is killed after a confirmed failure says that no guilty task was searched for and names the file', liveOnly, () => {
+  const { p, r, lines, named } = several([['app.mjs']], ['app.mjs'], ['app.mjs'], { exit: 137 });
+  assert.deepEqual(named, ['app.mjs'], lines);
+  assert.equal(r.bisect, undefined);
+  const skipped = r.lines.filter((l) => l.startsWith('bisect not run:'));
+  assert.equal(skipped.length, 1, lines);
+  assert.match(skipped[0], /app\.mjs: the check was killed/);
+  assert.doesNotMatch(lines, /No single task is named by the failing output/);
+  for (const next of [r.lines.at(-1), laneState(p.project).next]) assert.match(next, /app\.mjs fails alone too/);
 });
 
 test('recovery retries once, early where supported', () => {
@@ -132,16 +239,19 @@ test('the real runner drains a registered detached child before the first bisect
     import { spawn } from 'node:child_process';
     import test from 'node:test';
     test('slow', () => new Promise(resolve => {
-      const code = "require('fs').writeFileSync(process.env.READY, String(process.pid)); setTimeout(() => {}, 30000)";
+      const code = "require('fs').writeFileSync(process.env.READY, String(process.pid)); setTimeout(() => {}, 90000)";
       spawn(process.execPath, ['-e', code], { env: { ...process.env, READY: ${JSON.stringify(pid)} }, detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      setTimeout(resolve, 20000);
+      setTimeout(resolve, 60000);
     }));`);
-  fs.writeFileSync(path.join(p.project, 'broken.test.mjs'), `
+  // hb ends the command itself only at its limit of five broken files (DH-3142), long before the slow file would end;
+  // the first waits until the slow one has started its child.
+  const broken = Array.from({ length: 5 }, (_, i) => `broken-${i + 1}.test.mjs`);
+  for (const file of broken) fs.writeFileSync(path.join(p.project, file), `
     import fs from 'node:fs';
     import test from 'node:test';
     test('broken', async () => {
       if (!fs.existsSync('src/dh-2/DH-2.txt')) return;
-      await new Promise(resolve => {
+      if (${file === broken[0]}) await new Promise(resolve => {
         const ready = ${JSON.stringify(pid)};
         const recheck = setInterval(check, 250);
         const deadline = setTimeout(done, 10000);
@@ -151,13 +261,18 @@ test('the real runner drains a registered detached child before the first bisect
       });
       throw Error('second merge');
     });`);
-  git(p.project, 'add', 'slow.test.mjs', 'broken.test.mjs');
+  git(p.project, 'add', 'slow.test.mjs', ...broken);
   git(p.project, 'commit', '-qm', 'unchanged tests');
   git(p.project, 'push', '-q', 'origin', 'main');
   const runner = path.resolve('test/run-suite.mjs');
-  const full = { test: `HB_HEAVY_WORKERS=2 "${process.execPath}" "${runner}" slow.test.mjs broken.test.mjs` };
+  const full = { test: `HB_HEAVY_WORKERS=2 "${process.execPath}" "${runner}" slow.test.mjs ${broken.join(' ')}` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
-  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, runner, '{test}'] }));
+  // The suite's end is under test, so the runs alone need no runner.
+  const alone = path.join(p.root, 'alone.cjs');
+  fs.writeFileSync(alone, `const fail = require('fs').existsSync('src/dh-2/DH-2.txt');
+    require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: fail ? 'failed' : 'passed' }]));
+    process.exit(fail ? 1 : 0);`);
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, alone, '{test}'] }));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const hook = path.join(p.project, '.git/hooks/post-checkout');
@@ -168,7 +283,8 @@ fi
 `, { mode: 0o755 });
   delete process.env.NODE_TEST_CONTEXT;
   const result = laneCheck(p.project);
-  assert.match(result.lines.join('\n'), /bisected: broken.test.mjs .*DH-2/);
+  assert.match(result.lines.join('\n'), /bisected: broken-\d.test.mjs .*DH-2/);
+  assert.equal(result.checks[0].broken.files.length, 5);
   assert.equal(fs.readFileSync(pid + '.checks', 'utf8').trim().split('\n')[0], 'gone');
   assert.match(fs.readFileSync(path.join(p.project, result.checks[0].output), 'utf8'), /leaked Node process .*stopped\)/);
 });
@@ -217,7 +333,7 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
       const status = laneStatus(p.project);
       assert.equal(status.head, r.head);
       assert.deepEqual(status.checkLines, r.lines);
-      assert.deepEqual(events, pending ? ['failure', 'retry'] : ['passed']);
+      assert.deepEqual(events, pending ? ['failure', ...Array(5).fill('retry')] : ['passed']);
       assert.equal(r.bisect, undefined);
       if (state !== 'Z') assert.doesNotMatch(lines, /--init|PID 1/);
       const lock = path.join(lockDirectory(), 'slot-1.lock');

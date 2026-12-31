@@ -1,18 +1,23 @@
 // Runs in the heavy-check supervisor while the synchronous lane host waits.
 import { keepOutput } from './integrate.mjs';
-import { LEAK_GUARD, MAX_ALONE, repeatFailure, resultsList, soloAttempt, soloRunAsync, unrunnable } from './rerun-alone.mjs';
+import { LEAK_GUARD, MAX_ALONE, MAX_BROKEN, repeatFailure, resultsList, soloAttempt, soloRunAsync, unrunnable } from './rerun-alone.mjs';
 
 export function watchFailures({ project, run, singleTest, execution }, env, stop) {
   const results = env.HB_TEST_RESULTS, seen = new Set();
   const state = { retries: [] }, controller = new AbortController();
   const retryEnv = { ...env };
   delete retryEnv.HB_CHANGED_WHOLE_SUITE;
-  let active, closed = false;
+  let active, closed = false, broken = 0;
   function inspect() {
     if (closed || active) return;
     const list = resultsList(results) ?? resultsList(results + '.live');
     if (!list) return;
     const failed = list.filter(x => x.status === 'failed').map(x => x.id);
+    // DH-3142: a check with this many broken files is hopeless; its state says what it left out.
+    if (broken >= MAX_BROKEN || (broken && failed.length > MAX_ALONE)) {
+      state.limit = { finished: list.length, left: failed.filter(id => id !== LEAK_GUARD && !seen.has(id)).length };
+      return stop();
+    }
     if (failed.includes(LEAK_GUARD) || failed.some(unrunnable) || failed.length > MAX_ALONE) return;
     const id = failed.find(file => !seen.has(file));
     if (!id || seen.size >= MAX_ALONE) return;
@@ -20,12 +25,15 @@ export function watchFailures({ project, run, singleTest, execution }, env, stop
     const attempt = soloAttempt(project, run, id, { results, singleTest, cwd: process.cwd(), execution, keepOutput, env: retryEnv });
     active = soloRunAsync(attempt, controller.signal, state).then(result => {
       state.retries.push([id, result]);
-      if (repeatFailure(result)) state.confirmed = id;
+      if (repeatFailure(result)) {
+        state.confirmed ??= id;
+        broken++;
+      }
       active = null;
       if (closed) return;
-      if (state.confirmed || state.retryUnconfirmed) stop();
-      else if (result.passed) inspect();
-      else close();
+      if (state.retryUnconfirmed) stop();
+      else if (result.timedOut) close();
+      else inspect();
     }).catch(error => {
       active = null;
       state.retryUnconfirmed = true;

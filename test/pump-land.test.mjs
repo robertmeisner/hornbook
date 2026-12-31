@@ -214,6 +214,20 @@ test('failed check: no land, the lane is dropped, one NEEDS COORDINATOR line, an
   assert.equal(refused.needs().filter((l) => l.includes('origin holds the merge of DH-1')).length, 1, refused.lines.join('\n'));
 });
 
+// DH-3142: each file the check names is in the request with its output, whatever the request says about the cause.
+test('a failed check with two broken files names both, their outputs and the one whose task was searched for', async () => {
+  const broken = { files: [{ file: 'test/a.test.mjs', output: 'a.log' }, { file: 'test/b.test.mjs', output: 'b.log' }], searched: 'test/a.test.mjs' }, base = 'b'.repeat(40);
+  for (const more of [{ suspects: ['DH-2'], bisect: { file: 'test/a.test.mjs', task: 'DH-2' } }, { suspects: [], bisect: { file: 'test/a.test.mjs', base } }, { suspects: [], timedOut: { name: 'test', seconds: 3600, output: 'x.log' } }]) {
+    const p = project({ verify: ['DH-1', 'DH-2'], checks: [{ ok: false, broken, lines: [], ...more }] });
+    p.io.integrationHead = () => base;
+    await p.cycle(true);
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    for (const part of ['test/a.test.mjs (output a.log)', 'test/b.test.mjs (output b.log)', 'searched for test/a.test.mjs only']) assert.ok(p.needs()[0].includes(part), `${part}: ${p.needs()[0]}`);
+    // The same tasks fail again after a time limit too, so the way to try them again says so.
+    if (more.timedOut) assert.match(p.needs()[0], /test\/a\.test\.mjs, test\/b\.test\.mjs fail alone too, so another check fails until/);
+  }
+});
+
 // DH-2350: a check whose bisect finds the failure at the lane's base names the broken integration branch, and the held
 // tasks join a lane again once origin's integration head moves from that base.
 test('a failure already at the lane\'s base names the broken integration branch and holds the lane until it moves', async () => {

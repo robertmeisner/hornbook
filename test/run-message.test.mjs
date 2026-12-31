@@ -396,11 +396,12 @@ test('a later step reads the assignment from the artifacts copy when the supervi
   fs.writeFileSync(crashFile, '');
   assert.ok(await waitFor(() => !alive()), 'the supervisor ends while the engine goes on');
   fs.rmSync(path.dirname(call.pointer.file), { recursive: true, force: true });
-  const later = runGate(['head', out, '1'], { cwd: p });
+  const head = (n) => runGate(['head', out, n], { cwd: p, env: { ...process.env, WORKFLOW_ID: 'r1', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'r1', path: `review-head-r${n}` }) } });
+  const later = head('1');
   assert.equal(later.status, 0, later.stderr);
   // The copy was read, not skipped: a context that does not belong to this assignment is still refused.
   fs.appendFileSync(path.join(out, 'task-context.json'), ' ');
-  assert.match(runGate(['head', out, '2'], { cwd: p }).stderr, /cannot check task context artifact: digest mismatch/);
+  assert.match(head('2').stderr, /cannot check task context artifact: digest mismatch/);
 });
 
 test('#3 gate run-message copies the named file byte for byte and names its size', () => {

@@ -48,17 +48,31 @@ function messagePointer(message) {
   return named.length === 1 && match ? { sha256: match[1], file: match[2] } : undefined;
 }
 
-// The full run message the pointer names, checked against its sha256. Without a pointer the message is the run message.
-function fullMessage(message) {
+// The full run message the pointer names, checked against its sha256, as { text }, or { fault } when it is lost. Without a
+// pointer the message is the run message. A step after the first gate names its artifacts folder: the copy that gate left
+// there serves when the file is gone, because the file can go before the run ends (DH-3140). A changed file is a fault
+// whatever the copy holds. No step can repair the message, so that fault names the fresh run as the way on.
+function readMessage(message, outDir) {
   const text = String(message ?? '');
   const pointer = messagePointer(text);
-  if (pointer === null) return text;
-  if (pointer === undefined) die('run message pointer does not parse');
+  if (pointer === null) return { text };
+  if (pointer === undefined) return { fault: 'run message pointer does not parse' };
+  const task = text.match(/^Backlog task (\S+)/)?.[1];
+  const lost = (fault, copy = '') => ({ fault: outDir ? `${fault}${copy}; this run cannot go on without its message: start a fresh one with ${task ? `hb run hornbook-task --task ${task} --as <claimant>` : 'hb run'}` : fault });
   let bytes;
-  try { bytes = fs.readFileSync(pointer.file); } catch { die(`run message file ${pointer.file} is missing`); }
+  try { bytes = fs.readFileSync(pointer.file); } catch {
+    const missing = `run message file ${pointer.file} is missing`;
+    if (!outDir) return lost(missing);
+    try { bytes = fs.readFileSync(path.join(outDir, 'message.md')); } catch { return lost(missing, ' and so is its copy message.md in the run artifacts'); }
+    return sha256(bytes) === pointer.sha256 ? { text: bytes.toString('utf8') } : lost(missing, ' and its copy message.md in the run artifacts changed');
+  }
   const actual = sha256(bytes);
-  if (actual !== pointer.sha256) die(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
-  return bytes.toString('utf8');
+  if (actual !== pointer.sha256) return lost(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
+  return { text: bytes.toString('utf8') };
+}
+function fullMessage(message, outDir) {
+  const { text, fault } = readMessage(message, outDir);
+  return fault ? die(fault) : text;
 }
 
 // Publishes the run message for the node prompts: message.md holds the full message, and a pointer is checked first.
@@ -1777,7 +1791,7 @@ function implementDecision(outDir) {
 function batchBaseline(outDir) {
   if (diagnostic(outDir).ok !== true && diagnostic(outDir).completeReport !== true) return null;
   let task;
-  try { task = fullMessage(readJson(path.join(outDir, 'provenance.json')).task); } catch { return null; }
+  try { task = fullMessage(readJson(path.join(outDir, 'provenance.json')).task, outDir); } catch { return null; }
   const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
   return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
 }
@@ -2141,7 +2155,7 @@ function checkTaskContext(outDir) {
   if (!fs.existsSync(file)) return;
   let provenance;
   try { provenance = readJson(file); } catch (e) { die(`cannot check task context provenance: ${e.message}`); }
-  const lines = fullMessage(provenance.task).split('\n').filter((line) => line.startsWith('Task context:'));
+  const lines = fullMessage(provenance.task, outDir).split('\n').filter((line) => line.startsWith('Task context:'));
   if (!lines.length) return;
   const match = lines.length === 1 && lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
   if (!match) die('invalid task context reference in provenance');
@@ -2153,7 +2167,7 @@ function checkTaskContext(outDir) {
 
 function fastLaneContext(outDir) {
   const provenance = path.join(outDir, 'provenance.json');
-  const pinned = fs.existsSync(provenance) && fullMessage(readJson(provenance).task).split('\n').some((line) => line.startsWith('Task context:'));
+  const pinned = fs.existsSync(provenance) && fullMessage(readJson(provenance).task, outDir).split('\n').some((line) => line.startsWith('Task context:'));
   const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
   return context?.derived?.fastLane?.selected ? context : null;
 }
@@ -3954,10 +3968,19 @@ function unprovenBuild(outDir, resumed) {
 }
 
 async function implementComplete(outDir, mode = '', maxTries = '5') {
+  const saved = path.join(outDir, 'implement-diagnostic.json');
+  if (mode !== 'final') {
+    // No further try can bring a lost run message back, so the tries end here and the final gate fails the run.
+    let fault;
+    try { ({ fault } = readMessage(readJson(path.join(outDir, 'provenance.json')).task, outDir)); } catch { /* checkTaskContext judges the record */ }
+    if (fault) {
+      writeJson(saved, { ok: false, blocked: false, message: fault, checks: 'not-run' });
+      return console.log(fault);
+    }
+  }
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
   const previous = path.join(outDir, 'implement-status.previous.json');
-  const saved = path.join(outDir, 'implement-diagnostic.json');
   // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
   // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
   // found every item answered and passed removes it, or the next implement try, which inside a resume has to pass.

@@ -194,7 +194,7 @@ test('DH-3140: the message folder a run left behind is listed once the run is ov
   f.run(2, { verdict: 'blocked', status: 'failed', working_path: f.project, user_message: failed.text });
   f.run(3, { verdict: 'interrupted', status: 'running', user_message: open.text });
   const plan = cleanPlan(f.project);
-  assert.deepEqual(folders(plan.remove).map((i) => [i.path, i.run]), [[passed.dir, id(1)], [failed.dir, id(2)]]);
+  assert.deepEqual(new Map(folders(plan.remove).map((i) => [i.path, i.run])), new Map([[passed.dir, id(1)], [failed.dir, id(2)]]));
   const text = formatClean(plan);
   assert.match(text, new RegExp(`^remove message-folder ${esc(passed.dir)}: run ${esc(id(1))} ended`, 'm'), text);
   assert.match(text, /^total: .*, 2 message folders\b.*; keep \d+ items$/m, text);

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { singleTestOf } from '../src/integrate.mjs';
-import { rerunAlone } from '../src/rerun-alone.mjs';
+import { rerunAlone, soloAttempt, soloRun, soloRunAsync } from '../src/rerun-alone.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // `list`: the results the check wrote, null for none; a text is written as it is.
@@ -52,6 +52,10 @@ test('a killed check stays failed and runs nothing alone, unless the lane stoppe
   assert.match(opts.notes.join('\n'), /killed.*137/);
   const confirmed = rerunAlone(dir, 'run', { exitCode: 143 }, { ...opts, progress: { confirmed: 'test/a.test.mjs' } });
   assert.deepEqual([confirmed.exitCode, confirmed.failedAlone], [143, 'test/a.test.mjs']);
+  // DH-3148: 255 stands for no signal, so its failed files run alone; passing there still does not make the check pass.
+  const own = setup(), high = rerunAlone(own.dir, 'run', { exitCode: 255 }, own.opts);
+  assert.deepEqual([high.exitCode, high.loadSensitive, own.runs().map((x) => x.id)], [255, undefined, ['test/a.test.mjs']]);
+  assert.match(own.opts.notes.join('\n'), /ended with exit code 255.*stays failed/);
 });
 
 test('a planned test without a result keeps the check failed and is named, and a file that also fails alone still is', () => {
@@ -124,6 +128,34 @@ test('files that fail alone too are all named up to five, and one whose run is u
   const retries = [[four[0], early()], [four[1], early({ listed: 'failed' })]];
   const later = rerunAlone(watched.dir, 'run', { exitCode: 1 }, { ...watched.opts, progress: { retries, confirmed: four[1], cleanupConfirmed: true } });
   assert.deepEqual([later.exitCode, later.broken.files.map((x) => x.file), later.broken.limit, ids(watched.runs)], [1, [four[1], four[3]], undefined, [four[2], four[3]]]);
+  // DH-3148: a file whose run gave no answer still counts when the final list leaves it out and the one it names passes alone.
+  const left = setup([], undefined, failing(four[1]));
+  const kept = rerunAlone(left.dir, 'run', { exitCode: 1 }, { ...left.opts, progress: { retries: [[four[0], early()]], cleanupConfirmed: true } });
+  assert.deepEqual([kept.exitCode, kept.loadSensitive, kept.broken, ids(left.runs)], [1, undefined, undefined, [four[1]]]);
+  // A run that hb ended says nothing about the file, so its line does not call it failed.
+  const ended = setup([], undefined, failing(four[0]));
+  rerunAlone(ended.dir, 'run', { exitCode: 1 }, { ...ended.opts, progress: { retries: [[four[0], early({ exitCode: null, timedOut: true, durationMs: 2000 })]], cleanupConfirmed: true } });
+  assert.match(ended.opts.notes.join('\n'), /f0\.test\.mjs: ended by hb after 2 s; output early\.log/);
+  assert.doesNotMatch(ended.opts.notes.join('\n'), /failed alone in/);
+});
+
+// DH-3148: how a run alone ended, for the form that waits and the one that stays responsive.
+test('a run alone that crashed, one that hb ended and one that could not start are told apart', async () => {
+  const { dir, opts } = setup();
+  for (const [what, argv, more, expected] of [
+    ['crashed', ['-e', "process.kill(process.pid, 'SIGKILL')", '{test}'], {}, [false, false]],
+    ['ended by hb', ['-e', 'setTimeout(() => {}, 15000)', '{test}'], { execution: { limitSeconds: 0.2 } }, [true, false]],
+    ['could not start', null, { singleTest: [path.join(dir, 'no-such-program'), '{test}'] }, [false, true]],
+  ]) {
+    const settings = { ...opts, ...(argv && { singleTest: [process.execPath, ...argv] }), ...more };
+    const state = {}, forms = [soloRun(dir, 'run', A, settings), await soloRunAsync(soloAttempt(dir, 'run', A, settings), new AbortController().signal, state)];
+    for (const r of forms) assert.deepEqual([r.timedOut, !!r.notStarted, r.passed, r.exitCode], [...expected, false, null], what);
+  }
+  // After a crash the later files still run.
+  const two = setup([], undefined, failing(A, ORDINARY)), single = two.opts.singleTest[1];
+  fs.writeFileSync(single, fs.readFileSync(single, 'utf8').replace("fs.writeFileSync(process.env", `if (id === '${A}') process.kill(process.pid, 'SIGKILL');\nfs.writeFileSync(process.env`));
+  const out = rerunAlone(two.dir, 'run', { exitCode: 1 }, two.opts);
+  assert.deepEqual([out.exitCode, out.broken.files.map((x) => x.file), ids(two.runs)], [1, [A], [A, ORDINARY]]);
 });
 
 // DH-1079: a failed leak guard is no test to run alone; the files its hook failures name are. The log is what the spec reporter

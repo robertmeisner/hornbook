@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { endTree, readProcesses } from '../components/backlog/lib/process-tree.mjs';
 import { activeFacts, activeRuns, gone, observeUi } from './archon.mjs';
+import { askConsole } from './console-address.mjs';
 import { readConsoleGuard } from './console-guard.mjs';
 import { statePath } from './names.mjs';
 import { lockProcess } from './task-launch.mjs';
@@ -13,23 +14,24 @@ import { readJson } from './util.mjs';
 
 const read = (file) => { try { return readJson(file, null); } catch { return null; } };
 
-// The consoles that run on this home and answer /api/health on 127.0.0.1: the project's recorded one, with its record,
-// then the one Archon's own server.json names. Each comes with that file, `server`.
+// The consoles that run on this home and answer /api/health at their address (src/console-address.mjs): the project's
+// recorded one, with its record, then the one Archon's own server.json names. Each comes with that file, `server`, and
+// the `address` that answered.
 async function* running(project, { health, archonHome, legacyHome }) {
   const seen = await observeUi(project, { health });
   const own = seen.owned && seen.observed && path.resolve(seen.home ?? legacyHome) === path.resolve(archonHome);
   const server = read(path.join(archonHome, 'server.json'));
-  if (own) yield { port: seen.configured.port, observation: seen, record: read(statePath(project, 'ui.json')), server };
+  if (own) yield { port: seen.configured.port, address: seen.address, observation: seen, record: read(statePath(project, 'ui.json')), server };
   const pid = Number(server?.pid), port = Number(server?.port);
   if (!(Number.isInteger(pid) && pid > 0 && Number.isInteger(port) && port > 0 && !gone(pid)) || (own && port === seen.configured.port)) return;
-  const answer = await health(port);
-  if (!answer?.version) return;
+  const answer = await askConsole(port, { health, home: archonHome });
+  if (!answer) return;
   const { pin } = activeFacts(project);
   const state = !pin ? 'unknown' : answer.version === pin ? 'current' : 'restart-required';
   const detail = !pin ? `running Archon ${answer.version}, but the first named project pins no Archon version`
     : state === 'restart-required' ? `running Archon ${answer.version}, pinned ${pin}; restart required`
       : `running Archon ${answer.version} matches pinned ${pin}`;
-  yield { port, server, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
+  yield { port, address: answer.address, server, observation: { state, configured: { pid, port }, observed: { version: answer.version }, pin, advisory: state !== 'restart-required', restartRequired: state === 'restart-required', detail } };
 }
 
 // The identity and the start the system gives for a live process other than this one, else null.
@@ -59,7 +61,7 @@ function provenPid({ port, record, server }, processOf) {
 }
 
 // How a person ends the console: the command for the process `pid`, or without one how to find it.
-function howToEnd(pid, port) {
+export function howToEnd(pid, port) {
   if (pid) return `end it yourself with: ${process.platform === 'win32' ? `taskkill /PID ${pid} /T /F` : `kill ${pid}`}`;
   const find = { linux: `ss -ltnp 'sport = :${port}'`, win32: `netstat -ano | findstr :${port}` }[process.platform] ?? `lsof -nP -iTCP:${port} -sTCP:LISTEN`;
   return `hb cannot tell which process it is: find the program that listens on port ${port} with: ${find}, and end it only if it is an Archon console`;
@@ -81,12 +83,13 @@ function holdsRun(root, runs, table) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The console to link, as { port, observation }, or null. `told` lives as long as the page: it holds the sentences the
-// page wrote and the consoles it tried to end, so neither is done twice. `check` stands in for the reads and the ending.
+// The console to link, as { port, address, observation }, or null. `told` lives as long as the page: it holds the
+// sentences the page wrote and the consoles it tried to end, so neither is done twice. `check` stands in for the reads
+// and the ending.
 export async function liveConsole(project, { note, told, check = {}, ...where }) {
   const { guard = readConsoleGuard, process: processOf = (pid) => lockProcess(pid, { details: true }), processes = readProcesses, runs = activeRuns, end = endTree, waitMs = 8000 } = check;
   // Null once the console has ended, else why hb leaves it.
-  const settle = async ({ port, record, observation: { configured: { pid } } }, answer) => {
+  const settle = async ({ port, address, record, observation: { configured: { pid } } }, answer) => {
     if (!answer) return 'it gave no answer to that question';
     if (!record) return 'this project has no record that hb started it';
     const recorded = () => isRecorded(record, processOf);
@@ -102,7 +105,7 @@ export async function liveConsole(project, { note, told, check = {}, ...where })
     end({ pid, signalCode: null, get exitCode() { return recorded() ? null : 0; } });
     const until = performance.now() + waitMs;
     // The server can answer a moment longer than its first process lives.
-    const ended = async () => !recorded() && await guard(port) !== 'old';
+    const ended = async () => !recorded() && await guard(port, address) !== 'old';
     while (!(await ended())) {
       if (performance.now() > until) return alive;
       await sleep(100);
@@ -111,7 +114,7 @@ export async function liveConsole(project, { note, told, check = {}, ...where })
   };
   for await (const found of running(project, where)) {
     const { port, observation: { configured: { pid } } } = found;
-    const answer = await guard(port);
+    const answer = await guard(port, found.address);
     if (answer === 'current') return found;
     const why = await settle(found, answer);
     const say = (key, line) => { if (!told.has(key)) { told.add(key); note(line); } };

@@ -11,6 +11,7 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon } from './ui-workflow-helpers.mjs';
+import { readUiHealth } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
@@ -50,13 +51,18 @@ function get(url, headers = {}, method = 'GET') {
   });
 }
 
+// Puts the program files of the console in place, as Archon does when their download is complete.
+const serverFile = (home) => path.join(home, 'server', '0.17.1', `archon-server-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`);
+const webFile = (home) => path.join(home, 'web-dist', '0.17.1', 'index.html');
+const homeOf = (b) => path.join(b.root, 'archon-home', 'hornbook-engines', '0.17.1');
+
 const route = (url) => new URL('/p/shop/open/console', url).toString();
 const topBar = (body) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(body)?.[1] ?? '';
 
 test('the first GET starts the console and says it is starting; once it answers the route redirects without a second start', async (t) => {
   let up = false;
   let home;
-  const s = await start(t, { before: (dir, b) => { home = path.join(b.root, 'archon-home', 'hornbook-engines', '0.17.1'); }, health: async (p) => (up && p === PORT ? { version: '0.17.1' } : null) });
+  const s = await start(t, { before: (dir, b) => { home = homeOf(b); }, health: async (p) => (up && p === PORT ? { version: '0.17.1' } : null) });
   assert.equal(s.cons.calls.length, 0, 'the page starts no console by itself');
   const first = await get(route(s.url));
   assert.equal(first.status, 200);
@@ -67,10 +73,9 @@ test('the first GET starts the console and says it is starting; once it answers 
   // DH-3109: Archon downloads its server and its web files on the first start of a version.
   const DOWNLOAD = /being downloaded now, once for this version: about 120 MB\. This can take several minutes/;
   assert.match(first.body, DOWNLOAD);
-  const windows = process.platform === 'win32';
-  writeFile(path.join(home, 'server', '0.17.1', `archon-server-${windows ? 'windows' : process.platform}-${process.arch}${windows ? '.exe' : ''}`), 'server');
+  writeFile(serverFile(home), 'server');
   assert.match((await get(route(s.url))).body, DOWNLOAD, 'the web files are still missing');
-  writeFile(path.join(home, 'web-dist', '0.17.1', 'index.html'), 'web');
+  writeFile(webFile(home), 'web');
   const waiting = await get(route(s.url));
   assert.equal(waiting.status, 200, 'a console that does not answer yet keeps the starting page');
   assert.match(waiting.body, /Starting the Archon console/);
@@ -137,4 +142,107 @@ test('a live recorded console is redirected to with no start and left running; a
   assert.equal(fresh.cons.calls.length, 1);
   await fresh.stop();
   assert.deepEqual(fresh.ended, [fresh.cons.calls[0].child], 'the console started on demand is passed to endImpl once');
+});
+
+// DH-3137: a stand-in console that listens at one address of this computer; its port, or null with the reason said to `t`.
+async function listening(t, address) {
+  const server = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ version: '0.17.1' })); });
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, address, resolve); });
+  } catch (e) { t.skip(`this computer cannot listen at ${address} (${e.code ?? e.message})`); return null; }
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return server.address().port;
+}
+
+// `HOST` is what hb's environment sets; `listens` where the console then listens; `names` the host Archon's own server.json
+// gives once the console runs; `link` the host the link leads to.
+for (const [name, { HOST, listens = '127.0.0.1', names, link = '127.0.0.1' }] of [
+  ['another number of this computer', { HOST: '127.0.0.2', listens: '127.0.0.2', link: '127.0.0.2' }],
+  ['an IPv6 address', { HOST: '::1', listens: '::1', link: '[::1]' }],
+  ['the name of this computer', { HOST: os.hostname(), listens: os.hostname(), link: os.hostname().toLowerCase() }],
+  ['an address only Archon\'s own settings name', { listens: '127.0.0.2', names: '127.0.0.2', link: '127.0.0.2' }],
+  ['no HOST', {}],
+  ['an empty HOST', { HOST: '' }],
+  ['every IPv4 address', { HOST: '0.0.0.0', names: '0.0.0.0' }],
+  ['every address', { HOST: '::', names: '::' }],
+  ['a HOST that cannot stand in a web address', { HOST: 'no host' }],
+]) {
+  test(`the link leads to the address the console listens at: ${name}`, async (t) => {
+    const port = await listening(t, listens);
+    if (port === null) return;
+    const cons = fakeConsole();
+    let home;
+    const consoleSpawn = (...args) => {
+      if (names) writeJson(path.join(home, 'server.json'), { pid: process.pid, port, host: names, startedAt: new Date().toISOString() });
+      return cons.spawn(...args);
+    };
+    const s = await start(t, {
+      port, before: (dir, b) => { home = homeOf(b); }, health: (asked, options) => readUiHealth(asked, { ...options, timeout: 10000 }),
+      extra: { consoleSpawn, consoleEnv: HOST === undefined ? {} : { HOST } },
+    });
+    let to;
+    for (let n = 0; n < 3 && !to; n++) to = (await get(route(s.url))).location;
+    assert.equal(to, `http://${link}:${port}/`, 'the starting page ends at the console');
+    assert.equal(cons.calls.length, 1);
+    // The console is told the address hb handed it; one that only Archon's settings name is not known at the start.
+    assert.equal(cons.calls[0].opts.env.WEB_UI_ORIGIN, `http://${HOST === undefined ? '127.0.0.1' : link}:${port}`);
+    await s.stop();
+  });
+}
+
+// DH-3137: a page whose console never answers, on an injected clock. `at` is the time in seconds.
+async function silentConsole(t) {
+  const c = { at: 0, up: false };
+  c.page = await start(t, { before: (dir, b) => { c.home = homeOf(b); }, health: async () => (c.up ? { version: '0.17.1' } : null), extra: { consoleEnv: { HOST: '127.0.0.2' }, consoleClock: () => c.at * 1000 } });
+  c.open = (at) => { c.at = at; return get(route(c.page.url)); };
+  c.starts = async (at, words = /until it answers\.<\/p><\/body>/) => {
+    const { status, body } = await c.open(at);
+    assert.equal(status, 200, `at ${at} s: ${body}`);
+    assert.match(body, words, `at ${at} s`);
+  };
+  c.silent = async (at) => {
+    const { status, body } = await c.open(at);
+    assert.equal(status, 500, `at ${at} s: ${body}`);
+    assert.match(body, /<title>The Archon console does not answer<\/title>/);
+    const told = c.page.out.noted.filter((line) => line.includes('does not answer'));
+    const [{ child }] = c.page.cons.calls;
+    for (const text of [body, told.at(-1)]) {
+      for (const words of ['Archon console was started but does not answer', `http://127.0.0.2:${PORT}/`, '120 s', 'HOST', process.platform === 'win32' ? `taskkill /PID ${child.pid} /T /F` : `kill ${child.pid}`]) assert.ok(text.includes(words), `${words}: ${text}`);
+      assert.doesNotMatch(text, /cannot start/);
+    }
+    return told.length;
+  };
+  await c.starts(0, /being downloaded now/);
+  await c.starts(1200, /being downloaded now/);
+  writeFile(serverFile(c.home), 'server');
+  writeFile(webFile(c.home), 'web');
+  await c.starts(1200);
+  await c.starts(1319);
+  assert.equal(await c.silent(1321), 1);
+  assert.deepEqual(c.page.ended, [], 'hb leaves the console running');
+  return c;
+}
+
+test('a console that never answers is reported two minutes after its files are there, and each further try asks the same one for two more', async (t) => {
+  const c = await silentConsole(t);
+  await c.starts(2000);
+  await c.starts(2119);
+  assert.equal(await c.silent(2121), 2);
+  assert.equal(c.page.cons.calls.length, 1, 'one start in all');
+  await c.page.stop();
+  assert.deepEqual(c.page.ended, [c.page.cons.calls[0].child], 'Ctrl+C ends it once');
+});
+
+test('after a console was reported as silent, a further try opens it when it was only slow, and starts a new one when it has ended', async (t) => {
+  const slow = await silentConsole(t);
+  slow.up = true;
+  assert.equal((await slow.open(1400)).location, `http://127.0.0.2:${PORT}/`);
+  assert.equal(slow.page.cons.calls.length, 1);
+  await slow.page.stop();
+
+  const ended = await silentConsole(t);
+  ended.page.cons.calls[0].child.emit('exit', null, 'SIGTERM');
+  await ended.starts(1400);
+  assert.equal(ended.page.cons.calls.length, 2, 'the person ended the first one');
+  await ended.page.stop();
 });

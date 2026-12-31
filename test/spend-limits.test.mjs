@@ -837,6 +837,31 @@ nodes:
         t.mock.restoreAll();
       });
 
+      test('a run stopped at its spend limit that Archon still lists as running gets no result until it has ended', async (t) => {
+        useLimits({ runTokens: 1000 });
+        put('cancel.fail', true);
+        put('abandon.fail', true);
+        put('statuses.json', Array(12).fill('running'));
+        // From the cancel on every look at the clock is a minute later, so the wait for the end is over at once.
+        const real = Date.now;
+        let later = 0;
+        const clock = t.mock.method(Date, 'now', () => real() + (calls('cancel').length ? (later += 61000) : 0));
+        const nodes = [agent('review', null, 1200)];
+        const { r } = await go(t, { polls: [{ nodes }], final: { ...detail('completed', [...nodes, gate]), working_path: runTree() }, hold: true });
+        clock.mock.restore();
+        assert.deepEqual([r.verdict, r.status, r.recorded], ['running', 'running', null]);
+        assert.deepEqual(runsLog().filter((l) => l.verdict), []);
+        // The run has ended: the check records the stop with the reason the run journal kept.
+        put('statuses.json', []);
+        reuseRunPid();
+        provenance();
+        t.mock.method(console, 'error', () => {});
+        const checked = await checkRun(p, RUN, 'test:me');
+        const reason = 'run limit 1200 of 1000 tokens reached after step review';
+        assert.deepEqual([checked.status, checked.verdict, checked.stopped], ['completed', 'blocked', reason]);
+        assert.deepEqual(runsLog().filter((l) => l.verdict).map((l) => [l.verdict, l.stopped]), [['blocked', reason]]);
+      });
+
       // DH-934, and DH-2995 for every workflow: a run that Archon keeps running, with a file left in its worktree, is not abandoned; the line names the file.
       for (const workflow_name of ['hornbook-task', 'w']) test(`a ${workflow_name} run Archon keeps running is not abandoned while files stay uncommitted, and the line names them`, async (t) => {
         useLimits({ runTokens: 1000 });

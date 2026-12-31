@@ -342,6 +342,11 @@ test('the command hb advises for a run Archon is still stopping works without a 
     writeFile(log, '');
     assert.equal(await command(), still, name);
     assert.deepEqual([asked('cancel'), asked('abandon')], [1, 0], name);
+    // Archon gives the repeated command no answer: nothing is known, so nothing is given up.
+    put(t, 'cancel.silent', '');
+    assert.equal(await command(), still, `${name}, no answer`);
+    assert.equal(asked('abandon'), 0, `${name}, no answer`);
+    fs.rmSync(path.join(TEST_TMP, 'cancel.silent'));
     writeFile(path.join(TEST_TMP, 'cancel.stopping'), '0');
     assert.equal(await command(), 'cancelled', name);
     assert.equal(asked('abandon'), 0, name);

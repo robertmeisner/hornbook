@@ -26,7 +26,8 @@ const BIN = placeStandIn(path.join(TEST_TMP, 'tools/archon/test', path.basename(
 const SHIM = path.join(TEST_TMP, 'faults-shim.cjs');
 // Files in HB_FAULTS_STATE steer both programs: `run.json` is what Archon answers for the run, `child-go` lets the started
 // child end, `fault` holds how the next starts of the status program fail (and `once` for one of them only), `crash` ends
-// the supervisor by an uncaught error of a timer that is no look.
+// the supervisor by an uncaught error of a timer that is no look. With `pending` the child names no run, as while Archon
+// holds an accepted start, and ends with the code that file holds.
 fs.writeFileSync(SHIM, `const fs = require('fs'), path = require('path');
 const at = (name) => path.join(process.env.HB_FAULTS_STATE, name);
 if (process.argv.includes('--supervise')) {
@@ -51,8 +52,9 @@ if (process.argv.includes('--supervise')) {
   const run = JSON.parse(fs.readFileSync(at('run.json'), 'utf8'));
   if (sub === 'run') {
     fs.writeFileSync(at('child.pid'), String(process.pid));
-    fs.writeSync(1, 'run log logs/' + run.id + '.jsonl\\n');
+    fs.writeSync(1, fs.existsSync(at('pending')) ? 'hb archon pending\\n' : 'run log logs/' + run.id + '.jsonl\\n');
     for (const end = Date.now() + 120000; !fs.existsSync(at('child-go')) && Date.now() < end;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    if (fs.existsSync(at('pending'))) process.exit(Number(fs.readFileSync(at('pending'), 'utf8')));
   } else fs.writeSync(1, JSON.stringify(sub === 'get' ? run : { runs: [run], total: 1 }));
   process.exit(0);
 }`);
@@ -69,11 +71,11 @@ const ended = (child) => (child.exitCode !== null || child.signalCode !== null ?
 
 // A supervised stand-in run with its message folder and, on Linux, its temp folder in memory. `engine` is the process
 // Archon names as the run's owner; the supervisor's child only follows the run.
-async function supervised(t, { fault, nodes = [] } = {}) {
+async function supervised(t, { fault, nodes = [], pending, stateFolder = true } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'faults-'));
   const [state, project, shm] = ['state', 'project', 'shm'].map((name) => { const dir = path.join(root, name); fs.mkdirSync(dir); return dir; });
   assert.equal(spawnSync('git', ['init', '-q', project], { windowsHide: true }).status, 0);
-  fs.mkdirSync(path.join(project, '.hornbook'));
+  if (stateFolder) fs.mkdirSync(path.join(project, '.hornbook'));
   const at = (name) => path.join(state, name);
   const id = randomUUID();
   const env = { ...process.env, HB_FAULTS_STATE: state, HB_TEST_MEMORY_TMP_ROOT: shm, HB_TEST_DISK_FREE_BYTES: String(8e9) };
@@ -85,6 +87,7 @@ async function supervised(t, { fault, nodes = [] } = {}) {
   const run = {};
   save({ id, workflow_name: 'w', status: 'running', nodes, metadata: { execution_owner: { host: os.hostname(), pid: engine.pid } } });
   if (fault) fs.writeFileSync(at('fault'), fault);
+  if (pending) fs.writeFileSync(at('pending'), pending);
   const messageDir = fs.mkdtempSync(path.join(root, 'hb-run-message-'));
   fs.writeFileSync(path.join(messageDir, 'message.md'), 'hello');
   const log = path.join(root, 'supervisor.log');
@@ -195,3 +198,34 @@ for (const [name, { status, end }] of Object.entries(FIRST)) {
     assert.deepEqual(r.memory(), [], 'the sweep after the end of the run removes the temp folder in memory');
   });
 }
+
+test('the temp folder in memory of a paused run goes with the supervisor when the run\'s process has ended; its message stays', async (t) => {
+  const r = await supervised(t);
+  await r.see(() => r.stamps() >= 1, 'a look');
+  r.save({ status: 'paused' });
+  await r.engineEnds();
+  r.set('child-go');
+  await ended(r.supervisor);
+  assert.deepEqual(r.memory(), [], r.text());
+  assert.ok(fs.existsSync(path.join(r.messageDir, 'message.md')), 'the message stays');
+});
+
+for (const [code, kept] of [['1', true], ['2', false]]) {
+  test(`a start Archon accepted and still holds when its follower ends with ${code} ${kept ? 'keeps' : 'loses'} its message`, async (t) => {
+    const r = await supervised(t, { pending: code });
+    await r.see(() => r.lines(/^hb archon pending$/).length, 'the accepted start');
+    r.set('child-go');
+    await ended(r.supervisor);
+    assert.equal(fs.existsSync(path.join(r.messageDir, 'message.md')), kept, r.text());
+  });
+}
+
+test('the supervisor goes on when the run journal cannot be written as the run is named, and names it once when it can', async (t) => {
+  const r = await supervised(t, { stateFolder: false });
+  await r.see(() => changes(r).length, 'the failed look');
+  assert.deepEqual([changes(r), r.stamps()], [['fail'], 0], r.text());
+  fs.mkdirSync(path.join(r.project, '.hornbook'));
+  await r.see(() => r.stamps() >= 2, 'two looks after the journal is back');
+  assert.deepEqual(changes(r), ['fail', 'work again'], r.text());
+  assert.deepEqual(journalLines(r.project).filter((row) => row.launch === 'L1').map((row) => row.run), [r.id]);
+});

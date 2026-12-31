@@ -17,7 +17,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { staleRuns } from '../src/archon.mjs';
-import { unconfirmedCleanup } from '../src/run-cancel.mjs';
+import { releaseCommand, unconfirmedCleanup } from '../src/run-cancel.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -792,4 +792,14 @@ describe('a run hello left by an earlier case', () => {
     s.signals.emit('SIGINT');
     assert.equal((await s.done()).status, 'cancelled');
   });
+});
+
+test('the command that gives up a run stands whole in the shell of its platform', () => {
+  const odd = `/srv/Ann's "$HOME" \`x\`/`, posix = odd.replace("'", "'\\''"), ps = odd.replace("'", "''");
+  for (const [platform, home, command] of [
+    ['linux', `${odd}home`, `ARCHON_HOME='${posix}home' '${posix}archon' workflow abandon r1`],
+    ['win32', `${odd}home`, `$env:ARCHON_HOME='${ps}home'; & '${ps}archon' workflow abandon r1`],
+    ['linux', undefined, `'${posix}archon' workflow abandon r1`],
+    ['win32', undefined, `& '${ps}archon' workflow abandon r1`],
+  ]) assert.equal(releaseCommand(`${odd}archon`, 'r1', { ARCHON_HOME: home }, platform), command);
 });

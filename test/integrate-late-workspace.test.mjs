@@ -1,12 +1,14 @@
 // DH-2711: Archon 0.20 names a run while it is pending and makes its workspace afterwards. A detached merge run keeps its
 // base branch until it has ended, and one that failed at launch gives its task back once hb reports it.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { git } from './backlog-helpers.mjs';
-import { COORD, fixture, hb, journal, runs, untilSupervisorsEnd, useArchon, verifies } from './integrate-helpers.mjs';
+import { COORD, archon as archonBin, fixture, hb, integrate, journal, runs, untilSupervisorsEnd, useArchon, verifies } from './integrate-helpers.mjs';
 
 const START = ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD];
 const said = (r) => `${r.stdout}${r.stderr}`;
@@ -91,4 +93,60 @@ test('a failed launch is closed only by those who may close it', async () => {
     reported(hb(p, ['run', '--check', run, '--as', COORD]));
     assert.equal(journal(p, run).refusal?.code, 'closed');
   });
+});
+
+// A landing inside this process whose run goes on without hb, with its temp folder in memory where hb gives one (Linux).
+// `adrift` runs the landing; `seen` is what is left of it, `finish` lets the run end and checks it with hb.
+function adrift(t) {
+  const p = fixture();
+  const archon = useArchon(p, 'adrift');
+  const at = (name) => path.join(archon.state, name);
+  fs.mkdirSync(at('shm'));
+  const env = { HB_TEST_MEMORY_TMP_ROOT: at('shm'), HB_TEST_DISK_FREE_BYTES: String(8e9) };
+  Object.assign(process.env, env);
+  t.after(() => { for (const name of Object.keys(env)) delete process.env[name]; });
+  // The run's process is one that lives through the test and is not hb's own.
+  fs.writeFileSync(at('owner.json'), JSON.stringify({ pid: process.ppid }));
+  const owners = () => fs.readdirSync(at('shm'), { recursive: true }).filter((f) => path.basename(f) === 'owner.json')
+    .map((f) => JSON.parse(fs.readFileSync(path.join(at('shm'), f), 'utf8')).pid);
+  return {
+    p, archon, at,
+    silence: (on) => (on ? fs.writeFileSync(at('silent'), '') : fs.rmSync(at('silent'), { force: true })),
+    seen: (run) => ({ phase: journal(p, run).phase, bases: bases(p), owners: owners() }),
+    lands(run) {
+      const checked = hb(p, ['run', '--check', run, '--as', COORD]);
+      assert.equal(checked.status, 0, said(checked));
+      assert.equal(verifies(p).length, 1);
+      assert.deepEqual(bases(p), []);
+    },
+  };
+}
+const kept = (p, run, owner) => ({ phase: 'running', bases: [journal(p, run).base], owners: process.platform === 'linux' ? [owner] : [] });
+
+test('an interrupted landing whose run goes on can be finished once that run has ended', async (t) => {
+  for (const status of ['running', null]) await t.test(status ?? 'Archon gives no status', async (t) => {
+    const a = adrift(t);
+    const signals = new EventEmitter();
+    const stopped = await integrate(a.p, COORD, { signals, onNamed: () => { a.silence(status === null); setImmediate(() => signals.emit('SIGTERM')); } });
+    assert.deepEqual([stopped.status, stopped.verdict], [status, 'interrupted']);
+    // Without an answer hb cannot name the run's process, so the folder keeps hb's own mark.
+    assert.deepEqual(a.seen(stopped.run), kept(a.p, stopped.run, status ? process.ppid : process.pid));
+    a.silence(false);
+    // The run ends without the process hb started: the stand-in takes the same start up again and completes it.
+    a.archon.mode('late');
+    fs.writeFileSync(a.at('late.go'), '');
+    const started = a.archon.argv().findLast(([sub]) => sub === 'run');
+    const ended = spawnSync(archonBin, ['workflow', ...started], { cwd: a.p.project, encoding: 'utf8', windowsHide: true });
+    assert.equal(ended.status, 0, ended.stderr);
+    a.lands(stopped.run);
+  });
+});
+
+test('a landing whose run gives no status at its normal end can be finished once Archon answers', async (t) => {
+  const a = adrift(t);
+  let run;
+  await assert.rejects(integrate(a.p, COORD, { onNamed: (id) => { run = id; a.silence(true); fs.writeFileSync(a.at('late.go'), ''); } }));
+  a.silence(false);
+  assert.deepEqual(a.seen(run), kept(a.p, run, process.pid));
+  a.lands(run);
 });

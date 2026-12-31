@@ -30,7 +30,7 @@ const plat = `${process.platform}-${process.arch}`;
 
 // One linked node binary per test-file process serves as Archon.
 const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-integrate-home-'));
-const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+export const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 fs.mkdirSync(path.dirname(archon), { recursive: true });
 placeStandIn(archon);
 const shim = path.join(home, 'shim.cjs');

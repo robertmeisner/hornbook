@@ -1,9 +1,11 @@
 // A stand-in Archon for hornbook-integrate tests, loaded with --require into a linked node binary under tools/archon/.
 // It keeps its runs in $FAKE_ARCHON_STATE/db.json. `workflow run` cuts a real worktree from --from, runs the real
 // gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
-// merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet, late.
+// merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet, late, held, adrift.
 // late names the run while it is pending, as Archon 0.20 does, and cuts its worktree once the test writes late.go.
 // held does so too, fetches the base as Archon does, cuts exactly the branch hb named and runs on until the test writes end.go.
+// adrift is late with a run listed as running under the process owner.json names; started again as late, the same run ends.
+// While the file silent exists, Archon gives no run's status.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,6 +43,7 @@ const save = () => {
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
 else if (sub === 'status') out({ runs: [] });
+else if (sub === 'get' && fs.existsSync(at('silent'))) process.exit(1);
 else if (sub === 'get') out(db.details[rest[0]] ?? {});
 else if (sub === 'run') {
   const name = rest[0];
@@ -124,12 +127,14 @@ else if (sub === 'run') {
     };
     return id;
   };
-  if (mode === 'late' || mode === 'held') {
+  if (['late', 'held', 'adrift'].includes(mode)) {
     const until = (file) => { for (const deadline = Date.now() + 60_000; !fs.existsSync(at(file)) && Date.now() < deadline;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); };
     const id = `00000000-0000-4000-8000-${String(db.n + 1).padStart(12, '0')}`;
-    const row = { id, workflow_name: name, status: 'pending', user_message: message };
+    const row = { id, workflow_name: name, status: mode === 'adrift' ? 'running' : 'pending', user_message: message };
     // The baseline is known from the start, so a reader that meets this row beside the new provenance.json accepts it.
-    const detail = { ...row, checkout_baseline: { commit: message.match(/target=(\w+)/)[1] }, transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`, runs: [], events: [], nodes: [] };
+    const detail = { ...row, checkout_baseline: { commit: message.match(/target=(\w+)/)[1] }, transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`, runs: [], events: [], nodes: [],
+      ...(mode === 'adrift' && { metadata: { execution_owner: { host: require('node:os').hostname(), pid: readState('owner.json').pid } } }) };
+    db.runs = db.runs.filter((r) => r.id !== id);
     db.runs.push(row);
     db.details[id] = detail;
     save();

@@ -12,7 +12,7 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, shellArg
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refinementLeft, refuse, runningGrooms, runningTasks } from './lib/groom.mjs';
-import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, landed, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -433,6 +433,9 @@ export function write(opts, actor, prepare, saved, fetched) {
     if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && /^delegation(-summary)?$/.test(JSON.parse(c).type))) {
       for (const t of after.tasks.values()) if ((after.receipts.get(t.id) ?? []).some((r) => r.type === 'owner-decision')) touched.add(t.id);
     }
+    // An open copy of a task that has landed may come from an older release that let a dependency hold it back (DH-3136).
+    // Few tasks have one, so only those are derived: the ones sent back keep their copy.
+    for (const t of after.tasks.values()) if (!landed(t.meta.status) && !ended(t.meta.status) && after.receipts.get(t.id)?.some((r) => r.type === 'verify' || r.type === 'direct')) touched.add(t.id);
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.

@@ -32,7 +32,7 @@ export function watchFailures({ project, run, singleTest, execution }, env, stop
       active = null;
       if (closed) return;
       if (state.retryUnconfirmed) stop();
-      else if (result.timedOut) close();
+      else if (result.timedOut || result.notStarted) close();
       else inspect();
     }).catch(error => {
       active = null;

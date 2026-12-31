@@ -34,7 +34,7 @@ import { readActive, releasePath } from './project.mjs';
 import { dropBacklog } from './task-reads.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJsonAtomic } from './util.mjs';
-import { brokenOf, limitLine, loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
+import { brokenOf, limitLine, loadSensitiveOf, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { lateNumber, sequencesAt } from './lane-numbers.mjs';
@@ -583,8 +583,11 @@ export function landingExecution(project, release) {
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.
 export const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
 
+// DH-3148: a check whose command hides its test runner's exit code (`npm test | tee log`) names the failed file and the way to accept it.
+export const hiddenFailureSaid = (file) => `reported success (exit code 0) although ${file} failed in it (to accept a known failure: hb guide checks#accept-a-known-failure)`;
+
 // The check-failed refusal text: each failed check with its exit, the limit it ran past (DH-2693) or how long it stood still (DH-2909), its load and, from onTarget, a failure the target shares.
-export const checkFailedMessage = (failed, onTarget = () => '') => `check ${failed.map((c) => `${c.name} ${c.quiet ? stoodStill(c.quiet) : c.timedOut ? `timed out after ${c.execution.limitSeconds} s` : `exited ${c.exitCode}`}${atLoad(c.loadAverage)}${onTarget(c)}`).join(', ')}`;
+export const checkFailedMessage = (failed, onTarget = () => '') => `check ${failed.map((c) => `${c.name} ${c.quiet ? stoodStill(c.quiet) : c.timedOut ? `timed out after ${c.execution.limitSeconds} s` : c.hiddenFailure ? hiddenFailureSaid(c.hiddenFailure) : `exited ${c.exitCode}`}${atLoad(c.loadAverage)}${onTarget(c)}`).join(', ')}`;
 
 // One host check's record, written identically into the integration journal and the verify receipt (DH-678).
 export const hostCheckRecord = (fields) => ({
@@ -794,7 +797,9 @@ export function coverageDigest(results) {
 }
 
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
-// given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
+// given, sees the record of a check that failed and returns the final one (DH-1000); the record file is written once.
+// DH-3148: a command that exits 0 failed too when a file's run alone during it did not pass or its results list names a failed
+// file; such a record keeps the command's 0 as suiteExitCode and, when it stays failed, the file as hiddenFailure.
 // It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` of a lane's quick
@@ -808,7 +813,10 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
     if (bindResults) timing.coverageDigest = coverageDigest(results);
     let record = hostCheckRecord({ name, command, candidate, execution, exitCode, timedOut, quiet, durationMs, loadAverage, outputSha256, output, setup, timing });
-    if (exitCode !== 0 && settle) record = settle(record, admitted, progress);
+    const hidden = exitCode === 0 && (progress?.retries?.find(([, x]) => !x.passed)?.[0] ?? resultsList(results)?.find((x) => x.status === 'failed')?.id);
+    if (hidden) record = { ...record, exitCode: 1, suiteExitCode: 0 };
+    if (record.exitCode !== 0 && settle) record = settle(record, admitted, progress);
+    if (hidden && record.exitCode !== 0) record = { ...record, hiddenFailure: hidden };
     fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
     return record;
   } });
@@ -863,7 +871,7 @@ function hostChecks(project, at, candidate, execution) {
     const singleTest = singleTestOf(project, j.release), folder = path.resolve(dir(project), 'host-checks', j.run);
     // DH-1420: each file that still fails alone runs once alone at the pinned target, in a worktree made on first need. A
     // file the target lacks, a target that cannot run it or a pass there gives no failure; the verdict never reads it.
-    // One that runs out of time ends these runs: the next file could take the whole time limit again.
+    // One that runs out of time ends these runs: the next file could take the whole time limit again. A crash is a failure there.
     const atTarget = (id, results, retryEnv) => {
       if (!run('git', ['cat-file', '-e', `${j.target}:${id}`], { cwd: project, allowFail: true }).ok) return null;
       if (target.wt === undefined) {
@@ -881,7 +889,7 @@ function hostChecks(project, at, candidate, execution) {
       if (!target.ready) return null;
       const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: retryEnv });
       if (r.timedOut) target.ready = false;
-      return r.passed || r.timedOut ? null : { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 };
+      return r.passed || r.timedOut || r.notStarted ? null : { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 };
     };
     return Object.entries(j.checks).map(([name, command], index) => {
       fs.mkdirSync(folder, { recursive: true });
@@ -1060,7 +1068,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const filesOf = (c) => brokenOf(c)?.files ?? [], failsThere = (c, file) => c.targetFailures?.some((x) => x.id === file);
     const onTarget = (c) => filesOf(c).map(({ file }) => (failsThere(c, file)
       ? `; ${file} also fails alone on ${j.integration} at ${j.target.slice(0, 12)}, so the target needs the fix` : `; ${file} fails alone too`)).join('')
-      + (c.broken?.limit ? `; ${limitLine(c.broken.limit)}` : '');
+      + (c.unclear ? `; ${c.unclear}` : '') + (c.broken?.limit ? `; ${limitLine(c.broken.limit)}` : '');
     if (failed.length) {
       const said = checkFailedMessage(failed, onTarget);
       mark('check-failed', said, at);

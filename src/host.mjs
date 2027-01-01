@@ -15,6 +15,7 @@ import { hashFile as hashBinary } from './store.mjs';
 import { copyFile, git, hashFile, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
 import { committedState } from './committed-state.mjs';
+import { builderIdentity, builderRoot } from './identity.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -111,14 +112,18 @@ const holds = (source, builder) => {
 // The user guide goes along with a copy, because a workflow step's hb is that copy (DH-3173). hostFiles leaves it out, so
 // recorded fingerprints hold and a copy from before gets it here. The pages are those of the code the copy holds: the source's
 // own, or those of the recorded revision. A copy that cannot get them still works, and `hb guide <page>` says what it lacks.
+// This hb knows its own code from its identity, so a copy it cannot serve costs no walk of the checkout at every command.
 const GUIDE = ['docs/guide.md', 'docs/guide'];
 function bringGuide(source, builder, dest) {
   if (fs.existsSync(path.join(dest, GUIDE[0]))) return;
   let temp;
   try {
+    const held = path.resolve(source) === builderRoot ? builderIdentity().hostFingerprint === builder.hostFingerprint : holds(source, builder);
+    if (!held && !revision(builder)) return;
     temp = fs.mkdtempSync(path.toNamespacedPath(path.join(path.dirname(dest), '.import-')));
-    if (holds(source, builder)) {
-      for (const rel of GUIDE) fs.cpSync(path.join(source, rel), path.join(temp, rel), { recursive: true });
+    if (held) {
+      const files = [GUIDE[0], ...walk(path.join(source, GUIDE[1])).map((f) => `${GUIDE[1]}/${f}`)];
+      for (const file of files) if (fs.lstatSync(path.join(source, file)).isFile()) copyFile(path.join(source, file), path.join(temp, file));
     } else {
       const repo = git(source, 'rev-parse', '--absolute-git-dir').stdout.trim();
       for (const { hash, file } of revisionFiles(repo, builder, GUIDE)) {
@@ -129,7 +134,7 @@ function bringGuide(source, builder, dest) {
     if (process.platform !== 'win32') for (const file of walk(temp)) fs.chmodSync(path.join(temp, file), 0o444);
     fs.renameSync(path.join(temp, 'docs'), path.join(dest, 'docs'));
   } catch { /* No pages in the source, a read-only store, or another hb was first. */ } finally {
-    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+    try { if (temp) fs.rmSync(temp, { recursive: true, force: true }); } catch { /* A left-over folder stops no command. */ }
   }
 }
 

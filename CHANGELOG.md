@@ -21,7 +21,7 @@ Do steps 1 to 3 on one computer; your other computers come after that, in anothe
 3. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder. Commit and push what it changes, together with `package.json` and its lock file when hb is in there. This time the change also takes more than 200 files out for good: the copies of the guide's pages ([see below](#fewer-files-in-your-project)).
 4. **On each of your other computers** do step 2 first, with the hb you still have there, then step 1, then `git pull` and `hb sync`. Keep this order: the newer hb may ask for the pull before it names the stopped builds. When hb is in the project's `package.json`, leave step 1 out there: after step 2 run `git pull`, `npm install` and `npx hb sync`. [Updating](docs/guide/updating.md).
 5. **Start `hb ui` again** on every computer where you use it.
-6. **Look whether your pump still runs,** if you use one (it builds tasks in the background and brings the finished ones into your project): `hb monitor status` says so. This one time the old pump still hands over in the old way, which can end it, above all on Windows; start it again if it is gone. If an agent's chat started it with `--continuous`, let that chat run `hb start` within an hour of step 1, and then look once more.
+6. **Look whether your pump still runs,** if you use one (it builds tasks in the background and can bring the finished ones into your project): `hb monitor status` says so. This one time the old pump still hands over in the old way, which can end it, above all on Windows; start it again if it is gone. If an agent's chat started it with `--continuous`, let that chat run `hb start` within an hour of step 1, and then look once more.
 
 ### Fewer files in your project
 
@@ -79,11 +79,11 @@ The page Live in `hb ui` can show your project as a 3D world. One of these world
 
 ### Smaller things
 
-- The weekly retrospective counts every repeated run, also where runs have no price, as on a subscription. It also says why its list of results you sent back can be longer than the number beside it: a task sent back twice counts once and is listed twice.
+- The weekly retrospective counts every repeated run, also where runs have no price, as on a subscription. Its evidence and its guide page also say why the list of results you sent back can be longer than the number beside it: a task sent back twice counts once and is listed twice.
 - The record of a build that you started again names the real reason why it began anew.
 - When a script step in a workflow of your own starts an AI agent, the line `# hb:agent` under it makes `hb ui` say so instead of `automatic check`. [Your own workflows](docs/guide/operational-workflows.md).
 - On Linux `hb clean` also lists the small browser folders that a command stopped with Ctrl-C left in `/tmp`, once they are a day old, and `hb clean --yes` removes them.
-- If your project uses the local remote that `hb init --local-remote` made, `hb upgrade` pushes to it by itself. In two more cases in which your Git settings could send that push elsewhere, it now leaves the push to you.
+- If your project uses the local remote that `hb init --local-remote` made, `hb upgrade` can push to it by itself once you have committed the changes of an update. In two more cases in which your Git settings could send that push elsewhere, it now leaves the push to you.
 - The [first look](docs/guide/first-look.md), in which an agent opens a finished page before you do, no longer gives up after 30 seconds when a busy computer makes the browser slow; it waits up to two minutes.
 
 ## [0.12.891] - 2027-01-01

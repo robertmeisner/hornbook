@@ -1516,25 +1516,43 @@ function integrationBase(base) {
     && git('merge-base', '--is-ancestor', base, commit).status === 0 ? commit : base;
 }
 
-// The release's declaration that no internal check runs, read from the release copy in the project's state folder: a run
-// step can write the worktree copy of the shared files, so that copy is never the authority. null when it declares none.
-function declaredNone() {
+// The id of the release this run started on, null outside a built release.
+const runRelease = () => (fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null);
+
+// Whether the run's release declares that no internal check runs: { declaration }, null in it when it declares none, or null
+// when no trusted copy is left to tell. A run step can write the worktree copy, so that is never the authority: the main
+// checkout's copy is, and once an update took a file out there, the commit the run was claimed on, where the launch record
+// names the same one (DH-3189). `root` is the run's artifacts folder.
+function checksRecord(root) {
+  const release = runRelease(), project = release && projectCheckout();
+  if (!project) return null;
+  const read = (name) => {
+    const file = path.join(statePath(project, 'releases', release), name);
+    if (fs.existsSync(file)) return readJson(file);
+    const claim = pinnedClaim(root);
+    if (!claim) throw new Error(`no trusted copy of ${name}`);
+    return JSON.parse(showState((spec) => git('show', spec), claim, `releases/${release}/${name}`).stdout);
+  };
   try {
-    const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release : null;
-    const project = release ? projectCheckout() : null;
-    if (!project) return null;
-    const dir = statePath(project, 'releases', release);
-    if (readJson(path.join(dir, 'release.json')).checks !== 'none') return null;
-    const declaration = readJson(path.join(dir, 'archon/hornbook/.shared/checks-declaration.json'));
-    return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
-      ? { file: declaration.file, line: declaration.line } : null;
+    return { declaration: read('release.json').checks === 'none' ? read('archon/hornbook/.shared/checks-declaration.json') : null };
   } catch { return null; }
 }
 
+function declaredNone(root) {
+  const declaration = checksRecord(root)?.declaration;
+  return declaration?.checks === 'none' && typeof declaration.file === 'string' && typeof declaration.line === 'string'
+    ? { file: declaration.file, line: declaration.line } : null;
+}
+
+// What a gate says that has no check to run: `text`, or that nobody can tell whether the project wants none.
+const noCheckSet = (root, text) => (runRelease() && !checksRecord(root)
+  ? `release ${runRelease()}, which this run started on, is not whole in the main checkout nor in the commit the run was claimed on, so the gate cannot tell whether the project declares no checks; run hb doctor in the main checkout, then continue the run`
+  : text);
+
 // A check gate on a declared `checks: none` release records itself not applicable and runs nothing: no check command, no
 // check setup, no heavy-check slot and no pass. Returns the record when that is the case, null otherwise.
-function notApplicable(outDir, gate) {
-  const declaration = declaredNone();
+function notApplicable(outDir, gate, root = outDir) {
+  const declaration = declaredNone(root);
   if (!declaration) return null;
   const record = { gate, state: 'not-applicable', declaration };
   writeJson(path.join(outDir, 'checks-not-applicable.json'), record);
@@ -1545,12 +1563,13 @@ function notApplicable(outDir, gate) {
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
-  if (notApplicable(outDir, step ?? 'required-check')) return;
+  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
+  if (notApplicable(outDir, step ?? 'required-check', root)) return;
   const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
   const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
   const st = git('status', '--porcelain');
   const clean = st.status === 0 && !st.stdout.trim();
-  const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
+  const release = runRelease();
   const tiers = tierConfig();
   const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
   const config = selectedChecks(tiers, step);
@@ -1560,7 +1579,6 @@ async function checks(outDir, step = null, flag) {
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
-  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
   // Checks that could not start stop the run at that step (DH-689). Another step of the same commit runs nothing again
   // and names the same cause; the step that recorded it may try again, as a resumed run does.
   const earlier = blockedChecks(root);
@@ -1731,7 +1749,7 @@ async function checks(outDir, step = null, flag) {
   if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
     try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
   }
-  if (!list.length) die(`set checks in ${manifestName(process.cwd())}`);
+  if (!list.length) die(noCheckSet(root, `set checks in ${manifestName(process.cwd())}`));
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 
@@ -2420,7 +2438,7 @@ function postFixEvidence(outDir, n) {
   let none = null;
   try { none = readJson(path.join(dir, 'checks-not-applicable.json')); } catch { /* no record */ }
   if (none) {
-    const declaration = declaredNone();
+    const declaration = declaredNone(outDir);
     return declaration && none.state === 'not-applicable' && none.gate === 'post-fix'
       && none.declaration?.file === declaration.file && none.declaration?.line === declaration.line
       ? { notApplicable: true, dir }
@@ -3776,7 +3794,7 @@ async function conflictChecks(outDir, c) {
   const tiers = tierConfig();
   const config = tiers ? (tiers.afterFix ?? tiers.quick) : readJson(`${SHARED}/checks.json`);
   const list = Object.entries(config ?? {});
-  if (!list.length) return { reason: `no check command is set in ${manifestName(process.cwd())}` };
+  if (!list.length) return { reason: noCheckSet(outDir, `no check command is set in ${manifestName(process.cwd())}`) };
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const seconds = checkLimit(budget);

@@ -55,7 +55,7 @@ import { buildReceipts } from '../src/run-receipts.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
-import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease as putReleaseBack, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { comparisonLine, releaseComparison } from '../src/release-target.mjs';
@@ -90,7 +90,7 @@ import { report as buildReport, render as renderReport, flowOf, flowText } from 
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
 import { TRYOUT, tryoutHint, tryoutLines } from '../src/tryout.mjs';
-import { exists, run } from '../src/util.mjs';
+import { STATE_GIT_FILES, exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { validateDomain } from '../src/domain-validate.mjs';
@@ -161,6 +161,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     }
   }
   const show = (o) => console.log(JSON.stringify(o, null, 2));
+  // The dispatch puts the release back before it chooses a host, and the handler asks again: one proof serves both.
+  let back;
+  const recoverRelease = (dir) => (back ??= putReleaseBack(dir));
   // A positive number option, or its fallback when absent (hb watch, hb events wait).
   const positive = (flag, fallback) => {
     if (opts[flag] === undefined) return fallback;
@@ -862,7 +865,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // Each activation says, on stderr after its JSON, what the release changed for agents.
     install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
     activate: async () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); await saveAfterSwitch(); afterActivation(toStderr); },
-    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
+    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${Object.keys(STATE_GIT_FILES).map((f) => stateRel(project, f)).join(' and ')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
     async uninstall() {
       if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
       if (opts.all) {
@@ -886,7 +889,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const recovered = await recoverRelease(project);
         if (recovered) recovery = recovered === 'history' ? "active release put back from the project's Git history" : 'active release rebuilt successfully';
       }
-      catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
+      // A changed file is no failed rebuild: the report names it with its step (src/release-damage.mjs).
+      catch (err) { if (!err.altered) recovery = `active release rebuild failed: ${err.message}`; }
       // DH-2355: the pump lock's holder, so the priority warning names only the pump that holds the lock, as hb brief does.
       const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
       if (recovery) r.warnings.push(recovery);
@@ -1841,8 +1845,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
         else await runRetainedCheck(snapshot);
       } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined && opts.park === undefined && opts['clear-route-hold'] === undefined)) {
-        // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
-        // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+        // An active release that is missing or lost files is put back before a host is chosen, as the run and deliver
+        // handlers did before selecting a host; the copy is accepted only at the recorded content hash.
         await recoverRelease(project);
         let snapshot;
         let retainedDetail;

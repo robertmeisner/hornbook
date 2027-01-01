@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -26,6 +27,7 @@ fs.writeFileSync(process.env.HB_TEST_RESULTS, ${JSON.stringify(JSON.stringify(ID
 `);
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: script('full.cjs') }));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ afterFix: { test: script('changed.cjs') } }));
+  sealRelease(rel);
   process.env.FULL_COUNTER = path.join(p.root, 'full.count');
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));

@@ -9,6 +9,7 @@ import { deliver } from '../src/deliver.mjs';
 import { writeFile } from '../src/util.mjs';
 import { project, standIn, variant } from './profile-run-fixture.mjs';
 import { restoreEnv } from './restore-env.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const nativeEnv = process.env;
 function stopped(t, workflow) {
@@ -57,6 +58,7 @@ for (const mode of ['conventional', 'implicit profile']) test(`READY delivery ch
   if (mode === 'conventional') {
     process.env.HB_CLAUDE_CONFIG_DIR = subFolder;
     writeFile(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', archon: { provider: 'claude' } }));
+    sealRelease(path.join(p, '.harness/releases/test'));
   }
   const actor = 'codex:worker';
   const calls = [];
@@ -98,6 +100,7 @@ test('a conventional Codex step stops at 95% but not on an API-key login', (t) =
     type: 'token_count', rate_limits: { primary: { used_percent: 95, window_minutes: 300, resets_at: '2026-12-01T00:00:00Z' } },
   } }));
   writeFile(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', archon: { provider: 'codex' } }));
+  sealRelease(path.join(p, '.harness/releases/test'));
   writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant({ provider: 'codex', model: 'demo' }));
   const preview = () => preflightReport(p, 'demo', { noWorktree: true, auth: () => ({ codex: true }) });
   assert.match(preview().lines.join('\n'), /unmet: quota codex 95% used/);

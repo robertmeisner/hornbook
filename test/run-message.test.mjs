@@ -12,6 +12,7 @@ import test, { after } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { armStallDump } from './stall-dump.mjs';
+import { sealRelease } from './release-fixture.mjs';
 import { prepareRecovery, recoverSourceIntent } from '../src/run-resume.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
@@ -24,6 +25,7 @@ import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { moment, stillRuns } from './started-pid.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
@@ -172,6 +174,7 @@ const WORKFLOWS = {
 `,
 };
 
+const OFF = { retrospective: 'off' };
 // A disposable project with a test release, the workflow copies the route check reads, and (when asked) a stub task
 // script whose show and status answer a claimed hornbook-task task.
 function project(name, { workflow = [], task = false } = {}) {
@@ -188,7 +191,7 @@ function project(name, { workflow = [], task = false } = {}) {
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'test', builder: builderIdentity() }));
   fs.writeFileSync(path.join(dir, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({
-    id: 'test', improvement: { retrospective: 'off' },
+    id: 'test', improvement: OFF,
     gates: { 'hornbook-task': ['provenance'], 'hornbook-selftest': ['provenance'], w: [], cmd: [] },
     tools: { archon: { version: 'test', bin: { [PLAT]: NODE_BASE } } },
   }));
@@ -200,6 +203,8 @@ function project(name, { workflow = [], task = false } = {}) {
     fs.mkdirSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}`), { recursive: true });
     fs.writeFileSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}/${w}.yaml`), text);
   }
+  fs.writeFileSync(path.join(dir, '.harness/releases/test/harness-settings.json'), JSON.stringify({ improvement: OFF, jev: false }));
+  sealRelease(path.join(dir, '.harness/releases/test'));
   if (task) stubTask(dir);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'base\n');
   sh(dir, 'add', '-A');
@@ -310,10 +315,12 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   fs.rmSync(gateFile, { force: true });
   process.env.HB59_GATE_FILE = gateFile;
   const result = await launchDetached(p, 'hornbook-task', 'detached words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
-  const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+  // The supervisor follows the gated Archon, so it runs now; null once the test has seen its end.
+  let ranAt = moment();
+  const alive = () => ranAt !== null && stillRuns(result.supervisorPid, ranAt);
   const settleSupervisor = async () => {
-    await waitFor(() => !alive());
-    assert.ok(!alive(), 'the supervisor must exit before the fixture is removed');
+    assert.ok(await waitFor(() => !alive()), 'the supervisor must exit before the fixture is removed');
+    ranAt = null;
   };
   t.after(async () => {
     fs.writeFileSync(gateFile, 'go');

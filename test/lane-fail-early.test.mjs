@@ -10,6 +10,7 @@ import { git } from './backlog-helpers.mjs';
 import { sweepLaneCheckTemps } from '../src/clean.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const linux = process.platform === 'linux';
@@ -74,6 +75,7 @@ function check(mode) {
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   if (['repeat', 'end-only'].includes(mode)) fs.writeFileSync(path.join(shared, 'host-check-omit-env.json'), JSON.stringify({ test: ['LANE_CHECK_COUNTER'] }));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const r = laneCheck(p.project);
@@ -135,6 +137,7 @@ function several(groups, failed, alone, { exit = 1, last = null, solo = null } =
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
   if (solo === 'hangs') fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: 1 }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   if (solo === 'hangs') process.env.HB_TEST_READY_FILE = ready;
@@ -230,6 +233,7 @@ test('a check that a person stops accuses no task whose file the check command n
     setTimeout(() => {}, 15000);
   `);
   fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}" \\\n src/dh-2/DH-2.txt` }));
+  sealRelease(rel);
   assert.ok(lanePrep(p.project, ['DH-1', 'DH-2']).ok);
   const r = laneCheck(p.project), lines = r.lines.join('\n');
   assert.equal(r.checks[0].exitCode, 143, lines);
@@ -326,6 +330,7 @@ test('the real runner drains a registered detached child before the first bisect
     require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: fail ? 'failed' : 'passed' }]));
     process.exit(fail ? 1 : 0);`);
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, alone, '{test}'] }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const hook = path.join(p.project, '.git/hooks/post-checkout');

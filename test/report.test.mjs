@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { advance, git, ledgerTip, makeReady, refine, snapshot, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { report, render, statusOf } from '../src/report.mjs';
 import { statePath } from '../src/names.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -60,6 +61,7 @@ function releaseFixture(project, id, models) {
   const dir = path.join(project, '.harness/releases', id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, archon: { models } }));
+  sealRelease(dir);
 }
 
 // Archon's run list for the fixture: two runs in flight for this checkout, one of them named by a task id; runs
@@ -146,6 +148,7 @@ function buildReportFixture() {
   ];
   fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
+  releaseFixture(project, 'rel-6', {});
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({
     release: 'rel-6',
     history: [

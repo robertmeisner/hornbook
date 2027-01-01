@@ -89,6 +89,32 @@ test('hb doctor says that the folder came back from the history, not from a rebu
   assert.doesNotMatch(stdout, /active release rebuilt/);
 });
 
+// DH-3189
+test('a half folder is completed from the history, and one with an altered file is left as it is', async () => {
+  const dir = cloneOf(stuckRemote, 'half');
+  assert.equal(await recoverRelease(dir), 'history');
+  const target = path.join(dir, folder(R1)), policy = path.join(target, 'policy.md'), other = path.join(target, 'harness-settings.json');
+  const text = fs.readFileSync(policy, 'utf8'), written = fs.statSync(other).mtimeMs;
+  fs.rmSync(policy);
+  assert.equal(await recoverRelease(dir), 'history');
+  assert.equal(readRelease(dir, R1).release?.content, recorded);
+  assert.equal(fs.statSync(other).mtimeMs, written, 'a file that is left is not written again');
+  fs.rmSync(other);
+  fs.writeFileSync(policy, `${text}altered\n`);
+  await assert.rejects(recoverRelease(dir), /not whole.*; next: /s);
+  assert.equal(fs.readFileSync(policy, 'utf8'), `${text}altered\n`);
+  assert.equal(exists(other), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith('.')), [], 'no copy is left beside the folder');
+});
+
+// DH-3189: a rebuild has no cost estimate, so a copy from it differs from the saved one and hb doctor called it damaged.
+test('a release that a rebuild could give too comes back as it was saved', async () => {
+  const dir = cloneOf(savedRemote, 'as-saved');
+  fs.rmSync(path.join(dir, folder(R2), 'release.json'));
+  assert.equal(await recoverRelease(dir), 'history');
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+});
+
 test('a linked worktree takes the folder from the same history', async () => {
   const main = cloneOf(stuckRemote, 'main-checkout');
   const linked = fresh('linked');

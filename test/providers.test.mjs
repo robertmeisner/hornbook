@@ -16,6 +16,7 @@ import { PROVIDER_TABLE, applyModels, parseModels, parseNodes, providerTable, re
 import { toolPath } from '../src/tools.mjs';
 import { git, readJson, walk, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -258,7 +259,9 @@ function setup(archon) {
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
   fs.copyFileSync(path.join(REPO, 'test/fixtures/legacy-review-workflow.yaml'), workflow);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  sealRelease(path.join(p, '.harness/releases/test'));
   git(p, 'init', '-q');
+  saveSetup(p);
   // One copy of the node binary stands in for Archon in every project of this file: it is large and every copy is slow.
   const tool = toolPath('archon', archonTool);
   if (!fs.existsSync(tool)) {
@@ -364,6 +367,7 @@ function world(models, yamls) {
   const root = path.join(TEST_TMP, `world-${++worlds}`);
   const id = 'dev-harness-1.0.0';
   writeJson(path.join(root, `.harness/releases/${id}/release.json`), { id, agents: ['claude', 'pi'], skills: {}, components: {}, plugins: [], tools: {}, archon: { provider: 'claude', models } });
+  sealRelease(path.join(root, `.harness/releases/${id}`));
   writeJson(path.join(root, '.harness/active.json'), { release: id, builder: builderIdentity() });
   for (const [name, nodes] of Object.entries(yamls)) {
     const body = nodes.map(([node, provider, model]) => `  - id: ${node}\n    provider: ${provider}\n    model: ${JSON.stringify(model)}\n    prompt: go\n`).join('');

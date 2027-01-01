@@ -9,6 +9,7 @@ import { preflightRun } from '../src/run-preflight.mjs';
 import { initProject } from '../src/edit.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { commitOnTaskBranch, fixtures, git, ledgerTip, makeProject, makeReady, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const as = { as: 'claude:coord' };
 const integrationOf = (remote) => JSON.parse(git(remote, 'show', 'hb/backlog:hb.json')).integration;
@@ -167,7 +168,11 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^integration:.*$/m, 'integration: release'));
   task(project, ['save', 'DH-1'], { as: 'human:robert' });
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
+  sealRelease(path.join(project, '.harness/releases/rel'));
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
+  // The ledger's own branch exists again, so only the task's is missing.
+  task(project, ['set', 'integration', 'main'], { as: 'human:robert' });
+  saveSetup(project);
   writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   const report = preflightReport(project, 'hornbook-groom', { task: 'DH-1', actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));

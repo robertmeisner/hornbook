@@ -1,0 +1,730 @@
+# Hornbook guide
+
+`hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
+
+
+Applies to builder 0.12.903.
+
+The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title, the [how-it-works picture](assets/readme-how-it-works.svg) under "How a task gets done" and the [Live page of hb ui](../site/img/live-dark.webp) under "What you do". Each of the last two is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) drawing. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the features page (`hb guide features#how-work-moves`) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all four diagrams, the three wide ones and the narrow one; the [hero](assets/hero.png), the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository. A project holds this index with commands in their place: `hb guide <page>` prints a page of the guide, from the hb you call.
+
+## Moving from legacy names
+
+In the Hornbook source checkout, Git marks release files under `.hornbook/releases/` as generated and suppresses their diffs.
+
+The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.json` → `hornbook.lock.json` and `.harness/` → `.hornbook/`. From the project root, use a current `hb` and run `hb version` for the notice. Pause admissions and settle runs and launches before moving project state. Check that both ends of a state move are separate from the user store, including through links. Record the active release from `hb doctor` before you move anything. Until you move them, use the existing manifest and state folder for maintenance. Follow the notice for the entries still using legacy names. It gives `git mv` for tracked paths and `mv` for untracked ones after checking that the destination is vacant, including dangling links. Fix or park a conflicting entry as directed before retrying.
+
+Record each move. Run `hb upgrade --bump patch` to activate and reconcile the moved state, or add `--locked` to keep matching pins. Verify with `hb doctor` and save the setup from the selected paths. To restore the starting layout, reverse only the moves you recorded, in reverse order, then run `hb rollback --to <saved-release>` and verify again. Review settings and pins separately. See the full move and rollback procedure (`hb guide updating#move-an-existing-project-to-the-hornbook-names`).
+
+A release that prints “Workflow rename” moves the built-in workflows to `.archon/workflows/hornbook`. Follow the workflow cutover and rollback steps (`hb guide updating#rename-the-built-in-workflows`) before resuming admissions. Use the previous builder’s `hb pump` when running on the restored workflow layout.
+
+The shared user store is separate. Hornbook reads `.dev-harness` in place when it is the only store in the selected parent (`HB_HOME` or the OS home). Before its owner renames it by hand to `.hornbook` in that parent, pause new activity and let all store users finish across projects, including runs, checks and background services. Confirm older releases have stopped using it and the destination is vacant, including dangling links. Compare the destination with each affected project’s current and future state paths, resolving symlinks in the parent paths. If it would overlap either state path, leave the legacy store in place. This can happen when `HB_HOME` is a project root. See User store (`hb guide overview#user-store`).
+
+After the rename, use `git remote -v` in affected checkouts to find local `origin` URLs that still point into the old store. Confirm the corresponding path under the new store holds the same bare repository. For an affected fetch URL, use `git remote set-url origin "<new-bare-path>" '<old-url-regex>'`. For an affected explicit push URL, use `git remote set-url --push origin "<new-bare-path>" '<old-url-regex>'`. Build the selector from the old value stored in `remote.origin.url` or `remote.origin.pushurl`. Anchor it with `^` and `$` and escape regex metacharacters, for example `'^/old/store/remotes/project\.git$'`.
+
+Use `git remote get-url --push --all origin` to confirm every expected push destination is present, including the unchanged ones, and that none points into the old store. Run `git ls-remote origin` to verify the fetch destination and `git ls-remote "<new-bare-path>"` to check the expected refs at each moved push destination without pushing. In each affected project, use the current builder to run `hb sync` and refresh managed Codex RTK hooks, then run `hb doctor`. Update any user-owned hooks that still point to the old store, including absolute RTK paths in Claude settings, and rerun `hb doctor` to check the result. If Codex prompts for approval, approve the refreshed hooks with `/hooks` before resuming work.
+
+## Topics
+
+The guide is this index and the topic pages. `hb guide <page>` prints a page, `hb guide <page>#<section>` one section of it. This list is generated from the pages when a release is built: each entry gives a page's opening summary and lists every section heading on it, so a change updates its own page and never edits this list by hand.
+
+- `hb guide overview`: This page says what Hornbook is, why it is worth having and how it works.
+  - User store (`hb guide overview#user-store`)
+  - Fast lane for small changes (`hb guide overview#fast-lane-for-small-changes`)
+  - In one paragraph (`hb guide overview#in-one-paragraph`)
+  - Why it is worth having (`hb guide overview#why-it-is-worth-having`)
+  - How it works (`hb guide overview#how-it-works`)
+    - The pieces (`hb guide overview#the-pieces`)
+    - The people on a task (`hb guide overview#the-people-on-a-task`)
+    - Where things run (`hb guide overview#where-things-run`)
+    - Where work goes: branches and releases (`hb guide overview#where-work-goes-branches-and-releases`)
+- `hb guide features`: This page lists every feature in one place, with the task stages and the architecture.
+  - What you get (`hb guide features#what-you-get`)
+  - How work moves (`hb guide features#how-work-moves`)
+  - How it fits together (`hb guide features#how-it-fits-together`)
+- `hb guide getting-started`: This page shows how to install Hornbook in a new project or in one that already has code.
+  - Getting started (`hb guide getting-started#getting-started`)
+    - A clone of hb for one project (`hb guide getting-started#a-clone-of-hb-for-one-project`)
+  - Adding it to a project that already has code (`hb guide getting-started#adding-it-to-a-project-that-already-has-code`)
+    - Prerequisites (`hb guide getting-started#prerequisites`)
+    - Before you start (`hb guide getting-started#before-you-start`)
+    - Install and initialise (`hb guide getting-started#install-and-initialise`)
+    - Projects that use Git LFS (`hb guide getting-started#projects-that-use-git-lfs`)
+    - See what setup adds first (`hb guide getting-started#see-what-setup-adds-first`)
+    - What hb adds and never touches (`hb guide getting-started#what-hb-adds-and-never-touches`)
+    - Checks (`hb guide getting-started#checks`)
+    - Python and Go fixture checks (`hb guide getting-started#python-and-go-fixture-checks`)
+    - Commit and push (`hb guide getting-started#commit-and-push`)
+    - A private workflow remote (`hb guide getting-started#a-private-workflow-remote`)
+      - Working as a guest without the private remote (`hb guide getting-started#working-as-a-guest-without-the-private-remote`)
+    - Reading hb doctor (`hb guide getting-started#reading-hb-doctor`)
+    - Workflow coverage (`hb guide getting-started#workflow-coverage`)
+    - What your project protects and never does (`hb guide getting-started#what-your-project-protects-and-never-does`)
+    - Your first task (`hb guide getting-started#your-first-task`)
+    - Projects with files of their own (`hb guide getting-started#projects-with-files-of-their-own`)
+      - Legacy refusal transcripts (`hb guide getting-started#legacy-refusal-transcripts`)
+    - Checked on (`hb guide getting-started#checked-on`)
+- `hb guide local-remote`: This page says where the local remote that `hb init --local-remote` makes lives, how to move a checkout and re-adopt its bare, and which copies share Git LFS data.
+  - Where the local remote lives (`hb guide local-remote#where-the-local-remote-lives`)
+  - Moving or renaming a checkout (`hb guide local-remote#moving-or-renaming-a-checkout`)
+  - Re-adopting a moved local remote (`hb guide local-remote#re-adopting-a-moved-local-remote`)
+  - A bare outside the store (`hb guide local-remote#a-bare-outside-the-store`)
+  - Git LFS data: checkouts, worktrees, clones and bares (`hb guide local-remote#git-lfs-data-checkouts-worktrees-clones-and-bares`)
+- `hb guide checks`: This page covers check tiers, accepting a known failure, lane cleanup in Linux containers, check setup, offline landing checks, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
+  - Check tiers (`hb guide checks#check-tiers`)
+  - Accept a known failure (`hb guide checks#accept-a-known-failure`)
+  - Lane cleanup in Linux containers (`hb guide checks#lane-cleanup-in-linux-containers`)
+  - Check setup (`hb guide checks#check-setup`)
+  - Offline landing checks (`hb guide checks#offline-landing-checks`)
+  - Checks that fall silent (`hb guide checks#checks-that-fall-silent`)
+  - Git LFS content in run worktrees (`hb guide checks#git-lfs-content-in-run-worktrees`)
+    - Restoring only the LFS files checks need (`hb guide checks#restoring-only-the-lfs-files-checks-need`)
+  - Windows long paths in run worktrees (`hb guide checks#windows-long-paths-in-run-worktrees`)
+  - A link check for texts (`hb guide checks#a-link-check-for-texts`)
+  - Checks judged outside the harness (`hb guide checks#checks-judged-outside-the-harness`)
+  - Searches the read guard refuses (`hb guide checks#searches-the-read-guard-refuses`)
+    - The same refusal without the plugin (`hb guide checks#the-same-refusal-without-the-plugin`)
+- `hb guide tasks`: This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
+  - Everyday use (`hb guide tasks#everyday-use`)
+    - Private workflow remote (`hb guide tasks#private-workflow-remote`)
+    - Where a new task will land (`hb guide tasks#where-a-new-task-will-land`)
+    - The fields of a task (`hb guide tasks#the-fields-of-a-task`)
+      - Where the task roles came from (`hb guide tasks#where-the-task-roles-came-from`)
+      - Change parts of a card with one command (`hb guide tasks#change-parts-of-a-card-with-one-command`)
+      - Put a reviewer's exact words into a card (`hb guide tasks#put-a-reviewers-exact-words-into-a-card`)
+    - Handing existing tasks to another agent (`hb guide tasks#handing-existing-tasks-to-another-agent`)
+      - When a role looks empty after handover (`hb guide tasks#when-a-role-looks-empty-after-handover`)
+    - A task from idea to done (`hb guide tasks#a-task-from-idea-to-done`)
+    - One actor who holds every role (`hb guide tasks#one-actor-who-holds-every-role`)
+    - Filing outside events (`hb guide tasks#filing-outside-events`)
+    - Closing an idea (`hb guide tasks#closing-an-idea`)
+    - Answering an owner question (`hb guide tasks#answering-an-owner-question`)
+    - Linking a repair to the work it fixes (`hb guide tasks#linking-a-repair-to-the-work-it-fixes`)
+    - Splitting a task (`hb guide tasks#splitting-a-task`)
+    - Viewing the backlog on a scratch board (`hb guide tasks#viewing-the-backlog-on-a-scratch-board`)
+- `hb guide decision-evidence`: `hb task evidence` keeps the files a decision cites with the task on the ledger, under `evidence/<id>/<sha256>`.
+  - Keeping a file (`hb guide decision-evidence#keeping-a-file`)
+  - Reading it back (`hb guide decision-evidence#reading-it-back`)
+  - Limits and refusals (`hb guide decision-evidence#limits-and-refusals`)
+- `hb guide landing`: This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch`, what a failed check says, landing privacy and landing on a private workflow remote.
+  - Acceptance packet (`hb guide landing#acceptance-packet`)
+  - Correcting a task's integration target (`hb guide landing#correcting-a-tasks-integration-target`)
+  - A finished task on an older release that conflicts (`hb guide landing#a-finished-task-on-an-older-release-that-conflicts`)
+  - Delivered outside the workflows (`hb guide landing#delivered-outside-the-workflows`)
+  - Recording a later landing (`hb guide landing#recording-a-later-landing`)
+  - Landing on a protected branch (`hb guide landing#landing-on-a-protected-branch`)
+  - Building and landing a batch with hb deliver --batch (`hb guide landing#building-and-landing-a-batch-with-hb-deliver---batch`)
+  - What a failed check says (`hb guide landing#what-a-failed-check-says`)
+  - Landing privacy (`hb guide landing#landing-privacy`)
+  - Landing on a private workflow remote (`hb guide landing#landing-on-a-private-workflow-remote`)
+- `hb guide findings`: This page covers weighing, rechecking, recording coverage and answering review findings.
+  - Interrupted post-fix checks (`hb guide findings#interrupted-post-fix-checks`)
+  - Weighing findings (`hb guide findings#weighing-findings`)
+    - A defect accepted before a change of hands (`hb guide findings#a-defect-accepted-before-a-change-of-hands`)
+  - Confirming the faults of a tryout (`hb guide findings#confirming-the-faults-of-a-tryout`)
+  - Rechecking a repaired version (`hb guide findings#rechecking-a-repaired-version`)
+    - Link a corrected requirement to its Grill (`hb guide findings#link-a-corrected-requirement-to-its-grill`)
+  - Answering a finding with a dated note (`hb guide findings#answering-a-finding-with-a-dated-note`)
+- `hb guide runs`: This page says which workflow to run, how to watch a run (`hb watch --all` and its PENDING and RESULT lines) and continue a stopped one, and describes the `hb ui` page as a whole; each of its views has its own page.
+  - Which workflow for which job (`hb guide runs#which-workflow-for-which-job`)
+  - Running hb inside a workflow node (`hb guide runs#running-hb-inside-a-workflow-node`)
+  - Seeing what is going on (`hb guide runs#seeing-what-is-going-on`)
+    - Cleanup after a coordinator stop (`hb guide runs#cleanup-after-a-coordinator-stop`)
+    - Other cleanup rules (`hb guide runs#other-cleanup-rules`)
+    - Why builds stopped (`hb guide runs#why-builds-stopped`)
+  - Runs on a private workflow remote (`hb guide runs#runs-on-a-private-workflow-remote`)
+  - Host snapshots and recovery (`hb guide runs#host-snapshots-and-recovery`)
+  - Checking a run's requirements before starting it (`hb guide runs#checking-a-runs-requirements-before-starting-it`)
+  - Free disk before a run (`hb guide runs#free-disk-before-a-run`)
+  - Protected code rechecks (`hb guide runs#protected-code-rechecks`)
+  - Long run messages and the message file (`hb guide runs#long-run-messages-and-the-message-file`)
+  - Starting a run in the background, and waiting for it (`hb guide runs#starting-a-run-in-the-background-and-waiting-for-it`)
+  - Provider usage-limit stops (`hb guide runs#provider-usage-limit-stops`)
+  - When Codex rejects a session refresh (`hb guide runs#when-codex-rejects-a-session-refresh`)
+  - Provider refusals (`hb guide runs#provider-refusals`)
+  - Provider credits stops (`hb guide runs#provider-credits-stops`)
+  - Continuing a quota-stopped run on another account (`hb guide runs#continuing-a-quota-stopped-run-on-another-account`)
+  - Operator stops (`hb guide runs#operator-stops`)
+  - Continuing a stopped task run (`hb guide runs#continuing-a-stopped-task-run`)
+  - Workflow deliverables (`hb guide runs#workflow-deliverables`)
+    - Protected references (`hb guide runs#protected-references`)
+- `hb guide ui-overview`: This page says where you find each part of the former Overview page. `hb ui` now opens on Live (`hb guide ui-fun-mode`), the first entry of the menu, and Overview is gone. The old addresses lead to the views listed below.
+  - Where you find each part (`hb guide ui-overview#where-you-find-each-part`)
+  - Old addresses (`hb guide ui-overview#old-addresses`)
+- `hb guide ui-tasks`: A project opened by its address (`hb guide ui-remote`) has the same layouts, tasks and history. A task there lists the runs that the backlog recorded.
+  - Links (`hb guide ui-tasks#links`)
+- `hb guide ui-documents`: This page describes the read-only, searchable Documents view of the committed Markdown.
+- `hb guide ui-decisions`: This page describes the read-only Decisions view: what waits for a decision, then each recorded decision in one row.
+- `hb guide ui-workflows`: This page describes the Workflows view of active and recorded runs, and each run's page.
+  - What failed in the last 24 hours (`hb guide ui-workflows#what-failed-in-the-last-24-hours`)
+  - The steps of a run in progress (`hb guide ui-workflows#the-steps-of-a-run-in-progress`)
+  - How fresh the list of runs is (`hb guide ui-workflows#how-fresh-the-list-of-runs-is`)
+  - The Workflows view in hb ui (`hb guide ui-workflows#the-workflows-view-in-hb-ui`)
+  - The run detail in hb ui (`hb guide ui-workflows#the-run-detail-in-hb-ui`)
+  - Featured results (`hb guide ui-workflows#featured-results`)
+- `hb guide ui-metrics`: This page describes the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views). Reports are read on demand, two at a time, and the last ones are shown at once with their age.
+  - All projects side by side (`hb guide ui-metrics#all-projects-side-by-side`)
+  - Builds that did not pass at first (`hb guide ui-metrics#builds-that-did-not-pass-at-first`)
+  - The last reports and their age (`hb guide ui-metrics#the-last-reports-and-their-age`)
+- `hb guide ui-setup`: This page describes the read-only Setup view at `/p/<project>/setup` of what needs repair, the release, components, accounts, models, settings and roles, read from local sources only.
+  - What needs repair (`hb guide ui-setup#what-needs-repair`)
+  - Updates on GitHub (`hb guide ui-setup#updates-on-github`)
+- `hb guide ui-improvements`: This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
+  - The optimisation log (`hb guide ui-improvements#the-optimisation-log`)
+- `hb guide ui-manual`: This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the quiet "?" links, named "How this works: <section>", that lead to it.
+- `hb guide ui-signs`: Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
+- `hb guide ui-not-found`: A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.
+- `hb guide monitor`: Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
+  - Event feed (`hb guide monitor#event-feed`)
+  - Pump monitor (`hb guide monitor#pump-monitor`)
+  - Waiting from a chat (`hb guide monitor#waiting-from-a-chat`)
+  - Optional foreground wake (`hb guide monitor#optional-foreground-wake`)
+    - Optional host delivery (`hb guide monitor#optional-host-delivery`)
+  - Keeping one agent listening (`hb guide monitor#keeping-one-agent-listening`)
+    - Attaching a trusted host (`hb guide monitor#attaching-a-trusted-host`)
+    - Catching up on supervised commands (`hb guide monitor#catching-up-on-supervised-commands`)
+- `hb guide pump-continuous`: `hb pump --continuous` is a pump with no cycle limit; this page says how it ends, hands over and is stopped, and what a restart clears.
+  - Hand-over (`hb guide pump-continuous#hand-over`)
+- `hb guide pump-total`: `hb pump --total N` sets one limit on all the workflows the pump starts; this page says what takes a place, how answers are held and why `--land` refuses it.
+- `hb guide app-worktrees`: This page says which linked app worktrees `hb brief` and `hb doctor` name as behind the project's default branch, and when they suggest an update.
+- `hb guide flow`: `hb brief` has a `flow` section that says how fast work starts and lands, how many tasks wait at VERIFY, roughly how many days the open work will take, and whether landing is the bottleneck.
+  - Best next moves (`hb guide flow#best-next-moves`)
+- `hb guide run-memory-tmp`: Builds and checks write many temporary files. With many runs at once on one machine those writes can make the disk the bottleneck. So on Linux, hb gives every fresh workflow run a temp folder in memory, and the run's steps and checks write their temporary files there instead of on disk.
+  - The folder (`hb guide run-memory-tmp#the-folder`)
+  - When a run keeps its usual temp folder (`hb guide run-memory-tmp#when-a-run-keeps-its-usual-temp-folder`)
+  - Cleanup (`hb guide run-memory-tmp#cleanup`)
+  - Turning it off (`hb guide run-memory-tmp#turning-it-off`)
+  - Risks (`hb guide run-memory-tmp#risks`)
+- `hb guide groom-hold`: `hb task groom-hold` holds an IDEA or REFINING task from automatic grooming by the pump, `hb deliver` and the brief until its coordinator or PO clears the hold.
+  - The command (`hb guide groom-hold#the-command`)
+  - Holding a fast-lane card while you write it (`hb guide groom-hold#holding-a-fast-lane-card-while-you-write-it`)
+  - What it shows (`hb guide groom-hold#what-it-shows`)
+  - What it skips (`hb guide groom-hold#what-it-skips`)
+  - What it leaves alone (`hb guide groom-hold#what-it-leaves-alone`)
+- `hb guide parallel`: This page covers several agents at once, unsafe commands and integrating batches.
+  - Preview a claim before approval (`hb guide parallel#preview-a-claim-before-approval`)
+  - Get an independent review (`hb guide parallel#get-an-independent-review`)
+  - Several agents at once (`hb guide parallel#several-agents-at-once`)
+  - Unsafe commands (`hb guide parallel#unsafe-commands`)
+  - Working in parallel (`hb guide parallel#working-in-parallel`)
+  - Integrating several tasks in one batch (`hb guide parallel#integrating-several-tasks-in-one-batch`)
+  - Keeping the places full (`hb guide parallel#keeping-the-places-full`)
+- `hb guide project-shape`: Several agents work on a project at once only when their tasks change different files. The shipped `hb-project-shape` skill gives the rules for that; `hb shape` shows which of this project's own files break them, from evidence hb already keeps. It only reads: it changes no file and files no task.
+  - Finding the files that keep agents apart (`hb guide project-shape#finding-the-files-that-keep-agents-apart`)
+- `hb guide roles`: This page covers guards, the coordinator and the role skills, goals and the optimisation log.
+  - Claude Code guard (`hb guide roles#claude-code-guard`)
+  - Instructions planted in content (`hb guide roles#instructions-planted-in-content`)
+  - The coordinator's duties (`hb guide roles#the-coordinators-duties`)
+  - Comparing solutions before an uncertain choice (`hb guide roles#comparing-solutions-before-an-uncertain-choice`)
+  - Checking component use (`hb guide roles#checking-component-use`)
+  - Roles and the skill of each role (`hb guide roles#roles-and-the-skill-of-each-role`)
+  - Skills by situation (`hb guide roles#skills-by-situation`)
+  - Goals and goal fit (`hb guide roles#goals-and-goal-fit`)
+    - Goal questions and reviews (`hb guide roles#goal-questions-and-reviews`)
+  - The optimisation log (`hb guide roles#the-optimisation-log`)
+  - Decisions in the Backlog.md browser (`hb guide roles#decisions-in-the-backlogmd-browser`)
+- `hb guide optimise-review`: `hb optimise review` measures each due experiment of the optimisation log (`hb guide roles#the-optimisation-log`) from the project's own run records, writes the result on the entry, and turns a newly failed experiment into an action.
+- `hb guide retro`: The read-only `hornbook-retro` workflow, started by hand with `hb run hornbook-retro --as <you>`, writes a delivery retrospective and a list of proposals; `hb pump` also starts it at the `deliveryRetro` cadence in `hornbook.json`.
+  - Running it (`hb guide retro#running-it`)
+  - Cadence (`hb guide retro#cadence`)
+  - Which reports still wait (`hb guide retro#which-reports-still-wait`)
+  - What it reads (`hb guide retro#what-it-reads`)
+  - What the counts mean (`hb guide retro#what-the-counts-mean`)
+  - The report and the proposals (`hb guide retro#the-report-and-the-proposals`)
+  - Deciding each proposal (`hb guide retro#deciding-each-proposal`)
+  - Filing (`hb guide retro#filing`)
+  - What it never does (`hb guide retro#what-it-never-does`)
+- `hb guide maintain`: The read-only `hornbook-maintain` workflow, started by hand with `hb run hornbook-maintain --as <you>`, proposes fixes for what fills the disk and for overdue upkeep, keeps those whose proofs pass and writes `maintenance-report.md`; it changes nothing.
+  - Running it (`hb guide maintain#running-it`)
+  - What it reads (`hb guide maintain#what-it-reads`)
+  - Proofs and tiers (`hb guide maintain#proofs-and-tiers`)
+  - Keeping a folder (`hb guide maintain#keeping-a-folder`)
+  - The report (`hb guide maintain#the-report`)
+  - When Git stops packing (`hb guide maintain#when-git-stops-packing`)
+  - What it never does (`hb guide maintain#what-it-never-does`)
+- `hb guide updating`: This page covers shared hb updates and active project releases, project name migration, repair of dangling settings or pin links, rollback, and behaviour probes.
+  - Keeping the harness up to date (`hb guide updating#keeping-the-harness-up-to-date`)
+    - Preview task changes before upgrading (`hb guide updating#preview-task-changes-before-upgrading`)
+    - Building and activating an upgrade (`hb guide updating#building-and-activating-an-upgrade`)
+    - Moving to Archon 0.21 (`hb guide updating#moving-to-archon-021`)
+    - When the new release reads a task at another stage (`hb guide updating#when-the-new-release-reads-a-task-at-another-stage`)
+    - Upgrade readiness (`hb guide updating#upgrade-readiness`)
+    - A release task in a consumer project (`hb guide updating#a-release-task-in-a-consumer-project`)
+    - Checking for newer releases (`hb guide updating#checking-for-newer-releases`)
+  - Rename the built-in workflows (`hb guide updating#rename-the-built-in-workflows`)
+  - Upgrading the Claude guards (`hb guide updating#upgrading-the-claude-guards`)
+  - Move an existing project to the Hornbook names (`hb guide updating#move-an-existing-project-to-the-hornbook-names`)
+  - Restoring a missing rollback payload (`hb guide updating#restoring-a-missing-rollback-payload`)
+  - Behaviour probes (`hb guide updating#behaviour-probes`)
+- `hb guide rehearse-upgrade`: To try an upgrade before doing it for real, run it in a throwaway clone of your project with its own Archon home and its own user store. Your operating checkout, your `~/.archon` and your user store are never written, and the whole rehearsal is removed at the end.
+- `hb guide uninstall`: This page says how to take Hornbook out of a project again and how to remove it.
+  - Taking it out again (`hb guide uninstall#taking-it-out-again`)
+    - Legacy uninstall transcript (`hb guide uninstall#legacy-uninstall-transcript`)
+  - Removing it (`hb guide uninstall#removing-it`)
+  - Saving the removal (`hb guide uninstall#saving-the-removal`)
+- `hb guide run-records`: This page says how much disk the project's run records use, as `hb doctor --all` shows it.
+  - The run records line (`hb guide run-records#the-run-records-line`)
+  - Folders beside the runs (`hb guide run-records#folders-beside-the-runs`)
+  - The archon.db lines (`hb guide run-records#the-archondb-lines`)
+  - In hb doctor --json (`hb guide run-records#in-hb-doctor---json`)
+  - Archiving run records (`hb guide run-records#archiving-run-records`)
+  - Workflow storage across drives (`hb guide run-records#workflow-storage-across-drives`)
+  - Workflow copies of finished runs (`hb guide run-records#workflow-copies-of-finished-runs`)
+  - Message folders that runs left behind (`hb guide run-records#message-folders-that-runs-left-behind`)
+  - Browser folders that stopped commands left behind (`hb guide run-records#browser-folders-that-stopped-commands-left-behind`)
+  - Old engine folders and programs (`hb guide run-records#old-engine-folders-and-programs`)
+  - When the journal blocks work (`hb guide run-records#when-the-journal-blocks-work`)
+    - Review a gap without changing history (`hb guide run-records#review-a-gap-without-changing-history`)
+  - Inspect the last journal line (`hb guide run-records#inspect-the-last-journal-line`)
+  - When a run's release or baseline cannot be found (`hb guide run-records#when-a-runs-release-or-baseline-cannot-be-found`)
+- `hb guide customising`: This page covers your own workflows and skills, guards, Archon projects and domain harnesses.
+  - Making it yours (`hb guide customising#making-it-yours`)
+    - Your own version of a workflow skill (`hb guide customising#your-own-version-of-a-workflow-skill`)
+    - Delegating named files (`hb guide customising#delegating-named-files`)
+    - Guards in workflow steps (`hb guide customising#guards-in-workflow-steps`)
+    - Archon projects and probes (`hb guide customising#archon-projects-and-probes`)
+      - A checkout that replaces a registered clone (`hb guide customising#a-checkout-that-replaces-a-registered-clone`)
+    - Archon worktree entries in your Git settings (`hb guide customising#archon-worktree-entries-in-your-git-settings`)
+    - Building a domain harness (`hb guide customising#building-a-domain-harness`)
+    - Checking a domain harness before tagging (`hb guide customising#checking-a-domain-harness-before-tagging`)
+      - Codex hooks from a plugin (`hb guide customising#codex-hooks-from-a-plugin`)
+    - Where each setting comes from (`hb guide customising#where-each-setting-comes-from`)
+    - Moving a project's own harness into a domain harness (`hb guide customising#moving-a-projects-own-harness-into-a-domain-harness`)
+    - Moving more components into an existing domain harness (`hb guide customising#moving-more-components-into-an-existing-domain-harness`)
+    - Licences in a release (`hb guide customising#licences-in-a-release`)
+- `hb guide media-storage`: Work such as video production, audio or image generation produces large files and many attempts at each one. This page says how to store and restore such media with what hb offers today, and how to keep each attempt citable as evidence.
+  - When to use Git LFS or plain Git (`hb guide media-storage#when-to-use-git-lfs-or-plain-git`)
+  - Restoring only the media a check needs (`hb guide media-storage#restoring-only-the-media-a-check-needs`)
+  - Keeping evidence citable (`hb guide media-storage#keeping-evidence-citable`)
+  - Sparse run worktrees (`hb guide media-storage#sparse-run-worktrees`)
+  - Artifact store (`hb guide media-storage#artifact-store`)
+  - Pruning the store (`hb guide media-storage#pruning-the-store`)
+- `hb guide models`: This page covers spend limits, choosing the model for each step, Jev mode and learning from runs.
+  - Spend limits (`hb guide models#spend-limits`)
+  - Context compaction in steps (`hb guide models#context-compaction-in-steps`)
+  - Model classes (`hb guide models#model-classes`)
+  - Lean prompts for the strongest class (`hb guide models#lean-prompts-for-the-strongest-class`)
+  - Choosing the model for each step (`hb guide models#choosing-the-model-for-each-step`)
+  - Jev mode (`hb guide models#jev-mode`)
+  - Learning from its own runs (`hb guide models#learning-from-its-own-runs`)
+    - The build's record (`hb guide models#the-builds-record`)
+- `hb guide benchmark`: `hb bench` is one command for a limited, repeatable cost and quality comparison: it compares harness and direct outcomes in resumable batches, with a seeded sample and per-step harness costs.
+  - The command (`hb guide benchmark#the-command`)
+  - What it refuses (`hb guide benchmark#what-it-refuses`)
+  - What it runs (`hb guide benchmark#what-it-runs`)
+  - What the report holds (`hb guide benchmark#what-the-report-holds`)
+  - Sampling and what it does not prove (`hb guide benchmark#sampling-and-what-it-does-not-prove`)
+  - Cost and time (`hb guide benchmark#cost-and-time`)
+  - Isolation and what it leaves behind (`hb guide benchmark#isolation-and-what-it-leaves-behind`)
+- `hb guide bench-replay`: `hb bench-replay` chooses the project's own accepted tasks for a replay benchmark with `select`, checks and scores them with `validate` and `grade`, attempts each with the harness and a plain Claude Code session with `run`, and compares the two arms with `report`.
+  - Selecting tasks (`hb guide bench-replay#selecting-tasks`)
+  - Grading (`hb guide bench-replay#grading`)
+  - Running (`hb guide bench-replay#running`)
+  - Report (`hb guide bench-replay#report`)
+- `hb guide maintainers`: This page is for maintainers of this guide: publishing a version of Hornbook, preparing a local review candidate and building a Bun-compiled hb; `hb task docs refresh` fills the Backlog.md browser copy, not the `hb ui` Documents view.
+  - For maintainers of this guide (`hb guide maintainers#for-maintainers-of-this-guide`)
+    - Documents in the Backlog.md browser (`hb guide maintainers#documents-in-the-backlogmd-browser`)
+    - Trial driver (`hb guide maintainers#trial-driver`)
+      - Recovering from stale source runs (`hb guide maintainers#recovering-from-stale-source-runs`)
+      - Delivery lock recovery (`hb guide maintainers#delivery-lock-recovery`)
+    - Agent guidance after an update (`hb guide maintainers#agent-guidance-after-an-update`)
+    - Yielded commands (`hb guide maintainers#yielded-commands`)
+  - Publishing a version (`hb guide maintainers#publishing-a-version`)
+  - Preparing a local review candidate (`hb guide maintainers#preparing-a-local-review-candidate`)
+    - Scanning for private material (`hb guide maintainers#scanning-for-private-material`)
+    - Making a public copy of main's history (`hb guide maintainers#making-a-public-copy-of-mains-history`)
+  - Building a Bun-compiled hb (`hb guide maintainers#building-a-bun-compiled-hb`)
+    - Check compiled command dispatch (`hb guide maintainers#check-compiled-command-dispatch`)
+  - The website (`hb guide maintainers#the-website`)
+  - Contributing and reporting (`hb guide maintainers#contributing-and-reporting`)
+- `hb guide pump-handled`: The pump says when a request it named to the coordinator has been handled; this page says which requests get the line, when it is printed, what a restart forgets, and where an open request stays in view until it is dealt with.
+  - Where an open request stays in view (`hb guide pump-handled#where-an-open-request-stays-in-view`)
+- `hb guide pump-ready-waits`: `hb pump` names each READY task it leaves unbuilt because a task it depends on is unfinished, so a wait that cannot end is seen and you can decide the order.
+  - The plain line (`hb guide pump-ready-waits#the-plain-line`)
+  - The line that asks you to decide (`hb guide pump-ready-waits#the-line-that-asks-you-to-decide`)
+  - When nothing is said (`hb guide pump-ready-waits#when-nothing-is-said`)
+- `hb guide pump-recheck-repair`: When the recheck of a repaired task finds a new blocking defect, `hb pump` takes that defect to its repair build without waiting for you. This page says what the pump does, the setting and role it needs, and what still waits for the coordinator.
+- `hb guide ui-look`: hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colour, glass panels and a graded photo behind each view's title. This page says how it looks and moves, where its photos come from, and what stays still.
+  - The look (`hb guide ui-look#the-look`)
+  - How busy the computer is (`hb guide ui-look#how-busy-the-computer-is`)
+  - How it moves (`hb guide ui-look#how-it-moves`)
+  - The photos (`hb guide ui-look#the-photos`)
+  - Green (`hb guide ui-look#green`)
+  - Readable colours in every theme (`hb guide ui-look#readable-colours-in-every-theme`)
+- `hb guide ui-sidebar`: A project opened by its address (`hb guide ui-remote`) has the same menu. It leaves out the links to the console and the Backlog board, which need the project's folder.
+  - Fold the menu (`hb guide ui-sidebar#fold-the-menu`)
+  - On a phone (`hb guide ui-sidebar#on-a-phone`)
+  - With the keyboard (`hb guide ui-sidebar#with-the-keyboard`)
+  - Project name and logo (`hb guide ui-sidebar#project-name-and-logo`)
+- `hb guide ui-inspect`: `hb ui inspect` draws a page of a running hb ui at desktop and phone width in every theme, saves a screenshot of each and lists what is cut off, scrolls sideways, overlaps, is covered or breaks a word.
+  - The command (`hb guide ui-inspect#the-command`)
+  - Shots and themes (`hb guide ui-inspect#shots-and-themes`)
+  - Rules (`hb guide ui-inspect#rules`)
+  - Exit codes (`hb guide ui-inspect#exit-codes`)
+  - The browser (`hb guide ui-inspect#the-browser`)
+- `hb guide soak`: `hb soak` says whether a release has run enough real work, without trouble, to be offered to other projects; this page names the two channels a release moves through and the seven conditions the command checks.
+  - Two channels (`hb guide soak#two-channels`)
+  - The command (`hb guide soak#the-command`)
+  - The conditions (`hb guide soak#the-conditions`)
+- `hb guide cut`: `hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble. It tags, pushes and publishes nothing.
+  - The command (`hb guide cut#the-command`)
+  - What it checks (`hb guide cut#what-it-checks`)
+  - The notes (`hb guide cut#the-notes`)
+  - What it prints (`hb guide cut#what-it-prints`)
+  - Publish the accepted commit first (`hb guide cut#publish-the-accepted-commit-first`)
+  - What it leaves to the coordinator (`hb guide cut#what-it-leaves-to-the-coordinator`)
+- `hb guide pump-restart`: When the computer restarts during a first build or a groom, `hb pump` (`hb guide parallel#keeping-the-places-full`) saves the dead run's work, releases the run and starts the same build or groom again by itself.
+  - When no pump runs: go on with the build yourself (`hb guide pump-restart#when-no-pump-runs-go-on-with-the-build-yourself`)
+- `hb guide judge`: `hb judge calibrate` runs the AI judge on past tasks whose outcome people already recorded and shows how often the judge agrees with them, how often it faults good work and how often it misses flawed work.
+  - The judge (`hb guide judge#the-judge`)
+  - The trial (`hb guide judge#the-trial`)
+  - How a task counts (`hb guide judge#how-a-task-counts`)
+  - Limits and cost (`hb guide judge#limits-and-cost`)
+- `hb guide startup`: Startup is off by default. A person can let a project's continuous pump (`hb guide pump-continuous`) resume at the first start of their Linux user manager after a reboot. Linked checkouts share the primary project's entry. Add `--project <folder>` to select another project.
+  - What comes back (`hb guide startup#what-comes-back`)
+  - Linux and WSL (`hb guide startup#linux-and-wsl`)
+- `hb guide protected-claude-review`: This page shows how to run a protected code recheck (`--require-step-boundary`) when the review step is Claude, with a dedicated Anthropic key the reviewer cannot read.
+  - What you need (`hb guide protected-claude-review#what-you-need`)
+  - Setup (`hb guide protected-claude-review#setup`)
+  - The trust boundary (`hb guide protected-claude-review#the-trust-boundary`)
+  - When the key fails (`hb guide protected-claude-review#when-the-key-fails`)
+  - Limits (`hb guide protected-claude-review#limits`)
+  - Recovery (`hb guide protected-claude-review#recovery`)
+- `hb guide agent-pool`: The `agentPool` setting caps how many Claude Code and Codex agents of one project work at once, in all, and by role; this page says how places are taken, queued, reclaimed and recorded.
+  - The setting (`hb guide agent-pool#the-setting`)
+  - Choosing the numbers (`hb guide agent-pool#choosing-the-numbers`)
+  - Roles (`hb guide agent-pool#roles`)
+  - What is not pooled (`hb guide agent-pool#what-is-not-pooled`)
+  - Where places live (`hb guide agent-pool#where-places-live`)
+  - Waiting and reclaiming (`hb guide agent-pool#waiting-and-reclaiming`)
+  - The record of each place (`hb guide agent-pool#the-record-of-each-place`)
+  - Seeing the waits and what fresh starts cost (`hb guide agent-pool#seeing-the-waits-and-what-fresh-starts-cost`)
+  - Claude Code named only in Archon's files (`hb guide agent-pool#claude-code-named-only-in-archons-files`)
+- `hb guide start-hold`: `hb task start-hold` holds a refined or approved task back from the pump's automatic READY approval and from the automatic choice of the next task to claim, until its coordinator or PO clears the hold or a named other task is finished.
+  - The command (`hb guide start-hold#the-command`)
+  - What it shows (`hb guide start-hold#what-it-shows`)
+  - What it skips (`hb guide start-hold#what-it-skips`)
+  - The advice wait (`hb guide start-hold#the-advice-wait`)
+  - What it leaves alone (`hb guide start-hold#what-it-leaves-alone`)
+- `hb guide pump-economy`: `hb pump --economy` starts builds, small fixes and grooms by the free places of the project's agent pool and builds small tasks with less thinking; this page says when to use it, what it saves with each provider, how it counts places and what it refuses.
+  - What it saves (`hb guide pump-economy#what-it-saves`)
+  - Places and limits (`hb guide pump-economy#places-and-limits`)
+- `hb guide build-split`: A role handover or a new role default can leave a task with no actor able to build it. `hb task handover` and `hb task role-default` warn about it at once, and `hb brief` says which ready tasks no one starts and why.
+  - What a build split is (`hb guide build-split#what-a-build-split-is`)
+  - The warning lines (`hb guide build-split#the-warning-lines`)
+  - What the brief shows (`hb guide build-split#what-the-brief-shows`)
+  - The way out (`hb guide build-split#the-way-out`)
+- `hb guide pump-journal-wait`: `hb pump` takes no READY task while the project's run journal cannot be read, so a damaged journal leaves no task claimed without a build.
+  - The line (`hb guide pump-journal-wait#the-line`)
+  - What to do (`hb guide pump-journal-wait#what-to-do`)
+  - What the wait leaves alone (`hb guide pump-journal-wait#what-the-wait-leaves-alone`)
+  - Launches wait for provider registration (`hb guide pump-journal-wait#launches-wait-for-provider-registration`)
+- `hb guide brief-issues`: `hb brief` has an `issues` section that lists the open issues of the project's GitHub repository that no task covers yet, so an issue someone opens reaches the coordinator at the next brief without anyone passing it on.
+- `hb guide redact`: `hb task redact` removes text that should never have reached the backlog, such as a password, a token or a private address, from every commit of the ledger branch. Each listed string becomes a placeholder, the tasks read exactly as before, and the rewritten ledger replaces the old one on the remote.
+  - The command (`hb guide redact#the-command`)
+  - When it refuses (`hb guide redact#when-it-refuses`)
+  - After a redaction (`hb guide redact#after-a-redaction`)
+- `hb guide pump-plugin-refusal`: When every run start is refused because the workflow plugins are not ready, or because the AI program is signed out, the pump stops, says once what the person must do, and starts again by itself once the check passes; `hb brief` puts that step first.
+- `hb guide pump-inventory-retry`: When a build the pump claimed from READY is refused once because Archon's run list could not be read, the pump keeps the claim and starts that build again in its next cycle; only a second such refusal of the same start stops its claiming.
+- `hb guide acceptance-checks`: `hb acceptance <id>` prints the test commands to run before you accept a delivered task: one per test file its Acceptance Criteria name, for the commit its integration verified, without starting a delivery or running the whole suite.
+  - The command (`hb guide acceptance-checks#the-command`)
+  - What the review answered (`hb guide acceptance-checks#what-the-review-answered`)
+  - Output (`hb guide acceptance-checks#output`)
+  - Exit codes (`hb guide acceptance-checks#exit-codes`)
+- `hb guide pump-recording-wait`: When a build or groom ends, the process that started it records the result while it holds the run's record lock. `hb pump` (`hb guide parallel#keeping-the-places-full`) waits for that recording to finish instead of calling the run blocked, counting a wasted check or releasing it as cut off by a restart.
+  - While a conflict repair is not recorded (`hb guide pump-recording-wait#while-a-conflict-repair-is-not-recorded`)
+- `hb guide pump-groom-late-check`: A groom the pump starts checks the task once more at the moment it is launched, so a task approved, paused or held in the seconds before costs no groom.
+  - What is checked, and when (`hb guide pump-groom-late-check#what-is-checked-and-when`)
+  - The line (`hb guide pump-groom-late-check#the-line`)
+  - What it leaves alone (`hb guide pump-groom-late-check#what-it-leaves-alone`)
+- `hb guide run-no-work`: A program that starts runs with `hb run <workflow>` passes `--json` and reads `status` to tell a started run from a launch that started nothing, without matching hb's sentences.
+  - The three outcomes (`hb guide run-no-work#the-three-outcomes`)
+  - What a program matches (`hb guide run-no-work#what-a-program-matches`)
+  - What stays as it is (`hb guide run-no-work#what-stays-as-it-is`)
+- `hb guide pump-start-result`: The pump starts each run with `hb run <workflow> --json` and reads the reply as one of three results, so a program built on the pump tells a run that started nothing from a reply nobody could read without matching hb's sentences.
+  - The three results (`hb guide pump-start-result#the-three-results`)
+  - When the start times out (`hb guide pump-start-result#when-the-start-times-out`)
+  - What a program matches (`hb guide pump-start-result#what-a-program-matches`)
+  - What the pump does with each (`hb guide pump-start-result#what-the-pump-does-with-each`)
+- `hb guide groom-declines`: When a product owner declines a groomed version of a task, the next groom's drafter is given the text of the decline as a binding instruction, and the groom's reviewers check the new draft against them.
+  - Which declines count (`hb guide groom-declines#which-declines-count`)
+  - What the groom does with them (`hb guide groom-declines#what-the-groom-does-with-them`)
+  - What it leaves alone (`hb guide groom-declines#what-it-leaves-alone`)
+- `hb guide agent-pool-continue`: With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step. A fork copies history and does not guarantee a cache hit.
+  - The setting (`hb guide agent-pool-continue#the-setting`)
+  - How a conversation is carried (`hb guide agent-pool-continue#how-a-conversation-is-carried`)
+  - What the wrapper changes (`hb guide agent-pool-continue#what-the-wrapper-changes`)
+  - The record of each place (`hb guide agent-pool-continue#the-record-of-each-place`)
+  - Providers in this project's profiles (`hb guide agent-pool-continue#providers-in-this-projects-profiles`)
+  - Seeing whether carrying pays (`hb guide agent-pool-continue#seeing-whether-carrying-pays`)
+- `hb guide pump-detach`: `hb pump --detach` starts the pump so that it keeps running after the chat or terminal that started it ends; this page says how to start it, where its output goes, how to see its state and how to stop it.
+  - A pump keeps the priority of the session that starts it (`hb guide pump-detach#a-pump-keeps-the-priority-of-the-session-that-starts-it`)
+  - A pump restarted from systemd keeps the person's PATH and keys (`hb guide pump-detach#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys`)
+- `hb guide live-sessions`: `hb start --as <actor>` and `hb brief --as <actor>` tell a chat when another live agent chat on the same project already acts as the same actor, so the person can choose which chat goes on before either writes anything.
+  - What is shown (`hb guide live-sessions#what-is-shown`)
+  - Where it comes from (`hb guide live-sessions#where-it-comes-from`)
+  - What is left out (`hb guide live-sessions#what-is-left-out`)
+  - Handing over (`hb guide live-sessions#handing-over`)
+- `hb guide pump-resume-answered`: When a build of a task stopped to ask the coordinator something and failed, and the PO has since recorded an answer for every item it asked, `hb pump` (`hb guide parallel#keeping-the-places-full`) continues that build by itself, as the same run, once, as it does for a build that paused to ask.
+- `hb guide replay`: `hb replay` checks, without calling any model or service, whether a release would judge this project's recent runs the way they were judged; this page gives its options and what it compares.
+- `hb guide jev-advice`: With Jev mode on, a `hornbook-task` builder can ask Jev whether each acceptance criterion is met, and a reviewer can ask whether a blocker it is about to report is real; this page says what is asked, what is sent, where each request is recorded and how `hb metrics` counts it.
+- `hb guide test-coverage`: Once a week one landing check also measures how much of each hb module the tests ran, and `hb brief` shows the totals and the least covered modules in a `test coverage` section, so a person sees where tests are missing without running anything.
+- `hb guide landing-privacy`: A landing can stop work that would publish a private e-mail address, a home-folder path or the machine's name. This page says how a project turns the check on, what it stops and what to do next.
+- `hb guide operational-workflows`: A procedure the coordinator keeps repeating by hand, such as a staging release, can become a workflow of the project's own: hb runs it step by step, records each run and shows it in hb ui. This page builds one bash-only example.
+  - When a procedure is worth a workflow (`hb guide operational-workflows#when-a-procedure-is-worth-a-workflow`)
+  - A worked example: a staging release (`hb guide operational-workflows#a-worked-example-a-staging-release`)
+  - Machine paths and secrets stay out of the repository (`hb guide operational-workflows#machine-paths-and-secrets-stay-out-of-the-repository`)
+  - Installing it (`hb guide operational-workflows#installing-it`)
+  - Running it and what hb records (`hb guide operational-workflows#running-it-and-what-hb-records`)
+  - What hb ui shows (`hb guide operational-workflows#what-hb-ui-shows`)
+  - With the pump and hb lane (`hb guide operational-workflows#with-the-pump-and-hb-lane`)
+  - The full workflow format (`hb guide operational-workflows#the-full-workflow-format`)
+- `hb guide measuring`: This page covers measuring delivery: what each rule and skill is worth, run counts, model cohorts, token and USD usage, task flow, run interruptions, delivery quality, before-and-after comparisons, check and step time, component use and profiling a task.
+  - Measuring what each rule and skill is worth (`hb guide measuring#measuring-what-each-rule-and-skill-is-worth`)
+  - Comparing local run counts (`hb guide measuring#comparing-local-run-counts`)
+  - Model cohorts and cross-cohort views (`hb guide measuring#model-cohorts-and-cross-cohort-views`)
+  - Comparing token and USD usage (`hb guide measuring#comparing-token-and-usd-usage`)
+  - Measuring task flow from ledger history (`hb guide measuring#measuring-task-flow-from-ledger-history`)
+  - Run interruptions and time lost (`hb guide measuring#run-interruptions-and-time-lost`)
+  - Delivery quality from recorded builds and reviews (`hb guide measuring#delivery-quality-from-recorded-builds-and-reviews`)
+  - Comparing before and after a recorded change (`hb guide measuring#comparing-before-and-after-a-recorded-change`)
+  - What landing costs each task (`hb guide measuring#what-landing-costs-each-task`)
+  - Time spent on checks and workflow steps (`hb guide measuring#time-spent-on-checks-and-workflow-steps`)
+  - Tool and harness component use (`hb guide measuring#tool-and-harness-component-use`)
+  - Profiling a task (`hb guide measuring#profiling-a-task`)
+- `hb guide doctor-new-warnings`: This page says how `hb doctor` tells the warnings that appeared since its last saved check from the ones already known.
+  - The summary line and the (new) mark (`hb guide doctor-new-warnings#the-summary-line-and-the-new-mark`)
+  - Comparison by subject (`hb guide doctor-new-warnings#comparison-by-subject`)
+  - When the record is written (`hb guide doctor-new-warnings#when-the-record-is-written`)
+  - The warningsSince field (`hb guide doctor-new-warnings#the-warningssince-field`)
+- `hb guide rejoin`: Use `hb task rejoin` from the shared checkout after integrating code from an isolated copy. The coordinator can return accepted work in one ledger commit while keeping shared decisions. The command leaves the isolated copy alone.
+  - Before preview (`hb guide rejoin#before-preview`)
+  - Preview and decide (`hb guide rejoin#preview-and-decide`)
+  - After a refusal or interrupted connection (`hb guide rejoin#after-a-refusal-or-interrupted-connection`)
+- `hb guide clean-success`: After a batch, compare the space used by successful and failed runs while keeping failed work for diagnosis. Run the preview from the project checkout. It fetches origin and lists what would go.
+  - Save a snapshot for the Setup page (`hb guide clean-success#save-a-snapshot-for-the-setup-page`)
+  - Confirm removal (`hb guide clean-success#confirm-removal`)
+- `hb guide lane-reports`: A project can let a lane that only adds reports, or only corrects documents the project lists, use the full test pass of its exact starting commit. The lane still checks the new head and shows which work it reused.
+  - Enable the exception (`hb guide lane-reports#enable-the-exception`)
+    - Switch on document edits (`hb guide lane-reports#switch-on-document-edits`)
+  - What qualifies (`hb guide lane-reports#what-qualifies`)
+  - Read the evidence (`hb guide lane-reports#read-the-evidence`)
+- `hb guide release-archives`: Install **Node.js 22 or newer** and **Git** first. Check them with `node --version` and `git --version`. Put Node on a trusted absolute PATH outside your project. The launcher skips relative entries and Node inside the working directory. You also need tar to unpack the download.
+  - Verify and unpack (`hb guide release-archives#verify-and-unpack`)
+  - Build locally as a maintainer (`hb guide release-archives#build-locally-as-a-maintainer`)
+    - Replay the native smoke check (`hb guide release-archives#replay-the-native-smoke-check`)
+- `hb guide doctor-version`: `hb doctor` and `hb --version` compare the `hb` your terminal finds first on `PATH` with the one that is running. On Linux, macOS and Windows, an `hb` that `npm install -g` linked to the running hb is recognised by its real path, without starting it, so a busy computer cannot delay the answer.
+- `hb guide ui-run-snapshot`: Export recent runs from one Windows or WSL project as JSON without starting the dashboard. Refresh the file locally while keeping logs, paths and credentials on the owning system.
+  - Refresh safely (`hb guide ui-run-snapshot#refresh-safely`)
+  - JSON version 1 (`hb guide ui-run-snapshot#json-version-1`)
+- `hb guide ui-run-sources`: Choose **All projects**, then **Workflows** in the menu, to open **Runs on all systems**: what runs now in every project on Windows and WSL, then what ran earlier. The page exists once you connect the reports of those projects.
+  - Set up the reports (`hb guide ui-run-sources#set-up-the-reports`)
+  - See them in Live (`hb guide ui-run-sources#see-them-in-live`)
+  - Read the page (`hb guide ui-run-sources#read-the-page`)
+  - Find a run (`hb guide ui-run-sources#find-a-run`)
+  - When a report is old or missing (`hb guide ui-run-sources#when-a-report-is-old-or-missing`)
+- `hb guide coordinator-note`: A coordinator can leave one short note on this computer, so a new chat, another coordinator or another model sees what the work was aiming at and what came next.
+  - Save, replace and clear (`hb guide coordinator-note#save-replace-and-clear`)
+  - Mark as read, look back and remove (`hb guide coordinator-note#mark-as-read-look-back-and-remove`)
+  - Where it shows (`hb guide coordinator-note#where-it-shows`)
+  - Notes to another project (`hb guide coordinator-note#notes-to-another-project`)
+  - Limits (`hb guide coordinator-note#limits`)
+  - Privacy (`hb guide coordinator-note#privacy`)
+  - Hand over to the next coordinator (`hb guide coordinator-note#hand-over-to-the-next-coordinator`)
+- `hb guide handover-summary`: A project can record what a person decides in a chat, and hand its tasks to another agent, without keeping what that person wrote. The agent records its own summary of the decision, with who decided and when. By default the backlog keeps the person's exact words, as before.
+  - Taking a project over, step by step (`hb guide handover-summary#taking-a-project-over-step-by-step`)
+  - Turning quotations off (`hb guide handover-summary#turning-quotations-off`)
+  - Handing over tasks (`hb guide handover-summary#handing-over-tasks`)
+  - Preview unfinished work (`hb guide handover-summary#preview-unfinished-work`)
+  - Recording a decision (`hb guide handover-summary#recording-a-decision`)
+  - Moving the default roles (`hb guide handover-summary#moving-the-default-roles`)
+  - Reading it back (`hb guide handover-summary#reading-it-back`)
+  - Upgrading and going back (`hb guide handover-summary#upgrading-and-going-back`)
+- `hb guide landing-gap`: Check who can land work before the team spends time building and reviewing it. When you choose a branch, hb checks the defaults for new tasks. After a handover and in the brief, hb checks who holds the roles on open tasks.
+  - When you choose a branch (`hb guide landing-gap#when-you-choose-a-branch`)
+  - What a landing gap is (`hb guide landing-gap#what-a-landing-gap-is`)
+  - The warning lines (`hb guide landing-gap#the-warning-lines`)
+  - What the brief shows (`hb guide landing-gap#what-the-brief-shows`)
+  - The way out (`hb guide landing-gap#the-way-out`)
+- `hb guide pump-private-route`: On a private workflow remote (`hb guide getting-started#a-private-workflow-remote`), `hb pump` can start and watch your builds and grooms for a limited time. This page says how to start it, what stops it, how to recover and how to land by hand.
+- `hb guide origin-push`: When a project keeps its plans and unfinished work on a private remote, Hornbook turns off pushes to the public `origin` in each clone, so a hasty `git push` publishes nothing. This page says what is set, how the owner publishes and how to undo it.
+- `hb guide accept-batch`: `hb task accept --batch <file>` records your decisions on several finished tasks in one step. Each task keeps its own decision, in its own words, bound to exactly the result that was checked. If one decision does not hold, none is recorded.
+  - The command (`hb guide accept-batch#the-command`)
+  - The file (`hb guide accept-batch#the-file`)
+  - When it refuses (`hb guide accept-batch#when-it-refuses`)
+  - Running the same file again (`hb guide accept-batch#running-the-same-file-again`)
+- `hb guide cloud-session`: In a container that a service makes for one session, most of hb works without anybody's AI account: a project that already uses Hornbook can read its backlog and land finished work there. Only building and reviewing with an AI model need a login, which a person provides.
+  - From an empty folder to a landed task (`hb guide cloud-session#from-an-empty-folder-to-a-landed-task`)
+  - What hb refuses, and the way out (`hb guide cloud-session#what-hb-refuses-and-the-way-out`)
+  - What goes with the container, and what stays (`hb guide cloud-session#what-goes-with-the-container-and-what-stays`)
+- `hb guide task-size`: One word, `taskSize`, says whether a project's tasks are small or large; it sets how much work hb puts into one task and how much the fast lane lets through, and a project can change every number.
+  - What each word sets (`hb guide task-size#what-each-word-sets`)
+  - Where the size comes from (`hb guide task-size#where-the-size-comes-from`)
+  - Setting it for the project (`hb guide task-size#setting-it-for-the-project`)
+  - Setting it for one task (`hb guide task-size#setting-it-for-one-task`)
+  - When a task is already in the fast lane (`hb guide task-size#when-a-task-is-already-in-the-fast-lane`)
+  - With the project's older limits (`hb guide task-size#with-the-projects-older-limits`)
+  - In a project that also runs an older release (`hb guide task-size#in-a-project-that-also-runs-an-older-release`)
+- `hb guide shallow-clone`: In a clone that holds only the newest commits of a project, hb cannot confirm that older work has landed, so it names the one command that brings the missing history back.
+  - What it does to the stages (`hb guide shallow-clone#what-it-does-to-the-stages`)
+  - What hb doctor says (`hb guide shallow-clone#what-hb-doctor-says`)
+  - How to repair it (`hb guide shallow-clone#how-to-repair-it`)
+- `hb guide early-start`: A task that builds on another one can start as soon as that first task is reviewed, without waiting for it to land.
+  - When a task may start early (`hb guide early-start#when-a-task-may-start-early`)
+  - While the first task has not landed (`hb guide early-start#while-the-first-task-has-not-landed`)
+  - When the first task landed without the start commit (`hb guide early-start#when-the-first-task-landed-without-the-start-commit`)
+  - When the first task is closed (`hb guide early-start#when-the-first-task-is-closed`)
+  - In a project on an older release (`hb guide early-start#in-a-project-on-an-older-release`)
+- `hb guide groom-trial`: When hb refines a task, the agent that writes the text tries a small change once in a throwaway copy of the project, so a check that cannot work is found before the reviewers read the task.
+  - When hb tries a change (`hb guide groom-trial#when-hb-tries-a-change`)
+  - Where it happens (`hb guide groom-trial#where-it-happens`)
+    - Installed dependencies (`hb guide groom-trial#installed-dependencies`)
+  - Where the results are kept (`hb guide groom-trial#where-the-results-are-kept`)
+  - What a trial does not decide (`hb guide groom-trial#what-a-trial-does-not-decide`)
+- `hb guide numbered-files`: In many projects files run or are read in the order of the number in their name: database migrations, decision records, chapters. Name such a folder once, and tasks that each add a file there can be worked on at the same time and land in any order. hb keeps the numbers right.
+  - Name the folder once (`hb guide numbered-files#name-the-folder-once`)
+  - Write the folder into the card, not a number (`hb guide numbered-files#write-the-folder-into-the-card-not-a-number`)
+  - What happens when the tasks land (`hb guide numbered-files#what-happens-when-the-tasks-land`)
+  - What it costs (`hb guide numbered-files#what-it-costs`)
+  - What hb leaves to people (`hb guide numbered-files#what-hb-leaves-to-people`)
+- `hb guide ui-fun-mode`: Live is the first page of `hb ui`, and the view for watching your agents work or for showing somebody what they do. It says in one sentence what is going on and what needs you, and follows the work while it is open.
+  - What it shows (`hb guide ui-fun-mode#what-it-shows`)
+  - What another computer builds (`hb guide ui-fun-mode#what-another-computer-builds`)
+  - Compare your projects (`hb guide ui-fun-mode#compare-your-projects`)
+  - The counters in the top bar (`hb guide ui-fun-mode#the-counters-in-the-top-bar`)
+  - The flow and the last day (`hb guide ui-fun-mode#the-flow-and-the-last-day`)
+  - Find a finished task (`hb guide ui-fun-mode#find-a-finished-task`)
+  - How soon a change shows (`hb guide ui-fun-mode#how-soon-a-change-shows`)
+  - Watch it as a 3D world (`hb guide ui-fun-mode#watch-it-as-a-3d-world`)
+    - Hear a world (`hb guide ui-fun-mode#hear-a-world`)
+  - What it does not do (`hb guide ui-fun-mode#what-it-does-not-do`)
+  - The answer behind the page (`hb guide ui-fun-mode#the-answer-behind-the-page`)
+- `hb guide ui-fun-worlds`: A world shows the work of a project as a small 3D scene in the Live view (`hb guide ui-fun-mode#watch-it-as-a-3d-world`). hb brings six. This page shows how you make one of your own, share it as a git repository, and add a world that somebody else shared.
+  - From nothing to a shared world (`hb guide ui-fun-worlds#from-nothing-to-a-shared-world`)
+  - Take and shrink the picture (`hb guide ui-fun-worlds#take-and-shrink-the-picture`)
+  - What a world may do and what not (`hb guide ui-fun-worlds#what-a-world-may-do-and-what-not`)
+  - Before you add a world from somebody else (`hb guide ui-fun-worlds#before-you-add-a-world-from-somebody-else`)
+  - Licences (`hb guide ui-fun-worlds#licences`)
+  - Several worlds in one repository (`hb guide ui-fun-worlds#several-worlds-in-one-repository`)
+  - In your project (`hb guide ui-fun-worlds#in-your-project`)
+- `hb guide landing-together`: `hb pump --land` waits a short while for a task that is almost ready so tasks share one landing, can ask for the coordinator's yes first, and `hb brief` says when landing starts to cost each task more.
+  - Tasks that finish close together (`hb guide landing-together#tasks-that-finish-close-together`)
+  - The coordinator's yes (`hb guide landing-together#the-coordinators-yes`)
+    - Taking a yes back (`hb guide landing-together#taking-a-yes-back`)
+    - Checked before your yes (`hb guide landing-together#checked-before-your-yes`)
+  - When landing costs more than before (`hb guide landing-together#when-landing-costs-more-than-before`)
+  - When to step in (`hb guide landing-together#when-to-step-in`)
+- `hb guide waiting-reasons`: `hb brief` names each paused or held task whose reason nobody has checked for a week, and `hb task still-waits` records that somebody checked it and that it still holds.
+  - The list in the brief (`hb guide waiting-reasons#the-list-in-the-brief`)
+  - When the reason still holds (`hb guide waiting-reasons#when-the-reason-still-holds`)
+  - When the reason has ended (`hb guide waiting-reasons#when-the-reason-has-ended`)
+  - Beside an earlier release (`hb guide waiting-reasons#beside-an-earlier-release`)
+- `hb guide silent-remote`: For a local checkout, when the server that holds a project's branches is silent or away, hb stops waiting after a minute of silence, names the remote, and keeps showing what it fetched last.
+  - What you see (`hb guide silent-remote#what-you-see`)
+  - The limit (`hb guide silent-remote#the-limit`)
+  - What the limit does not cover (`hb guide silent-remote#what-the-limit-does-not-cover`)
+- `hb guide cut-off-files`: A run cut off by a restart, a stop or a spend limit can leave files that are saved nowhere else. Giving the run up deletes its folder, so hb first names every file you would lose. While there is one, hb does not give the run up by itself.
+  - What is saved, what is only listed, what is lost (`hb guide cut-off-files#what-is-saved-what-is-only-listed-what-is-lost`)
+  - A run of an older release (`hb guide cut-off-files#a-run-of-an-older-release`)
+  - What to do (`hb guide cut-off-files#what-to-do`)
+  - Where hb holds a run back (`hb guide cut-off-files#where-hb-holds-a-run-back`)
+  - Files that can be made again (`hb guide cut-off-files#files-that-can-be-made-again`)
+  - What hb does not look at (`hb guide cut-off-files#what-hb-does-not-look-at`)
+- `hb guide change-proofs`: A build shows that its change works, and the refinement before it shows that the task's checks can work. This page says how the agents get the same proof with less waiting. No check is dropped, and the review and the check before landing stay as they are.
+  - When a task asks for a time (`hb guide change-proofs#when-a-task-asks-for-a-time`)
+  - Trying faults side by side (`hb guide change-proofs#trying-faults-side-by-side`)
+    - A time limit for every trial (`hb guide change-proofs#a-time-limit-for-every-trial`)
+    - Faults on the old code (`hb guide change-proofs#faults-on-the-old-code`)
+  - What a refinement leaves to the build (`hb guide change-proofs#what-a-refinement-leaves-to-the-build`)
+- `hb guide ui-remote`: Use `hb ui --remote <URL>` to see a project whose work happens on another computer. You get the same menu and pages as for a project in a folder of yours. You need Git and read access to the repository, and you can show such projects beside your local ones.
+  - Open the page (`hb guide ui-remote#open-the-page`)
+  - Several projects (`hb guide ui-remote#several-projects`)
+  - What the pages show (`hb guide ui-remote#what-the-pages-show`)
+  - How fresh a page is (`hb guide ui-remote#how-fresh-a-page-is`)
+  - What stays on this computer (`hb guide ui-remote#what-stays-on-this-computer`)
+  - Stop or start again (`hb guide ui-remote#stop-or-start-again`)
+- `hb guide release-target`: Read the release line in `hb brief`, the plain `hb start` screen or `hb doctor --all`. For example, suppose you activated release B on `work` and pushed it to `origin/work`. The remote default is `main`, but the backlog ledger names `hb/integration` for new tasks.
+  - What the evidence means (`hb guide release-target#what-the-evidence-means`)
+  - When to check again (`hb guide release-target#when-to-check-again`)
+- `hb guide task-retarget`: Use `hb task retarget` to preview selected tasks and move eligible ones in one ledger commit. Active work stays on its branch. The default for new tasks (`hb guide tasks#everyday-use`), roles, landing permissions and code branches stay unchanged.
+  - Preview a phase (`hb guide task-retarget#preview-a-phase`)
+  - Confirm the reviewed list (`hb guide task-retarget#confirm-the-reviewed-list`)
+  - Check the result and continue (`hb guide task-retarget#check-the-result-and-continue`)
+- `hb guide codex-chat-list`: The conversations Codex shows you, in its desktop app for example, are your own. The sessions hb's workflow steps open stay out of that list, and stay saved, so a run can resume them and you can read their logs.
+  - What is hidden (`hb guide codex-chat-list#what-is-hidden`)
+  - Going on with a hidden session (`hb guide codex-chat-list#going-on-with-a-hidden-session`)
+  - Reading what a step did (`hb guide codex-chat-list#reading-what-a-step-did`)
+  - How it works (`hb guide codex-chat-list#how-it-works`)
+  - When a session shows in the list after all (`hb guide codex-chat-list#when-a-session-shows-in-the-list-after-all`)
+- `hb guide short-answers`: This page says what hb prints by default, which option prints the rest, and how hb answers a command that cannot work as typed.
+  - The short form and the long form (`hb guide short-answers#the-short-form-and-the-long-form`)
+    - A damaged release (`hb guide short-answers#a-damaged-release`)
+  - How hb deliver ends (`hb guide short-answers#how-hb-deliver-ends`)
+  - Sign in first (`hb guide short-answers#sign-in-first`)
+  - Until the setup is pushed (`hb guide short-answers#until-the-setup-is-pushed`)
+  - Wrong turns (`hb guide short-answers#wrong-turns`)
+- `hb guide tryout`: `hb run hornbook-tryout` sends two or three agents to use a reviewed change the way its users will, lets another agent try to refute every fault they report, and gives you a short list of those that held up.
+  - When it is worth it (`hb guide tryout#when-it-is-worth-it`)
+  - Start one (`hb guide tryout#start-one`)
+  - What the run does (`hb guide tryout#what-the-run-does`)
+  - Read the list (`hb guide tryout#read-the-list`)
+  - Hand the faults to the next repair (`hb guide tryout#hand-the-faults-to-the-next-repair`)
+  - What it costs (`hb guide tryout#what-it-costs`)
+- `hb guide first-look`: When a task makes a page, a picture, a video, a text or a program people read or use, one agent that knows nothing about your project can see the finished result and say how it understands it. The review reads that answer beside the task and reports where the two differ.
+  - Ask for one (`hb guide first-look#ask-for-one`)
+  - What the agent sees (`hb guide first-look#what-the-agent-sees`)
+    - How a page is shown (`hb guide first-look#how-a-page-is-shown`)
+    - What the command and the agent can reach (`hb guide first-look#what-the-command-and-the-agent-can-reach`)
+  - What becomes of the answer (`hb guide first-look#what-becomes-of-the-answer`)
+  - When there is no answer (`hb guide first-look#when-there-is-no-answer`)
+  - What it costs (`hb guide first-look#what-it-costs`)
+  - What it cannot replace (`hb guide first-look#what-it-cannot-replace`)
+- `hb guide results-outside-git`: Some results stay outside Git on purpose, such as a film, a render or a private text. This page shows how to review, accept and hand over exactly the file that was finished: hb keeps a copy of it, and a small text file in Git names that copy by its content.
+  - Keeping the file (`hb guide results-outside-git#keeping-the-file`)
+    - When the source folder is read-only (`hb guide results-outside-git#when-the-source-folder-is-read-only`)
+  - Naming it in a tracked text file (`hb guide results-outside-git#naming-it-in-a-tracked-text-file`)
+  - Reviewing it (`hb guide results-outside-git#reviewing-it`)
+  - Accepting it (`hb guide results-outside-git#accepting-it`)
+  - Handing it over (`hb guide results-outside-git#handing-it-over`)
+  - Checking that you can still change it (`hb guide results-outside-git#checking-that-you-can-still-change-it`)
+  - Limits (`hb guide results-outside-git#limits`)
+
+## Subscription quota
+
+`hb brief` and `hb doctor --all` show the quota each subscription account exposes locally, with no network call: Codex's `rate_limits` in its session files, and Claude Code's usage-limit report in the config folder the runs use. Each account gets one row with its used percent, remaining share, window, reset and the time the reading was seen (`, seen <time>`), both in ISO form, or `unknown` when no readable record exists. A Claude usage-limit report stops counting once a later normal Claude reply (an assistant line that is no API error) appears in the same config folder: the account then reads `unknown`, so a person who signed in again is not held until the old reset. Both warn at 80% used and more strongly at 95% used or when a limit is reached. A reading expires once its reset time passes and is ignored when older than seven days. `hb pump` starts at most one new run of a workflow whose mapped steps use an account at or above 80% used, and none at or above 95% or at a reached limit, until the reset; it names the account, the reading and the reset once and records the readings as `quota.json` in the project's state folder. `hb pump --profile <id>` reads the quota in that profile's own Claude config folder or Codex home and paces each workflow the profile runs by that profile's accounts (an API-key Claude route paces on no Claude subscription reading); a pump without `--profile` reads the default folders as before. DeepSeek steps and ambient-key model sets such as `work-claude` never pace on a Claude subscription reading.
+
+On a release with provider profiles, `hb brief` and `hb doctor --all` also show which approved profiles are ready, in text and in a `profiles` key of the JSON (absent on a release without profiles, or with no active release, whose output is unchanged). They first verify the active release and its compiled roster, and when that fails they say `Provider profiles: unavailable (<reason>)` and run no probe. Otherwise they list the allowed profile ids in order, the first being the default, and for each profile's account route (Claude config folder or `work-claude` API key variable, Codex home, keyed or keyless Pi vendor, DeepSeek) one of three states: `ready`, `unavailable` (a confirmed sign-out, an unusable folder or a required key variable that is not set) or `unknown` (a probe that timed out, is missing, fails or prints nothing readable). Each probe is one bounded local read (`claude auth status`, `codex login status`, `pi --version`, five seconds at most) that never signs in, starts an AI run or asks a vendor for a quota; a key variable that is set shows configuration only, and no credential value is printed. Each route also shows the latest valid reset time of the newest complete quota stop (DH-1172) recorded for the same provider and account route, including a run that is still paused and has no verdict line, or `reset unknown`.
+
+## What it does not promise
+
+- **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
+- **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
+- **Supported platforms are `win32-x64`, `linux-x64` and `darwin-arm64` (a Mac with Apple silicon). The whole test suite passes on Windows, Linux and Macs with Apple silicon before a version is published.** These are the platforms the pinned tools (Archon, RTK and Pi, an optional pinned tool a project turns on with `components.pi.enabled`; see getting started (`hb guide getting-started#install-and-initialise`)) have a download for. On any other platform (`darwin-x64`, `linux-arm64`, `win32-arm64`) `hb init` refuses before it writes `hornbook.json` or adds a remote, giving the list in its error; `hb apply` refuses after the build and before the release is activated (the build has already written `hornbook.lock.json`, `.hornbook/.gitignore` and the build folder); `hb doctor --all` prints a platform line, and `hb doctor` warns and gives one next step in place of the `hb tools` steps. On a supported platform, successful `hb init` prints the list on stderr and includes it as `platforms` in its JSON result. Each refusal names this platform, the list and the options: use a machine, VM or container of a supported platform (for example a linux/amd64 container), or ask for the platform to be pinned. The [support matrix](capabilities.md#supported-platforms) has the evidence per platform. One known Windows gap: when an installed workflow’s Claude prompt step declares an active release plugin, the plugin preflight searches the run’s step PATH. It cannot start the npm-installed `claude.cmd` shim and refuses before any model call; the [support matrix](capabilities.md#support-matrix) has the row and the [DH-951 evidence](evidence.md#dh-951-windows-npm-installed-claudecmd-in-the-plugin-preflight) has the probe.
+- **Detached runs survive the command, and record their own result.** The supervisor starts in its own session and outside the launching command's process tree, so stopping that command, its shell or a queue does not stop it. When the run ends it records the result through the same verified check `hb run --check` runs, with the actor the launch was given; a launch without an actor keeps the diagnostic and records nothing. An integration run is the exception: its supervisor records nothing, because finishing an integration pushes the candidate, so `hb run --check` or `--wait` stays the coordinator's recording step. A run whose supervisor died is recorded by `hb run --check` or by one `hb pump` cycle; the supervisor writes the verdict line only after the run's receipts, so a recording killed partway leaves the run unrecorded and the same check or pump finishes it once, adding no second line. A run whose supervisor stopped is reported as unsupervised, and nothing cancels it; a supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. After a machine restart, use `--wait` or `--check` to see what Archon recorded. Interrupting a wait cancels nothing.
+- **A provider usage-limit stop is recorded apart from the verdict.** When Archon's typed `quota_exhausted` event ties a run's quota pause or failed pass to an account, the run's journal gets one `quotaStop` row and `run-record.json` one `quotaStops` entry per pause or failed pass, as soon as the pause is seen and again at `--wait` and `--check`. Prose, rate limits and other stops record nothing; an unproven attribution is `complete: false` with `null` fields. See Provider usage-limit stops (`hb guide runs#provider-usage-limit-stops`).
+- **A provider refusal is reported as a refusal.** When a failed step's error text holds a known content-policy refusal wording, `hb run --check` and `--wait` print `provider refused content at <step>` first with the provider's text and the ways forward, the record keeps `providerRefusal`, and `hb task next-step` and `hb deliver` stop on it with the retry command. See Provider refusals (`hb guide runs#provider-refusals`).
+- **A team that opts in continues a quota-stopped run on another account.** With `providerProfiles.failover: true`, a run that ended failed on a complete typed usage-limit occurrence is held in hb custody (no hb command continues, adopts or settles it, and no checkout, index, branch or task-branch write is made for it), then continued as a fresh run on the first later allowed profile of the same class and effort that uses no exhausted quota pool, after its saved work is delivered through the ordinary checkpoint and task-branch path. The launch holds the project launch reservation that activation also takes, and carries its own admission (`hb run --handoff`, `hb deliver`'s typed admission, or a free `hb pump` slot). Paused and resumable runs keep their recovery. See Continuing a quota-stopped run on another account (`hb guide runs#continuing-a-quota-stopped-run-on-another-account`).
+- **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed, except that the process which holds it takes over its own lock when Git had refused to release it; any other caller refuses after 60 seconds, records nothing and says so, except that `hb run --wait` waits up to 30 minutes for the run's own supervisor on this machine and then prints the verdict it recorded. Nothing else is locked: an ordinary run records itself through its supervisor when it ends, or through `hb run --check` or one `hb pump` cycle when that supervisor died; an integration run records only through `hb run --check` or `--wait`. A run that none of these reaches is not recorded.
+- **Protections vary by tool and launch form.** The large-file read guard runs in Claude Code. An opt-in fresh Codex code recheck on Linux x64 can use the host's filesystem and credential boundary. Ordinary workflow runs and console starts use their usual provider access. Protected code rechecks (`hb guide runs#protected-code-rechecks`), [capability matrix](capabilities.md)
+- **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
+
+## Implement prompt size
+
+The offline size check measures the rendered YAML prompt for the `hornbook-task` implement step in Claude and Codex fixtures. It uses the shipped engineering and testing skill bodies, a size stand-in for Ponytail and a fixed policy append. Shortening the two shipped bodies gave each fixture at least 1,000 characters of initial reserve. Later instructions can use that reserve within the 25,000-character cap.
+
+Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to see the character count for each provider. [Fixture size check](../test/dh-776-node-policy.test.mjs)
+
+## Where to read more
+
+- [README](../README.md): introduction and quickstart; [command reference](readme-reference.md): the longer routes.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `releases/` in the project’s active state folder (keep it for review), then run `hb sync`, which brings the release back as the project's Git history holds it, or else rebuilds it from the lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
+- `hb guide <page>` or `hb guide <page>#<section>` prints a page of this guide, or one section of it, from the hb you call. A project holds only the index, not the pages; one line on stderr says when another hb built the project's release ([the full description](readme-reference.md)).
+- [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
+- [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
+- [docs/decision-record.md](decision-record.md): why it is built this way.
+- [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- Checking new reports in a lane (`hb guide lane-reports`) explains when a full pass on the starting commit covers unchanged code.
+- This repository’s [changed tier](testing.md#the-changed-tier) runs the quick tier (unless it already passed on the tree), changed test files, direct importers of changed source modules and mapped documentation, help and shipped-text readers; until a check of this tier has failed in the build, only the closest of these and the cheapest others within a time budget. It uses a committed diff from the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else its claim baseline, and falls back to the whole suite when the base or diff is unusable, or when the whole selection is more than two thirds of the suite. The lane check covers dependencies outside the map.
+- Python and Go fixture checks (`hb guide getting-started#python-and-go-fixture-checks`) exercise native test commands through installed Hornbook check gates.
+- This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite starts all its files together. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
+- The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.

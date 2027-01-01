@@ -89,6 +89,7 @@ A look never fails a run and never holds the review longer than its limit: three
 - a command that failed and so made no file; the reason names its exit code and says that nobody could type anything into it;
 - a line in the Scope that cannot be read;
 - an account of the review whose folder lies inside the project, for example through `CLAUDE_CONFIG_DIR`: hb names the variable and starts no agent, because the agent would learn the folder's name or quietly take another account;
+- a release copy without the file that names your keys: the reason names the missing or unreadable file, because hb could not tell which keys to keep from the command;
 - no free place in the [agent pool](agent-pool.md), where the look counts under the role `other`;
 - a review that runs through Pi, which has no program of its own that hb could start.
 

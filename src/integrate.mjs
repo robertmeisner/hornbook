@@ -20,6 +20,7 @@ import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { STATUS_READ_MS, archonJson, forgottenRun, recordedGone, recordedHome } from './archon.mjs';
+import { releaseHas, requireWhole } from './release-whole.mjs';
 import { actorOf } from './run-proposal.mjs';
 import { NEVER_STARTED_MS } from './run-cancel.mjs';
 import { integrationFix } from './run-preflight.mjs';
@@ -251,15 +252,26 @@ const rolesOf = (show) => (show.roles ? [...show.roles.coordinator.actors, ...sh
 // gives no roles (DH-2767).
 export const leadsText = ({ roles, meta }) => `coordinator (${(roles ? roles.coordinator.holder : meta?.coordinator) || 'none'}) or PO (${(roles ? roles.po.holder : meta?.po) || 'none'})`;
 
-export const checksOf = (project, release) => readJson(sharedWorkflowFile(releasePath(project, release), 'checks.json'), {});
+// A shared file of a release, or null where the release does not have it. Throws for a folder that is not whole and lacks it: a
+// default would then stand in for a value the release may set.
+const releaseFile = (project, release, name) => {
+  const dir = releasePath(project, release), file = sharedWorkflowFile(dir, name);
+  return releaseHas(dir, file) ? file : null;
+};
+
+export const checksOf = (project, release) => {
+  const file = releaseFile(project, release, 'checks.json');
+  return file ? readJson(file) : {};
+};
 
 // Older releases have no map. A damaged one must never silently restore inherited settings.
 function omissionsOf(project, release) {
-  const shared = sharedWorkflowFile(releasePath(project, release), '');
+  const dir = releasePath(project, release), shared = sharedWorkflowFile(dir, '');
   const file = path.join(shared, 'host-check-omit-env.json');
   let hostCheckOmitEnv;
+  const there = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!there) return void requireWhole(dir, file);
   try {
-    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return;
     hostCheckOmitEnv = readJson(file);
   } catch {
     throw new Error(`release ${release}: cannot read hostCheckOmitEnv`);
@@ -271,17 +283,23 @@ function omissionsOf(project, release) {
 }
 
 export const setupOf = (project, release) => {
-  const file = sharedWorkflowFile(releasePath(project, release), 'check-setup.json');
-  if (!fs.existsSync(file)) return null;
+  const file = releaseFile(project, release, 'check-setup.json');
+  if (!file) return null;
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
 };
 // DH-1137: the environment a release built with "lfs": { "runs": "pointers" } adds to its run and host-check processes, so
 // Git LFS leaves pointer files in their worktrees; {} for any other release, which keeps an inherited GIT_LFS_SKIP_SMUDGE.
+// `release` is null in a project without one.
 export const lfsEnv = (project, release) => {
-  try { return readJson(sharedWorkflowFile(releasePath(project, release), 'lfs.json'), {})?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {}; } catch { return {}; }
+  if (!release) return {};
+  const dir = releasePath(project, release), file = sharedWorkflowFile(dir, 'lfs.json');
+  let setting;
+  try { setting = readJson(file); } catch { requireWhole(dir, file, 'cannot be read'); }
+  return setting?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {};
 };
 // The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
-// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
+// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when the lfs.json of a whole
+// release cannot be read.
 // A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
 // the base or a Git config the project reads already sets is kept, and no Git config file is written.
 // Any other release promises the content, so a skip in the Git settings (`git lfs install --skip-smudge` writes --skip into
@@ -580,16 +598,16 @@ const nodeVersion = () => {
 
 // The release's check limit in seconds, by the check-limit.json/test-budget.json rule; null when it is not a positive number.
 export function checkLimit(project, release) {
-  const shared = sharedWorkflowFile(releasePath(project, release), '');
-  const limitFile = path.join(shared, 'check-limit.json');
-  const budget = readJson(path.join(shared, 'test-budget.json'), {});
-  const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
+  const limitFile = releaseFile(project, release, 'check-limit.json');
+  const budget = readJson(sharedWorkflowFile(releasePath(project, release), 'test-budget.json'), {});
+  const seconds = limitFile ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
 // The release's silent time for one named check in seconds, or null (DH-2909); a release without checkQuietSeconds has none.
 export function quietLimit(project, release, name) {
-  const { quiet } = readJson(path.join(sharedWorkflowFile(releasePath(project, release), ''), 'check-limit.json'), {});
+  const file = releaseFile(project, release, 'check-limit.json');
+  const { quiet } = file ? readJson(file) : {};
   const seconds = quiet && typeof quiet === 'object' ? Object.hasOwn(quiet, name) && quiet[name] : quiet;
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }

@@ -9,6 +9,7 @@ import { git } from '../src/util.mjs';
 import { LANE_ENV, fixture } from './lane-fixture.mjs';
 import { preparedOnce } from './rewind.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -39,6 +40,7 @@ function trace(mode) {
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(tiers, JSON.stringify({ quick, full, afterFix,
     singleTest: [process.execPath, script, 'solo', '{test}'] }));
+  sealRelease(path.join(project, '.harness/releases/test'));
   const { steps } = JSON.parse(fs.readFileSync(path.join(project, '.harness/integration/lane/current.json')));
   const tree = git(project, 'rev-parse', steps[1].merge + '^{tree}').stdout.trim();
   fs.writeFileSync(script, `

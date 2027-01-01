@@ -19,7 +19,7 @@ import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { hbHere } from './hb-here.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, makeProject, makeReady, refine, task } from './backlog-helpers.mjs';
-import { gateWorkflow, installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { gateWorkflow, installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows, sealRelease } from './release-fixture.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { aiPrograms } from './ai-programs.mjs';
@@ -152,6 +152,7 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
   // Built by this hb, as hb apply records it, so hb's release check stays silent.
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   if (limits) writeJson(path.join(project, `.harness/releases/${RELEASE}`, LIMITS_FILE), limits);
+  sealRelease(path.join(project, `.harness/releases/${RELEASE}`));
   writeFile(path.join(project, '.archon/workflows/hornbook/demo/demo.yaml'), yaml);
   return { root, project, home, release };
 }
@@ -965,6 +966,7 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   const exe = path.basename(process.execPath);
   const archon = { version: '9.9.9', bin: { [plat]: exe } };
   writeJson(path.join(rel, 'release.json'), { id: RELEASE, agents: [], skills: {}, components: {}, tools: { archon } });
+  sealRelease(rel);
   const installed = path.join(w.home, '.dev-harness/tools/archon/9.9.9', exe);
   fs.mkdirSync(path.dirname(installed), { recursive: true });
   placeStandIn(installed);
@@ -974,6 +976,9 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   writeFile(shim, PROBE);
   const nodeOptions = [process.env.NODE_OPTIONS, '--require "' + shim.replaceAll('\\', '/') + '"'].filter(Boolean).join(' ');
   writeJson(path.join(w.project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
+  git(w.project, 'add', '-f', '.harness/active.json');
+  git(w.project, 'commit', '-qm', 'set up');
+  git(w.project, 'push', '-q', 'origin', 'HEAD:main');
   for (const workflow of ['hornbook-recheck', 'hornbook-adjudicate', 'demo']) {
     writeFile(path.join(w.project, '.archon/workflows/hornbook', workflow, workflow + '.yaml'), workflow === 'hornbook-recheck' ? DEEPSEEK : NO_AI);
   }

@@ -17,6 +17,7 @@ import { statePath } from '../src/names.mjs';
 
 import { hb, fixture as integrateFixture, useArchon } from './integrate-helpers.mjs';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // Only the isolated CLI fixture takes a slot.
 process.env.HB_HEAVY_CHECKS = '0';
@@ -62,6 +63,7 @@ function startCheck(cli = false) {
   fs.writeFileSync(path.join(p.root, 'barrier.cjs'), BARRIER);
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   if (!cli) fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${path.join(p.root, 'barrier.cjs')}"` }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const code = `import { laneCheck } from ${JSON.stringify(LANE)};
 const r = laneCheck(process.env.LANE_PROJECT);
 console.log(r.lines.join('\\n'));

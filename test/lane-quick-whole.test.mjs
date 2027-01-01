@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { COORD, fixture, checksRun, receipts } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -28,6 +29,7 @@ if (process.env.QUICK_FAIL) { console.log('not ok 1 - src/dh-2/DH-2.txt'); proce
   const shared = path.join(rel, 'archon/hornbook/.shared');
   const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: node(path.join(rel, 'quick.cjs')) }, full, afterFix: { test: node(path.join(rel, 'afterfix.cjs')) } }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return p;

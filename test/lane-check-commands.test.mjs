@@ -10,6 +10,7 @@ import test from 'node:test';
 import { lanePrep, laneStatus } from '../src/lane.mjs';
 import { statePath } from '../src/names.mjs';
 import { fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const LANE = new URL('../src/lane.mjs', import.meta.url).href;
@@ -50,6 +51,7 @@ done();
   node('alone.cjs', "require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: 'passed' }]));\n");
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { lint: node('lint.cjs', '') }, full, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const code = `import { laneCheck } from ${JSON.stringify(LANE)};

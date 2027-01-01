@@ -184,15 +184,18 @@ test('a changed file that hb run does not check is restored from the saved copy,
   assert.deepEqual(wrong, []);
 });
 
-test('a release folder that hb doctor built again ends healthy, also in a project that saved the new copy', async () => {
-  for (const save of [false, true]) {
-    const dir = await project();
-    fs.rmSync(releaseDir(dir), { recursive: true });
-    hb(dir, 'doctor');
-    assert.notEqual(git(dir, 'status', '--porcelain'), '', 'the record of the new copy differs from the saved one');
-    if (save) { git(dir, 'add', '-f', RELEASE); git(dir, 'commit', '-qm', 'built again'); git(dir, 'push', '-q', 'origin', 'main'); } else follow(dir);
-    healthy(dir, save ? 'the project saved the new copy' : 'the saved copy is back');
-  }
+test('a release folder that hb doctor put back ends healthy, also in a project that saved a copy built again', async () => {
+  const dir = await project(), record = path.join(releaseDir(dir), 'release.json');
+  fs.rmSync(releaseDir(dir), { recursive: true });
+  hb(dir, 'doctor');
+  assert.equal(git(dir, 'status', '--porcelain'), '', 'the copy is the saved one');
+  healthy(dir, 'the saved copy is back');
+  // A release built again has no cost estimate; an older hb left such a copy, and the project saved it.
+  const { estimate, ...built } = readJson(record);
+  assert.ok(estimate);
+  writeJson(record, built);
+  git(dir, 'add', '-f', RELEASE); git(dir, 'commit', '-qm', 'built again'); git(dir, 'push', '-q', 'origin', 'main');
+  healthy(dir, 'the project saved the new copy');
 });
 
 test('a file added to the release folder is named with the step that removes it, in Git or not', async () => {
@@ -228,7 +231,7 @@ test('before the first commit of the setup the step for a damaged release works 
 });
 
 test('hb doctor calls a release damaged whenever hb run refuses it: a record that is no JSON, a changed licence list', async () => {
-  const REFUSED = /release shop-1\.0\.0 (?:is altered or unreadable|differs from the baseline ledger)/;
+  const REFUSED = /release shop-1\.0\.0 (?:is not whole, and a file in it was changed|differs from the baseline ledger)/;
   for (const [name, damage] of [
     ['a record that is no JSON', (dir) => fs.writeFileSync(path.join(releaseDir(dir), 'release.json'), 'not JSON\n')],
     ['a changed licence list', (dir) => fs.appendFileSync(path.join(releaseDir(dir), 'LICENSES.md'), 'edited\n')],

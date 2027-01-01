@@ -95,7 +95,7 @@ async function load(p) {
 }
 
 // What a failed or refused release must leave as it was.
-const RECORDS = ['harness.json', 'harness.lock.json', 'package.json', 'package-lock.json', 'docs/guide.md', '.harness/active.json', '.harness/ledger.json', '.harness/.gitignore'];
+const RECORDS = ['harness.json', 'harness.lock.json', 'package.json', 'package-lock.json', 'docs/guide.md', '.harness/active.json', '.harness/ledger.json', '.harness/.gitignore', '.harness/.gitattributes'];
 const snap = (p, bare) => {
   // One status call gives the head commit and the changed files.
   const status = git(p, 'status', '--porcelain=v2', '--branch', '--untracked-files=no');

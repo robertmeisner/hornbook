@@ -15,6 +15,10 @@ export const storeDir = (env = process.env) => storePath(userHome(env));
 
 export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-doctor.json\nquota.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nrun-parks.jsonl\nreplay-accepted.jsonl\nroute-holds.json\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\nchecks/\ntask-context/\nreplaced/\nprobe-history.jsonl\ndoctor-warnings.json\nclean-looked.json\nengine-listings.json*\nrun-attribution.json*\ndelivered-counts.json*\ncosts.lock\nrecords-archive/\njudge/\n/archive/\nupgrade-building.json\n';
 
+// The files hb writes into the state folder for Git. A review or a diff shows the release copy as generated (DH-3189).
+export const STATE_GIT_FILES = { '.gitignore': HARNESS_GITIGNORE, '.gitattributes': 'releases/** linguist-generated=true -diff\n' };
+export const writeStateGitFiles = (dir) => { for (const [name, text] of Object.entries(STATE_GIT_FILES)) writeFile(path.join(dir, name), text); };
+
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 // Line endings are normalized because core.autocrlf rewrites bytes on checkout.

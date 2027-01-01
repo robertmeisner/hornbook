@@ -11,6 +11,7 @@ import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { fixture } from './lane-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const HEAVY = pathToFileURL(path.resolve('components/backlog/lib/heavy-checks.mjs')).href;
 
@@ -43,6 +44,7 @@ log({ step: 'suite', holder: holder() });
   const full = { test: cmd('suite.mjs') };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: full, full, afterFix: { test: cmd('changed.mjs') } }));
+  sealRelease(rel);
   const proc = path.join(p.root, 'empty-proc');
   fs.mkdirSync(proc, { recursive: true });
   const home = fs.mkdtempSync(path.join(TEST_TMP, `hb-slot-once-${name}-`));

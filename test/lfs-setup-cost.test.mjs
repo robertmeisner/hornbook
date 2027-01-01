@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { writeJson } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -82,6 +83,7 @@ describe('the doctor line', () => {
     writeJson(path.join(dir, `.harness/releases/${id}/release.json`), { id, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon: { provider: 'claude' } });
     writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/checks.json`), { lint: 'x' });
     if (lfs) writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/lfs.json`), { runs: lfs });
+    sealRelease(path.join(dir, `.harness/releases/${id}`));
     if (earlier) writeJson(path.join(dir, `.harness/releases/${earlier}/release.json`), { id: earlier });
     writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' }, checks: { lint: 'x' } });
     git(dir, 'init', '-q');

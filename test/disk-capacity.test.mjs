@@ -8,6 +8,7 @@ import { diskCheck, diskDecision, readFree } from '../src/disk-capacity.mjs';
 import { validate } from '../src/manifest.mjs';
 import { writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { writeRelease } from './release-fixture.mjs';
 
 const GB = 1e9;
 const WHERE = path.join(TEST_TMP, 'archon-home', 'workspaces');
@@ -41,7 +42,7 @@ test('the reading takes the seam, or the nearest existing folder, and the releas
   const real = readFree(path.join(TEST_TMP, 'no', 'such', 'workspaces'), {});
   assert.ok(Number.isFinite(real.free) && real.free >= 0, JSON.stringify(real));
   const release = path.join(TEST_TMP, 'release');
-  fs.mkdirSync(path.join(release, 'archon/hornbook/.shared'), { recursive: true });
+  writeRelease(release);
   const env = { HB_TEST_DISK_FREE_BYTES: String(10 * GB) };
   assert.match(diskCheck(release, WHERE, env).line, /disk\.runGB is not set/, 'a release without disk.json has no requirement');
   writeJson(path.join(release, 'archon/hornbook/.shared/disk.json'), { runGB: 15 });

@@ -113,8 +113,13 @@ export function packetResults(project, { criteria, release, integrated, singleTe
   // the coordinator's provider routing and keys, as the test suite runs (DH-1811).
   const base = { ...process.env };
   for (const k of ['NODE_TEST_CONTEXT', ...CLAUDE_STRIPPED, 'OPENAI_API_KEY', 'GEMINI_API_KEY']) delete base[k];
-  const env = release ? runGitEnv(project, release, base) : base;
-  const setup = due.length ? setupReason(project, release, integrated) : null;
+  let env = base, setup = null;
+  if (due.length) {
+    try {
+      if (release) env = runGitEnv(project, release, base);
+      setup = setupReason(project, release, integrated);
+    } catch (e) { setup = e.message; }
+  }
   if (!due.length) { /* nothing to run */ } else if (setup) skip(setup);
   else if (!/^[0-9a-f]{40,64}$/.test(integrated ?? '') || !git(project, 'cat-file', '-e', `${integrated}^{commit}`).ok) skip(`the integrated commit ${integrated ?? '(none)'} is not in the local repository`);
   else {

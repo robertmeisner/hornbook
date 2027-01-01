@@ -12,6 +12,7 @@ import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { fixture } from './lane-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const HEAVY = pathToFileURL(path.resolve('components/backlog/lib/heavy-checks.mjs')).href;
 const FILE = 'app.mjs';
@@ -54,6 +55,7 @@ process.exit(fail ? 1 : 0);
   const full = { test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'suite.mjs').replaceAll('\\', '/')}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: full, full, singleTest: [process.execPath, path.join(rel, 'alone.mjs'), '{test}'] }));
+  sealRelease(rel);
   const proc = path.join(p.root, 'empty-proc');
   fs.mkdirSync(proc, { recursive: true });
   const home = fs.mkdtempSync(path.join(TEST_TMP, `hb-slot-home-${name}-`));

@@ -7,7 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { task } from './backlog-helpers.mjs';
 import { applyNext, applyProject, printApply, setupLines } from '../src/apply.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { printedArg } from '../src/project.mjs';
+import { printedArg, uninstall } from '../src/project.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -358,8 +358,7 @@ function pathspecFile(dir, name) {
 
 const stage = (dir, commands) => { for (const command of commands) execSync(command, { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
-test('the repository marks release payloads generated and still ignores them', () => {
-  assert.match(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), /^\.hornbook\/releases\/\*\* linguist-generated=true -diff$/m);
+test('the repository still ignores release payloads', () => {
   assert.match(fs.readFileSync(path.join(root, '.hornbook/.gitignore'), 'utf8'), /^releases\/$/m);
   const probe = '.hornbook/releases/hb-attribute-probe/release.json';
   assert.equal(git(root, 'check-ignore', probe).trim(), probe);
@@ -376,7 +375,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.equal(first.setup.branch, 'main');
   assert.equal(first.setup.detached, false);
   assert.equal(first.setup.release, `.hornbook/releases/${id}`);
-  for (const rel of ['harness.lock.json', '.hornbook/.gitignore', '.hornbook/active.json', '.hornbook/ledger.json', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) {
+  for (const rel of ['harness.lock.json', '.hornbook/.gitignore', '.hornbook/.gitattributes', '.hornbook/active.json', '.hornbook/ledger.json', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) {
     assert.ok(first.setup.paths.includes(rel), rel);
   }
   for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
@@ -491,12 +490,21 @@ test('an activation takes the older release folders out of Git and keeps their f
   assert.ok(tracked.length > 0);
   assert.ok(tracked.every((rel) => rel.startsWith(`.hornbook/releases/${next.id}/`)), tracked.slice(0, 5).join('\n'));
   assert.ok(oldFiles.every((rel) => fs.existsSync(path.join(dir, rel))), 'the older payload stays on disk');
+  // Git shows the copy as generated, and the diff of an update says a file changed without a line of it (DH-3189).
+  const inPayload = `.hornbook/releases/${next.id}/release.json`;
+  assert.equal(git(dir, 'check-attr', 'linguist-generated', 'diff', '--', inPayload), `${inPayload}: linguist-generated: true\n${inPayload}: diff: unset\n`);
+  const update = git(dir, 'diff', '--no-renames', 'HEAD~1', 'HEAD', '--', '.hornbook/releases');
+  assert.match(update, /^Binary files /m);
+  assert.doesNotMatch(update, /^[+-]/m);
 
   // With no older folder tracked the section prints no removal command, and the setup is complete.
   const after = await applyProject(dir, options);
   assert.deepEqual(after.setup.olderReleases, []);
   assert.deepEqual(after.setup.commands, []);
   assert.doesNotMatch(applyLines(after), /older release folder/);
+
+  uninstall(dir);
+  assert.equal(fs.existsSync(path.join(dir, '.hornbook/.gitattributes')), false);
 });
 
 test('the apply that creates the ledger records the roles of the first setup: an agent coordinates and is product owner', async () => {

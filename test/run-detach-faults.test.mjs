@@ -13,9 +13,9 @@ import test from 'node:test';
 import { sweepMemoryTmp } from '../src/run-memory-tmp.mjs';
 import { supervisionOf } from '../src/run-wait.mjs';
 import { journalLines } from '../src/verdict-recording.mjs';
-import { alive } from './run-detach-helpers.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
@@ -115,8 +115,9 @@ async function supervised(t, { fault, nodes = [], pending, stateFolder = true } 
     sweep: () => { if (LINUX) sweepMemoryTmp(path.join(shm, `hb-run-${process.getuid()}`)); },
     async childEnds() {
       self.set('child-go');
-      const pid = Number(fs.readFileSync(at('child.pid'), 'utf8'));
-      await until(() => !alive(pid), () => `the started child ${pid} to end`);
+      // The child writes its number itself, so it ran at the time of the file.
+      const pid = Number(fs.readFileSync(at('child.pid'), 'utf8')), ranAt = fs.statSync(at('child.pid')).mtimeMs;
+      await until(() => !stillRuns(pid, ranAt), () => `the started child ${pid} to end`);
     },
     async engineEnds() { engine.stdin.end(); await ended(engine); },
   };

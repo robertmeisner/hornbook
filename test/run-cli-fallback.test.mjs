@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { git, makeProject, refine, task } from './backlog-helpers.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ID = 'CF-1';
@@ -43,6 +44,7 @@ fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ re
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({
   id: 'test', tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } },
 }));
+sealRelease(path.join(project, '.harness/releases/test'));
 const owned = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
 fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: owned, reused: {} }));
 

@@ -8,6 +8,7 @@ import { hostCheckEnv } from '../src/host-check-env.mjs';
 import { landingExecution, keptPass } from '../src/integrate.mjs';
 import { lanePrep } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';
+import { forgetWhole } from '../src/release-whole.mjs';
 import { fixture, hb, ROOT, useArchon } from './integrate-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -97,4 +98,13 @@ test('offline landing omits only the selected check’s inherited key and retain
   assert.throws(kept, /hostCheckOmitEnv.*protected/);
   fs.writeFileSync(installed, 'payload');
   assert.throws(kept, /^Error: (?!.*payload).*hostCheckOmitEnv/);
+  // DH-3189: a folder that lost the list hides nothing, so the check must not start on it.
+  fs.rmSync(installed);
+  const half = hb(p, ['lane', 'check', '--json'], { HB_HEAVY_CHECKS: '0', DEMO_SERVICE: dummy });
+  const shown = fs.readdirSync(path.join(p.project, '.harness/integration/host-checks'), { recursive: true }).filter((f) => f.endsWith('.log')).map((f) => fs.readFileSync(path.join(p.project, '.harness/integration/host-checks', f), 'utf8').trim());
+  assert.deepEqual(shown.sort(), ['false', 'true'], 'no check ran without the list');
+  assert.notEqual(half.status, 0, half.stdout);
+  assert.match(half.stderr, /active release test.*not whole/);
+  forgetWhole();
+  assert.throws(() => landingExecution(p.project, release), /release test .*host-check-omit-env\.json/);
 });

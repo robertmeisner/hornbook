@@ -257,7 +257,7 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
   for (const t of b.tasks) {
     const old = open.get(t.key), from = old?.station ?? (fresh.some((e) => e.step === 'reopen' && e.task === t.key) ? 'done' : null);
     if (!from) add('new', t.id, t.station, 'plain', `${t.key} is new: ${stationOf(t.station).one}`, { task: t.key, to: t.station });
-    // Building or Review is what the run of a task says: where the run is only gone, the task went nowhere.
+    // Build or Review is what the run of a task says: where the run is only gone, the task went nowhere.
     else if (from !== t.station && (t.agent || t.stage !== old?.stage || from === 'landing' || t.station === 'landing')) move(t.key, from, t.station);
   }
   // The list of tasks and the records are read at different times: a task has ended once it is on record and off the list.

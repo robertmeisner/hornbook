@@ -39,7 +39,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | 04:05 Code review finds a fault that stops the merge: the message that follows a click is out of sight | Record `T040551977Z-review-7500ff69.json`, finding R1, a blocker: in a window of 1536 by 695 pixels the message after a click stands below the visible edge. The reviewer is not the builder: actors `claude:reviewer` and `claude:download` |
 | 05:21 Second review: repaired, a small remark becomes POST-6 | Records `T052151933Z-recheck-1d9c8785.json`, `T052230621Z-adjudication-25dfdaa6.json` |
 | 05:24 `npm test` passes on the merged result, the change goes to `main` | Record `T052420191Z-verify-a323861c.json` (exit code 0) |
-| Open: accept the result, or send it back | The task stands at ACCEPTANCE and its owner is a person. `README.md`, "What you do" |
+| Open: accept the result, or send it back | The task stands at To accept and its owner is a person. `README.md`, "What you do" |
 
 ## Who does what
 

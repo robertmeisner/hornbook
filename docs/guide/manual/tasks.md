@@ -46,7 +46,7 @@ What the task achieves and why, for a person with no context. The first paragrap
 
 ### The rule
 
-The Description is part of the approved card. Once a task is READY, changing it makes a new version of the card and drops its grill and approval, so the task goes back through the [groom](glossary.md#groom) gates; added context goes to the Implementation notes instead.
+The Description is part of the approved card. Once a task is Ready, changing it makes a new version of the card and drops its grill and approval, so the task goes back through the [groom](glossary.md#groom) gates; added context goes to the Implementation notes instead.
 
 ### How to use it
 
@@ -60,7 +60,7 @@ The questions the task still asks, as a checklist: open ones in full, answered o
 
 ### The rule
 
-A question marked material waits on a decision by the task's owner, and while it is open the task cannot become READY; it also puts the task under Needs you. Other questions are notes for the builder and stop nothing.
+A question marked material waits on a decision by the task's owner, and while it is open the task cannot become Ready; it also puts the task under Needs you. Other questions are notes for the builder and stop nothing.
 
 ### How to use it
 
@@ -88,7 +88,7 @@ The findings that still hold the task back, each with its severity, the receipt 
 
 ### The rule
 
-A finding is open until it is settled: repaired and confirmed by a [recheck](glossary.md#recheck), or decided by the coordinator. Only blocker findings stop a gate; a task finding from a grill holds READY, and a code finding from a review holds the move on from REVIEW.
+A finding is open until it is settled: repaired and confirmed by a [recheck](glossary.md#recheck), or decided by the coordinator. Only blocker findings stop a gate; a task finding from a grill keeps the task from Ready, and a code finding from a review keeps it in Review.
 
 ### How to use it
 
@@ -102,7 +102,7 @@ The should and nit findings of the task's grills and its code reviews, which are
 
 ### The rule
 
-Only a blocker finding stops a build; smaller findings stay recorded on their receipt as advice and never block READY, review or acceptance.
+Only a blocker finding stops a build; smaller findings stay recorded on their receipt as advice and never block the approval as Ready, the review or the acceptance.
 
 ### How to use it
 
@@ -116,7 +116,7 @@ The task's records over time as a timeline grouped by the stage each record move
 
 ### The rule
 
-Every write to the task leaves a receipt on the ledger: the groom's drafts and grills, the PO's READY decision, the claim, each run, the review, the verify after [landing](glossary.md#landing) and the owner's decision, with a pause, a resume or a scope change where they happen. A record that does not move the task, such as a recheck or a later arrival on another branch, stays in the stage before it. When a record holds no verdict or reason, the page says so or leaves it out and never guesses one.
+Every write to the task leaves a receipt on the ledger: the groom's drafts and grills, the PO's approval as Ready, the claim, each run, the review, the verify after [landing](glossary.md#landing) and the owner's decision, with a pause, a resume or a scope change where they happen. A record that does not move the task, such as a recheck or a later arrival on another branch, stays in the stage before it. When a record holds no verdict or reason, the page says so or leaves it out and never guesses one.
 
 ### How to use it
 

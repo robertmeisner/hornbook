@@ -4,7 +4,7 @@ A project [opened by its address](ui-remote.md) has the same menu. It leaves out
 
 In a local project's menu, a pulsing dot beside a number shows how much work is in progress. Amber numbers show how many tasks need your attention. Hover over a cue to see what it counts. Screen readers announce the same description.
 
-- **Tasks** counts tasks waiting for your READY approval or acceptance. For example, `2 tasks wait for your approval or acceptance`.
+- **Tasks** counts tasks waiting for your approval as Ready or your acceptance. For example, `2 tasks wait for your approval or acceptance`.
 - **Decisions** counts tasks waiting for your decision. For example, `1 task waits for your decision`.
 - **Workflows** pulses while runs go or a landing is open. Its number counts the runs in progress on this computer, such as `1 run in progress` or `5 runs in progress`. While a landing is open the description also says how many distinct tasks are landing, such as `2 runs in progress · 3 tasks are landing`; with no run the dot shows no number and says only `2 tasks are landing`, or `A landing is open` when the landing has no task IDs yet. The cue disappears when nothing runs and no landing is open; only paused runs, a run list older than two minutes, or one that cannot be read, count as nothing running.
 

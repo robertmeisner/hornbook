@@ -51,6 +51,7 @@ Keeping every generated attempt in the repository makes every clone heavier. The
 - `hb store put <file>` copies the file into the store and prints `sha256:<hex>`, its hash, alone on standard output. Putting the same content again keeps the one copy and marks it as freshly used; a stored copy that is damaged is replaced by the good file.
 - `hb store get <hash> <dest>` writes the stored file to `<dest>`. It checks the content against the hash first and refuses a damaged copy, leaving `<dest>` as it was.
 - `hb store verify [<hash>...]` checks the named files, or every stored file, against their hashes and exits non-zero naming each one that does not match.
+- `hb store sources <list>` only reads: it tells which files needed to change a finished result later are still there ([Checking that you can still change it](results-outside-git.md#checking-that-you-can-still-change-it)).
 
 A hash is written `sha256:` and 64 hex characters, or the 64 hex characters alone, in either case. A malformed or unknown hash is refused with its value named.
 

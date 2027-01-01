@@ -948,8 +948,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
       } else throw new Error(`usage: ${HELP.deliverables}`);
     },
-    // The artifact store (DH-1648); file and dest paths are read from the folder hb runs in.
-    store() {
+    // The artifact store (DH-1648); file, dest, list and --folder paths are read from the folder hb runs in.
+    async store() {
       const [sub, ...rest] = args;
       if (sub === 'put' && rest.length === 1) console.log(`sha256:${storePut(project, rest[0])}`);
       else if (sub === 'get' && rest.length === 2) storeGet(project, rest[0], rest[1]);
@@ -961,7 +961,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         }
         if (results.some((r) => !r.ok)) process.exitCode = 1;
       } else if (sub === 'prune' && !rest.length) storePrune(project, { yes: !!opts.yes, print: (line) => console.log(line) });
-      else throw new Error(`usage: ${HELP.store}`);
+      else if (sub === 'sources' && rest.length === 1) {
+        const { resultSources } = await import('../src/result-sources.mjs');
+        const report = resultSources(project, rest[0], opts.folder);
+        console.log(report.lines.join('\n'));
+        if (!report.ok) process.exitCode = 1;
+      } else throw new Error(`usage: ${HELP.store}`);
     },
     async bench() {
       const { bench } = await import('../src/bench.mjs');

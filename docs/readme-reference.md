@@ -399,6 +399,8 @@ For other failures, `hb clean` can retire a run's worktree once hb has recorded 
 
 `hb clean` also lists, as `message-folder`, the folder that holds the message of an ended run (`hb-run-message-<random>` in the temporary folder) when the run left it behind, and `hb clean --yes` removes it. The folder of an open run, of a run without a recorded result, and one that is no longer exactly what hb made stay with their reason ([guide](guide/run-records.md#message-folders-that-runs-left-behind)).
 
+On Linux, `hb clean` also lists, as `browser-folder`, the short folder `/tmp/hb-browser-<random>` that a browser command stopped with Ctrl-C or a kill left behind, and `hb clean --yes` removes it; one that is less than a day old, or whose command still runs, stays with that reason ([guide](guide/run-records.md#browser-folders-that-stopped-commands-left-behind)).
+
 ## Backlog
 
 Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.

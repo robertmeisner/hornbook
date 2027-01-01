@@ -128,7 +128,7 @@ const openLane = (dir, next) => part(() => {
 // What pumpFirst rests on beside the pump's state, read alike for hb brief and hb start (DH-3147). An unreadable
 // pump.landAfterYes is null, since the pump then lands nothing. The pump lands from the main checkout and sees only the
 // lane there. Its requests are unfiltered: one the brief shows elsewhere holds its task as well. `verifying` gives the rows of
-// the tasks at VERIFY, read only when a task may land without a yes; unread, none has lost one.
+// the tasks at VERIFY, read only where a yes that was taken back changes the line; unread, none has lost one.
 export function pumpFacts(project, { settings = pumpSettingsOf(project), verifying = () => part(() => taskJson(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch'])).tasks ?? [], next = (dir) => laneWaiting(dir, []).lane?.next } = {}) {
   const main = primaryOf(project) ?? project;
   return { yes: settings?.unavailable ? null : settings?.landAfterYes, size: settings?.lane, manifest: manifestName(main),

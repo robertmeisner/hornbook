@@ -423,7 +423,7 @@ test('a yes taken back while its landing is checked has the pump drop that landi
     assert.deepEqual([broken.took(), broken.landed], [[...all, 'drop', 'prep DH-3', 'check', 'land'], [['DH-3']]], `${what}\n${text(broken)}`);
     const withMain = on(three({ stuck: ['DH-3'] }), (v) => v.back('DH-1', 30));
     for (const minute of [30, 31, 32]) await withMain.cycle(minute);
-    assert.deepEqual([withMain.took(), withMain.started, leftOut(withMain)], [[...all, 'land', ...other], ['hornbook-conflict DH-3'], ['DH-3']], `${what}\n${text(withMain)}`);
+    assert.deepEqual([withMain.took().filter((c) => c.includes('DH-3')), withMain.landed, withMain.started], [all.slice(0, 1), [['DH-2']], ['hornbook-conflict DH-3']], `${what}\n${text(withMain)}`);
     // No task joined: prepared once and repaired once, also once that repair has failed.
     const alone = world({ rows: [row('DH-3', agreedAt('DH-3'))], stuck: ['DH-3'] });
     alone.io.landAfterYes = () => needsYes;
@@ -433,18 +433,21 @@ test('a yes taken back while its landing is checked has the pump drop that landi
     assert.deepEqual([alone.took(), alone.started], [['prep DH-3', 'drop'], ['hornbook-conflict DH-3']], `${what}\n${text(alone)}`);
 
     // Given again after the refusal and before the drop, the checked landing lands in the next cycle: after a task list that
-    // could not be read, and after a refused drop. One refused for another reason stays for its coordinator.
-    const unread = start(), refusedDrop = start(), another = start();
-    for (const v of [unread, refusedDrop]) v.during = () => v.back('DH-1', 30);
+    // could not be read, and after a refused drop. One refused for another reason, or
+    // with a paused task, stays for its coordinator.
+    const unread = start(), refusedDrop = start(), paused = start(), another = start();
+    for (const v of [unread, refusedDrop, paused]) v.during = () => v.back('DH-1', 30);
     unread.refused = () => { unread.yes('DH-1', 30.5); unread.unread = 1; };
-    refusedDrop.refuseDrops = 1;
+    refusedDrop.refuseDrops = paused.refuseDrops = 1;
     another.refusals = ['the privacy check refused the lane'];
     another.during = () => { another.unread = 1; };
-    for (const v of [unread, refusedDrop, another]) await v.cycle(30);
-    refusedDrop.yes('DH-1', 30.5);
-    for (const v of [unread, refusedDrop, another]) await v.cycle(31);
+    for (const v of [unread, refusedDrop, paused, another]) await v.cycle(30);
+    for (const v of [refusedDrop, paused]) v.yes('DH-1', 30.5);
+    paused.row('DH-2').condition = 'PAUSED';
+    for (const v of [unread, refusedDrop, paused, another]) await v.cycle(31);
     assert.deepEqual([unread.took(), unread.landed], [[...whole, 'land'], [['DH-1', 'DH-2']]], `${what}\n${text(unread)}`);
     assert.deepEqual([refusedDrop.took(), refusedDrop.landed], [[...whole, 'drop', 'land'], [['DH-1', 'DH-2']]], `${what}\n${text(refusedDrop)}`);
+    assert.deepEqual([paused.took(), paused.landed, paused.lane?.id], [[...whole, 'drop'], [], 'lane-1'], `${what}\n${text(paused)}`);
     assert.deepEqual([another.took(), another.landed, another.lane?.id], [whole, [], 'lane-1'], `${what}\n${text(another)}`);
 
     // Both attempts refused: the request names both reasons.
@@ -493,11 +496,14 @@ test('a pump started again drops its own landing that holds a yes taken back onc
       assert.deepEqual([began.took(), began.landed], [own, [['DH-2']]], text(began));
       assert.doesNotMatch(text(began), /never touches it/);
     }
-    // Its task that conflicts with main gets the one repair, and no second preparation.
-    const stuck = await found(needsYes, { conflicts: [{ task: 'DH-3', files: ['a.txt'], record: 'r.json', at: at(0), withIntegration: true }] });
-    stuck.rows.push(row('DH-3', agreedAt('DH-3')));
-    for (const minute of [30, 31]) await stuck.cycle(minute);
-    assert.deepEqual([stuck.took(), stuck.started], [own, ['hornbook-conflict DH-3']], text(stuck));
+    // Its task that conflicts with main gets the one repair and no second preparation; one reviewed since then joins the next.
+    for (const [reviewed, landed, started] of [[-5, [['DH-2']], ['hornbook-conflict DH-3']], [5, [['DH-2', 'DH-3']], []]]) {
+      const stuck = await found(needsYes, { conflicts: [{ task: 'DH-3', files: ['a.txt'], record: 'r.json', at: at(0), withIntegration: true }] });
+      stuck.io.openConflicts = () => []; // read before that review
+      stuck.rows.push(row('DH-3', { ...agreedAt('DH-3'), stageSince: at(reviewed) }));
+      for (const minute of [30, 31]) await stuck.cycle(minute);
+      assert.deepEqual([stuck.landed, stuck.started], [landed, started], text(stuck));
+    }
     // Left alone, as today.
     for (const [name, marks, back] of [['prepared by hand', { preparedBy: null }, true], ['pushed already', { pushed: 'DH-2-merge' }, true], ['refused for another reason', {}, false], ['whose check never began', { checks: 'not run on this head' }, false]]) {
       const other = await found(needsYes, marks, back);

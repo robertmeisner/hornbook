@@ -7,6 +7,7 @@ import { preflightReport } from '../src/run-preflight-report.mjs';
 import { preflightRun } from '../src/run-preflight.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { git, ledgerTip, refine, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const PO = 'human:robert';
 const CH = ['--channel', 'chat: "Publish READY"'];
@@ -61,7 +62,9 @@ test('hb task ready on a task never refined names hb deliver and its coordinator
 function groomProject() {
   const p = setup(0);
   writeJson(path.join(p.project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
+  sealRelease(path.join(p.project, '.harness/releases/rel'));
   writeJson(path.join(p.project, '.harness/active.json'), { release: 'rel' });
+  saveSetup(p.project);
   writeFile(path.join(p.project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   return p;
 }

@@ -20,6 +20,7 @@ import { readJournal, runHref } from '../src/ui-workflows.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { whenReady } from '../components/backlog/lib/process-tree.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const archon = { ...runCancel, ...runListings };
 
@@ -173,6 +174,7 @@ function world() {
   writeJson(path.join(dir, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(dir, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeJson(path.join(dir, '.harness/releases/test/release.json'), { id: 'test', components: {}, plugins: [], skills: {}, gates: { 'hornbook-selftest': ['done'] }, tools: { archon: TOOL } });
+  sealRelease(path.join(dir, '.harness/releases/test'));
   fs.mkdirSync(path.join(root, 'wt'), { recursive: true });
   return { root, dir, key: 'harbor', name: 'harbor' };
 }

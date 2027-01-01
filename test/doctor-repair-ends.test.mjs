@@ -228,7 +228,7 @@ test('before the first commit of the setup the step for a damaged release works 
 });
 
 test('hb doctor calls a release damaged whenever hb run refuses it: a record that is no JSON, a changed licence list', async () => {
-  const REFUSED = /release shop-1\.0\.0 (?:is altered or unreadable|differs from the baseline ledger)/;
+  const REFUSED = /release shop-1\.0\.0 (?:is not whole, and a file in it was changed|differs from the baseline ledger)/;
   for (const [name, damage] of [
     ['a record that is no JSON', (dir) => fs.writeFileSync(path.join(releaseDir(dir), 'release.json'), 'not JSON\n')],
     ['a changed licence list', (dir) => fs.appendFileSync(path.join(releaseDir(dir), 'LICENSES.md'), 'edited\n')],

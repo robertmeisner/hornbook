@@ -492,9 +492,8 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
 
   const damaged = hb(dir, 'guide');
   assert.equal(damaged.status, 1);
-  assert.match(damaged.stderr, /fails its content hash/);
-  assert.match(damaged.stderr, /Move that folder out of \.hornbook\/releases/);
-  assert.match(damaged.stderr, /then run hb sync/);
+  assert.match(damaged.stderr, /is not whole, and a file in it was changed or added/);
+  assert.match(damaged.stderr, /next: move what you added out of \.hornbook\/releases\/\S+, then remove that folder; hb doctor then builds it again/);
   assert.ok(fs.existsSync(path.join(stored, 'policy.md')), 'the damaged folder stays until someone moves it');
 
   // hb sync installs the release's pinned tools; this fixture pins none, so the step runs offline.

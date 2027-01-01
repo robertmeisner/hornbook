@@ -9,6 +9,7 @@ import { preflightRun } from '../src/run-preflight.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { activation, groomCli } from './groom-preflight-fixture.mjs';
 import { git, refine, setup, task } from './backlog-helpers.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 // One project, its bare origin holding main and hb/backlog, and a checkout on a private branch origin lacks.
 const { project, remote, root } = setup(1);
@@ -72,7 +73,9 @@ test('a base origin lacks is refused', () => {
   assert.equal(e?.refusal, 'base-missing', e?.message);
   assert.ok(e.message.includes('claude/x') && e.message.includes('origin'), e.message);
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
+  sealRelease(path.join(project, '.harness/releases/rel'));
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
+  saveSetup(project, 'HEAD:main');
   writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   const report = preflightReport(project, 'hornbook-groom', { message: 'x', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
   assert.equal(report.ok, false);
@@ -93,6 +96,7 @@ test('a base origin has, or an unreachable origin, adds no base-missing refusal'
   activation(p, 'cached-A');
   git(p, 'push', '-q', 'origin', 'main');
   writeJson(path.join(p, '.harness/releases/cached-A/release.json'), { id: 'cached-A', tools: {} });
+  sealRelease(path.join(p, '.harness/releases/cached-A'));
   writeFile(path.join(p, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   git(p, 'remote', 'set-url', 'origin', path.join(root, 'no-such-origin.git'));
   const report = preflightReport(p, 'hornbook-groom', { task: 'DH-1', actor: 'claude:coord' });

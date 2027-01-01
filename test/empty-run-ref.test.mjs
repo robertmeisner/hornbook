@@ -7,6 +7,7 @@ import test from 'node:test';
 import { runWorkflow } from '../src/run-start.mjs';
 import { git, run, setup, tmp } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const hbRefs = (project) => git(project, 'for-each-ref', '--format=%(refname)', 'refs/heads/hb/').split('\n').filter((r) => r.startsWith('refs/heads/hb/hornbook-'));
 // A loose ref file written straight to disk, as an interrupted write leaves it.
@@ -36,7 +37,9 @@ test('a launch killed after its worktree step and before its run is recorded lea
   const release = path.join(project, '.harness/releases/rel');
   fs.mkdirSync(release, { recursive: true });
   fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ id: 'rel', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(bin) } } } }));
+  sealRelease(release);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
+  saveSetup(project);
   const shim = path.join(root, 'shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const argv = process.argv.slice(2);

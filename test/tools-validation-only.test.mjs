@@ -10,6 +10,7 @@ import { sha256, writeFile, writeJson } from '../src/util.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const version = '0.20.2';
@@ -45,6 +46,7 @@ function workspace(t, corrupt = false, agent = false) {
   execFileSync('git', ['init', '-q', project], { env, windowsHide: true });
   writeJson(path.join(project, '.hornbook/active.json'), { release: release.id, builder: builderIdentity() });
   writeJson(path.join(project, '.hornbook/releases/test/release.json'), release);
+  sealRelease(path.join(project, '.hornbook/releases/test'));
   const tools = { archon: toolPath('archon', release.tools.archon, env), rtk: toolPath('rtk', release.tools.rtk, env) };
   const home = path.join(env.ARCHON_HOME, 'hornbook-engines', version);
   const log = path.join(root, 'calls');

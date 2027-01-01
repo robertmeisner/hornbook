@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { cancelLaunch, journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
 import { settleFailedLaunch } from '../src/run-start.mjs';
 import { sha256 } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const COORD = 'claude:coord';
@@ -31,6 +32,7 @@ function project(integration = ALLOW) {
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
   fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
+  sealRelease(path.join(dir, '.harness/releases/rel'));
   fs.writeFileSync(path.join(dir, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'))[process.argv[2]]));
 `);

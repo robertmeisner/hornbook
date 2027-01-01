@@ -18,6 +18,7 @@ import { claudeConfig, claudeLoginCommand, shellFolder } from '../src/claude-con
 import { builderIdentity } from '../src/build.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const HB = 'HB_CLAUDE_CONFIG_DIR';
 const PLAT = `${process.platform}-${process.arch}`;
@@ -72,6 +73,7 @@ function project({ release = RELEASE } = {}) {
   if (release) {
     writeJson(statePath(dir, 'active.json'), { release: release.id });
     writeJson(statePath(dir, `releases/${release.id}/release.json`), release);
+    sealRelease(statePath(dir, `releases/${release.id}`));
   } else writeJson(path.join(dir, 'harness.json'), { name: 'readers', version: '1.0.0', archon: { provider: 'claude' } });
   return dir;
 }

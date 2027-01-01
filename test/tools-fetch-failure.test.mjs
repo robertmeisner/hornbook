@@ -8,6 +8,7 @@ import { sha256, writeFile, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const plat = `${process.platform}-${process.arch}`;
@@ -61,6 +62,7 @@ function runTools(mode, vars = {}) {
   };
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), release);
+  sealRelease(path.join(project, `.harness/releases/${RELEASE}`));
   const shim = path.join(root, 'fetch-shim.cjs');
   const log = path.join(root, 'fetch.log');
   writeFile(shim, SHIM);

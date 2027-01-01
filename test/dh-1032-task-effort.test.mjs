@@ -19,6 +19,7 @@ import { variantFile } from '../src/provider-profiles.mjs';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ACTOR = 'claude:tester';
 const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
@@ -112,19 +113,20 @@ function build({ effort, releaseEffort = 'max', mapped = 'medium', review } = {}
   const project = path.join(root, 'p');
   git(root, 'clone', '-q', remote, project);
   fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n');
+  fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n');
   fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
   fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'rel-B', files: {} }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
   const head = commit(project, 'release B');
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
-  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
   const release = path.join(project, '.harness/releases/rel-B');
   fs.mkdirSync(path.join(release, 'archon/hornbook/hornbook-task'), { recursive: true });
   fs.writeFileSync(path.join(release, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), workflow({ releaseEffort, mapped, review }));
   fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({
     id: 'rel-B', archon: { effort: releaseEffort }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },
   }));
+  sealRelease(release);
   const installedDir = path.join(project, '.archon/workflows/hornbook/hornbook-task');
   fs.mkdirSync(installedDir, { recursive: true });
   fs.writeFileSync(path.join(installedDir, 'hornbook-task.yaml'), workflow({ releaseEffort, mapped, review }));
@@ -300,6 +302,7 @@ for (const effort of [undefined, 'medium']) {
     profile.sessions = { [name]: {} };
     writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
     writeJson(file, { ...readJson(file), providerProfiles });
+    sealRelease(release);
     const options = { task: ID, actor: ACTOR };
     const report = standIn(() => preflightReport(project, name, { ...options, auth: () => ({ codex: true }) }));
     const errs = [];
@@ -362,6 +365,7 @@ function economyFixture({ card = {}, size = 'S', lessThinking, level = 'high', r
   const { project } = fixture({ releaseEffort: level, review });
   const text = edit(workflow({ releaseEffort: level, review }).replaceAll('provider: codex', `provider: ${provider}`));
   for (const root of ['.harness/releases/rel-B/archon/hornbook', '.archon/workflows/hornbook']) fs.writeFileSync(path.join(project, root, 'hornbook-task/hornbook-task.yaml'), text);
+  sealRelease(path.join(project, '.harness/releases/rel-B'));
   writeFile(path.join(project, '.archon/workflows/hornbook/.shared/gate.mjs'), gate);
   writeJson(path.join(project, 'hornbook.json'), { agentPool: { total: 2, roles: { build: 1 }, ...(lessThinking && { lessThinking }) } });
   const file = path.join(project, '.harness/stub.json');
@@ -409,6 +413,7 @@ test('an economy build under a chosen profile starts one level below the level o
     variants: { 'hornbook-task': hashFile(variant) }, models: { 'hornbook-task': { implement: pick, review: pick, fix: pick } }, gates: { 'hornbook-task': ['provenance'] }, sessions: { 'hornbook-task': {} } }] };
   writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
   writeJson(path.join(release, 'release.json'), { ...readJson(path.join(release, 'release.json')), providerProfiles });
+  sealRelease(release);
   const { said, recorded } = launched(project);
   assert.deepEqual(said, ['effort: high (economy); review at xhigh']);
   assert.equal(recorded, 'high (economy)');

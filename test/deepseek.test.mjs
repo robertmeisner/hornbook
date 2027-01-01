@@ -12,6 +12,7 @@ import { toolPath } from '../src/tools.mjs';
 import { git, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -124,8 +125,10 @@ function setup(archon) {
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: {}, tools: { archon: archonTool }, archon });
+  sealRelease(path.join(p, '.harness/releases/test'));
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   git(p, 'init', '-q');
+  saveSetup(p);
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
   placeStandIn(tool);

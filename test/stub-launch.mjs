@@ -42,13 +42,13 @@ git(root, 'clone', '-q', remote, project);
 git(project, 'config', 'user.name', 'tester');
 git(project, 'config', 'user.email', 'tester@example.com');
 fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
-fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n.archon/\n');
+fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.archon/\n');
 fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
 fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
 fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'rel-B', files: {} }));
+fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
 const head = commit(project, 'release B');
 git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/hb/task/${ID}`);
-fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
 fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
   id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },

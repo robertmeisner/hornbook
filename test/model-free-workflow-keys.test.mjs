@@ -11,6 +11,7 @@ import { builderIdentity } from '../src/build.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { git, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const KEY = 'ANTHROPIC_API_KEY';
 // Every case sets what it needs, so a key in the calling shell changes no result.
@@ -32,11 +33,13 @@ function project() {
   const id = 'dev-harness-1.0.0';
   const models = { [AI]: { review: { provider: 'claude', model: 'opus', effort: 'high' } } };
   writeJson(path.join(p, `.harness/releases/${id}/release.json`), { id, agents: ['claude'], skills: {}, components: {}, plugins: [], tools: { archon: archonTool }, archon: { provider: 'claude', models, modelSource: 'set:work-claude' } });
+  sealRelease(path.join(p, `.harness/releases/${id}`));
   writeJson(path.join(p, '.harness/active.json'), { release: id, builder: builderIdentity() });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(p, `.archon/workflows/hornbook/${SHELL}/${SHELL}.yaml`), `name: ${SHELL}\nnodes:\n  - id: build\n    bash: echo staged\n`);
   writeFile(path.join(p, `.archon/workflows/hornbook/${AI}/${AI}.yaml`), `name: ${AI}\nnodes:\n  - id: review\n    provider: claude\n    model: "opus"\n    prompt: go\n`);
   git(p, 'init', '-q');
+  saveSetup(p);
   // One copy of the node binary stands in for Archon in every project of this file.
   const tool = toolPath('archon', archonTool);
   if (!fs.existsSync(tool)) {

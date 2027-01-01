@@ -16,11 +16,14 @@ import { verifyRun } from '../src/run-verify.mjs';
 import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice, weighedRunTokens } from '../src/limits.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, ON_BRANCH, capStop, dayRefusal, daySpend, overLimit, releaseLimits, resolveLimits, runSpend, spendGapLine, spendLine, spendStop, stopNext, stopNotice, weighedRunTokens } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
-import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeRelease, writeWorkflows } from './release-fixture.mjs';
+import { diskCheck } from '../src/disk-capacity.mjs';
+import { checkLimit, checksOf, lfsEnv, quietLimit, setupOf } from '../src/integrate.mjs';
+import { checkBuildCapacity } from '../src/run-prepare.mjs';
 import { statePath } from '../src/names.mjs';
 import { transcriptFolder } from '../src/evidence.mjs';
 import { deepseekPrice } from '../src/deepseek.mjs';
@@ -382,6 +385,46 @@ describe('limits', () => {
 });
 
 // DH-741: the line after a spend-stopped build run says what the next run does with the commits on the task branch.
+// DH-3189: a release copy that lost a file must not loosen what that file sets.
+describe('a value the release sets holds when its folder is missing or half there', () => {
+  const project = path.join(root, 'half-release'), id = 'shop-1.0.0', dir = path.join(project, '.hornbook/releases', id);
+  const at = (name) => `archon/hornbook/.shared/${name}`;
+  const files = { [at('limits.json')]: { runUsd: 7 }, [at('disk.json')]: { runGB: 1e9 }, 'task-run-limit.json': { limit: 1, mode: 'refuse' }, [at('check-limit.json')]: { seconds: 77, quiet: 9 },
+    [at('checks.json')]: { test: 'true' }, [at('check-setup.json')]: ['true'], [at('lfs.json')]: { runs: 'pointers' } };
+  const runs = { runs: [{ id: RUN, workflow_name: 'hornbook-task', status: 'running' }], total: 1 };
+  const capacity = () => {
+    try { checkBuildCapacity(project, 'DH-1', { id }, { listings: new Map([[JSON.stringify(['workflow', 'runs', '--limit', '1000']), runs]]) }); return 'no limit'; }
+    catch (e) { if (/task-run-limit\.json/.test(e.message)) throw e; return 'refused'; }
+  };
+  for (const [what, file, read, set] of [
+    ['money', at('limits.json'), () => releaseLimits(dir).runUsd, 7],
+    ['disk space', at('disk.json'), () => diskCheck(dir, project, {}).ok, false],
+    ['runs per task', 'task-run-limit.json', capacity, 'refused'],
+    ['check time', at('check-limit.json'), () => checkLimit(project, id), 77],
+    ['silent time', at('check-limit.json'), () => quietLimit(project, id, 'test'), 9],
+    ['the list of checks', at('checks.json'), () => checksOf(project, id), { test: 'true' }],
+    ['the check setup', at('check-setup.json'), () => setupOf(project, id), ['true']],
+    ['large files', at('lfs.json'), () => lfsEnv(project, id), { GIT_LFS_SKIP_SMUDGE: '1' }],
+  ]) {
+    test(what, () => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      const named = (e) => e.message.includes(id) && e.message.includes(path.basename(file));
+      assert.throws(read, named, 'without the folder');
+      writeRelease(dir, files);
+      assert.deepEqual(read(), set);
+      fs.rmSync(path.join(dir, file));
+      assert.throws(read, named, 'without the file');
+    });
+  }
+
+  test('a whole release that sets none of them keeps the defaults', () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    writeRelease(dir, { 'policy.md': 'rules\n' });
+    assert.deepEqual([releaseLimits(dir), diskCheck(dir, project, {}).ok, capacity(), checkLimit(project, id), quietLimit(project, id, 'test'), checksOf(project, id), setupOf(project, id), lfsEnv(project, id)],
+      [DEFAULT_LIMITS, true, 'no limit', 3600, null, {}, null, {}]);
+  });
+});
+
 describe('the next step after a spend stop', () => {
   const run = { run: RUN, workflow: 'hornbook-task', stopped: 'run limit $40.00 of $30.00 reached after step implement', recorded: { task: 'DH-9' } };
 

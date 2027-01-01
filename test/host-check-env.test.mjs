@@ -91,6 +91,14 @@ test('offline landing omits only the selected check’s inherited key and retain
   const kept = () => keptPass(p.project, run, records, { checks: hostCheck, candidate: head, release, execution: landingExecution(p.project, release) });
   assert.ok(kept());
   const installed = path.join(p.project, '.harness/releases/test', file);
+  // DH-3189: a folder that lost the list hides nothing, so the check must not start on it.
+  fs.rmSync(installed);
+  const half = hb(p, ['lane', 'check', '--json'], { HB_HEAVY_CHECKS: '0', DEMO_SERVICE: dummy });
+  const shown = fs.readdirSync(path.join(p.project, '.harness/integration/host-checks'), { recursive: true }).filter((f) => f.endsWith('.log')).map((f) => fs.readFileSync(path.join(p.project, '.harness/integration/host-checks', f), 'utf8').trim());
+  assert.deepEqual(shown.sort(), ['false', 'true'], 'no check ran without the list');
+  assert.notEqual(half.status, 0, half.stdout);
+  assert.match(half.stderr, /active release test.*not whole/);
+  assert.throws(() => landingExecution(p.project, release), /release test .*host-check-omit-env\.json/);
   write(installed, { offline: ['OTHER'] });
   assert.equal(kept(), false);
   write(installed, { offline: ['hB_payload'] });

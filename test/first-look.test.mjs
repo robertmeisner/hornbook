@@ -130,6 +130,14 @@ test('a command gets no variable of the run and no key of an agent, and its outp
   });
   await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
   assert.equal(/^got .*/m.exec(claudeText(agent.calls()[1]))[0], 'got SHOP_MAPS_API_KEY.');
+  // DH-3189: without the record nobody knows the shared keys, so the command does not run and the look names what is missing.
+  for (const [gone, missing] of [['.hornbook/releases/shop-1', 'release.json'], ['.hornbook/active.json', 'active.json']]) {
+    fs.renameSync(path.join(shop.dir, gone), path.join(shop.dir, 'away'));
+    await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
+    fs.renameSync(path.join(shop.dir, 'away'), path.join(shop.dir, gone));
+    assert.deepEqual(agent.calls().slice(2).map((call) => /^got .*/m.exec(claudeText(call))[0]), [], `the command ran without ${missing}`);
+    assert.match(await read(shop.art, 1), new RegExp(`^The first look is missing: ${missing.replace('.', '\\.')} .*keys a command must not get`));
+  }
 });
 
 test('what a command prints arrives as a terminal shows it: both outputs in their order, and a line that writes over itself once', async () => {

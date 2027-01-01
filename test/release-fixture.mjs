@@ -55,6 +55,18 @@ export function writeLock(dir, tools) {
 // The release content: every file the release record hashes, which excludes release.json and its lock.
 export const releaseContent = (dir) => treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
 
+// Writes `files` (text, or data kept as JSON) into release folder `dir`, then the record that makes the folder a whole release.
+export function writeRelease(dir, files = {}, record = {}) {
+  for (const [name, data] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), typeof data === 'string' ? data : JSON.stringify(data));
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const release = { id: path.basename(dir), ...record, content: releaseContent(dir) };
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
+  return release;
+}
+
 // The ledger a project activation would record for this release: the installed copies of its rendered workflows, so a
 // baseline ledger and the release agree before a run starts.
 export function ledgerFiles(dir) {

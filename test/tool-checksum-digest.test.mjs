@@ -158,8 +158,16 @@ test('AC2: an asset the metadata reports no digest for resolves through the chec
   }
 });
 
-test('AC2: an unreadable release metadata keeps the checksum-file result with one fallback line', async () => {
-  for (const status of [404, 403]) {
+test('AC2: an unreadable release metadata keeps the checksum-file result with one fallback line', async (t) => {
+  // The HTTP responses are local stubs. Test both messages regardless of the host's proxy.
+  const held = Object.entries(process.env).filter(([name]) => /^https_proxy$/i.test(name));
+  t.after(() => {
+    delete process.env.HTTPS_PROXY;
+    for (const [name, value] of held) process.env[name] = value;
+  });
+  for (const [name] of held) delete process.env[name];
+  for (const [status, proxy] of [[404, false], [403, false], [404, true]]) {
+    if (proxy) process.env.HTTPS_PROXY = 'http://proxy.invalid:8080';
     const calls = serve(toolRoutes({ metadata: status }));
     const dir = project();
     const errors = captureErrors();
@@ -167,7 +175,16 @@ test('AC2: an unreadable release metadata keeps the checksum-file result with on
       const { lock } = await lockProject(dir);
       assert.equal(lock.components.tool.assets['linux-x64'].sha256, A);
       assert.equal(errors.lines.length, 1);
-      assert.match(errors.lines[0], status === 403 ? /hourly limit.*the checksum file/ : new RegExp(`the release metadata could not be read \\(tool: ${API_URL}: HTTP ${status}\\); using the checksum file`));
+      if (status === 403) assert.match(errors.lines[0], /hourly limit.*the checksum file/);
+      else {
+        const reason = `the release metadata could not be read (tool: ${API_URL}: HTTP 404`;
+        const suffix = '); using the checksum file, with the committed lock as the trust anchor';
+        if (proxy) {
+          assert.ok(errors.lines[0].includes(reason + ' (HTTPS_PROXY is set; '), errors.lines[0]);
+          assert.ok(errors.lines[0].endsWith(')' + suffix), errors.lines[0]);
+          assert.doesNotMatch(errors.lines[0], /proxy\.invalid/);
+        } else assert.ok(errors.lines[0].endsWith(reason + suffix), errors.lines[0]);
+      }
       assert.deepEqual(calls, [SUMS_URL, API_URL], `a ${status} is not retried`);
     } finally { errors.restore(); }
   }

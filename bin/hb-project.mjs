@@ -7,9 +7,9 @@ import { builderRoot, startEnv } from '../src/identity.mjs';
 import { hbOrigin } from '../src/cli-origin.mjs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { printedArg, readActive, verify } from '../src/project.mjs';
+import { printedArg, readActive, verifyScripts } from '../src/project.mjs';
 import { hostPath, hostRelease, verifyHost } from '../src/host.mjs';
-import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs';
+import { manifestName, statePath, stateRel } from '../src/names.mjs';
 import { exists } from '../src/util.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -73,9 +73,6 @@ function checkOrientation(projectDir, name, rest, flags, session, active, metric
   if (check.refuse) process.exit(1);
   return { state: gate.state, told: gate.lines.length > 0, identity: gateIdentity, active: JSON.stringify(active) };
 }
-
-// A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
-export const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
 
 export function guardStagedGitContext() {
   try { guardWorkflowGitContext(process.env); }
@@ -145,7 +142,7 @@ export async function forwardTask(taskAt) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error(`hb: ${noTaskScript(projectDir)}`); process.exit(1);
   }
-  const drift = verify(projectDir).filter(inStateScripts);
+  const drift = verifyScripts(projectDir);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   if (process.argv[taskAt + 1] === 'direct' && process.argv.includes('--preflight') && !process.argv.includes('--help') && !(await knowsPreflight(projectDir))) {
     console.error('hb: the installed task script of this project does not know hb task direct --preflight yet; nothing was asked or written. Bring the project to the current release with hb upgrade, then ask again');

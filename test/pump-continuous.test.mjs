@@ -166,7 +166,7 @@ async function handedOver(pump, over = {}) {
   drifts = 0;
   holder = null;
   await run();
-  const command = lines.find((l) => l.startsWith('NEEDS COORDINATOR:'))?.split('start it with: ')[1];
+  const command = lines.find((l) => l.startsWith('NEEDS COORDINATOR:'))?.split('if a pump runs by then: ')[1];
   return { dir, ...handed, command };
 }
 

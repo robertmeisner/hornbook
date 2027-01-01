@@ -315,7 +315,7 @@ test('variants of a changed route', async (t) => {
   const s = copy('variants', one);
   t.after(() => { delete process.env.HB_PUMP_ROUTE; });
   // `on` maps a call of the pump to a change made as that call answers.
-  async function inProcess({ on = {}, runs = [], check, cycles = 2 } = {}) {
+  async function inProcess({ on = {}, runs = [], check, cycles = 2, pump: started = runPump, io: more, ...options } = {}) {
     fs.rmSync(recordOf(s), { force: true });
     delete process.env.HB_PUMP_ROUTE;
     let open;
@@ -329,10 +329,10 @@ test('variants of a changed route', async (t) => {
       start: (workflow, id) => { runs.push({ id: `run-${id}`, workflow, task: id, status: 'running', stale: false, live: true, started: 0, ended: 0 }); return answer(`start ${id}`, { run: `run-${id}` }); },
       roles: () => ({ coordinator: COORD, po: COORD }), refining: () => [], status: () => ({ stage: 'READY', condition: null }),
       brief: () => ({ claims: [], decisions: [], next: [] }), running: () => [], launches: () => ({ tasks: [], unnamed: [] }), max: () => 2,
-      requests: (list) => { open = list.open; },
+      requests: (list) => { open = list.open; }, ...more,
     };
     const route = admitPump(s.project, { cycles }, COORD, () => ROOT);
-    const result = await runPump(s.project, COORD, { builds: 2, grooms: 0, cycles, io, route, lock: () => () => {}, env: {}, say: (l) => said.push(l), sleep: async () => {}, drift: () => null });
+    const result = await started(s.project, COORD, { builds: 2, grooms: 0, cycles, io, route, lock: () => () => {}, env: {}, say: (l) => said.push(l), sleep: async () => {}, drift: () => null, ...options });
     return { calls, said, open, result, writes: calls.filter((c) => c !== 'propose'), asks: said.filter((l) => l.startsWith('NEEDS COORDINATOR:')), tasks: JSON.parse(fs.readFileSync(recordOf(s), 'utf8')).tasks };
   }
 
@@ -364,6 +364,27 @@ test('variants of a changed route', async (t) => {
       s.untouched({ stdout: r.said.join('\n'), stderr: '' });
     });
   }
+
+  // DH-3195: the review in flight meets the changed route as the hand-over cuts it off.
+  await t.test('a route that changes as a hand-over falls due ends the pump and hands nothing over', async () => {
+    const { limitedPump } = await import('../src/pump-handoff.mjs');
+    const { readPumpStatus } = await import('../src/pump-status.mjs');
+    let reads = 0, r;
+    try {
+      r = await inProcess({
+        pump: limitedPump, cycles: 3, drift: () => ({ release: 'fx-1', fingerprint: reads++ ? 'new' : 'old' }),
+        start: () => assert.fail('a successor was started'),
+        io: { optimiseReview: (signal) => new Promise((_, reject) => signal.addEventListener('abort', () => { dropRoute(s); reject(new Error('cut off')); })) },
+      });
+    } finally { fs.writeFileSync(file, manifest); }
+    assert.equal(r.result.routeStopped, true);
+    assert.equal(r.asks.length, 1, r.said.join('\n'));
+    assert.match(r.asks[0], /the pump stopped and starts nothing more on the private workflow route hb-private/);
+    const status = readPumpStatus(s.project);
+    assert.equal(status.phase, 'ended');
+    assert.match(status.endedReason, /the private route hb-private changed or could not be verified/);
+    s.untouched({ stdout: r.said.join('\n'), stderr: '' });
+  });
 
   await t.test('after a stop a start that still answers is said, with its level too, and nothing else', () => {
     fs.rmSync(recordOf(s), { force: true });

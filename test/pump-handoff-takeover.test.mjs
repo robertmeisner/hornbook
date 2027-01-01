@@ -49,7 +49,7 @@ const fakeIo = () => ({
 
 // The command a person starts each kind of pump again with: the limited one runs 5 cycles and is in its third.
 const KINDS = [['a continuous pump', false, '--continuous'], ['a limited pump', true, '--cycles 3']];
-const restart = (dir, left) => `start it with: hb pump --as ${printedArg(ACTOR)} --builds 1 --grooms 0 ${left} --project ${printedArg(dir)} --detach`;
+const restart = (dir, left) => `starts nothing if a pump runs by then: hb pump --as ${printedArg(ACTOR)} --builds 1 --grooms 0 ${left} --project ${printedArg(dir)} --detach`;
 
 // A pump whose hb code changes on its third drift read and whose successor is safe at once, so the takeover check
 // starts at t = 0. `each(f)` runs on every wait of the check, after the injected clock has moved; it sets f.holder (what

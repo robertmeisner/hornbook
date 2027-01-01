@@ -127,8 +127,7 @@ test('a note goes from a Claude Code chat to a Codex chat and its answer back, a
 });
 
 test('a builder and a workflow step can use none of the commands, and a coordinator cannot use another form', async () => {
-  const { web, shop } = projects(), before = fs.readFileSync(notesFile());
-  const [{ id }] = JSON.parse(before).pairs[0].notes;
+  const { web, shop } = projects(), id = idIn(await note(web, ['send', shop, 'Who may do this?'], COORD)), before = fs.readFileSync(notesFile());
   for (const args of [['send', shop, 'Do it.'], ['connect', shop], ['read', id], ['answer', id, 'Done.'], ['clear', shop]]) {
     await refused(web, args, OTHER, /claude:other is not a coordinator/);
     await refused(web, args, COORD, /HB_READONLY is set/, { HB_READONLY: 'elsewhere' });

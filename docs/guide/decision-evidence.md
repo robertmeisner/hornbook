@@ -49,7 +49,7 @@ This ordinary code does not, and the file is kept:
 - a route under `/api`, or with a placeholder as its second part (`/orders/:id/items`);
 - a program in a `bin` folder, as in the first line of a script (`#!/usr/bin/env bash`), and `/dev/null`.
 
-An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons and decision records follow the same rules and show `<path>` in place of a refused path.
+An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a path: they show `<path>` in its place. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
 
 Evidence is UTF-8 text only. For a picture, the task's coordinator or PO runs `hb deliverables protect <file> --task <id> --as <you>` while the task is open. That keeps a copy in the main checkout on this computer, not on the ledger, so other people do not get it with the backlog; see [protected references](runs.md#protected-references).
 

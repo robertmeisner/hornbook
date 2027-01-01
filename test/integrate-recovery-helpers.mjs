@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { COORD, hb, journal, ROOT, useArchon } from './integrate-helpers.mjs';
 import { sha256 } from '../src/util.mjs';
 
@@ -17,6 +18,12 @@ export const cli = (p, args) => new Promise((resolve) => {
   child.on('close', (status) => resolve({ status, stderr }));
 });
 
+// Puts the number no process has into the lock a killed hb left: another program can take the killed one's number.
+export function ownerGone(lock) {
+  const left = JSON.parse(fs.readFileSync(lock, 'utf8'));
+  fs.writeFileSync(lock, JSON.stringify({ ...left, pid: DEAD_PID }));
+}
+
 // hb run in a child process, killed at `point`; returns the run, its journal and the stand-in Archon.
 export function killed(p, point) {
   const st = useArchon(p);
@@ -29,6 +36,7 @@ export function killed(p, point) {
   assert.equal(j.phase, 'intent');
   assert.equal(j.pushProof, null);
   assert.ok(fs.existsSync(lockFile(p)), 'the killed process left its lock');
+  ownerGone(lockFile(p));
   return { run, j, st };
 }
 

@@ -24,6 +24,7 @@ import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { stillRuns } from './started-pid.mjs';
 
 // DH-906: a case still running after 120 s leaves a dump of what the test holds open (docs/testing.md, "Stalled supervisor tests").
 armStallDump(import.meta.url, { folders: [TEST_TMP] });
@@ -310,10 +311,12 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   fs.rmSync(gateFile, { force: true });
   process.env.HB59_GATE_FILE = gateFile;
   const result = await launchDetached(p, 'hornbook-task', 'detached words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
-  const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+  // The supervisor follows the gated Archon, so it runs now; null once the test has seen its end.
+  let ranAt = Date.now();
+  const alive = () => ranAt !== null && stillRuns(result.supervisorPid, ranAt);
   const settleSupervisor = async () => {
-    await waitFor(() => !alive());
-    assert.ok(!alive(), 'the supervisor must exit before the fixture is removed');
+    assert.ok(await waitFor(() => !alive()), 'the supervisor must exit before the fixture is removed');
+    ranAt = null;
   };
   t.after(async () => {
     fs.writeFileSync(gateFile, 'go');

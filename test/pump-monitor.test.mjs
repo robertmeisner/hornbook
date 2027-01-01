@@ -18,6 +18,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
+import { stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -531,13 +532,25 @@ async function until(what, ok, ms = 120000) {
 const startedPid = (r) => {
   const m = /^monitor started \(process (\d+)\)$/m.exec(r.stdout);
   assert.ok(m, `${r.status} ${r.stdout}${r.stderr}`);
-  return Number(m[1]);
+  return answered(Number(m[1]));
 };
-// Stops the monitor through hb; a monitor this test started that still runs is ended by its pid.
+// The monitors the cases started, by pid, each with a moment at which it ran. One whose end was seen is taken out, because
+// another program can have its pid by then.
+const monitors = new Map();
+const answered = (pid) => { monitors.set(pid, Date.now()); return pid; };
+const runs = (pid) => monitors.has(pid) && stillRuns(pid, monitors.get(pid));
+async function ended(pid, what = 'the monitor to end') {
+  await until(what, () => !runs(pid), 30000);
+  monitors.delete(pid);
+}
+// Ends by its pid a monitor this test started that still runs.
+async function endMonitor(pid, what) {
+  try { await ended(pid, what); } finally { if (runs(pid)) process.kill(pid); }
+}
+// Stops the monitor through hb first.
 async function cleanup(dir, pid) {
   hb(dir, 'monitor', 'stop', '--as', 'claude:test');
-  if (!pid) return;
-  try { await until('the monitor to end', () => !alive(pid), 30000); } finally { if (alive(pid)) process.kill(pid); }
+  await endMonitor(pid);
 }
 
 test('one per project: a start from a linked worktree finds the monitor the project already runs', async () => {
@@ -567,7 +580,7 @@ test('detached: after the launcher exits, a pump status change reaches the feed,
     const stop = hb(dir, 'monitor', 'stop', '--as', 'claude:test');
     assert.equal(stop.status, 0, stop.stderr);
     assert.equal(stop.stdout.trim(), `monitor stopped (process ${pid})`);
-    await until('the monitor to end', () => !alive(pid), 30000);
+    await ended(pid);
     assert.doesNotMatch(fs.readFileSync(path.join(monitorFolder(dir), 'monitor.log'), 'utf8') + JSON.stringify(events(dir)), /stop [0-9a-f]{16}/);
   } finally { await cleanup(dir, pid); }
 });
@@ -586,7 +599,7 @@ test('status: --json names the running monitor, and not running with the pump st
     assert.deepEqual(await askMonitor(dir, { request: `stop ${'\u00e9'.repeat(64)}` }), { pid, reply: 'refused' });
     assert.deepEqual([JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout).monitor.state, alive(pid)], ['running', true]);
     assert.equal(hb(dir, 'monitor', 'stop', '--as', 'claude:test').status, 0);
-    await until('the monitor to end', () => !alive(pid), 30000);
+    await ended(pid);
     const stopped = JSON.parse(hb(dir, 'monitor', 'status', '--json').stdout);
     assert.deepEqual([stopped.monitor.state, stopped.pump.state, stopped.pump.reason], ['not running', 'stopped', 'no pump has run']);
     assert.match(hb(dir, 'monitor', 'status').stdout, /^monitor: not running$/m);
@@ -610,7 +623,7 @@ test('a start is answered by the ready monitor while its first runs read is stil
   } finally {
     writeFile(path.join(f.root, 'go'), '');
     hbHere('monitor', 'stop', '--as', 'claude:test');
-    if (pid) { try { await until('the monitor to end', () => !alive(pid), 30000); } finally { if (alive(pid)) process.kill(pid); } }
+    await endMonitor(pid);
   }
 });
 
@@ -630,15 +643,15 @@ test('self-restart: a running monitor hands over to a successor once the active 
       await new Promise((r) => setTimeout(r, 100));
       answer = await askMonitor(dir);
     }
-    next = answer.pid;
+    next = answered(answer.pid);
     assert.ok(events(dir).some((e) => e.kind === 'monitor' && e.state === 'restarting' && e.detail === 'hornbook-0.0.1 -> hornbook-0.0.2'), JSON.stringify(events(dir)));
-    await until('the old monitor to end', () => !alive(pid), 30000);
+    await ended(pid, 'the old monitor to end');
     const stop = hb(dir, 'monitor', 'stop', '--as', 'claude:test');
     assert.equal(stop.stdout.trim(), `monitor stopped (process ${next})`, stop.stderr);
     assert.equal(await askMonitor(dir), null);
   } finally {
     await cleanup(dir, pid);
-    if (next) { try { await until('the successor to end', () => !alive(next), 30000); } finally { if (alive(next)) process.kill(next); } }
+    await endMonitor(next, 'the successor to end');
   }
 });
 

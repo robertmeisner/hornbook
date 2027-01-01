@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { tmp } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease } from '../src/build.mjs';
@@ -549,7 +550,6 @@ const claimFor = (p, n) => path.join(p, '.harness/retrospective', `final-gate-fa
 const claimOf = (pid) => JSON.stringify({ pid, at: '2026-11-05T10:00:00.000Z' });
 const gateFinding = { cause: 'final-gate-failed', title: 'The final gate of a run failed', summary: 'A run ended with its final gate failed.', repro: 'Run a final gate that fails.' };
 const always = { retrospective: 'always', file_to: 'project' };
-const DEAD = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 // Two runs with the cause: the evidence that makes it file.
 function twoRuns(p) {
   appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
@@ -584,7 +584,7 @@ test('a replacement claim that another process takes after the scan is kept: the
 });
 
 test('a claim whose owner has exited, or that cannot be read, is taken over; the takeover still asks Jev', () => {
-  for (const text of [claimOf(DEAD), 'not a claim']) {
+  for (const text of [claimOf(DEAD_PID), 'not a claim']) {
     const p = project();
     twoRuns(p);
     const old = holdClaim(p, 1, text);

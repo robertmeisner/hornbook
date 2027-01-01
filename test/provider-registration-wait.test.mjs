@@ -3,7 +3,6 @@
 // here is made up: `node provider add <ids>` runs the provider.js of the project folder, on every platform.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +12,8 @@ import { pathToFileURL } from 'node:url';
 import { gone, registerProviders } from '../src/archon.mjs';
 import { newRecord, recordEngine } from '../src/registration-record.mjs';
 import { readJson, run, runAsync, writeFile, writeJson } from '../src/util.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
+import { stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ARCHON = `
@@ -150,18 +151,24 @@ registerProviders(process.cwd(), ${JSON.stringify(release)}, '0.20.0', process.e
   hb.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
   const file = path.join(s.project, 'at-work');
   await until('Archon at work', () => fs.existsSync(file) && fs.readFileSync(file, 'utf8'));
-  const engine = Number(fs.readFileSync(file, 'utf8'));
-  t.after(() => end(engine));
+  // Archon writes its number itself, so it ran at the time of the file.
+  const engine = Number(fs.readFileSync(file, 'utf8')), ranAt = fs.statSync(file).mtimeMs;
+  let seenEnded = false;
+  t.after(() => { if (!seenEnded && stillRuns(engine, ranAt)) end(engine); });
   hb.kill('SIGKILL');
   await closed;
-  return { engine, stderr };
+  const stop = async () => {
+    end(engine);
+    await until('the end of Archon', () => gone(engine));
+    seenEnded = true;
+  };
+  return { engine, stop, stderr };
 }
 
 test('a registration that was cut off is gone on with at once, in one line, with only what is missing', async (t) => {
   const s = setup();
-  const { engine, stderr } = await cutOff(t, s);
-  end(engine);
-  await until('the end of Archon', () => gone(engine));
+  const { stop, stderr } = await cutOff(t, s);
+  await stop();
   assert.ok(fs.existsSync(s.lock));
   s.register({ asleep: () => assert.fail('waits for a command that has ended') });
   assert.deepEqual(s.calls, [['codex', 'pi']]);
@@ -191,21 +198,13 @@ test('an Archon that still works after its hb has ended is waited for', async (t
   waitsToTheEnd(s);
 });
 
-// A process that has ended, on record for the home of each setup that asks for it.
-let ended;
-async function leftover(s, change = (record) => record) {
-  if (!ended) {
-    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    await once(child, 'spawn');
-    const file = path.join(TEST_TMP, 'ended.json');
-    recordEngine(file, child.pid);
-    child.kill('SIGKILL');
-    await once(child, 'exit');
-    ended = readJson(file);
-  }
+// A process that has ended, on record for the home of the setup: this test's own record with the number no process has.
+function leftover(s, change = (record) => record) {
   fs.mkdirSync(s.home, { recursive: true });
   const file = newRecord(s.home);
-  writeJson(file, change(ended));
+  recordEngine(file, process.pid);
+  const record = readJson(file);
+  writeJson(file, change({ ...record, engine: { ...record.engine, pid: DEAD_PID } }));
   return file;
 }
 
@@ -218,13 +217,13 @@ function records(s) {
 for (const [name, prepare] of [
   ['a record of another computer', (s) => leftover(s, (record) => ({ ...record, host: `${os.hostname()}-2` }))],
   ['a record from a container, whose process ids are its own', (s) => leftover(s, (record) => ({ ...record, processes: 'pid:[1]' }))],
-  ['a record that cannot be read', async (s) => { fs.writeFileSync(await leftover(s), '{'); }],
-  ['a second record, of a process at work', async (s) => { await leftover(s); recordEngine(newRecord(s.home), process.pid); }],
-  ['something inside', async (s) => { await leftover(s); fs.writeFileSync(path.join(s.lock, 'kept'), ''); }],
-]) test(`a lock folder with ${name} is left alone`, async () => {
+  ['a record that cannot be read', (s) => { fs.writeFileSync(leftover(s), '{'); }],
+  ['a second record, of a process at work', (s) => { leftover(s); recordEngine(newRecord(s.home), process.pid); }],
+  ['something inside', (s) => { leftover(s); fs.writeFileSync(path.join(s.lock, 'kept'), ''); }],
+]) test(`a lock folder with ${name} is left alone`, () => {
   const s = setup();
   s.hold();
-  await prepare(s);
+  prepare(s);
   const before = records(s);
   waitsToTheEnd(s);
   assert.deepEqual(records(s), before);
@@ -232,11 +231,11 @@ for (const [name, prepare] of [
 
 // Such a record can never be proven ended here, so one that is old goes with the first registration that finds no lock folder.
 // DH-3105: that of a process still at work here stays however old it is, or its lock would count as a leftover.
-test('an old record of another computer makes no later setup wait, and a new one or one of a process at work stays', async () => {
+test('an old record of another computer makes no later setup wait, and a new one or one of a process at work stays', () => {
   const s = setup();
   const host = (record) => ({ ...record, host: `${os.hostname()}-2` });
-  const old = await leftover(s, host), hours = new Date(Date.now() - 3 * 60 * 60 * 1000);
-  const recent = await leftover(s, host), working = newRecord(s.home);
+  const old = leftover(s, host), hours = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const recent = leftover(s, host), working = newRecord(s.home);
   recordEngine(working, process.pid);
   for (const file of [old, working]) fs.utimesSync(file, hours, hours);
   s.register({ before: () => assert.deepEqual([old, recent, working].map((file) => fs.existsSync(file)), [false, true, true]) });
@@ -244,17 +243,17 @@ test('an old record of another computer makes no later setup wait, and a new one
   // The next command that is cut off is gone on with at once.
   fs.unlinkSync(recent);
   s.hold();
-  const file = await leftover(s);
+  const file = leftover(s);
   fs.rmSync(path.join(s.home, 'plugins/installed'), { recursive: true });
   s.register({ asleep: () => assert.fail('waits for a command that has ended') });
   assert.ok(!fs.existsSync(file));
 });
 
-test('a registration that ends while another waits for it is gone on with', async () => {
+test('a registration that ends while another waits for it is gone on with', () => {
   const s = setup();
   s.hold();
   let pauses = 0;
-  const file = await leftover(s);
+  const file = leftover(s);
   const record = fs.readFileSync(file);
   recordEngine(file, process.pid);
   s.register({ asleep: () => { if (++pauses === 3) fs.writeFileSync(file, record); } });
@@ -262,9 +261,9 @@ test('a registration that ends while another waits for it is gone on with', asyn
   assert.deepEqual(s.calls, [['claude', 'codex', 'pi']]);
 });
 
-test('a registration that Archon refuses because of a leftover goes on without a wait', async () => {
+test('a registration that Archon refuses because of a leftover goes on without a wait', () => {
   const s = setup();
-  const file = await leftover(s);
+  const file = leftover(s);
   const record = fs.readFileSync(file);
   s.register({
     before: (call) => { if (call === 1) { s.hold(); fs.writeFileSync(file, record); } },

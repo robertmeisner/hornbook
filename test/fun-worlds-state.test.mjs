@@ -48,7 +48,8 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map((k) => page[k]), name);
     assert.equal(count(state, 'build') + count(state, 'review'), page['Build and review'], `${name}: Build and Review are the page's Build and review`);
     const list = attention(one, { at: more ? state.time : null });
-    assert.deepEqual(state.alarms.filter((a) => !list.includes(`<b>${escape(a.words)}</b>`)), [], `${name}: every alarm stands on the page`);
+    const alarm = (words) => escape(words).replace(/\bDH-\d+\b/g, '<span class="fun-id">$&</span>');
+    assert.deepEqual(state.alarms.filter((a) => !list.includes(`<b>${alarm(a.words)}</b>`)), [], `${name}: every alarm stands on the page`);
     assert.equal(state.agents.some((a) => a.stopped), name !== 'quiet', `${name}: an agent that stands still is told as one`);
     assert.deepEqual([state.computer, state.testPlaces, state.past], [null, null, name === 'past']);
   }

@@ -554,4 +554,33 @@ describe('the outstanding rejection', () => {
     task(p.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
     assert.equal(rejectNote(p).reason, 'Rework the export');
   });
+
+  // DH-3199: hb pump, hb deliver and the next step refine a task again that its owner sent back to be refined.
+  test('a task sent back to REFINING carries the time of that decision until the product owner approves it again', () => {
+    const row = (p) => task(p.project, ['list', '--json', '--no-fetch']).tasks.find((t) => t.id === 'DH-1');
+    const p = leafVerify();
+    reject(p, 'REFINING', '--reason', 'The text asks for the wrong export');
+    const { at } = rejection(p);
+    assert.ok(at);
+    assert.deepEqual([row(p).stage, row(p).sentBack], ['REFINING', at]);
+    // A correction by hand records a draft of its own and keeps the time.
+    const before = show(p.project).version;
+    task(p.project, ['edit', 'DH-1', '--file', writeJsonFile(tmp(), 'changes.json', { scope: 'The other export.' })], { as: CO });
+    assert.equal(row(p).sentBack, at);
+    refine(p.project, 'DH-1', CO, { description: 'Export the other table.' });
+    assert.notEqual(show(p.project).version, before);
+    assert.equal(row(p).sentBack, at);
+    // The approval ends it for good: the scope change takes the approval out of the counted receipts, not its effect.
+    task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer' });
+    task(p.project, ['ready', 'DH-1', '--channel', 'chat: yes'], { as: ROBERT });
+    assert.equal(row(p).stage, 'READY');
+    task(p.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
+    assert.deepEqual([row(p).stage, row(p).sentBack ?? null], ['REFINING', null]);
+
+    const build = leafVerify();
+    reject(build, 'IMPLEMENTING', '--reason', 'The export still truncates names');
+    assert.deepEqual([row(build).stage, row(build).sentBack ?? null], ['READY', null], 'it waits for a new claim');
+    task(build.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
+    assert.deepEqual([row(build).stage, row(build).sentBack ?? null], ['REFINING', null]);
+  });
 });

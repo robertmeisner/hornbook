@@ -802,9 +802,9 @@ const journalOf = (model) => (model.journalRuns ??= journalRuns(mainCheckout()))
 const pausedRunsOf = (model) => (model.pausedRuns ??= pausedRuns(journalOf(model)));
 
 const refinementLeftOf = (model, id) => {
-  const { version, declined, regrill } = model.derived(id);
+  const { version, declined, regrill, sentBack } = model.derived(id);
   const draft = (model.receipts.get(id) ?? []).filter((r) => r.type === 'draft' && r.taskVersion === version).at(-1);
-  return refinementLeft({ draft, declined, regrill, failed: groomFailed(journalOf(model), id, version) });
+  return refinementLeft({ draft, declined, regrill, sentBack, failed: groomFailed(journalOf(model), id, version) });
 };
 
 // Whether hb deliver would stop before a groom of the task's current version (refine in src/deliver.mjs): a recorded groom

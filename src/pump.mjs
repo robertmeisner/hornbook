@@ -99,7 +99,8 @@ const RECORDING_MS = 30 * 60000;
 // A claim with no run, launch or record for this long is idle: the pump starts its build.
 const IDLE_MS = 15 * 60000;
 // After hb task scope-change --regrill the PO edits and saves the text; a groom started sooner would be refused whole
-// when it is recorded, so the pump waits this long after the scope-change before it grooms the task again.
+// when it is recorded, so the pump waits this long after the scope-change before it grooms the task again. It waits the
+// same after the owner sent the task back to REFINING (DH-3199).
 const REGRILL_WAIT_MS = 10 * 60 * 1000;
 // After a groom that left advice findings, the pump waits this long from its newest grill before it approves READY, so
 // the PO can write guidance first (DH-2146).
@@ -222,7 +223,7 @@ export function launchOutcomes(project) {
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task,
 //   with leads? and poActors? from hb task show, including the delegates authorized for this task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
-//   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
+//   refining() -> [{ id, condition, priority, regrill, declined, sentBack, groomHold }] in the ledger's order (all but id and condition are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
 //   launches(since, ended?) -> { tasks, unnamed, workflows }: launchingTasks(since, ended), the launches Archon has not named yet as { name, pid },
@@ -1247,6 +1248,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const regrilled = (t, groom) => !!t.regrill && groom.started < Date.parse(t.regrill);
   // A PO decline of the version a groom produced sends the task back for redrafting the same way, without the wait (DH-1826).
   const redraft = (t, groom) => !!t.declined && groom.started < Date.parse(t.declined);
+  // So does the owner who sends the task back to REFINING (hb task reject), with the wait of a regrill (DH-3199).
+  const ownerSentBack = (t, groom) => !!t.sentBack && groom.started < Date.parse(t.sentBack);
   // A passed groom with no open material task finding has nothing to adjudicate (DH-2183): it starts none, and a task that
   // waits on PO questions is named. A status or roles read that fails, or a status without open findings, keeps the start.
   const nothingToWeigh = (id) => {
@@ -1261,7 +1264,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const stopped = new Map();
   for (const t of refining) {
     const groom = last('hornbook-groom', t.id);
-    if (!groom || regrilled(t, groom) || redraft(t, groom)) continue;
+    if (!groom || regrilled(t, groom) || redraft(t, groom) || ownerSentBack(t, groom)) continue;
     if (!groom.live && interrupted.has(groom.id)) { stopped.set(t.id, groom.id); continue; }
     groomed.add(t.id);
     if (busy(t.id) || !recorded.has(groom.id)) continue;
@@ -1396,9 +1399,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (economy ? roleFull('refine', 'groom') : grooming >= grooms || !(nb + starts.count('hornbook-task') > grooming || noneReady)) break;
       if (heldRoutes('hornbook-groom').length) break;
       if (placeTaken() || quotaBlocked('hornbook-groom')) break;
-      // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
-      // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
-      if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
+      // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill, or
+      // the owner who sent the task back, asks for one more after the wait, and a PO decline at once; the key names each
+      // so that the pump starts it once.
+      if (groomed.has(t.id) || busy(t.id) || [t.regrill, t.sentBack].some((time) => now < Date.parse(time) + REGRILL_WAIT_MS)) continue;
       // A paused run of the task puts off every new start of it (matchingTaskRun), so no groom starts while one stands;
       // its cancel is named once per run (DH-2382). A run hb retired is settled here as in (a).
       const pausedOwn = runs.filter((r) => r.status === 'paused' && r.task === t.id && recorded.get(r.id) !== 'retired');
@@ -1406,7 +1410,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         for (const r of pausedOwn) needOnce([t.id], `paused-groom:${r.id}`, `${t.id} waits for a groom, but its run ${r.id} (${r.workflow}) is paused and hb puts off every new start of ${t.id} while it stands, so this pump starts no groom of it; cancel the run first (its commits stay on the task branch): hb run --cancel ${r.id} --as ${actor}`);
         continue;
       }
-      const key =`groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
+      const key =`groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${t.sentBack ? `:sent-back:${t.sentBack}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
       if (memo.tried.has(key)) continue;
       // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
       const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
@@ -1439,7 +1443,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (placeTaken()) break;
       once(key);
       const prior = last('hornbook-groom', t.id);
-      if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
+      if (prior && ownerSentBack(t, prior)) tell(`sent-back:${t.id}:${t.sentBack}`, `${t.id}: its owner sent the task back to be refined at ${t.sentBack}, after its last groom (run ${prior.id}) began; grooming it again`);
+      else if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
       else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
       starts.add('hornbook-groom', t.id, async answer => {
         const result = await inTurn('groom', 'hornbook-groom', t.id, { detail: { answer } });

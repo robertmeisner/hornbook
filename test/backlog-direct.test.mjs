@@ -671,6 +671,18 @@ test('direct records a range another clone pushed while this checkout\'s origin/
   assert.equal(git(p.project, 'rev-parse', 'refs/heads/main'), stale[1]);
 });
 
+test('a direct delivery ends the time its owner sent the task back, as an approval does, also after a later scope change', () => {
+  const p = project(1);
+  const sentBack = () => { const { stage, sentBack: at } = read(p, ['status', 'DH-1', '--json']); return [stage, typeof at]; };
+  const deliver = () => { p.review('DH-1', 1); const r = direct(p, ['DH-1', ...range(p, 1)]); assert.equal(r.status, 0, r.stderr); };
+  deliver();
+  task(p.project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'the text must change', '--channel', 'chat: no'], { as: OWNER });
+  assert.deepEqual(sentBack(), ['REFINING', 'string']);
+  deliver();
+  task(p.project, ['scope-change', 'DH-1', '--reason', 'more to do'], { as: PO });
+  assert.deepEqual(sentBack(), ['REFINING', 'undefined']);
+});
+
 test('direct refuses a range whose head was committed only in this checkout and never pushed', () => {
   const p = project(1);
   fs.writeFileSync(path.join(p.project, 'local.txt'), 'local only\n');

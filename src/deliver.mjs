@@ -655,7 +655,7 @@ export async function deliver(project, id, actor, {
       const h = history();
       return h.history.filter((r) => r.type === 'draft').map((r) => receipt(h.ledger, r)).filter((r) => r.taskVersion === state.show.version).at(-1) ?? null;
     };
-    const leftOf = (draft, failed) => refinementLeft({ draft, declined: state.status.declined, regrill: state.status.regrill, failed });
+    const leftOf = (draft, failed) => refinementLeft({ draft, declined: state.status.declined, regrill: state.status.regrill, sentBack: state.status.sentBack, failed });
     const splitStop = (run, artifacts) => (splitDrafts(artifacts) > 0
       ? stop(`groom run ${run} split ${id} into child drafts that are not tasks yet; create them from the run's drafts, then groom each child`, state, { run, nextAction: `hb task split ${id} --run ${run} --as ${actor}` })
       : null);

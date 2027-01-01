@@ -521,6 +521,7 @@ const DRAFTED = { type: 'draft', run: 'groom-1', taskVersion: 'v', at: '2026-01-
 for (const [label, { draft = null, reason, status = {} }, named] of [
   ['the product owner declined it: the command that refines it again', { draft: DRAFTED, reason: 'the PO declined this version', status: { declined: '2026-01-01T12:00:00.000Z' } }, true],
   ['sent back for another refinement after it was made: the same command', { draft: DRAFTED, reason: 'no grill receipt', status: { regrill: '2026-01-01T12:00:00.000Z' } }, true],
+  ['its owner sent the task back to be refined: the same command', { draft: DRAFTED, reason: 'no grill receipt', status: { sentBack: '2026-01-01T12:00:00.000Z' } }, true],
   ['its first refinement failed: the same command', { reason: 'no grill receipt' }, true],
   ['an open question, refined again on request before: the question and no refinement', { draft: DRAFTED, reason: '1 material question(s) open', status: { regrill: '2026-01-01T10:00:00.000Z' } }, false],
 ]) {

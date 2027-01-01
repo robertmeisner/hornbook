@@ -188,7 +188,7 @@ test('a secret in a variable or in JSON is hidden; a count, a reference and an e
     assert.equal(scrub(clean), clean, 'a cleaned text is not cleaned again');
   }
   for (const kept of [
-    'input tokens: 1.2M', 'input_tokens=1,200, output_tokens=40k.', 'secrets: none found', 'token: no', 'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
+    'input tokens: 1.2M', 'set `max_tokens=500` here', '`secrets: none`', 'input_tokens=1,200, output_tokens=40k.', 'secrets: none found', 'token: no', 'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
     'GITHUB_TOKEN=<your token>', 'GITHUB_TOKEN="$OTHER"', 'GITHUB_TOKEN=?', '{"input_tokens":1200,"token":null,"secret": true, "password": false}',
     '{"token": {"id": 7}, "tokens": ["a"], "secret": "", "GITHUB_TOKEN": "${GITHUB_TOKEN}"}',
   ]) assert.equal(scrub(kept), kept);

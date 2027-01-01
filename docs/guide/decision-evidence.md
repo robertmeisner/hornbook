@@ -55,7 +55,7 @@ These count as an absolute path:
 
 A path ends at the first space or quote. Your home folder, the temporary folder and the current project folder are the exception: hb knows their names, so a space in one of them does not end the path. With a user name of two words, `<path>` replaces both words and the rest of the path, and the text after the path stays. That holds with either kind of slash, with doubled backslashes, with `\/` and with a backslash before the space. In any other folder, also a home folder of another computer, only the part before the space counts as the path.
 
-hb finds your home folder in these other spellings too: directly behind a dash or an underscore, and, when it is on a Windows drive, as `C:\Users\...`, `/c/Users/...` and `/mnt/c/Users/...`, with a small or a capital drive letter. It knows only the home folders this computer reports. Your user name by itself, or a home folder written directly behind a letter or a digit, stays in the text.
+hb finds your home folder in these other spellings too: directly behind a dash or an underscore, and, when it is on a Windows drive, with the drive written as `C:`, as `/c` or as `/mnt/c`, the letter small or capital. It knows only the home folders this computer reports. Your user name by itself, or a home folder written directly behind a letter or a digit, stays in the text.
 
 This ordinary code does not, and the file is kept:
 
@@ -64,7 +64,7 @@ This ordinary code does not, and the file is kept:
 - a route under `/api`, or with a placeholder as its second part (`/orders/:id/items`);
 - a program in a `bin` folder, as in the first line of a script (`#!/usr/bin/env bash`), and `/dev/null`.
 
-An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a path or a credential: they are saved with `<path>` or `<secret>` in its place, and the command shows you the text as saved. Only `hb task interpret` refuses an answer it would have to change. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
+An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a credential or a path. They are saved with `<secret>` or `<path>` in its place, and the command shows you the text as saved. Only `hb task interpret` refuses an answer it would have to change. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
 
 Evidence is UTF-8 text only. For a picture, the task's coordinator or PO runs `hb deliverables protect <file> --task <id> --as <you>` while the task is open. That keeps a copy in the main checkout on this computer, not on the ledger, so other people do not get it with the backlog; see [protected references](runs.md#protected-references).
 

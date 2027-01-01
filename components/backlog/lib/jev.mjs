@@ -633,7 +633,7 @@ const NEXT_KEY = `\uffff?\\b${KEY}\\s*[:=]\\s*\\S`;
 // The value behind a key goes, unless it is no secret (DH-3190): the words none and no; a count behind a plural key word, which a
 // password's is not; a reference or a placeholder behind a variable, as in GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}; and in
 // JSON an empty text, null, true and false.
-const NO_SECRET = /^["']?(?:none|no)["'.,;:!?)\]}]*$/i, COUNTED = /^(?!p)[\w-]+s\W/i, COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'.,;:!?)\]}]*$/i;
+const NO_SECRET = /^["']?(?:none|no)["'`.,;:!?)\]}]*$/i, COUNTED = /^(?!p)[\w-]+s\W/i, COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'`.,;:!?)\]}]*$/i;
 const withoutValue = (all, key, value, at, text) => {
   const json = key.includes('"');
   if (NO_SECRET.test(value) || (COUNTED.test(key) && COUNT.test(value)) || (text[at - 1] === '_' && /^["']?[$<?]/.test(value)) || (json && /^(?:""|null|true|false)$/.test(value))) return all;

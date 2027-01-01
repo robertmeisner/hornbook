@@ -156,6 +156,7 @@ test('isolatedEnv points TMPDIR, TMP and TEMP at a folder under the folder it is
   const env = isolatedEnv({ TMPDIR: '/tmp', TMP: '/tmp', TEMP: '/tmp' }, dir);
   const tmp = path.join(dir, 'iso-tmp');
   assert.deepEqual([env.TMPDIR, env.TMP, env.TEMP], [tmp, tmp, tmp]);
+  assert.equal(env.HB_TEST_BROWSER_TMP_ROOT, tmp, "no test's hb clean looks for browser folders in the person's /tmp (DH-3183)");
   assert.ok(fs.statSync(tmp).isDirectory());
 });
 

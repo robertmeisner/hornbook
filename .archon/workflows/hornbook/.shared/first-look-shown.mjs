@@ -35,12 +35,13 @@ function commandEnv(env, tmp, keys) {
 }
 
 // The variables the project's settings name for the keys of agents. What a shared harness adds to them is read from the installed
-// release, which holds it for the profiles the project allows and for the vendors its steps use.
+// release, which holds it for the profiles the project allows and for the vendors its steps use. In a project with a manifest a
+// record that is missing stops the look like one that cannot be read, because no one can tell which keys it named (DH-3189).
 // shortcut: an inherited vendor that no step uses is not found; read it from the release once a build records the merged settings.
 function accountKeys(source) {
   const read = (file) => {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
-      if (e.code === 'ENOENT') return {};
+      if (e.code === 'ENOENT' && !fs.existsSync(manifestPath(source))) return {};
       throw new Missing(`${path.basename(file)} cannot be read, and it names the keys a command must not get`);
     }
   };

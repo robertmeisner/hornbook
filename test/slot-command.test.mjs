@@ -1,7 +1,8 @@
 // DH-2867: `hb slot` puts a person's or an agent's own command in the line for a check slot or a small place. Every case has
-// a store of its own; only the case about a left-behind process reads the real process list.
+// a store of its own. The orphan and Windows reuse cases consult the real process list.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { extractArchive } from './archive-fixture.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -36,8 +37,8 @@ function fixture({ limit = 1, ...more } = {}) {
 }
 
 // Starts hb with these arguments. `until` settles once the output so far matches, and fails the case when hb ends before that.
-function hb(t, { cwd, env }, ...args) {
-  const child = spawn(process.execPath, [CLI, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+function hb(t, { cwd, env, cli = CLI }, ...args) {
+  const child = spawn(process.execPath, [cli, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   t.after(() => { child.stdin.destroy(); child.kill('SIGKILL'); });
   child.stdin.on('error', () => {});
   const out = { stdout: '', stderr: '' };
@@ -60,6 +61,42 @@ function hold(t, { cwd, env }, options = {}) {
   return holder;
 }
 const places = (env) => fs.readdirSync(heavy.lockDirectory(env));
+
+// DH-3205: exercise the actual Windows reader and CLI. This process started after the
+// recorded holder, and stays alive throughout. No system process needs to end.
+test('Windows gives a command the place of an earlier holder with the same process number', {
+  skip: process.platform !== 'win32' && 'requires the Windows process creation time', timeout: 60000,
+}, async (t) => {
+  const prepare = () => {
+    const f = fixture(), dir = heavy.lockDirectory(f.env), at = new Date(Date.now() - 40 * 60_000);
+    delete f.env.HB_TEST_PROC_ROOT;
+    const file = path.join(dir, heavy.slotName(1));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ version: 1, slot: 1, pid: process.pid, start: null, project: 'sample', run: 'earlier', at }));
+    fs.utimesSync(file, at, at);
+    return f;
+  };
+  // Compare with the last affected public release when its exact local tree is available.
+  // A shallow checkout still checks the current CLI. Never fetch a release for this test.
+  const before = 'd523ca31488b6104e2132e68e7c856f5c2c8623f';
+  const git = { cwd: import.meta.dirname, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, windowsHide: true, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 };
+  if (spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', before], git).status === 0) {
+    const f = prepare();
+    extractArchive(f.root, execFileSync('git', ['--no-replace-objects', '-C', '..', 'archive', before, 'bin', 'src', 'components', 'package.json'], git));
+    const old = slot(t, { ...f, cli: path.join(f.root, 'bin/hb.mjs') }, '--', 'node', '--version');
+    await old.until('stderr', WAITING);
+    t.diagnostic('0.12.900 hb slot -- node --version: ' + old.out.stderr.trim());
+    old.child.kill();
+    await old.done;
+  }
+  const f = prepare();
+  const result = await slot(t, f, '--', 'node', '--version').end();
+  t.diagnostic('current hb slot -- node --version: ' + result.stdout.trim());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), process.version);
+  assert.match(result.stderr, /reclaimed slot 1/);
+  assert.deepEqual(places(f.env), []);
+});
 
 test('a command behaves as if it had been started directly', async (t) => {
   const f = fixture();

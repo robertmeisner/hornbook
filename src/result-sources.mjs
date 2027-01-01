@@ -120,29 +120,39 @@ function leadsOut(file, root) {
 }
 
 // `name` in the Unicode form in which the folder `dir` holds it; a move between systems can change the form.
-const storedName = (dir, name) => [name, name.normalize('NFC'), name.normalize('NFD')]
-  .find((form) => fs.lstatSync(path.join(dir, form), { throwIfNoEntry: false })) ?? name;
+function storedName(dir, name) {
+  const composed = name.normalize('NFC');
+  const there = [name, composed, name.normalize('NFD')].find((form) => fs.lstatSync(path.join(dir, form), { throwIfNoEntry: false }));
+  if (there !== undefined) return there;
+  // Any other form, such as a mixed one, shows only in the list of the folder.
+  try { return fs.readdirSync(dir).find((n) => n.normalize('NFC') === composed) ?? name; } catch (e) {
+    if (gone(e)) return name;
+    throw e;
+  }
+}
 
-// The real place of an entry. Each part is followed on its own, so that a link out of the folder is refused even where
-// what lies behind it cannot be read.
+// { place, listed }: the real place of an entry, and its path as listed with the stored names. The place is worked out
+// even where the system cannot follow the path, so only `listed` tells whether the file can be opened. Each part is
+// followed on its own, so that a link out of the folder is refused even where what lies behind it cannot be read.
 function placeOf(root, { parts, label }) {
-  let at = root;
+  let at = root, listed = root;
   for (const part of parts) {
-    const next = path.join(at, storedName(at, part));
+    const name = storedName(at, part), next = path.join(at, name);
+    listed = path.join(listed, name);
     let error;
     try { at = prospectiveRealpath(next); } catch (e) { error = e; }
     if (error ? leadsOut(next, root) : !within(at, root)) throw Object.assign(new Error(`${label}: a link leads out of the folder`), { refused: true });
     if (error) throw error;
   }
-  return at;
+  return { place: at, listed };
 }
 
-// { state, why } of the file at `place`. Only a regular file is opened; a pipe there would never answer.
-function stateOf(place, hex) {
+// { state, why } of the file at `file`. Only a regular file is opened; a pipe there would never answer.
+function stateOf(file, hex) {
   try {
-    if (!fs.statSync(place).isFile()) return { state: 'missing' };
+    if (!fs.statSync(file).isFile()) return { state: 'missing' };
     if (!hex) return { state: 'unknown', why: 'its content was never recorded' };
-    return { state: hashFile(place) === hex ? 'unchanged' : 'changed' };
+    return { state: hashFile(file) === hex ? 'unchanged' : 'changed' };
   } catch (e) { return failed(e); }
 }
 
@@ -159,7 +169,7 @@ export function resultSources(project, listFile, folderOptions = []) {
     if (!root) file.found = { state: 'unknown', why: `no --folder was given for ${file.folder}` };
     else {
       try {
-        file.place = placeOf(root, file);
+        Object.assign(file, placeOf(root, file));
         keys.push(file.place, `${root}\0${fold(path.relative(root, file.place))}`);
       } catch (e) {
         if (e.refused) throw e;
@@ -172,7 +182,7 @@ export function resultSources(project, listFile, folderOptions = []) {
   }
   const stored = stateOf(object, result.hex);
   const say = (what, state, why) => `${what}: ${state}${why ? ` (${why})` : ''}`;
-  const found = files.map((f) => f.found ?? stateOf(f.place, f.hex));
+  const found = files.map((f) => f.found ?? stateOf(f.listed, f.hex));
   return {
     ok: stored.state === 'unchanged' && found.every((f) => f.state === 'unchanged'),
     lines: [

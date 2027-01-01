@@ -632,20 +632,23 @@ describe('hb brief: the whole project', () => {
     t.after(() => { if (before === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = before; });
     const places = placeFolder(t, home);
     // This process is the waiter. On Windows a record older than the process belongs to a previous waiter.
-    const since = new Date().toISOString();
+    // Give the run, its wait and the observation different minutes. Only the wait belongs in the message.
+    const start = Date.now(), started = new Date(start).toISOString();
+    const since = new Date(start + 60_000).toISOString();
+    const observed = new Date(start + 120_000).toISOString();
     const minute = since.slice(0, 16).replace('T', ' ');
     // The marker of a run's checks names its worktree; its main checkout gives the project's name.
     places.hold(1, 'holder-run', '/runs/worktrees/x1', { checkout: '/work/other-project' });
     places.hold(2, 'short-run', '/work/third');
     places.wait('11111111-aaaa', { at: Date.parse(since) });
-    const view = () => brief(project, { fetch: false, now: since, archon: archon([
-      runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'check', started_at: since }),
-      runRow('22222222-bbbb', { user_message: 'Backlog task DH-8 - do it', status: 'running', current_step_name: 'check', started_at: since }),
+    const view = () => brief(project, { fetch: false, now: observed, archon: archon([
+      runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'check', started_at: started }),
+      runRow('22222222-bbbb', { user_message: 'Backlog task DH-8 - do it', status: 'running', current_step_name: 'check', started_at: started }),
     ]) });
     const waiting = view();
     // The second place is above the highest one this waiter may take, so its holder is not named.
     assert.deepEqual(waiting.runs.active.map((r) => r.waits), [{ since, holders: [{ run: 'holder-run', project: 'other-project' }] }, undefined]);
-    const today = (id, task) => `  ${id} hornbook-task ${task} running step check elapsed 0m`;
+    const today = (id, task) => `  ${id} hornbook-task ${task} running step check elapsed 2m`;
     const rows = (result) => { const lines = briefText(result).split('\n'); return lines.slice(lines.indexOf('runs in progress') + 1).slice(0, 2); };
     assert.deepEqual(rows(waiting), [`${today('11111111', 'DH-7')}, waits for a place for its checks since ${minute} UTC, held by run holder-run of other-project`, today('22222222', 'DH-8')]);
     places.clear();

@@ -385,7 +385,8 @@ beforeEach(() => {
   test('the running line says that a check waits for a place, since when and who holds it', async (t) => {
     const places = placeFolder(t, home);
     // This process is the waiter. On Windows a record older than the process belongs to a previous waiter.
-    const since = new Date().toISOString();
+    // Distinguish the minute in the record from the real clock when the log is read.
+    const since = new Date(Date.now() + 2 * 60_000).toISOString();
     const minute = since.slice(0, 16).replace('T', ' ');
     places.hold(1, 'holder-run', '/work/other-project');
     // A killed waiter leaves its file; it says nothing about the run now.

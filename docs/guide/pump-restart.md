@@ -29,6 +29,8 @@ The same run goes on in the same working copy, with its commits and its unsaved 
 - the release, the claim, the task or the working copy is no longer the one the build started with;
 - Archon did not accept the resume, for example because it cannot rule out that the old process still lives. Archon 0.14.0 refuses every such resume.
 
+**On Windows** another program soon gets the number of the process that is gone. hb still sees that the build was cut off, because it [noted when it first saw the build's process](runs.md#starting-a-run-in-the-background-and-waiting-for-it). Archon keeps no such note, so it may still refuse to resume or to release the run while that other program runs; nothing is lost, and the same command can be given again once that program has ended.
+
 **To give the run up instead**, use `hb run --wait <run-id> --as <you>`. It saves the run's commits and its unsaved files inside the claim, and prints the command that releases the run. Every refusal of a build whose process is gone names it too.
 
 This is for builds (`hornbook-task`) only. A groom or any other workflow in this state has the one way on it had before, `hb run --wait`.

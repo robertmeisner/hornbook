@@ -3,6 +3,7 @@
 // test helper clearRecordLocks fails at its deadline naming the ref and the lock file instead of looping. DH-1815: the
 // helper too removes such a lock file older than 60 seconds, so one killed fixture process no longer fails later cases.
 // DH-3096: withRecordLock removes one also when no ref is left to name a holder, and takes over its own unreleased lock.
+// DH-3205: on Windows a holder whose number a later program has is gone too, at each place that asks.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

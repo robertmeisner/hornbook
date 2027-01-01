@@ -25,7 +25,7 @@ import { ledgerTip, routeChange, runRoute, taskScript } from './task-branch.mjs'
 import { messagePointer, recordedFullMessage, runMessageRoute, taskContentDigest } from './run-preflight.mjs';
 import { cardEffort, runEffort, withEffort, writeWorkflowSource } from './run-effort.mjs';
 import { readOnlyValue, runChildEnv } from './run-prepare.mjs';
-import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, claudeLaunch, gone, goneAnswer, ownerGone, runChargeMode, runEnv, waitCommand } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, claudeLaunch, goneAnswer, ownerGone, runChargeMode, runEnv, waitCommand } from './archon.mjs';
 import { homeDay, withProtectedSpend } from './run-costs.mjs';
 
 // A full run id: the forms hb records, never a prefix that could name a different run between the check and the launch.
@@ -158,7 +158,7 @@ function eligibleRecovery(project, { mode, runId, actor }, cutOff) {
   }
   // A live owner is running the work already; recovery never takes its lane.
   const owner = detail.metadata?.execution_owner;
-  if (owner?.host === os.hostname() && Number.isInteger(owner.pid) && !gone(owner.pid)) {
+  if (owner?.host === os.hostname() && Number.isInteger(owner.pid) && !ownerGone(detail)) {
     throw recoveryRefused(`run ${runId} still has a live owner process (pid ${owner.pid}) on this machine; wait for it to end or stop it first`);
   }
   if (mode === 'resume') {

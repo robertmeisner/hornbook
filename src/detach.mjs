@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVE, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, goneAnswer, ownerGone, RUN_ID, runHomeFor, STATUS_READ_MS } from './archon.mjs';
 import { pausedAnswer, statusAsker } from './run-wait.mjs';
 import { checkSpend, liveLimits } from './run-costs.mjs';
+import { dropOwnerNote, noteRunOwner } from './run-owner-note.mjs';
 import { ABANDON_EFFECT, appendAdvice, cancelRun, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, leftoversIn, leftStopping, stillStopping, taskOf, unconfirmedCleanup } from './run-cancel.mjs';
 import { endedHold } from './ended-hold.mjs';
 import { giveUpInstead, prepareRecovery, TERMINAL_RUN } from './run-resume.mjs';
@@ -591,7 +592,8 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
 async function launchRecovery(project, prep, { attempt, row, timing }) {
   const workflow = prep.detail.workflow_name;
   const adopt = prep.mode === 'adopt';
-  const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const startedAt = Date.now();
+  const launch = `${startedAt}-${process.pid}-${randomBytes(4).toString('hex')}`;
   const token = randomBytes(12).toString('hex');
   const log = statePath(project, `last-run-${launch}.log`);
   const continuation = { mode: prep.mode, attempt, actor: prep.actor, originalActor: prep.originalActor, ...(adopt && { sourceRun: prep.runId }) };
@@ -730,6 +732,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     // observed; read the run's status once more before reporting the start as refused.
     if (!takenOver(detail, state) && state === 'exited') detail = readStatus();
     if (takenOver(detail, state)) {
+      dropOwnerNote(prep.runId, startedAt);
       // The recovered supervisor replaces the original one as the run's watcher; its line is what --cancel connects to.
       appendRunsLine(project, { launch, run: prep.runId, workflow, host: os.hostname(), token, log, ledger: prep.ledgerBefore, recovery: 'resume', attempt, billing: prep.billing, ...(prep.deepseek && { deepseek: true }), ...(prep.profile && { profile: prep.profile }), actor: prep.actor, originalActor: prep.originalActor, at: new Date().toISOString() });
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
@@ -1055,6 +1058,7 @@ export async function supervise() {
       if (checking !== runId) return;
       if (!detail) return looked(false, cause);
       noteOwner(detail);
+      noteRunOwner(checking, detail);
       quota?.watch(runId, detail, { failed: false });
       const stop = ACTIVE.includes(detail.status)
         ? checkSpend(project, { runId, workflow, detail, limits, dayBefore, billing, sessions, claudeConfig: spendConfig ?? claudeConfig }) : null;

@@ -7,8 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow } from './names.mjs';
 import { processStart, windowsCreation, windowsStart } from './retrospect.mjs';
+import { ownerKnownSince } from './run-owner-note.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
 
 export const ACTIVE = ['running', 'pending', 'queued'];
@@ -381,7 +383,8 @@ export function taskLaunchInventory(project, id, read, { scopedOnly = false } = 
 
 function staleRun(row) {
   const owner = row.metadata?.execution_owner;
-  return row.status === 'running' && owner?.host === os.hostname() && validPid(owner.pid) && liveness(owner.pid) === 'dead';
+  return row.status === 'running' && owner?.host === os.hostname() && validPid(owner.pid)
+    && (liveness(owner.pid) === 'dead' || laterProgram(owner.pid, ownerKnownSince(row.id, owner.pid)));
 }
 
 export function matchingTaskRun(rows, id, actor) {

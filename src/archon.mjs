@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { uncollected } from '../components/backlog/lib/heavy-checks.mjs';
+import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
 import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { chargeMode } from './limits.mjs';
 import { HB_VAR, claudeConfig, claudeConfigLine, claudeEnv, removedNote } from './claude-config.mjs';
@@ -26,6 +27,7 @@ import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
 import { effectiveLaunches, journalLines } from './verdict-recording.mjs';
 import { pauseMs } from './run-costs.mjs';
+import { ownerKnownSince } from './run-owner-note.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -407,11 +409,16 @@ export function gone(pid) {
   return uncollected(pid);
 }
 
+// The same for a process that a record names: on Windows it has also gone when a program that started after `since`, the time
+// of that record, has its number (DH-3205).
+export const recordedGone = (pid, since) => gone(pid) || laterProgram(pid, since);
+
 // A run whose recorded owner process is on this machine and gone, as after a restart or a kill; callers test its status.
-// An owner on another machine, absent or unreadable, never counts as gone.
+// An owner on another machine, absent or unreadable, never counts as gone. Archon's record holds no time, so a later
+// program with the owner's number is told by hb's own note on the run.
 export function ownerGone(run, { host = os.hostname(), isGone = gone } = {}) {
   const owner = run?.metadata?.execution_owner;
-  return owner?.host === host && isGone(owner.pid);
+  return owner?.host === host && (isGone(owner.pid) || laterProgram(owner.pid, ownerKnownSince(run.id, owner.pid)));
 }
 // What gives such a run up (DH-1969): hb run --wait saves its commits and prints the release command. Only a build can go
 // on instead (DH-2801), so every message about one names the resume first; for another workflow resumeFirst is empty.

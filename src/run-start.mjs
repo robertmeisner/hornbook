@@ -24,6 +24,7 @@ import { archonJson, archonTry, stopMessage } from './archon.mjs';
 import { statusAsker } from './run-wait.mjs';
 import { homeCommand } from './engine-command.mjs';
 import { checkSpend } from './run-costs.mjs';
+import { noteRunOwner } from './run-owner-note.mjs';
 import { appendAdvice, cancelRun, cleanupResult, unconfirmedCleanup } from './run-cancel.mjs';
 
 export function settleFailedLaunch(project, launch, workflow, error) {
@@ -234,6 +235,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         sleep.look();
         if (stop || limited || exited() || !runId) return;
         const detail = status(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain));
+        noteRunOwner(runId, detail);
         // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
         quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.

@@ -18,7 +18,7 @@ import { recordInterrupted } from './run-stops.mjs';
 import { pushRunHead, runRoute, taskScript } from './task-branch.mjs';
 import { managedBuildBranch } from './run-prepare.mjs';
 import { TERMINAL_RUN } from './run-resume.mjs';
-import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, archonTry, gone, ownerGone, resumeFirst, runHomeFor, runRelease, waitCommand } from './archon.mjs';
+import { STATUS_READ_MS, activeRelease, archonBin, archonEnv, archonJson, archonTry, ownerGone, resumeFirst, runHomeFor, runRelease, waitCommand } from './archon.mjs';
 import { pauseMs } from './run-costs.mjs';
 
 // The task a run works on: the id after "Backlog task" in its message, else its first word when that has the task-id
@@ -474,9 +474,8 @@ export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_
       const first = get();
       if (TERMINAL_RUN.includes(first?.status)) return { released: false, ended: true, text: `run ${runId} ended on its own (Archon shows it ${first.status}) while this pump looked at it, so hb released nothing.` };
       if (!ACTIVE.includes(first?.status)) return { released: false, text: `Archon reports run ${runId} as ${first?.status ?? 'unreadable'}, so hb released nothing.` };
-      const owner = first.metadata?.execution_owner;
       // The pump read its list at the start of the cycle; a run resumed by hand since then has a live owner again.
-      if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
+      if (!ownerGone(first)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
       const advice = abandonAdvice(bin, project, runId, env, timeout);
       if (!advice.safe) return { released: false, text: advice.text };
       const stop = archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);

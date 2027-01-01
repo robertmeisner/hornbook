@@ -4,9 +4,9 @@
 // beside such a run is safe and is not held. Two kinds of run are not pinned that way, and they hold it until they end.
 import { lockProcess } from './task-launch.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { ACTIVE, RUN_ID, gone } from './archon.mjs';
+import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
+import { ACTIVE, RUN_ID, ownerGone } from './archon.mjs';
 import { journalLines, protectedControl } from './verdict-recording.mjs';
 import { engineListings, holdingListings } from './run-listings.mjs';
 import { INTEGRATE } from './integrate.mjs';
@@ -36,7 +36,8 @@ const CLOCK_SLACK_MS = 60_000;
 // has written its pid, before that the hb process in the log's name. A log whose process is gone belongs to a launch
 // that has ended; a run it started is in Archon's list. So does a log that records Archon's end (the supervisor's
 // `archon exited <code>` line, anywhere in the log), even while its pid lives: that pid may now be an unrelated program.
-// So does a log last written before its live process started (DH-2150): the launch ended and its pid was reused.
+// So does a log last written before its live process started (DH-2150): the launch ended and its pid was reused. Windows
+// gives a number away again within seconds, so there laterProgram judges it by its closer margin (DH-3205).
 export function launchesInProgress(project, { protectedOnly = false } = {}) {
   const dir = statePath(project);
   let names;
@@ -61,8 +62,8 @@ export function launchesInProgress(project, { protectedOnly = false } = {}) {
       // The whole log is read only for a live pid; the exit line is written last, past the start a long log keeps.
       const holder = lockProcess(pid, { details: true });
       if (holder.state === 'dead' || /^archon exited /m.test(fs.readFileSync(path.join(dir, name), 'utf8'))) continue;
-      const start = holder.startedAt ?? null;
-      if (start === null || start <= fs.statSync(path.join(dir, name)).mtimeMs + CLOCK_SLACK_MS) found.push({ name, pid });
+      const start = holder.startedAt ?? null, written = fs.statSync(path.join(dir, name)).mtimeMs;
+      if (!laterProgram(pid, written) && (start === null || start <= written + CLOCK_SLACK_MS)) found.push({ name, pid });
     } catch { /* a log that went away while it was read */ }
   }
   return found;
@@ -140,8 +141,7 @@ function scanRuns(project, { list, fresh = true, listings } = {}) {
     const ours = (r) => !listing.scopeFallback || (typeof r.metadata?.workflow_source?.origin === 'string' && real(r.metadata.workflow_source.origin) === checkout);
     for (const r of listing.runs) {
       if (!r || !holding(r.status)) continue;
-      const owner = r.metadata?.execution_owner;
-      if (r.status !== 'paused' && owner?.host === os.hostname() && gone(owner.pid)) continue;
+      if (r.status !== 'paused' && ownerGone(r)) continue;
       if (ours(r)) { count++; ids.push(r.id); }
       const state = r.status === 'paused' ? 'paused' : 'in progress';
       if (typeof r.working_path === 'string' && r.working_path && real(r.working_path) === here) held.push(`run ${r.id} (${r.workflow_name}) is ${state} and works in this checkout, not in a worktree of its own, so it is checked against the files an activation replaces`);

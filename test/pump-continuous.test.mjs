@@ -7,6 +7,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { limitedPump } from '../src/pump-handoff.mjs';
+import { printedArg } from '../src/project.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { git } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -52,6 +54,14 @@ test('hb pump refuses --continuous with --cycles or --once', () => {
     assert.match(r.stderr, new RegExp(`--continuous cannot go with ${flag}`));
   }
   assert.match(hb('pump', '--help').stdout, /\[--land \[--lane N\]\] \[--continuous\]/);
+});
+
+// A hand-over starts either kind with what it must find; only a continuous pump carries an agent session (DH-3195).
+test('hb pump with a cycle limit takes the release and hb to find, and no carried session', () => {
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const hb = (...args) => spawnSync(process.execPath, [cli, 'pump', '--as', 'claude:x', '--cycles', '2', ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true }).stderr;
+  assert.doesNotMatch(hb('--expect-release', 'r', '--expect-hb', 'x'), /unknown option/);
+  assert.match(hb('--carry-session', 'pseudo'), /unknown option '--carry-session'/);
 });
 
 test('a continuous pump runs 400 cycles with no signal listener, records no limit, and an error end starts no successor', async () => {
@@ -128,4 +138,57 @@ test('a finite pump whose sleep throws reads error; one that ends after its defa
   assert.equal(s.limit, null);
   assert.equal(s.endedReason, 'limit');
   assert.equal(s.continuous, undefined);
+});
+
+// DH-3195: both kinds start their successor the same way. `run` hands over on the second cycle of 5 to a successor that
+// takes over at once, or fails at once; it answers the one start and the command a person would type after a failure.
+async function handedOver(pump, over = {}) {
+  const dir = repo();
+  const lines = [];
+  let drifts = 0, started, holder;
+  const run = () => pump(dir, ACTOR, options({
+    io: fakeIo(), ...(pump === limitedPump && { cycles: 5 }), say: (l) => lines.push(l),
+    sleep: () => new Promise((r) => setImmediate(r)), // a landing that finds nothing ends before the next cycle
+    drift: () => ({ release: drifts++ ? 'r2' : 'r1', fingerprint: 'x' }),
+    start(cmd, argv, opts) {
+      started = { argv: argv.slice(1), opts };
+      const child = Object.assign(new EventEmitter(), { pid: 4100, exitCode: holder ? null : 3, unref() {} });
+      setImmediate(() => child.emit('spawn'));
+      return child;
+    },
+    handoff: { readActive: () => ({ release: 'r2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }), sleep: async () => {}, probe: async () => holder, readStatus: () => null },
+    ...over,
+  }));
+  holder = { pid: 4100 };
+  await run();
+  const handed = started;
+  assert.ok(lines.includes('handed over to pump 4100'), lines.join('\n'));
+  drifts = 0;
+  holder = null;
+  await run();
+  const command = lines.find((l) => l.startsWith('NEEDS COORDINATOR:'))?.split('if a pump runs by then: ')[1];
+  return { dir, ...handed, command };
+}
+
+for (const [name, over, limits] of [
+  ['builds, grooms, lane, profile and land', { builds: 2, grooms: 1, profile: 'work', land: true, lane: 7 }, (left) => ['--builds', '2', '--grooms', '1', ...left, '--profile', 'work', '--land', '--lane', '7']],
+  ['total', { total: 4 }, (left) => ['--builds', '1', '--grooms', '0', ...left, '--total', '4']],
+  ['economy', { economy: { total: 4, roles: { build: 2 } } }, (left) => ['--economy', ...left]],
+]) {
+  test(`a limited pump's successor and the printed command take over its ${name}`, async () => {
+    const { dir, argv, command } = await handedOver(limitedPump, over);
+    const own = ['pump', '--as', ACTOR, ...limits(['--cycles', '4']), '--project', dir];
+    assert.deepEqual(argv, [...own, '--expect-release', 'r2', '--expect-hb', 'x']);
+    assert.equal(command, `hb ${[...own, '--detach'].map((a) => printedArg(a)).join(' ')}`);
+  });
+}
+
+test('on Windows alone a successor is detached, so it does not end with the pump that started it', async () => {
+  for (const pump of [limitedPump, await continuous()]) {
+    for (const [platform, detached] of [['win32', true], ['linux', undefined]]) {
+      const { opts } = await handedOver(pump, { platform });
+      assert.equal(opts.detached, detached, `${pump.name} on ${platform}`);
+      assert.equal(opts.stdio, 'inherit');
+    }
+  }
 });

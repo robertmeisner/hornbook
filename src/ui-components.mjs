@@ -1,6 +1,7 @@
 // DH-1278: the markup every hb ui view shares. Each helper escapes the plain text it is given; an argument named `*Html`,
 // `head` or `tail` is trusted markup the caller built. Each writes exactly the markup the views wrote by hand before.
 
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { renderMarkdown } from './ui-documents.mjs';
 
 // Every value the page takes from a ledger, a manifest or a project is HTML-escaped; a missing value shows as empty.
@@ -36,7 +37,11 @@ export const signIcon = (state, title) => `<span class="sign-icon sign-${signOf(
 // The icon and the run's own word (`blocked` reads `Blocked`); `text` replaces the word.
 export const sign = (state, text = String(state).charAt(0).toUpperCase() + String(state).slice(1)) => `<span class="sign sign-${signOf(state)}"><span class="sign-icon" aria-hidden="true">${SIGNS[signOf(state)]}</span>${esc(text)}</span>`;
 // DH-1479: a task's stage as a chip; its dot takes the stage colour the shell sets for `data-stage`.
-export const stageChip = (stage) => `<span class="stage-chip" data-stage="${esc(stage)}">${esc(stage)}</span>`;
+// DH-3182: a stage's plain name as a heading or a chip writes it, with its own name, which commands and receipts use, on
+// pointing and for a screen reader. Text in a running sentence takes stageName alone.
+export const stageLabel = (stage) => (stageName(stage) === String(stage) ? esc(stage)
+  : `<span class="stage-name" title="${esc(stage)}">${esc(stageName(stage))}<span class="sr-only"> (${esc(stage)})</span></span>`);
+export const stageChip = (stage) => `<span class="stage-chip" data-stage="${esc(stage)}">${stageLabel(stage)}</span>`;
 export const card = ({ head = '', title = '', titleHtml = esc(title), tail = '', cls = 'card' }) => `<li class="${esc(cls)}">${head}<span class="task-title">${titleHtml}</span>${tail}</li>`;
 export const table = (cls, headers, rowsHtml, colgroupHtml = '') => `<table class="${esc(cls)}">${colgroupHtml}<thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
 export const bar = (percent, cls) => `<span class="bar"><span class="fill ${esc(cls)}" style="width:${Number(percent).toFixed(1)}%"></span></span>`;

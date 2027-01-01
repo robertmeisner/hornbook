@@ -119,7 +119,7 @@ test('at first sight: how many agents work, the landing, then the failure and wh
 });
 
 test('what waits for a person says in plain words what to do, with the title of its task, and leads to it; its question stays there', async (t) => {
-  const asks = { 'DH-1': ['Decision', 'Answer groom question'], 'DH-2': ['Acceptance', 'Accept result'], 'DH-3': ['PO approval', 'Approve READY'] };
+  const asks = { 'DH-1': ['Decision', 'Answer groom question'], 'DH-2': ['Acceptance', 'Accept result'], 'DH-3': ['PO approval', 'Approve as Ready'] };
   const time = clock(), shop = project('shop', time, { tasks: TASKS, needsYou: Object.entries(asks).map(([id, [outcome]]) => ({ id, outcome, question: 'Question-Text-Marker', waitsOn: 'human:pat' })) });
   const { body } = await (await serve(t, time, [shop])).get('/p/shop/live');
   for (const [id, [, words]] of Object.entries(asks)) {
@@ -184,7 +184,7 @@ test('DH-2959: Live of one project tells the pace, the bottleneck, the pile-up, 
   const page = await serve(t, time, [shop], { pump: async () => 'Pump: running, up to 2 builds and 1 groom' });
   const wait = async (rel, holds) => { let body = ''; for (let i = 0; i < 400; i += 1) { ({ body } = await page.get(rel)); if (holds(body)) break; await new Promise((r) => { setImmediate(r); }); } return body; };
   const live = inside(await wait('/p/shop/live', (h) => h.includes('Pump:') && h.includes('piles up here')));
-  const lines = ['Last 3 days: 1 task started and 1 landed per day. Last 24 hours: 1 started and 0 landed, so landing is behind. At 1 a day, the tasks from READY to VERIFY take about 8 days.', 'Bottleneck: landing. Fewer tasks landed than started 2 days running.', 'Ready: 4 waiting, about 6 days at this pace.'], way = said(partOf(live, 'way'));
+  const lines = ['Last 3 days: 1 task started and 1 landed per day. Last 24 hours: 1 started and 0 landed, so landing is behind. At 1 a day, the tasks from “Ready” to “Waiting to land” take about 8 days.', 'Bottleneck: landing. Fewer tasks landed than started 2 days running.', 'Ready: 4 waiting, about 6 days at this pace.'], way = said(partOf(live, 'way'));
   for (const line of [...lines, 'piles up here']) assert.ok(way.includes(line), `From idea to done tells: ${line}\n${way}`);
   assert.match(thingIn(live, 'station:Ready').says, /piles up here/, 'the mark stands at its station');
   assert.match(said(live), /Pump: running, up to 2 builds and 1 groom/);

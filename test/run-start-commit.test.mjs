@@ -11,6 +11,7 @@ import { verifyRun } from '../src/run-verify.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const RUN = 'run-start';
 const platform = `${process.platform}-${process.arch}`;
@@ -32,6 +33,7 @@ function setup() {
   const workflow = path.join(p, '.harness/releases/test/archon/hornbook/hornbook-task/hornbook-task.yaml');
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
   fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
+  sealRelease(path.join(p, '.harness/releases/test'));
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });

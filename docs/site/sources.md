@@ -39,7 +39,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | 04:05 Code review finds a fault that stops the merge: the message that follows a click is out of sight | Record `T040551977Z-review-7500ff69.json`, finding R1, a blocker: in a window of 1536 by 695 pixels the message after a click stands below the visible edge. The reviewer is not the builder: actors `claude:reviewer` and `claude:download` |
 | 05:21 Second review: repaired, a small remark becomes POST-6 | Records `T052151933Z-recheck-1d9c8785.json`, `T052230621Z-adjudication-25dfdaa6.json` |
 | 05:24 `npm test` passes on the merged result, the change goes to `main` | Record `T052420191Z-verify-a323861c.json` (exit code 0) |
-| Open: accept the result, or send it back | The task stands at ACCEPTANCE and its owner is a person. `README.md`, "What you do" |
+| Open: accept the result, or send it back | The task stands at To accept and its owner is a person. `README.md`, "What you do" |
 
 ## Who does what
 
@@ -60,7 +60,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md`, "Seeing what is going on" (it binds `127.0.0.1` only), `README.md`, "Quickstart", the closed part "What the agent does next, and what changes in your project", step 5. Sixth round |
 | The app is real, the project is made up for the picture | `scripts/product-pictures.mjs` starts hb ui itself over a made-up project. Sixth round |
 | Live: who works on what, what waits for you, and the row of boxes from idea to done | The picture, and `docs/guide/ui-fun-mode.md`. Sixth round |
-| The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". Sixth round |
+| The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". The columns have the names that the whole app uses, such as Idea, Refinement, Ready and Build: `src/ui-assets/fun/stage-names.mjs`. Sixth round |
 | The checks run first, then another agent reviews, and what it finds is repaired and reviewed again | The picture, drawn from `components/workflows/hornbook-task/hornbook-task.yaml`, and `docs/guide/tasks.md`, "A task from idea to done", step 5: up to three rounds. Sixth round |
 | Decisions are kept with the task, in the project's Git repository | `docs/guide/overview.md`, "Where work goes: branches and releases". Sixth round |
 

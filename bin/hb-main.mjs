@@ -21,9 +21,8 @@ import { readPump } from '../src/ui-pump.mjs';
 import { inspectCommand } from '../src/ui-inspect.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { LANE_MAX, laneSizeOk, listRuns, NOT_MEASURED_LINE, REVIEW_SKIP } from '../src/pump.mjs';
-import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
-import { parseSession } from '../src/pump-handoff.mjs';
+import { limitedPump, parseSession } from '../src/pump-handoff.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { parkers, recordPark } from '../src/run-park.mjs';
@@ -56,7 +55,7 @@ import { buildReceipts } from '../src/run-receipts.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
-import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease as putReleaseBack, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { comparisonLine, releaseComparison } from '../src/release-target.mjs';
@@ -74,7 +73,7 @@ import { extractRoute } from '../src/extract.mjs';
 import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, inStateScripts, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verifyScripts } from '../src/project.mjs';
 import { readGuide, readGuidePage } from '../src/guide.mjs';
 import { LANE_WORDS } from '../src/wrong-turns.mjs';
 import { nearest } from '../components/backlog/lib/nearest.mjs';
@@ -91,7 +90,7 @@ import { report as buildReport, render as renderReport, flowOf, flowText } from 
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
 import { TRYOUT, tryoutHint, tryoutLines } from '../src/tryout.mjs';
-import { exists, run } from '../src/util.mjs';
+import { STATE_GIT_FILES, exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { validateDomain } from '../src/domain-validate.mjs';
@@ -100,7 +99,7 @@ import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolve
 import { HELP } from '../src/help-text.mjs';
 import { guestOf, guestScreen } from '../src/guest-start.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
-import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate, noTaskScript } from './hb-project.mjs';
+import { guardStagedGitContext, guardStagedWorkflow, localOrientationGate, noTaskScript } from './hb-project.mjs';
 
 export async function beforeProject(cmd, args, opts) {
   // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
@@ -162,6 +161,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     }
   }
   const show = (o) => console.log(JSON.stringify(o, null, 2));
+  // The dispatch puts the release back before it chooses a host, and the handler asks again: one proof serves both.
+  let back;
+  const recoverRelease = (dir) => (back ??= putReleaseBack(dir));
   // A positive number option, or its fallback when absent (hb watch, hb events wait).
   const positive = (flag, fallback) => {
     if (opts[flag] === undefined) return fallback;
@@ -863,7 +865,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // Each activation says, on stderr after its JSON, what the release changed for agents.
     install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
     activate: async () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); await saveAfterSwitch(); afterActivation(toStderr); },
-    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
+    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${Object.keys(STATE_GIT_FILES).map((f) => stateRel(project, f)).join(' and ')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
     async uninstall() {
       if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
       if (opts.all) {
@@ -887,7 +889,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const recovered = await recoverRelease(project);
         if (recovered) recovery = recovered === 'history' ? "active release put back from the project's Git history" : 'active release rebuilt successfully';
       }
-      catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
+      // A changed file is no failed rebuild: the report names it with its step (src/release-damage.mjs).
+      catch (err) { if (!err.altered) recovery = `active release rebuild failed: ${err.message}`; }
       // DH-2355: the pump lock's holder, so the priority warning names only the pump that holds the lock, as hb brief does.
       const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
       if (recovery) r.warnings.push(recovery);
@@ -948,8 +951,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else for (const i of items) console.log([i.kind, i.path ?? '-', i.sha256 ?? '-', i.task, ...(i.kind === 'output' ? [i.run, i.status] : [])].join(' '));
       } else throw new Error(`usage: ${HELP.deliverables}`);
     },
-    // The artifact store (DH-1648); file and dest paths are read from the folder hb runs in.
-    store() {
+    // The artifact store (DH-1648); file, dest, list and --folder paths are read from the folder hb runs in.
+    async store() {
       const [sub, ...rest] = args;
       if (sub === 'put' && rest.length === 1) console.log(`sha256:${storePut(project, rest[0])}`);
       else if (sub === 'get' && rest.length === 2) storeGet(project, rest[0], rest[1]);
@@ -961,7 +964,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         }
         if (results.some((r) => !r.ok)) process.exitCode = 1;
       } else if (sub === 'prune' && !rest.length) storePrune(project, { yes: !!opts.yes, print: (line) => console.log(line) });
-      else throw new Error(`usage: ${HELP.store}`);
+      else if (sub === 'sources' && rest.length === 1) {
+        const { resultSources } = await import('../src/result-sources.mjs');
+        const report = resultSources(project, rest[0], opts.folder);
+        console.log(report.lines.join('\n'));
+        if (!report.ok) process.exitCode = 1;
+      } else throw new Error(`usage: ${HELP.store}`);
     },
     async bench() {
       const { bench } = await import('../src/bench.mjs');
@@ -1172,7 +1180,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         try { return await fn(); } finally { process.stdout.write = write; }
       };
       await onStderr(() => recoverRelease(project));
-      const drift = verify(project).filter(inStateScripts);
+      const drift = verifyScripts(project);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       const actor = opts.as ?? process.env.HB_ACTOR;
       const options = { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile };
@@ -1186,7 +1194,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
-        const drift = (host ? host.verify : verify)(project).filter(inStateScripts);
+        const drift = (host ? host.verifyScripts : verifyScripts)(project);
         if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       }
       if (host) await host.revalidate();
@@ -1249,7 +1257,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const { admitPump } = await import('../src/pump-route.mjs');
       const route = admitPump(project, opts, actor, () => { const dir = hostPath(hostRelease(project).builder); return exists(dir) ? dir : builderRoot; });
       await recoverRelease(project);
-      const drift = verify(project).filter(inStateScripts);
+      const drift = verifyScripts(project);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       // DH-2268: every check above and the CLI's gates have run here; the same pump starts detached from this chat.
       if (opts.detach) {
@@ -1266,7 +1274,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, economy: limits.economy, profile: opts.profile, land: opts.land === true, lane,
           startup: opts.startup, carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
       }
-      else if ((await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane, ...(route && { route }) }))?.routeStopped) process.exitCode = 1;
+      else if ((await limitedPump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane,
+        expectRelease: opts['expect-release'], expectHb: opts['expect-hb'], ...(route && { route }) }))?.routeStopped) process.exitCode = 1;
     },
     async run(readOnlyResult) {
       const actor = opts.as ?? process.env.HB_ACTOR;
@@ -1836,8 +1845,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
         else await runRetainedCheck(snapshot);
       } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined && opts.park === undefined && opts['clear-route-hold'] === undefined)) {
-        // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
-        // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+        // An active release that is missing or lost files is put back before a host is chosen, as the run and deliver
+        // handlers did before selecting a host; the copy is accepted only at the recorded content hash.
         await recoverRelease(project);
         let snapshot;
         let retainedDetail;
@@ -1969,7 +1978,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
           const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
           if (typeof lane.laneLand !== 'function' || typeof build.recoverRelease !== 'function' || typeof installed.verify !== 'function') throw new Error('the active release host does not support verified lane landing');
-          await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verify: installed.verify, revalidate });
+          // A release from before verifyScripts (DH-3186) looks at every installed file.
+          const narrow = installed.verifyScripts ?? ((dir) => installed.verify(dir).filter(inStateScripts));
+          await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verifyScripts: narrow, revalidate });
         }
         else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
           // A release built before hb lane existed has a host without it; that host would only print the usage text.

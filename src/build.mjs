@@ -9,14 +9,16 @@ import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceK
 import { LIMITS_FILE, capStoppedNode, capStopSample, recordSamples, resolveLimits, stepCaps as capsForSteps, STEP_CAP_RUNS } from './limits.mjs';
 import { MODELS_FILE, PROFILES_FILE, PROVIDER_SELECTION, RESUME, applyModels, checkGateRules, checkSessionRules, compileProfiles, keyValue, onDeepseek, parseNodes, providerTable, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { componentChanges } from './component-changes.mjs';
-import { JEV_MARKER, neverActivated, setupPreview, SETTINGS_FILE } from './project.mjs';
+import { JEV_MARKER, neverActivated, releasePath, setupPreview, SETTINGS_FILE } from './project.mjs';
 import { modelClassOf } from './model-classes.mjs';
 import { LFS_NEEDS, needsSetup } from './lfs-setup.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
-import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson, writeStateGitFiles } from './util.mjs';
 import { copyFolder } from './copy-folder.mjs';
-import { recoveryFailure, restoreActiveRelease } from './active-release-restore.mjs';
+import { recorded, recoveryFailure, restoreActiveRelease } from './active-release-restore.mjs';
+import { releaseDamage } from './release-damage.mjs';
+import { forgetWhole, isWhole } from './release-whole.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
@@ -1282,7 +1284,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (existing.buildModels && JSON.stringify(existing.buildModels) !== JSON.stringify(buildModels)) throw new Error(`${id} already exists with a different modelClasses setting; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, startupRules, ...source };
   }
-  if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery && !dryRun) writeStateGitFiles(statePath(dir));
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, startupRules, ...source, ...(replaced && { replaced }) };
@@ -1331,12 +1333,42 @@ export async function dryRunBuild(dir) {
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
-// Puts a missing active release folder back: true when it was rebuilt, 'history' when the project's own Git history gave
-// it, false when nothing was missing.
+// Puts an active release folder back that is missing or lost files: true when a rebuild gave them, 'history' when the project's own
+// Git history did, false when nothing was missing. Files that are there are never written again: a folder with a changed or an
+// added file stays as it is, and the error names the step for it (DH-3189).
 export async function recoverRelease(project) {
   const active = readJson(statePath(project, 'active.json'), {});
-  if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
-  if (!active.content) throw new Error('active release has no content hash; reinstall it');
+  if (!active.release) return false;
+  const dest = releasePath(project, active.release);
+  forgetWhole();
+  if (isWhole(dest)) return false;
+  if (!active.content) throw new Error(`active release ${active.release} has no content hash; reinstall it`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const beside = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
+  try {
+    const copy = path.join(beside, active.release);
+    const from = await savedRelease(project, active, copy, exists(dest) ? 'not whole' : 'missing');
+    if (!exists(dest)) {
+      // Another command may put the folder back in this moment; its files are then compared like any others.
+      try { fs.renameSync(copy, dest); return from; } catch (e) { if (!exists(dest)) throw e; }
+    }
+    let fault = 'a file in it was changed or added';
+    // The files that are left go over the copy. What that gives is the release only when each of them is one of its own, unchanged.
+    try { copyFolder(dest, copy); } catch (e) { fault = e.message; }
+    if (!recorded(copy, active)) throw Object.assign(new Error(`active release ${active.release} is not whole, and ${fault}; hb changed nothing; next: ${releaseDamage(project)?.step}`), { altered: true });
+    // Its record comes last: an interrupted repair leaves a folder that the next command completes.
+    const lost = walk(copy).filter((f) => !exists(path.join(dest, f))).sort((a, b) => (a === 'release.json') - (b === 'release.json'));
+    for (const f of lost) {
+      fs.mkdirSync(path.dirname(path.join(dest, f)), { recursive: true });
+      fs.renameSync(path.join(copy, f), path.join(dest, f));
+    }
+    return from;
+  } finally { fs.rmSync(beside, { recursive: true, force: true }); }
+}
+
+// Writes the active release as active.json records it to the new folder `copy`: true from a rebuild, 'history' from Git. Throws when
+// neither gives it; `state` says what is wrong with the folder in use.
+async function savedRelease(project, active, copy, state) {
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
   // A release reproduces the step caps it was built with, and a release built before derived caps has none (DH-1051).
@@ -1350,32 +1382,22 @@ export async function recoverRelease(project) {
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
+    // The project's own history first: it holds the saved files to the last byte, the cost estimate that a rebuild cannot know among
+    // them, and it gives a rolled back release at once (DH-2853).
+    const history = restoreActiveRelease(project, active, copy);
+    if (history.restored) return 'history';
     // The current layout first; then the one without the policy plan, for a release built from DH-777 until DH-1011; then the one without
     // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
     // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
     // such as docs/model-guidance.json are hashed too.
-    // The project's own history comes before the older layouts: it gives a rolled back release at once (DH-2853).
     let result = null, failed = null;
-    try { result = await rebuild({}); } catch (e) { failed = e; }
-    if (!result) {
-      const history = restoreActiveRelease(project, active);
-      if (history.restored) return 'history';
-      if (!failed) {
-        try { result = (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
-      }
-      if (!result) throw new Error(recoveryFailure(project, active, failed?.message ?? 'rebuilt release content or lock mismatch', history), { cause: failed ?? undefined });
-    }
-    const dest = statePath(project, 'releases', active.release);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
-    try {
-      copyFolder(result.dir, staging);
-      // Recovery cannot establish the original release's cost evidence.
-      const metadata = readJson(path.join(staging, 'release.json'));
-      delete metadata.estimate;
-      writeJson(path.join(staging, 'release.json'), metadata);
-      fs.renameSync(staging, dest);
-    } finally { fs.rmSync(staging, { recursive: true, force: true }); }
+    try { result = (await rebuild({})) ?? (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
+    if (!result) throw new Error(recoveryFailure(project, active, failed?.message ?? 'rebuilt release content or lock mismatch', history, state), { cause: failed ?? undefined });
+    copyFolder(result.dir, copy);
+    // Recovery cannot establish the original release's cost evidence.
+    const metadata = readJson(path.join(copy, 'release.json'));
+    delete metadata.estimate;
+    writeJson(path.join(copy, 'release.json'), metadata);
     return true;
   } finally { for (const temp of temps) fs.rmSync(temp, { recursive: true, force: true }); }
 }

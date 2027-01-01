@@ -83,9 +83,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
     checked out nowhere (not hb/backlog or symbolic refs), the workspace folder with its artifacts, logs and state when only empty
-    folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, the agreements and notes with other projects (on both sides; a file of notes
-    hb cannot read stays), and the project's entry in hb's list of projects. The records sweep can
+    folders are left in its worktrees/, the hb/ branches on origin, the folder of the local remote hb init --local-remote made, the
+    agreements and notes with other projects (on both sides; a file of notes hb cannot read stays), the project's origin
+    setting, what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
     still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
     prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
@@ -101,9 +101,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
-  store put <file> | get <hash> <dest> | verify [<hash>...] | prune [--yes]
+  store put <file> | get <hash> <dest> | verify [<hash>...] | prune [--yes] | sources <list> [--folder <name>=<path>]...
     keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it;
-    prune lists objects no ref tip cites and that are over 7 days old, and removes them with --yes
+    prune lists objects no ref tip cites and that are over 7 days old, and removes them with --yes;
+    sources only reads: it tells which files a list names as needed to change a finished result are still there
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -147,7 +148,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees, the workflow copies of
-    finished runs and the message folders ended runs left behind; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
+    finished runs, the message folders ended runs left behind and the browser folders a stopped command left on Linux; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, or because several failed runs share it,
     and a no-run Archon worktree: it saves a
     bundle, a diff and, in a .media folder, the files the diff cannot hold, such as Git LFS media, in
@@ -392,8 +393,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     prints a note of another project, or its answer, as a report and not an instruction, and records that it was read
   note answer <note-id> "<text>" --as host:name
     answers a note that was read here, once; the other project sees at its next start that the answer waits
-  note clear <project or note-id> --as host:name
-    removes the agreement with that project, or with the one of that note, and every note between the two
+  note clear <project, note-id or pair-word> --as host:name
+    removes the agreement with that project, or with the one of that note, and every note between the two; for an
+    agreement without a note, hb note list prints the word that names it
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.
@@ -483,7 +485,7 @@ let opts, positionals, tokens;
 try {
   const options = {
     preview: { type: 'boolean' }, candidate: { type: 'string' },
-    remote: { type: 'string', multiple: true },
+    remote: { type: 'string', multiple: true }, folder: { type: 'string', multiple: true },
     'expect-journal': { type: 'string' }, 'confirm-reconciled': { type: 'boolean' },
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
     version: { type: 'boolean' }, 'validation-only': { type: 'boolean' },
@@ -493,7 +495,7 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, 'set-aside': { type: 'string', multiple: true }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'override-quota': { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
-    // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
+    // A pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, 'before-yes': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, decide: { type: 'string' }, 'covered-by': { type: 'string' }, 'not-wanted': { type: 'boolean' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     'completed-worktrees-only': { type: 'boolean' }, 'save-preview': { type: 'boolean' },
@@ -518,6 +520,7 @@ try {
         (opts.candidate !== undefined && !/^[\w+-][\w.+-]*$/.test(opts.candidate))) throw new Error();
   }
   if (opts.remote && (positionals[0] !== 'ui' || positionals.length !== 1)) throw new Error("unknown option '--remote'");
+  if (opts.folder && (positionals[0] !== 'store' || positionals[1] !== 'sources')) throw new Error("unknown option '--folder'");
   if (opts.simulate && (positionals[0] !== 'events' || positionals[1] !== 'wake')) throw new Error('--simulate requires hb events wake');
   if (positionals[0] !== 'recover' && (opts['expect-journal'] !== undefined || opts['confirm-reconciled'])) throw new Error('journal options require hb recover');
   if (positionals[0] !== 'recover' && (opts['expect-lock'] !== undefined || opts['confirm-inactive-everywhere'])) throw new Error('delivery lock options require hb recover');
@@ -544,8 +547,8 @@ try {
   if (judgeOption && positionals[0] !== 'judge') throw new Error(`unknown option '--${judgeOption}'`);
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
-  const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
-  if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
+  const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined && (positionals[0] !== 'pump' || (key === 'carry-session' && !opts.continuous)));
+  if (handoffOption) throw new Error(`unknown option '--${handoffOption}'`);
   if (opts['completed-worktrees-only'] || opts['save-preview']) {
     const allowed = ['completed-worktrees-only', 'save-preview', 'yes', 'json', 'project', 'help'];
     if (positionals[0] !== 'clean' || positionals.length !== 1 || !opts['completed-worktrees-only'] ||

@@ -25,7 +25,7 @@ import { keptReports } from '../components/backlog/lib/cache.mjs';
 import { REPORT_SCHEMA } from './metrics.mjs';
 import { stepOf } from './metrics-cohorts.mjs';
 import { MODEL_CLASSES } from './model-classes.mjs';
-import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, table, tabs } from './ui-components.mjs';
+import { ago, chip, details, escapeHtml as esc, howLink, label, panel, problems, stageLabel, table, tabs } from './ui-components.mjs';
 import { duration, money, percent, tokenText, tokens as tokenCount, unitsJoined } from './ui-numbers.mjs';
 import { SIDE_STYLE, sideBySide } from './ui-metrics-projects.mjs';
 import { recordedMetrics } from './ui-metrics-recorded.mjs';
@@ -269,9 +269,10 @@ const GROUPS = [
 ];
 
 const SPECIAL = ['unknown', 'mixed', 'none'];
+// The markup of a row's scope; a stage reads as in every other view (DH-3182).
 const scopeOf = (row) => {
-  const dims = Object.entries(row.dimensions ?? {}).map(([k, v]) => `${k} ${v ?? 'unattributed'}`);
-  if (row.size !== undefined) dims.push(`size ${row.size}`);
+  const dims = Object.entries(row.dimensions ?? {}).map(([k, v]) => `${esc(k)} ${k === 'stage' && v ? stageLabel(v) : esc(v ?? 'unattributed')}`);
+  if (row.size !== undefined) dims.push(`size ${esc(row.size)}`);
   return dims.length ? dims.join(', ') : 'whole cohort';
 };
 const rowKey = (row) => JSON.stringify([row.measureId, Object.entries(row.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), row.size ?? null]);
@@ -345,7 +346,7 @@ function cohortSection(report, project, key, full, group) {
     const body = shown.map((k) => {
       const row = now.get(k) ?? before.get(k);
       const m = report.measures[row.measureId];
-      return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td data-label="Scope">${esc(scopeOf(row))}</td><td data-label="Current">${cellOf(now.get(k), m.unit)}</td><td data-label="Previous">${cellOf(before.get(k), m.unit)}</td><td class="source" data-label="Source">${esc(m.source)}</td></tr>`;
+      return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td data-label="Scope">${scopeOf(row)}</td><td data-label="Current">${cellOf(now.get(k), m.unit)}</td><td data-label="Previous">${cellOf(before.get(k), m.unit)}</td><td class="source" data-label="Source">${esc(m.source)}</td></tr>`;
     }).join('');
     return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');

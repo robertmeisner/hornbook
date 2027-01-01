@@ -11,6 +11,7 @@ import { releasePath } from '../src/project.mjs';
 import { sharedWorkflowFile, statePath } from '../src/names.mjs';
 import { acquireDeliveryLock, lockProcess, lockRecord } from '../src/task-launch.mjs';
 import { writeJson } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ACTOR = 'codex:worker';
 const VERIFY = 'receipts/DH-1/verify/01.json';
@@ -31,6 +32,7 @@ test('while the acceptance checks run, the project delivery lock is free and the
   writeJson(statePath(project, 'active.json'), { release: 'r1' });
   writeJson(sharedWorkflowFile(releasePath(project, 'r1'), 'check-tiers.json'), { full: { test: 'npm test' } });
   writeJson(sharedWorkflowFile(releasePath(project, 'r1'), 'checks.json'), { test: 'npm test' });
+  sealRelease(releasePath(project, 'r1'));
   const hb = path.join(project, '.git/hb');
   const during = [];
   const result = await deliver(project, 'DH-1', ACTOR, {

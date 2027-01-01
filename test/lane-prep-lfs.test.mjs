@@ -9,11 +9,13 @@ import test from 'node:test';
 import { lanePrep, laneSplit } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 function lfsLane() {
   const p = fixture();
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   fs.writeFileSync(path.join(shared, 'lfs.json'), JSON.stringify({ runs: 'pointers' }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   fs.writeFileSync(path.join(p.project, '.gitattributes'), '*.txt filter=lfs diff=lfs merge=lfs -text\n');
   git(p.project, 'add', '.gitattributes');
   git(p.project, 'commit', '-qm', 'LFS-filtered task files');

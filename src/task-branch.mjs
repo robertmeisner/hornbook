@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowWrite, originRoute, pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { readActive } from './project.mjs';
@@ -13,6 +13,7 @@ import { startEnv } from './identity.mjs';
 import { showState, statePath, stateRel } from './names.mjs';
 import { stillWorking } from './progress.mjs';
 import { CONFLICT } from './run-proposal.mjs';
+import { runRoute } from './release-target.mjs';
 
 // hb run reads and records on the route the task script resolves itself; only a broken manifest stops its writes here.
 export const taskScript = (project, args, { exec = run, script, ...opts } = {}) => {
@@ -42,9 +43,7 @@ export function filingTimeout(env = process.env) {
 // exec is the process seam a test passes to stand in for the killed-or-finished result; production leaves it to run().
 export const filer = (project, exec) => (args) => taskScript(project, args, { timeout: filingTimeout(), exec });
 
-// The workflow route of a run (DH-1073): origin, or the verified private remote. Its key is opaque, a hash of the alias
-// and the endpoint identity, so launch evidence binds the destination without holding a URL or a credential.
-export const runRoute = (project) => resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
+export { runRoute };
 export const routeId = (route) => route.key ?? 'origin';
 // Why a launch's recorded route no longer applies, or null. An origin launch recorded before DH-1074 names no route and
 // stays valid on origin; a private route needs the binding and its exact identity.

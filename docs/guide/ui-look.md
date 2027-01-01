@@ -60,6 +60,6 @@ Green keeps its flat look: opaque panels, and no backdrop, photos or scroll moti
 
 ## Readable colours in every theme
 
-- **Stage colours**: each stage (Idea, Refining, Ready, Implementing, Review, Verify, Acceptance, Done, Closed) has its own colour in every theme, dark enough or bright enough to read as small text on the page and on panels.
+- **Stage colours**: each stage (Idea, Refinement, Ready, Build, Review, Waiting to land, To accept, Done, Closed) has its own colour in every theme, dark enough or bright enough to read as small text on the page and on panels.
 - **Links**: task ids in the Tasks list and the run lists are underlined in every theme, as are other text links in the page content. Nav items, tabs, chips, whole rows and the task id heading a card are not underlined: their shape marks them.
 - **Count badges**: the small number bubbles next to a heading have a fill that shows on the page and on panels.

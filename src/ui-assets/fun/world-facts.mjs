@@ -6,19 +6,20 @@ import { dayOf } from './days.mjs';
 import { minutes } from './draw.mjs';
 import { ELSEWHERE, elsewhere, first, homes, landingNow, once, sentence, stations, stopped, told, working, worthTelling } from './now.mjs';
 import { HOUR, joined, moves } from './past.mjs';
+import { BUILD_AND_REVIEW, stageName } from './stage-names.mjs';
 
-// The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, whose
-// Build is Building and Review here.
+// The ten stations of a world with their names and `one` task there. `place` is the station of the plain page, which
+// holds building and review in one place; a world shows them apart.
 const STATIONS = [
-  { key: 'idea', place: 'Idea', name: 'Ideas', one: 'an idea', about: 'Written down, not yet refined' },
-  { key: 'refine', place: 'Refinement', name: 'Refining', one: 'being refined', about: 'An agent writes the task out, others question it' },
-  { key: 'ready', place: 'Ready', name: 'Ready', one: 'approved and ready to build', about: 'Approved, waiting for an agent' },
-  { key: 'build', place: 'Build', name: 'Building', one: 'being built', about: 'An agent works on it' },
-  { key: 'review', place: null, name: 'Review', one: 'in review', about: 'Another agent looks at the work' },
-  { key: 'waiting', place: 'Waiting to land', name: 'Waiting to land', one: 'finished, waiting to land', about: 'Finished, waiting for the next landing' },
+  { key: 'idea', place: stageName('IDEA'), name: stageName('IDEA'), one: 'an idea', about: 'Written down, not yet refined' },
+  { key: 'refine', place: stageName('REFINING'), name: stageName('REFINING'), one: 'being refined', about: 'An agent writes the task out, others question it' },
+  { key: 'ready', place: stageName('READY'), name: stageName('READY'), one: 'approved and ready to build', about: 'Approved, waiting for an agent' },
+  { key: 'build', place: BUILD_AND_REVIEW, name: stageName('IMPLEMENTING'), one: 'being built', about: 'An agent works on it' },
+  { key: 'review', place: null, name: stageName('REVIEW'), one: 'in review', about: 'Another agent looks at the work' },
+  { key: 'waiting', place: stageName('VERIFY'), name: stageName('VERIFY'), one: 'finished, waiting to land', about: 'Finished, waiting for the next landing' },
   { key: 'landing', place: 'Landing', name: 'Landing', one: 'landing', about: 'Put together with other tasks and checked as a whole' },
-  { key: 'accept', place: 'To accept', name: 'To accept', one: 'landed, waiting to be accepted', about: 'Waiting for a last yes' },
-  { key: 'done', place: 'Done', name: 'Done', one: 'done', about: 'Finished and accepted' },
+  { key: 'accept', place: stageName('ACCEPTANCE'), name: stageName('ACCEPTANCE'), one: 'landed, waiting to be accepted', about: 'Waiting for a last yes' },
+  { key: 'done', place: stageName('DONE'), name: stageName('DONE'), one: 'done', about: 'Finished and accepted' },
   { key: 'version', place: null, name: 'Versions', one: 'out in a version', about: 'What is done goes out in a new version' },
 ];
 const ORDER = STATIONS.map((s) => s.key), KEY = new Map(STATIONS.map((s) => [s.place, s.key]));
@@ -129,7 +130,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   if (!p?.runs || !p.tasks || !record || !finished) return null;
   const last = new Map(moves(record, -Infinity, t).map((m) => [m.task, m])), runs = new Map();
   for (const run of runsOf(p).sort((a, b) => Boolean(a.stopped) - Boolean(b.stopped))) if (run.task && !runs.has(run.task)) runs.set(run.task, run);
-  // When a task came to its station. Inside the page's Build no record says when it went to its review or back from it.
+  // When a task came to its station. Inside the page's Build and review no record says when it went to its review or back from it.
   const sinceOf = (task, place, station, kind) => {
     const move = last.get(task.id), info = record.tasks[task.id];
     if (station === 'review' || kind === 'repair') return null;
@@ -138,7 +139,7 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   };
   const tasks = stations(p).flatMap(({ name: place, tasks: here }) => (here ?? []).map((task) => {
     const run = runs.get(task.id), kind = run && !WORK[run.workflow] && run.step ? workOf(run).kind : null;
-    const station = place !== 'Build' ? KEY.get(place) : (kind ? STANDS[kind] : task.stage === 'REVIEW' ? 'review' : 'build');
+    const station = place !== BUILD_AND_REVIEW ? KEY.get(place) : (kind ? STANDS[kind] : task.stage === 'REVIEW' ? 'review' : 'build');
     return {
       id: `task:${task.id}`, key: task.id, title: task.title ?? '', station, stage: task.stage ?? null, priority: PRIORITIES.includes(task.priority) ? task.priority : null,
       holder: task.holder ? String(task.holder) : null, agent: run ? `agent:${run.id}` : null, since: sinceOf(task, place, station, kind), stopped: Boolean(run?.stopped),
@@ -256,7 +257,7 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
   for (const t of b.tasks) {
     const old = open.get(t.key), from = old?.station ?? (fresh.some((e) => e.step === 'reopen' && e.task === t.key) ? 'done' : null);
     if (!from) add('new', t.id, t.station, 'plain', `${t.key} is new: ${stationOf(t.station).one}`, { task: t.key, to: t.station });
-    // Building or Review is what the run of a task says: where the run is only gone, the task went nowhere.
+    // Build or Review is what the run of a task says: where the run is only gone, the task went nowhere.
     else if (from !== t.station && (t.agent || t.stage !== old?.stage || from === 'landing' || t.station === 'landing')) move(t.key, from, t.station);
   }
   // The list of tasks and the records are read at different times: a task has ended once it is on record and off the list.

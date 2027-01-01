@@ -12,6 +12,7 @@ import { journals, launchIntegrate, protectedTarget } from '../src/integrate.mjs
 import { writeFile, writeJson } from '../src/util.mjs';
 import { fixtures, git } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const COORD = 'claude:coord', CLAIMANT = 'codex:w1';
 // What the person must be told: the branch, the key, the correction of the task's integration and the route.
@@ -38,7 +39,9 @@ function claimedProject() {
   const build = () => preflightRun(project, 'hornbook-task', '', { task: 'DH-1', actor: CLAIMANT, noWorktree: true });
   // Just enough of a release and two one-node workflows for `hb run --preflight` to read; no model step is involved.
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
+  sealRelease(path.join(project, '.harness/releases/rel'));
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
+  saveSetup(project);
   for (const wf of ['hornbook-groom', 'hornbook-task']) writeFile(path.join(project, `.archon/workflows/hornbook/${wf}/${wf}.yaml`), `name: ${wf}\nnodes:\n  - id: gather\n    bash: echo hi\n`);
   const env = { ...process.env, HB_HOME: path.join(root, 'home') };
   const report = (workflow) => preflightReport(project, workflow, { task: 'DH-1', actor: workflow === 'hornbook-groom' ? COORD : CLAIMANT, claimed: workflow === 'hornbook-groom', noWorktree: workflow === 'hornbook-task', env });
@@ -130,6 +133,7 @@ function launchProject() {
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
   fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/hornbook/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
+  sealRelease(path.join(dir, '.harness/releases/rel'));
   const head = 'b'.repeat(40);
   const show = { ledger: 'c'.repeat(40), id: 'DH-9', version: 'v1', meta: { coordinator: COORD, po: 'human:robert', integration: 'main' },
     derived: { stage: 'VERIFY', claim: { baseline: target }, released: null, batchBaseline: target, reviewedHead: head, inputs: { taskBranch: head } } };

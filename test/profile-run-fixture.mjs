@@ -5,6 +5,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, writeFile, writeJson } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
@@ -41,6 +42,7 @@ function project({ runtime = 'profile-selection', capable = true, workflow = 'de
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   const archon = { provider: 'claude', effort: 'high', models: { [workflow]: { plan: SUB_MODEL } } };
   writeJson(path.join(rel, 'release.json'), { id, gates: { [workflow]: ['final-gate'] }, sessions: { [workflow]: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
+  sealRelease(rel);
   writeJson(path.join(p, '.harness/active.json'), { release: id });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   // The conventional installed tree a launch and preflight read for the workflow's shape, plus a model-free workflow.

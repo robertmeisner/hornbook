@@ -11,6 +11,8 @@ import { compiled, isCompiledUrl, startEnv } from '../src/identity.mjs';
 import { hbShimDir } from '../src/node-env.mjs';
 import { startsScript } from '../src/bench.mjs';
 import { checkExecution } from '../src/integrate.mjs';
+import { releasePath } from '../src/project.mjs';
+import { writeRelease } from './release-fixture.mjs';
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'compiled-hb-'));
 const hbFile = path.join(import.meta.dirname, '..', 'bin', 'hb.mjs');
@@ -146,6 +148,7 @@ test('the execution contract names the node on PATH, which runs the gate and the
   fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho v99.1.2\n', { mode: 0o755 });
   const project = path.join(root, 'project');
   fs.mkdirSync(project);
+  writeRelease(releasePath(project, 'r1'));
   const contract = { node: 'v99.1.2', platform: process.platform, arch: process.arch, limitSeconds: 3600 };
   const saved = process.env.PATH, versions = Object.getOwnPropertyDescriptor(process, 'versions');
   const { bun, ...node } = process.versions;

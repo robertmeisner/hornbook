@@ -44,11 +44,16 @@ export function findBrowser({ env = process.env, variable = 'HB_UI_BROWSER', hom
 
 // Chrome makes a folder and a socket in it under TMPDIR, and where that path is over the 107 bytes Linux allows a socket the
 // full browser ends with SIGABRT (DH-3180). Returns a short folder for a browser whose path would be, counted with the longest
-// name, that of Chrome for Testing; null where the given one does or no short one can be made.
+// name, that of Chrome for Testing; null where the given one does or no short one can be made. The browser uses TMPDIR as it is
+// written, so `..` and repeated slashes count too. The folder names its maker as markTempOwner() in src/util.mjs does, for hb clean.
 function shortTemp(env) {
-  const socket = path.join(env.TMPDIR || '/tmp', '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
+  const socket = `${env.TMPDIR || '/tmp'}/.com.google.Chrome.for.Testing.XXXXXX/SingletonSocket`;
   if (process.platform !== 'linux' || Buffer.byteLength(socket) <= 107) return null;
-  try { return fs.mkdtempSync('/tmp/hb-browser-'); } catch { return null; }
+  let dir;
+  try { dir = fs.mkdtempSync('/tmp/hb-browser-'); } catch { return null; }
+  // Without a record hb clean goes by the folder's age alone.
+  try { fs.writeFileSync(path.join(dir, 'owner.json'), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`); } catch {}
+  return dir;
 }
 
 // Starts the browser with a fresh profile folder made under `profileIn` and returns { pid, profile, send, on, close,
@@ -56,7 +61,8 @@ function shortTemp(env) {
 // hanging; `ended` resolves when it exits.
 // close waits `helperMs` for the browser's helpers after the browser itself has ended. `software3d` lets pages draw 3D
 // (WebGL) on the processor, for who asks for it; without it a page gets no 3D at all. `env` is the browser's environment;
-// a TMPDIR too long for the browser's socket is replaced by a short folder, which close removes with the profile.
+// a TMPDIR too long for the browser's socket is replaced by a short folder, which close removes with the profile. It goes also
+// when this process ends without close; one that a signal ends leaves it to hb clean (src/clean-browser-folders.mjs).
 export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'hb-ui-inspect-profile-', commandMs = 30000, helperMs = 5000, software3d = false,
   isolateSites = false, env = process.env } = {}) {
   const profile = fs.mkdtempSync(path.join(profileIn, prefix));
@@ -86,8 +92,11 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
     failAll(exited);
   });
   child.on('error', (e) => { exited = e; failAll(e); });
-  // A crash of this process still ends the browser it started.
-  const onExit = () => { if (!exited) try { process.kill(child.pid, 'SIGKILL'); } catch {} };
+  // A crash of this process still ends the browser it started and removes its short folder.
+  const onExit = () => {
+    if (!exited) try { process.kill(child.pid, 'SIGKILL'); } catch {}
+    if (temp) try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10 }); } catch {}
+  };
   process.on('exit', onExit);
   let buffer = Buffer.alloc(0);
   child.stdio[4].on('data', (chunk) => {

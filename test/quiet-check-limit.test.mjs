@@ -23,6 +23,7 @@ import { fixture as integrateFixture, integrate, journal, journalFiles, originMa
 import { fixture as laneFixture } from './lane-fixture.mjs';
 import { startTimeOf } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const SILENT = 1.5, STOOD = `stood still for ${SILENT} s`;
 const ROOT = path.dirname(import.meta.dirname), GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -140,12 +141,13 @@ describe('in a build', { concurrency: 4 }, () => {
   });
 
   // The list of processes is what can fail or hang, so a stand-in takes the place of the program that gives it.
-  for (const [how, code, said] of [
+  // Only the one that never answers gets a short limit: a slow start of the other would read as no answer.
+  for (const [how, code, said, limit] of [
     ['fails', 'process.exit(3)', /exit 3/],
-    ['does not answer', 'setTimeout(() => {}, 60000)', /no answer within 0\.5 s/],
+    ['does not answer', 'setTimeout(() => {}, 60000)', /no answer within 0\.5 s/, { HB_TEST_QUIET_LIMIT_MS: '500' }],
   ]) {
     test(`a process list that ${how} keeps no check from being ended, and the picture says so in one line`, async () => {
-      const g = await gateRun('hang', { seconds: 60, quiet: SILENT }, { HB_TEST_QUIET_LIST: JSON.stringify([process.execPath, '-e', code]), HB_TEST_QUIET_LIMIT_MS: '500' });
+      const g = await gateRun('hang', { seconds: 60, quiet: SILENT }, { HB_TEST_QUIET_LIST: JSON.stringify([process.execPath, '-e', code]), ...limit });
       assert.equal(g.entry.reason, STOOD, `${JSON.stringify(g.entry)}\n${g.text}`);
       const picture = fs.readFileSync(g.entry.quiet.picture, 'utf8'), lines = picture.split('\n').filter((l) => /^processes: not read/.test(l));
       assert.equal(lines.length, 1, picture);
@@ -168,6 +170,7 @@ test('a lane check that stands still is ended, and the landing says so everywher
   write(path.join(shared, 'checks.json'), full);
   write(path.join(shared, 'check-tiers.json'), { full, singleTest: [process.execPath, script, 'single', dir, '{test}'] });
   write(path.join(shared, 'check-limit.json'), { seconds: 60, quiet: { test: SILENT } });
+  sealRelease(rel);
   Object.assign(process.env, { HB_TEST_PROC_ROOT: proc, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-quiet-lane-')), HB_HEAVY_CHECKS: '1' });
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));

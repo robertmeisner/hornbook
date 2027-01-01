@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openBrowser, withPage } from './browser.mjs';
-import { LONGEST, Missing, STILL_MS, listen, notFound, serve, still } from './first-look-page.mjs';
+import { COMMAND_MS, LONGEST, Missing, STILL_MS, listen, notFound, serve, still } from './first-look-page.mjs';
 
 export const PICTURE = /\.(?:svg|png|jpe?g|webp|avif|bmp|gif)$/i;
 // What every model takes as it is.
@@ -72,7 +72,7 @@ export async function drawPicture({ file, copy, root, seen, env, open, browserFo
   fs.writeFileSync(path.join(copy, empty), '<!doctype html>');
   const server = await serve(copy, file);
   try {
-    const browser = await open(() => openBrowser(binary, { profileIn: root, prefix: 'browser-', software3d: true, env }));
+    const browser = await open(() => openBrowser(binary, { profileIn: root, prefix: 'browser-', commandMs: COMMAND_MS, software3d: true, env }));
     const heard = listen(browser, server.origin);
     return await withPage(browser, `${server.origin}/${empty}`, { width: 1440 }, async ({ sessionId, evaluate }) => {
       const size = drawing && !SIZED.test(fs.readFileSync(file, 'utf8')) ? [1440, 900] : null;

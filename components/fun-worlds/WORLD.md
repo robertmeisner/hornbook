@@ -400,7 +400,7 @@ Name all of these, so that people find in every world the same things:
 
 The stage does the rest. It writes the words, chooses who gets a label when there is not room for all, and keeps labels off each other and off the parts of the page. It also keeps them calm:
 
-- When more than five tasks are in work at one station, its label speaks for all of them, for example "Building 11 · 11 agents", until the eye is near.
+- When more than five tasks are in work at one station, its label speaks for all of them, for example "Build 11 · 11 agents", until the eye is near.
 - Three or more stopped agents at one station share one red label, for example "4 agents stopped". A click on it opens their list.
 - One thing that waits for the person says what to do and its name, for example "1 for you · Accept: Opening hours on the start page". On a phone it says the task's number in
   place of the name. Several say how many they are.

@@ -16,6 +16,7 @@ import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retr
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -312,6 +313,7 @@ function archonProject(name, provider, model) {
     id: 'rel-B', archon: { provider, model, effort: 'high' },
     tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
+  sealRelease(path.join(state, 'releases', 'rel-B'));
   const dir = path.join(project, '.archon/workflows/hornbook', name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${name}.yaml`), `name: ${name}\nprovider: ${provider}\nmodel: ${model}\nnodes:\n  - id: implement\n    prompt: do it\n`);
@@ -360,6 +362,7 @@ test('build preparation and the pump distinguish an explicit Claude subscription
       const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
       release.archon.provider = 'codex';
       fs.writeFileSync(releaseFile, JSON.stringify(release));
+      sealRelease(path.dirname(releaseFile));
       const prepared = await prepareRun(project, 'demo', '', options);
       assert.deepEqual(prepared.where, ['--no-worktree']);
       assert.equal(prepared.billing, 'charged', 'existing accounting is unchanged');

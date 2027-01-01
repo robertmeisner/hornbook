@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NAV_ORDER, details, escapeHtml as escape, howLink, manualHref, panel } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { slug } from './ui-documents.mjs';
 import { MANUAL_DIR } from './ui-manual.mjs';
 import { printedArg } from './project.mjs';
@@ -46,6 +47,9 @@ function titleId(page) {
     return undefined;
   }
 }
+
+// A step of the backlog: its plain name, and the one commands use beside it.
+const stageLine = (stage) => `<strong>${stageName(stage)}</strong> (${stage})`;
 
 // One card per view: its icon and label linking the view, its help text, and its manual page when it declares one.
 function viewCard(key, view) {
@@ -100,17 +104,17 @@ ${panel('Project selection and links', `<p>Choose a project in the Project dropd
 ${projects.some((p) => p.remote) ? panel('A project opened by its address', remoteGuide, 'help-box') : ''}
 ${panel('How to read the backlog', `<p>Each stage column of Tasks is a step; a task moves from left to right as it is prepared, built and checked:</p>
 <ul>
-<li><strong>IDEA</strong> — a wish, not yet shaped or agreed.</li>
-<li><strong>REFINING</strong> — being turned into a clear, testable task.</li>
-<li><strong>READY</strong> — approved; a builder can claim it.</li>
-<li><strong>IMPLEMENTING</strong> — the change is being built on its own branch.</li>
-<li><strong>REVIEW</strong> — a reviewer checks the change against the task.</li>
-<li><strong>VERIFY</strong> — the integrated result is checked and verified.</li>
-<li><strong>ACCEPTANCE</strong> — waiting for the owner's decision.</li>
-<li><strong>DONE</strong> — accepted and finished.</li>
+<li>${stageLine('IDEA')} — a wish, not yet shaped or agreed.</li>
+<li>${stageLine('REFINING')} — being turned into a clear, testable task.</li>
+<li>${stageLine('READY')} — approved; a builder can claim it.</li>
+<li>${stageLine('IMPLEMENTING')} — the change is being built on its own branch.</li>
+<li>${stageLine('REVIEW')} — a reviewer checks the change against the task.</li>
+<li>${stageLine('VERIFY')} — built and reviewed; it lands in the project next, and the landed result is checked.</li>
+<li>${stageLine('ACCEPTANCE')} — waiting for the owner's decision.</li>
+<li>${stageLine('DONE')} — accepted and finished.</li>
 </ul>
 `, 'help-box')}
-${panel('Who decides what', `<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as READY and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
+${panel('Who decides what', `<p>The <strong>owner</strong> sets scope, spend and publication. The <strong>product owner</strong> approves a task as ${stageName('READY')} and accepts the result where the owner delegates it. The <strong>coordinator</strong> runs the workflow. The <strong>implementer</strong> builds the change, and the <strong>reviewer</strong> checks it. Decisions happen in chat, not on this page.</p>
 `, 'help-box')}
 ${panel('When something looks wrong or stale', `<p>The page is read-only: it reads each project's ledger revision once, in the background, and answers from memory; long lists continue on further pages. Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering, but only while somebody looks: a project no page was asked for in the last five minutes is not read, and its next page starts that reading at once. Until it is done, the top bar says how old the shown backlog is, such as <strong>Backlog 12 h old</strong>; the mark goes when the page shows the new state. A task newer than the page's revision says so and reloads itself. Metrics and Setup keep what they first read. To read everything again, stop the page with the Turn off button in the sidebar footer (or Ctrl+C where it runs) and run it again; Turn off stops only the page and its reads, while builds, the pump, hb monitor and the Archon console keep running:</p>
 <p><code>${escape(command)}</code></p>

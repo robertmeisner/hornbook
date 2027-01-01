@@ -2,7 +2,7 @@
 export const legend = [
   {
     sign: '≈',
-    means: 'The river is the way of the work: ideas, refining, ready, building, review, waiting to land. A pile of paper is a jam.',
+    means: 'The river is the way of the work: idea, refinement, ready, build, review, waiting to land. A pile of paper is a jam.',
   },
   {
     sign: '△',

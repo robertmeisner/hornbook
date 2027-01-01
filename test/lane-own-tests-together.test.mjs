@@ -16,6 +16,7 @@ import { ADMITTED_ENV, CUSTODY_ENV, heavyWorkers, WORKERS_ENV } from '../compone
 import { checksRun, fixture } from './lane-fixture.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // Without a slot no worker budget applies, so the peak does not depend on this computer's cores.
 process.env.HB_HEAVY_CHECKS = '0';
@@ -93,6 +94,7 @@ function lane(opts, modes = {}, socket = '') {
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({
     quick: { test: counter('quick') }, full, afterFix: { test: counter('afterfix') }, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'],
   }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return p;
@@ -183,6 +185,7 @@ test('a file at its time limit is unknown, nothing it or another file started is
   const p = lane(FOUR, { a: 'late', b: 'leaves' });
   // The limit holds for the lane's later checks too (DH-2693), but without the ready file it starts only after a minute.
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: 10 }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const checked = checkWith(p, { HB_TEST_READY_FILE: path.join(p.root, 'ready') });
   const text = checked.lines.join('\n');
   assert.ok(checked.lines.some((l) => l.startsWith(`own test file ${file('a')} (DH-1): unknown, exit none `)), text);

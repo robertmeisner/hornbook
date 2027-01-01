@@ -340,7 +340,7 @@ test('rows: each active entry is one closed row whose summary shows the short ti
   assert.match(all.O6.summary, /<span class="opt-status">retired<\/span>/);
   assert.match(plain(all.O1.summary), /Next check 2026-12-14/);
   assert.match(plain(all.O4.summary), /Overdue since 2026-10-15/);
-  assert.match(all.O1.summary, /href="\/p\/shop\/task\/DH-12">DH-12<\/a> DONE/);
+  assert.match(all.O1.summary, /href="\/p\/shop\/task\/DH-12">DH-12<\/a> Done/);
 });
 
 test('groups: rows sit under result headings in that order, an empty group is left out, and a flagged entry is first in its group', (t) => {
@@ -659,14 +659,14 @@ test('each row links its unique option and rule tasks with their stage, independ
   const all = rows(log);
   assert.deepEqual(Object.keys(all), entries.map(e => e.id).reverse());
   assert.match(all.O1.summary, /Unclear/);
-  assert.match(all.O5.summary, /REVIEW · PAUSED/);
+  assert.match(all.O5.summary, /Review · PAUSED/);
   assert.match(all.O10.summary, /DH-99 · Missing task/);
   assert.doesNotMatch(all.O10.summary, /href="[^"]*DH-99/);
   assert.match(all.O12.summary, /No linked task/);
   assert.doesNotMatch(all.O12.summary, /task-link/);
   assert.match(all.O12.body, /href="\/p\/shop\/task\/DH-1"/);
   assert.match(all.O13.summary, /&lt;faster&gt; x{300}/);
-  assert.deepEqual([...all.O13.summary.matchAll(/href="\/p\/shop\/task\/(DH-\d+)">[^<]+<\/a> (\w+)/g)].map(m => m.slice(1)), [['DH-1','DONE'],['DH-3','IMPLEMENTING']]);
+  assert.deepEqual([...all.O13.summary.matchAll(/href="\/p\/shop\/task\/(DH-\d+)">[^<]+<\/a> (\w+)/g)].map(m => m.slice(1)), [['DH-1','Done'],['DH-3','Build']]);
   assert.match(all.O13.body, /Use DH-3 with DH-1/);
   assert.match(log, /Unclear <strong>14<\/strong>/);
   assert.match(log, /All <strong>14<\/strong>/);

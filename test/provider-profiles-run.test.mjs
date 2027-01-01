@@ -20,6 +20,7 @@ import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolv
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { removeFolder } from './remove-folder.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const RUN = 'run-profile';
 const START = '0123456789abcdef0123456789abcdef01234567';
@@ -88,6 +89,7 @@ test('profile account: the run environment carries the selected account, never t
   sub.variants.demo = hashFile(file);
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   writeJson(path.join(rel, 'release.json'), { ...readJson(path.join(rel, 'release.json')), providerProfiles: roster });
+  sealRelease(rel);
   withEnv({ HOME: root, USERPROFILE: root, CODEX_HOME: ambient, CODEX_SQLITE_HOME: undefined });
   const options = { noWorktree: true, profile: sub.id };
   const launch = prepareRun(p, 'demo', '', options);
@@ -131,6 +133,7 @@ function addSavedCommand({ p, rel, roster }) {
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   const release = { ...readJson(path.join(rel, 'release.json')), providerProfiles: roster };
   writeJson(path.join(rel, 'release.json'), release);
+  sealRelease(rel);
   writeFile(path.join(p, '.archon/workflows/hornbook/saved/saved.yaml'), text);
   return release;
 }

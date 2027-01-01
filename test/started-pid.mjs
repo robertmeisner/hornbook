@@ -31,6 +31,17 @@ export function startTimeOf(pid) {
   return stat && !stat.zombie ? stat.startTime : null;
 }
 
+// Whether the process that recorded this time about itself still runs: a system may give its number to another program
+// within seconds. The time is read only when the number answers, because on Windows each read starts PowerShell. A number
+// this user may not signal is not a process the test started. Without both times the number alone decides, so a failed
+// read never passes for an ended process.
+export function stillRuns(pid, recorded) {
+  const answers = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  if (!answers()) return false;
+  const now = startTimeOf(pid);
+  return now && recorded ? now === recorded : answers();
+}
+
 // Ends the process the recorded time still names, and nothing when it does not. A stand-in process object follows the
 // live process, so endTree's bounded waits end with it; a successful return means the stop was attempted, not that every
 // process has exited. On Linux this reaches the recorded process, its linked descendants, and its group only if it leads that group.

@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.896 b8ca98e1eb352514f7ec641848ad4ba3b9d8a51c87120b6b097a913fd3c512b2
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.902 51e300cda48c7a6e518bf2d2ef97d74e12320f3dc05b2b6e7d847d25b0c07b7e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs jev-ready "$ARTIFACTS_DIR"
@@ -415,6 +415,7 @@ nodes:
   - id: first-look-r1
     # hb:about Shows a finished page, picture, video or output to an agent that knows nothing of the project, if the task asks. At most three minutes beside the review, five for a video; it never fails the run.
     # hb:lane Reviewer
+    # hb:agent
     depends_on: [review-head-r1]
     mutates_checkout: false
     bash: |
@@ -882,6 +883,7 @@ nodes:
   - id: first-look-r2
     # hb:about Shows a finished page, picture, video or output to an agent that knows nothing of the project, if the task asks. At most three minutes beside the review, five for a video; it never fails the run.
     # hb:lane Reviewer
+    # hb:agent
     depends_on: [review-head-r2]
     mutates_checkout: false
     bash: |
@@ -1350,6 +1352,7 @@ nodes:
   - id: first-look-r3
     # hb:about Shows a finished page, picture, video or output to an agent that knows nothing of the project, if the task asks. At most three minutes beside the review, five for a video; it never fails the run.
     # hb:lane Reviewer
+    # hb:agent
     depends_on: [review-head-r3]
     mutates_checkout: false
     bash: |
@@ -1821,7 +1824,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.896 b8ca98e1eb352514f7ec641848ad4ba3b9d8a51c87120b6b097a913fd3c512b2
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.902 51e300cda48c7a6e518bf2d2ef97d74e12320f3dc05b2b6e7d847d25b0c07b7e
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

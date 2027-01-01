@@ -8,6 +8,7 @@ import { sha256, writeFile, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const plat = `${process.platform}-${process.arch}`;
@@ -34,6 +35,7 @@ function world() {
   // Built by this hb, as hb apply records it, so hb's release check stays silent.
   writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), release);
+  sealRelease(path.join(project, `.harness/releases/${RELEASE}`));
   const zeta = path.join(home, '.dev-harness/tools/zeta/0.1.0/zeta');
   fs.mkdirSync(path.dirname(zeta), { recursive: true });
   fs.writeFileSync(zeta, 'already here');

@@ -83,6 +83,8 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   if ((holder.pid !== null && known.pid !== holder.pid) || ['ended', 'handoff'].includes(known.phase)) {
     return out('unavailable', `${who} holds the lock but has not written its status yet (the file is pump ${known.pid}'s)`);
   }
+  // DH-3197: a pump waiting to hand over (pump-handoff.mjs) completes no cycle on purpose, so its cycle's age says nothing.
+  if (known.phase === 'handoff-waiting') return out('idle', `waiting until ${known.deadline} to hand over to the new version: ${known.unmet}`);
   const interval = Number.isFinite(known.intervalMs) && known.intervalMs > 0 ? known.intervalMs : MINUTE;
   const since = known.lastCycleAt ?? known.startedAt;
   const cycleAge = age(since, now);

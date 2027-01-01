@@ -22,7 +22,7 @@ import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
 import { resumeText } from './reading.mjs';
-import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checkEvidenceRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify', 'repair-owed']);
@@ -342,8 +342,8 @@ export default {
       const wordless = type === 'grill' || (type === 'recheck' && data.subject === 'task') ? lostWords(model, t, data) : null;
       if (wordless) throw refuse(`${id} ${type}: ${wordless}; nothing recorded`);
       if (type === 'verify') {
-        const none = checksNoneDeclaration();
-        if (none) throw refuse(`${id}: ${checksNoneRefusal(none)}`);
+        const none = checkEvidenceRefusal();
+        if (none) throw refuse(`${id}: ${none}`);
         const heads = [...new Set(countedReceipts(model, id).valid.flatMap((r) => (r.coverage ?? []).map((c) => c.head)).filter(Boolean))];
         data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
         data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
@@ -377,8 +377,8 @@ export default {
       const changes = [];
       // A declared `checks: none` release has no check evidence to record, in a batch as in a single receipt.
       if ((batch.receipts ?? []).some((r) => r?.type === 'verify' || r?.type === 'direct')) {
-        const none = checksNoneDeclaration();
-        if (none) throw refuse(checksNoneRefusal(none));
+        const none = checkEvidenceRefusal();
+        if (none) throw refuse(none);
       }
       // A receipt belongs to one attempt of a run: legacy receipts without an attempt are attempt zero.
       const attemptOf = (r) => (Number.isSafeInteger(r?.attempt) && r.attempt > 0 ? r.attempt : 0);
@@ -699,8 +699,8 @@ export default {
       if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
       if (!opts.full && (status.claim || status.released)) throw refuse('select the fast lane before the task is claimed or implemented');
       if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
-      const none = checksNoneDeclaration();
-      if (none) throw refuse(checksNoneRefusal(none));
+      const none = checkEvidenceRefusal();
+      if (none) throw refuse(none);
       const signs = opts.attest === 'signs';
       if (signs) {
         if (!settings.auto) throw refuse('fast lane auto selection is off');

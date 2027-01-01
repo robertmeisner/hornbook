@@ -15,6 +15,7 @@ import { stillWorking, thresholdMs, withProgress } from '../src/progress.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -184,7 +185,9 @@ test('HB_STILL_WORKING_MS is a whole number of milliseconds, ten seconds when un
 // hb run hornbook-groom --task DH-1 --preflight reads the task and fetches origin's main, all against the local origin.
 const RELEASE = 'dev-harness-1.0.0';
 writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), { id: RELEASE, agents: [], skills: {}, components: {}, tools: {} });
+sealRelease(path.join(project, `.harness/releases/${RELEASE}`));
 writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
+saveSetup(project);
 writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
 writeFile(path.join(project, '.harness/bin/task.mjs'), "console.log(JSON.stringify({ id: 'DH-1', derived: { stage: 'IDEA' }, meta: { po: 'human:po', integration: 'main' }, size: { class: 'S' } }));\n");
 fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/\n.archon/\n');

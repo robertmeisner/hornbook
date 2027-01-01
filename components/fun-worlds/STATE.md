@@ -32,11 +32,11 @@ The ten stations, in their order:
 
 | Station | Its usual name | What happens there |
 | --- | --- | --- |
-| `idea` | Ideas | Written down, not yet refined |
-| `refine` | Refining | An agent writes the task out, others question it |
+| `idea` | Idea | Written down, not yet refined |
+| `refine` | Refinement | An agent writes the task out, others question it |
 | `ready` | Ready | Approved, waits for an agent |
-| `build` | Building | An agent works on it |
-| `review` | Review | Another agent looks at the work; a repair goes back to Building |
+| `build` | Build | An agent works on it |
+| `review` | Review | Another agent looks at the work; a repair goes back to Build |
 | `waiting` | Waiting to land | Finished, waits for the next landing |
 | `landing` | Landing | Put together with other tasks and checked as a whole |
 | `accept` | To accept | Part of the project, waits for a last yes |
@@ -84,7 +84,7 @@ The second column says what a fact can be:
 | `work` | number | How much goes on: 0 is nothing, 1 is a very full hour, 1.5 the most |
 | `sentence` | text | What goes on, in one breath |
 | `alarms` | list of [an alarm](#an-alarm) | What must be seen first, the worst first. Empty when all is well |
-| `trouble` | yes or no, or null | Whether something failed or stopped in one of the projects of the picture: an agent that stands still, a landing that failed, only while it is open, or a run that ended failed in the last ten minutes, which has no alarm. `null` in the past |
+| `trouble` | yes or no, or null | Whether something failed or stopped in one of the projects of the picture: an agent that stands still, a landing that failed, only while it is open, or, with no alarm of its own, a run that ended failed in the last ten minutes, unless its task was taken up again. `null` in the past |
 | `tasks` | list of [a task](#a-task) | Every open task, never a finished one |
 | `agents` | list of [an agent](#an-agent) | Every agent, also one that stopped |
 | `landing` | [the landing](#the-landing), or null | The landing that is going on |
@@ -140,7 +140,7 @@ Each thing that waits has an alarm of its own.
 | `task` | text, or null | The number of its task. A few agents have none |
 | `title` | text | The title of the task, or what the agent does |
 | `workflow` | `task`, `groom`, `conflict`, `recheck`, `selftest` | It works on a task, writes one out, merges work that collided, looks a second time, or tests the tools themselves |
-| `kind` | `draft`, `question`, `settle`, `build`, `review`, `repair`, `check`, `merge` | What it does right now. The first three belong to Refining |
+| `kind` | `draft`, `question`, `settle`, `build`, `review`, `repair`, `check`, `merge` | What it does right now. The first three belong to Refinement |
 | `station` | station | Where its task stands. An agent without a task stands at `version` |
 | `steps` | list of text | All steps of its work, in order |
 | `step` | number, or null | Which of them it is at, counted from 0 |

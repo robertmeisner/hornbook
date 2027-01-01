@@ -16,6 +16,7 @@ import { holdsForWorkflow, recordHolds } from '../src/route-hold.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, sha256, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const NOW = Date.parse('2026-12-14T09:00:00Z');
@@ -172,6 +173,7 @@ function profiledProject() {
   const roster = { runtime: 'profile-selection', failover: false, profiles };
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON }, archon: { provider: 'claude', effort: 'high', models: { demo: { plan: model } } }, providerProfiles: roster });
+  sealRelease(rel);
   writeJson(path.join(p, '.hornbook/active.json'), { release: 'test' });
   writeJson(path.join(p, '.hornbook/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant(model));

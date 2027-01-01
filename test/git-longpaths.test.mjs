@@ -56,10 +56,10 @@ test('the shared run environment carries the entry and the base view numbers its
   t.after(() => removeFolder(dir));
   spawnSync('git', ['init', '-q', dir], { windowsHide: true });
   spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', 'https://example.invalid/repo.git'], { windowsHide: true });
-  const runEnv = runGitEnv(dir, 'no-release', two, 'win32');
+  const runEnv = runGitEnv(dir, null, two, 'win32');
   assert.equal(runEnv.GIT_CONFIG_COUNT, '3');
   assert.equal(runEnv.GIT_CONFIG_KEY_2, 'core.longpaths');
-  assert.deepEqual(runGitEnv(dir, 'no-release', two, 'linux'), two);
+  assert.deepEqual(runGitEnv(dir, null, two, 'linux'), two);
   const view = workflowBaseView(dir, { fetchUrl: () => 'file:///private.git' }, 'main', null, runEnv);
   t.after(() => removeFolder(view.dir));
   const merged = { ...runEnv, ...view.env };

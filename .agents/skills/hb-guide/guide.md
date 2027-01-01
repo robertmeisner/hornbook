@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.896.
+Applies to builder 0.12.902.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title, the [how-it-works picture](assets/readme-how-it-works.svg) under "How a task gets done" and the [Live page of hb ui](../site/img/live-dark.webp) under "What you do". Each of the last two is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) drawing. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the features page (`hb guide features#how-work-moves`) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all four diagrams, the three wide ones and the narrow one; the [hero](assets/hero.png), the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository. A project holds this index with commands in their place: `hb guide <page>` prints a page of the guide, from the hb you call.
 
@@ -270,6 +270,7 @@ The guide is this index and the topic pages. `hb guide <page>` prints a page, `h
   - Workflow storage across drives (`hb guide run-records#workflow-storage-across-drives`)
   - Workflow copies of finished runs (`hb guide run-records#workflow-copies-of-finished-runs`)
   - Message folders that runs left behind (`hb guide run-records#message-folders-that-runs-left-behind`)
+  - Browser folders that stopped commands left behind (`hb guide run-records#browser-folders-that-stopped-commands-left-behind`)
   - Old engine folders and programs (`hb guide run-records#old-engine-folders-and-programs`)
   - When the journal blocks work (`hb guide run-records#when-the-journal-blocks-work`)
     - Review a gap without changing history (`hb guide run-records#review-a-gap-without-changing-history`)
@@ -684,6 +685,7 @@ The guide is this index and the topic pages. `hb guide <page>` prints a page, `h
   - Reviewing it (`hb guide results-outside-git#reviewing-it`)
   - Accepting it (`hb guide results-outside-git#accepting-it`)
   - Handing it over (`hb guide results-outside-git#handing-it-over`)
+  - Checking that you can still change it (`hb guide results-outside-git#checking-that-you-can-still-change-it`)
   - Limits (`hb guide results-outside-git#limits`)
 
 ## Subscription quota
@@ -714,7 +716,7 @@ Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to se
 ## Where to read more
 
 - [README](../README.md): introduction and quickstart; [command reference](readme-reference.md): the longer routes.
-- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `releases/` in the project’s active state folder (keep it for review), then run `hb sync`, which rebuilds the release from the project's lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `releases/` in the project’s active state folder (keep it for review), then run `hb sync`, which brings the release back as the project's Git history holds it, or else rebuilds it from the lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
 - `hb guide <page>` or `hb guide <page>#<section>` prints a page of this guide, or one section of it, from the hb you call. A project holds only the index, not the pages; one line on stderr says when another hb built the project's release ([the full description](readme-reference.md)).
 - [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.

@@ -14,7 +14,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checkEvidenceRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
 import { retypeTask } from '../lib/task-args.mjs';
 import { laneHolding, ordinaryPumpLane, reachedOrigin, takenBackWays } from '../lib/pump-landing.mjs';
 
@@ -596,15 +596,15 @@ export default {
     const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] [--repo <sibling checkout> --branch <branch>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
     if (opts.preflight) {
       if (!opts._.length || ['range', 'from', 'implementer', 'checks', 'channel', 'repo', 'branch'].some((k) => opts[k] !== undefined)) throw new Error('usage: direct --preflight <id>... --as <who would record it>; it takes no range, checks or channel');
-      const undeclared = checksNoneDeclaration();
-      if (undeclared) throw refuse(checksNoneRefusal(undeclared));
+      const refused = checkEvidenceRefusal();
+      if (refused) throw refuse(refused);
       return directPreflight(opts, actor);
     }
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
       || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined
       || ((opts.repo !== undefined || opts.branch !== undefined) && (opts.range === undefined || !String(opts.repo ?? '').trim() || !String(opts.branch ?? '').trim()))) throw new Error(usage);
-    const none = checksNoneDeclaration();
-    if (none) throw refuse(checksNoneRefusal(none));
+    const none = checkEvidenceRefusal();
+    if (none) throw refuse(none);
     if (opts.range !== undefined && !opts.implementer) throw refuse(`${opts._[0]}: no implementer named; give --implementer <actor>[,<actor>], whoever built the change`);
     if (!Array.isArray(call.live)) throw refuse('direct needs the tasks of the runs that have not ended, which hb task direct reads from Archon; run it as hb task direct, not through the script alone');
     const read = (file, what) => { try { return fs.readFileSync(path.resolve(call.cwd, file), 'utf8'); } catch (e) { throw refuse(`cannot read the ${what} file ${file}: ${e.message}`); } };
@@ -934,11 +934,12 @@ export default {
   },
 
   // Keep chosen text files with a task on the ledger (DH-1548), so a decision can cite evidence/<id>/<sha256> after the
-  // scratch copy is gone: add with --file (repeatable), list (read only), or print one file with --show <sha256>.
+  // scratch copy is gone: add with --file (repeatable), to one task or to several in one commit (DH-3186), list (read only), or
+  // print one file with --show <sha256>.
   evidence(opts) {
     const [id, ...extra] = opts._;
     const files = opts.file ?? [];
-    if (!id || extra.length || (files.length && opts.show !== undefined)) throw new Error('usage: evidence <id> --file <path> [--file <path>...] --as <actor> | evidence <id> [--json] | evidence <id> --show <sha256>');
+    if (!id || (extra.length && !files.length) || (files.length && opts.show !== undefined)) throw new Error('usage: evidence <id>... --file <path> [--file <path>...] --as <actor> | evidence <id> [--json] | evidence <id> --show <sha256>');
     if (!files.length) {
       const model = load(opts);
       task(model, id);
@@ -956,18 +957,28 @@ export default {
     const actor = makeActor(opts, call.env);
     // Every file is read and checked before the ledger is, so a refusal writes nothing and never quotes the content.
     const kept = readEvidence(files.map((f) => path.resolve(call.cwd, f)));
+    const ids = [...new Set(opts._)];
+    const several = ids.length > 1;
+    const listed = kept.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 }));
     const res = write(opts, actor, (model) => {
-      const t = task(model, id);
-      const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, t, 'owner', actor.id) ? 'owner' : null;
-      if (!role) throw refuse(`${actor.id} may not add evidence to ${id}; only the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}), the PO (${holderOf(model, t, 'po') || 'unset'}), the owner (${ownerHolder(model, t) || 'unset'}) or a delegate they recorded may`);
-      const listed = kept.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 }));
-      return {
-        message: `Keep evidence for ${id}`,
-        result: listed,
-        changes: [...kept.map((f) => [blobPath(id, f.sha256), f.text]), newReceipt('evidence', id, { files: listed }, actor, role)],
-      };
+      const problems = [];
+      const changes = [];
+      for (const one of ids) {
+        const t = several ? model.tasks.get(one) : task(model, one);
+        if (!t) { problems.push(`${one}: there is no such task${otherCase(model, one)}`); continue; }
+        const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, t, 'owner', actor.id) ? 'owner' : null;
+        if (!role) {
+          const may = `only the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}), the PO (${holderOf(model, t, 'po') || 'unset'}), the owner (${ownerHolder(model, t) || 'unset'}) or a delegate they recorded may`;
+          problems.push(several ? `${one}: ${actor.id} may not add evidence to it; ${may}` : `${actor.id} may not add evidence to ${one}; ${may}`);
+          continue;
+        }
+        changes.push(...kept.map((f) => [blobPath(one, f.sha256), f.text]), newReceipt('evidence', one, { files: listed }, actor, role));
+      }
+      if (problems.length) throw refuse(several ? `nothing recorded:\n  ${problems.join('\n  ')}` : problems[0]);
+      return { message: `Keep evidence for ${ids.join(', ')}`, result: listed, changes };
     });
-    const evidence = res.result.map((f) => ({ reference: blobPath(id, f.sha256), ...f }));
-    print(opts, { id, ledger: res.commit, evidence }, evidence.map((e) => `${e.reference} ${e.name} ${e.bytes} bytes`).join('\n'));
+    const tasks = ids.map((one) => ({ id: one, evidence: res.result.map((f) => ({ reference: blobPath(one, f.sha256), ...f })) }));
+    print(opts, several ? { ledger: res.commit, tasks } : { id, ledger: res.commit, evidence: tasks[0].evidence },
+      tasks.flatMap((t) => t.evidence.map((e) => `${e.reference} ${e.name} ${e.bytes} bytes`)).join('\n'));
   },
 };

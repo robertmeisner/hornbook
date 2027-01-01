@@ -17,6 +17,7 @@ import { preflightRun, readRunInput, releaseSourceWarnings } from '../src/run-pr
 import { checkTaskBranch } from '../src/task-branch.mjs';
 import { projectIo } from '../src/pump.mjs';
 import { fixtures, snapshot } from './backlog-helpers.mjs';
+import { sealRelease } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
@@ -32,6 +33,11 @@ const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
 after(() => removeFolder(TMP));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
+// The activation goes into the commit, as a set up project saves it.
+const activation = (dir, release) => {
+  fs.writeFileSync(path.join(dir, '.harness/active.json'), `${JSON.stringify({ release, history: [] })}\n`);
+  git(dir, 'add', '-f', '.harness/active.json');
+};
 
 // A linked node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
 const platform = `${process.platform}-${process.arch}`;
@@ -86,6 +92,7 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
   const settings = (provider, model) => settingsOnly && fs.writeFileSync(path.join(project, '.harness/settings.json'), JSON.stringify({ provider, model }));
   settings('claude', 'opus');
   ledger(project, 'rel-A');
+  activation(project, 'rel-A');
   const a = commit(project, 'release A');
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
   ledger(project, 'rel-B');
@@ -96,15 +103,16 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
     fs.writeFileSync(marker, 'x\n');
     git(project, 'add', '-f', `.harness/releases/${id}/marker.txt`);
   }
+  activation(project, 'rel-B');
   const b = commit(project, 'release B');
   git(project, 'push', '-q', 'origin', 'main');
   if (cut === 'b') git(project, 'push', '-q', 'origin', `${b}:refs/heads/${BRANCH}`);
-  fs.writeFileSync(path.join(project, '.harness/active.json'), `${JSON.stringify({ release: 'rel-B', history: [] })}\n`);
   // The active release names the stand-in Archon, so runWorkflow can spawn: its shim records the child environment.
   fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
     id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
+  sealRelease(path.join(project, '.harness/releases/rel-B'));
   const other = clone(root, remote, 'other');
   git(other, 'checkout', '-q', BRANCH);
   if (ownCommit) {
@@ -224,7 +232,7 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.equal(report.ok, false);
   assert.ok(report.lines.at(-1).includes(REFRESH) && report.lines.at(-1).endsWith(POINTER), report.lines.join('\n'));
   assert.equal(refreshCalls(project), 0);
-  assert.match(report.lines.join('\n'), /build source: origin\/hb\/task\/.*release rel-A .*activation unknown/);
+  assert.match(report.lines.join('\n'), /build source: origin\/hb\/task\/.*release rel-A \(verified ref\)/);
 });
 
 test('a stale task branch with its own commits gets only the merge route', () => {
@@ -567,7 +575,7 @@ test('matching releases pass with the task message, the task branch as base and 
   const output = report.lines.join('\n');
   assert.equal(report.ok, true, output);
   assert.ok(output.includes(`build source: origin/${BRANCH} at ${fx.b.slice(0, 10)}`), output);
-  assert.match(output, /build source: .*release rel-B .*activation unknown/);
+  assert.match(output, /build source: .*release rel-B \(verified ref\)/);
   assert.ok(output.includes(`target origin/main, claim baseline ${fx.a}`), output);
   // A named integration branch is returned as it is, and an absent one is refused.
   fx = setup({ integration: 'release' });
@@ -603,6 +611,7 @@ test('an unanswered coordinator stop refuses the managed rerun before Archon sta
     id: 'rel-B', archon: { provider: 'codex', model: 'gpt-6.1-sol' },
     tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
+  sealRelease(path.join(fx.project, '.harness/releases/rel-B'));
   const artifacts = path.join(fx.root, 'artifacts', 'prior');
   const version = 'f'.repeat(64);
   fs.mkdirSync(artifacts, { recursive: true });

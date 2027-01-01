@@ -103,6 +103,58 @@ hb store get <hash> ../handover/intro-film.mp4
 
 Send that file in your own way; hb uploads nothing. Give the hash with it, so the person who gets it can compare: `sha256sum` (Linux), `shasum -a 256` (macOS) or `Get-FileHash` (Windows) prints the same 64 characters for the same file.
 
+## Checking that you can still change it
+
+A finished film still opens when a script, a model or a helper it was made with got lost in a move, and you notice only when you want to change it. If you will want to go on editing a result, keep a short list of those files in Git, next to the text file that names the result. After a move one command tells whether they are all still there. hb does not find these files for you: the list is as complete as you make it. Nor does it copy them, so back them up in your own way.
+
+In this example the film was made in the folder `../work`, and the list is `results/intro-film.sources.json`:
+
+```json
+{
+  "result": { "name": "intro-film", "sha256": "<hash>" },
+  "files": [
+    { "role": "script", "folder": "work", "path": "scripts/cut.py", "sha256": "<hash of cut.py>" },
+    { "role": "helper", "folder": "work", "path": "lib/titles.py", "sha256": "<hash of titles.py>" }
+  ],
+  "rebuilt": "Kim rebuilt the film from these files; picture and sound were the same."
+}
+```
+
+- `name` is the alias of the result, and its `sha256` the hash from the text file.
+- `role` says in your own words what a file is for.
+- `folder` is a short name you choose for the folder the file belongs to. Where that folder lies on a computer is never written down, and the report does not print it either.
+- `path` leads to the file inside that folder, always written with `/`. Two entries may not lead to one file; names that differ only in upper and lower case, or in the way a computer stores an accented letter, count as one.
+- `sha256` is the file's hash, which the programs named under [Handing it over](#handing-it-over) print. Write `unknown` when you do not have it, never a guess.
+- `rebuilt` is optional: one line that says who made the result again from these files and what was tried. Leave it out when nobody did.
+
+Write each field once in its block. hb refuses a list in which one stands twice, because the files under the first would go unreported.
+
+Commit the list. Say the folder was then moved to `../archive/work`. Give each folder name its present place with a `--folder` of its own, as a full or a relative path. Many shells do not replace a `~` after `work=`, and hb then refuses it.
+
+```sh
+hb store sources results/intro-film.sources.json --folder work=../archive/work
+```
+
+```text
+result intro-film: whole
+script work/scripts/cut.py: unchanged
+helper work/lib/titles.py: unchanged
+rebuild: Kim rebuilt the film from these files; picture and sound were the same.
+```
+
+The command only reads. It ends with exit code 0 when the result is whole and every file is unchanged, else with 1. Had the helper been lost in the move, its line would read `helper work/lib/titles.py: missing`, and the other lines would stay as they are.
+
+| The report says | What it means | What to do |
+|---|---|---|
+| `whole` | The stored copy of the result has the content the list names. | Nothing. |
+| `damaged`, or `missing` for the result | The stored copy changed, or this clone has none. | Put the file into the store again, as under [Accepting it](#accepting-it). On another computer see [Limits](#limits). |
+| `unchanged` | The file is there with the content the list names. | Nothing. |
+| `changed` | A file is there with another content. | Find the version the result was made with. Change the hash in the list only when you know that the new content makes the same result. |
+| `missing` for a file | No file is there, or only a link that no longer leads to one. | Bring it back from the old place or a backup. |
+| `unknown` | The reason stands beside it: the hash was never recorded, the file cannot be read, or its folder got no `--folder`. | Settle the reason. Until then, do not count on the file. |
+
+The rebuild line repeats what the list says, or says that nobody tried. hb rebuilds nothing and cannot tell whether the text is true. A path that leads out of its folder, also through a link, is refused before any of the files is read.
+
 ## Limits
 
 - **hb does not stop a wrong acceptance.** `hb task accept` does not look at the file, so it does not refuse when the file has changed or is missing. The check before accepting is yours.

@@ -8,8 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import * as pumpModule from '../src/pump.mjs';
 import { spawnSync } from 'node:child_process';
-import { pump, pumpCycle, reexecPump } from '../src/pump.mjs';
-import { reexecContinuous } from '../src/pump-continuous.mjs';
+import { pump, pumpCycle } from '../src/pump.mjs';
+import { startSuccessor } from '../src/pump-handoff.mjs';
 import * as laneApi from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
@@ -57,7 +57,7 @@ function project({ stepBase, priorities = {}, verify = ['DH-1'], lane = null, ro
     status,
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
-    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
+    verifying: () => verify.map((id) => ({ id, reviewedHead: status(id).reviewedHead, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
     ...(conflicts && { conflicts }),
     // DH-1529: with `releaseOn` set the fake has the release io; each release answers the next of `releases` (an Error is
     // its refusal, a Promise is awaited), and once they are used up one release that activates hornbook-0.0.2.
@@ -435,8 +435,8 @@ test('a pump that re-executes on a new hb keeps --land, and a plain pump does no
     setImmediate(() => child.emit('spawn'));
     return child;
   };
-  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
-  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2 }, spawn);
   assert.deepEqual(argv.map((a) => a.includes('--land')), [true, false]);
 });
 
@@ -1089,10 +1089,10 @@ test('a pump that re-executes on a new hb passes --lane on, and a pump without i
     return child;
   };
   const after = (a) => (a.includes('--lane') ? a[a.indexOf('--lane') + 1] : null);
-  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true, lane: 12 }, spawn);
-  await reexecPump('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
-  await reexecContinuous('/p', { actor: PO, builds: 1, grooms: 1, land: true, lane: 7 }, spawn);
-  await reexecContinuous('/p', { actor: PO, builds: 1, grooms: 1, land: true }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true, lane: 12 }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, cycles: 2, land: true }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, land: true, lane: 7 }, spawn);
+  await startSuccessor('/p', { actor: PO, builds: 1, grooms: 1, land: true }, spawn);
   assert.deepEqual(argv.map(after), ['12', null, '7', null]);
   // pump() itself hands its --lane to the re-execution.
   const p = sized(undefined);

@@ -13,6 +13,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { flowCatalogue } from '../src/metrics-flow.mjs';
 import { statePath } from '../src/names.mjs';
 import { METRICS_VIEW, overviewHeadline, overviewTrend, readMetrics } from '../src/ui-metrics.mjs';
 
@@ -26,6 +27,7 @@ const CATALOGUE = {
   'step.tokens': { name: 'Step tokens', unit: 'tokens', source: 'run-record.json', definition: 'Tokens per step' },
   'step.usd': { name: 'USD by workflow step', definition: 'Cost of a step', unit: 'USD', source: 'run-record.json tokens.nodes', observed: 'step' },
   'flow.throughput': { name: 'Throughput', definition: 'Tasks finished', unit: 'tasks', source: 'pinned local ledger history', observed: 'task' },
+  'flow.stage_time': { name: 'Time by stage', definition: 'Time in a stage', unit: 'ms', source: 'pinned local ledger history', observed: 'task' },
   'reliability.incidents': { name: 'Run interruptions', definition: 'Interrupted runs', unit: 'incidents', source: 'runs.jsonl', observed: 'run' },
   'tools.calls': { name: 'Tool calls', definition: 'Tool calls', unit: 'calls', source: 'Archon event logs', observed: 'run' },
 };
@@ -230,13 +232,16 @@ test('the step selector offers the steps and models of the report, and a chosen 
 
 test('missing case: a measure absent or null in one window is named missing with its coverage, never zero', async (t) => {
   const reader = fakeReader(() => reportOf({
-    current: [row('quality.first_pass_builds', OPUS, null, { sourceCoverage: 'partial', eligibleCount: 6 }), row('reliability.incidents', OPUS, 0)],
+    current: [row('quality.first_pass_builds', OPUS, null, { sourceCoverage: 'partial', eligibleCount: 6 }), row('reliability.incidents', OPUS, 0),
+      row('flow.stage_time', OPUS, 60000, { dimensions: { stage: 'VERIFY', release: '<b>1</b>' } })],
     previous: [row('quality.first_pass_builds', OPUS, 0.75), row('flow.throughput', OPUS, 3)],
   }));
   await withPage(t, reader, async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
     const opus = section(body, OPUS);
     const cells = (name) => [...rowOf(opus, name).matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
+    // DH-3182: a stage by its plain name, and its own name on pointing and for a screen reader.
+    assert.equal(cells('Time by stage')[0], 'stage <span class="stage-name" title="VERIFY">Waiting to land<span class="sr-only"> (VERIFY)</span></span>, release &lt;b&gt;1&lt;/b&gt;');
     const [, nullNow, thereBefore] = cells('First-pass build rate');
     assert.match(nullNow, /<span class="gap">missing<\/span> <span class="meta">coverage partial, sample 0 of 6<\/span>/, 'a null value is named missing with its coverage and sample');
     assert.ok(!/<strong\b/.test(nullNow), 'a missing value is not shown as a number');
@@ -314,6 +319,11 @@ test('a long table shows five rows, whole-cohort first, says how many it holds a
     assert.match(opus, /showing 5 of 2000/);
     assert.match(opus, /<a href="\/p\/shop\/metrics\?cohort=[^"]+&amp;group=Cost">/);
   });
+});
+
+test('no explanation of a flow measure, shown on pointing at its name, holds a command\'s word for a stage', () => {
+  const held = Object.entries(flowCatalogue).filter(([, m]) => /\b(?:READY|VERIFY|ACCEPTANCE|REFINING|IMPLEMENTING|DONE)\b/.test(m.definition)).map(([id]) => id);
+  assert.deepEqual(held, []);
 });
 
 test('the whole-table link keeps the period and shows every row of that one table and no other cohort table', async (t) => {

@@ -79,6 +79,9 @@ export function guidanceHistory(a, b, history = []) {
   return unavailable(changes, 'Target release missing from activation history; read the current guide and available history.');
 }
 
+// The limits of both releases; no value for either when one is not whole and lacks them (src/release-whole.mjs).
+const bothLimits = (...dirs) => { try { return dirs.map(releaseLimits); } catch { return [{}, {}]; } };
+
 const LIMIT_KEYS = ['runUsd', 'runTokens', 'stepUsd', 'dayUsd', 'dayTokens'];
 
 // The changes that give agents more power or remove a safeguard, read from what each release records as data.
@@ -103,7 +106,7 @@ function securityChanges(a, b, releases, workflows, checks, text) {
   for (const line of changedLines(...policy)?.removed ?? policy[0].filter((line) => !policy[1].includes(line))) add('policy', line);
   for (const [key, command] of Object.entries(checks[0])) if (!(key in checks[1]) || (String(command ?? '').trim() && !String(checks[1][key] ?? '').trim())) add('check', key);
   if (releases[1].checks === 'none' && releases[0].checks !== 'none') add('check', 'checks: none');
-  const limits = [a, b].map(releaseLimits);
+  const limits = bothLimits(a, b);
   for (const key of LIMIT_KEYS) if (key in limits[0] && (!(key in limits[1]) || limits[1][key] > limits[0][key])) add('limit', key);
   for (const [file, status] of Object.entries(workflows)) {
     if (status === 'added') add('workflow', file);
@@ -138,7 +141,7 @@ export function diffReleases(a, b, history = []) {
     policy: text(a, 'policy.md') === text(b, 'policy.md') ? 'unchanged' : 'changed',
     workflows,
     checks: changed([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort(), checks),
-    limits: changed(Object.keys(DEFAULT_LIMITS), [a, b].map(releaseLimits)),
+    limits: changed(Object.keys(DEFAULT_LIMITS), bothLimits(a, b)),
     archon: changed(['provider', 'model', 'effort'], releases.map((r) => r.archon ?? {})),
   };
 }

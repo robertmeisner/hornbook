@@ -131,8 +131,13 @@ onEach('hb brief lists the tasks that wait for a yes with the command that gives
   assert.ok(text().includes(`hb task land-yes DH-2@${two} --as ${COORD}`), text());
   accepted(yes(p, back('DH-1')));
   assert.ok(text().includes(`hb task land-yes DH-1@${one} DH-2@${two} --as ${COORD}`), text());
+  // Without the setting there is no list; only the next step names the command, for the yes that was taken back (DH-3193).
   setting(p, undefined);
-  assert.doesNotMatch(text(), /land-yes/);
+  const named = () => text().split('\n').filter((l) => l.includes('land-yes'));
+  assert.equal(named().length, 1, text());
+  assert.match(named()[0], new RegExp(`^  next, for DH-1: .*hb task land-yes DH-1@${one} --as ${COORD}; DH-2 can land: .*hb lane prep DH-2,`));
+  accepted(yes(p, [`DH-1@${one}`]));
+  assert.deepEqual(named(), []);
 });
 
 function setting(p, landAfterYes) {

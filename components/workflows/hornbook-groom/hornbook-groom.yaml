@@ -1,5 +1,5 @@
 name: hornbook-groom
-# hb:about Turns a rough task into one clear enough to build, by having it written and then challenged by independent reviewers. A drafter writes it, two reviewers challenge it and a synthesizer merges their findings, for up to three rounds. The coordinator starts it with hb run hornbook-groom; it produces the refined task proposal and the findings and receipts the READY decision reads.
+# hb:about Turns a rough task into one clear enough to build, by having it written and then challenged by independent reviewers. A drafter writes it, two reviewers challenge it and a synthesizer merges their findings, for up to three rounds. The coordinator starts it with hb run hornbook-groom; it produces the refined task proposal and the findings and receipts needed to approve it as Ready.
 description: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
 provider: {{provider}}
 model: {{model}}

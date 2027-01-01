@@ -178,7 +178,7 @@ test('integration.allow needs one exact entry for the branch that names the acto
   }
 });
 
-test('the lock is exclusive, released on a throw, and taken over only from a process that has gone', async () => {
+test('the lock is exclusive, released on a throw, and taken over only from a process that has gone', async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-lock-')), 'locks/x.lock');
   assert.throws(() => withLock(file, () => { throw new Error('boom'); }), /boom/);
   assert.equal(fs.existsSync(file), false);
@@ -196,4 +196,18 @@ test('the lock is exclusive, released on a throw, and taken over only from a pro
   await new Promise((r) => child.on('exit', r));
   assert.equal(withLock(file, () => 3), 3);
   assert.equal(fs.existsSync(file), false);
+  // A full disk makes the file and then cannot write into it. Neither the lock nor the file that takes one over stays so,
+  // and a lock that is there already is left alone.
+  const gonePid = JSON.stringify({ pid: child.pid, host: os.hostname(), at: 'x' }), write = fs.writeFileSync;
+  for (const [what, held] of [['the lock', null], ['the file that takes a lock over', gonePid]]) {
+    if (held) fs.writeFileSync(file, held);
+    const full = t.mock.method(fs, 'writeFileSync', (to, text, options) => {
+      if (typeof to === 'string') write(to, '', options);
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    });
+    assert.throws(() => withLock(file, () => 1), /ENOSPC/, what);
+    full.mock.restore();
+    assert.deepEqual([fs.existsSync(`${file}.recover`), fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null], [false, held], what);
+    assert.equal(withLock(file, () => 4), 4, what);
+  }
 });

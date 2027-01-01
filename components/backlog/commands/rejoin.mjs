@@ -6,7 +6,7 @@ import { BRANCH, configEnv, git, gitEnv, setGitEnv, staleRefs } from '../lib/led
 import { compare } from '../lib/rejoin.mjs';
 import { makeActor } from '../lib/state.mjs';
 import { verifyHistory } from './setup.mjs';
-import { call, checksNoneDeclaration, checksNoneRefusal, coordinatorFor, roleFor, LEDGER_COMMIT, listedHeads, load, print, routeRef, write } from '../task.mjs';
+import { call, checkEvidenceRefusal, coordinatorFor, roleFor, LEDGER_COMMIT, listedHeads, load, print, routeRef, write } from '../task.mjs';
 
 // GIT_ALLOW_PROTOCOL overrides Git's config, so check the existing file policy first.
 function fileAllowed(env) {
@@ -98,9 +98,9 @@ export default {
       }
       if (![...shared.tasks.values()].some(t => coordinatorFor(shared, t, actor.id))) throw new Error('shared coordinator required');
       const plan = compare(base, source, shared, files, report, (t, role, id) => roleFor(shared, t, role, id));
-      const none = checksNoneDeclaration();
+      const none = checkEvidenceRefusal();
       if (none && [...plan.changes.values()].some(text => JSON.parse(text).type === 'verify'))
-        throw new Error(checksNoneRefusal(none));
+        throw new Error(none);
       if (report.blocked.length) {
         print(opts, report);
         throw new Error(report.blocked.join('; '));

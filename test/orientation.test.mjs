@@ -16,6 +16,7 @@ import { fixtures, importCommits, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { projectArg } from './project-arg.mjs';
 import { noHbPath } from './path-tools.mjs';
+import { writeRelease } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -187,7 +188,7 @@ test('the start check reads both ways of writing an option of a backlog command'
 
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
 function releasedProject(builder, activatedBy, { project, remote } = fixtures.ready()) {
-  fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });
+  writeRelease(path.join(project, '.harness/releases/fx-1.0.0'), {}, { agents: ['claude'], skills: {}, components: {}, tools: {}, archon: { provider: 'claude' } });
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', ...(builder && { builder }), ...(activatedBy && { activatedBy }) }));
   const files = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'fx-1.0.0', files, preexisting: {}, reused: {} }));
@@ -627,6 +628,7 @@ function longLivedBranch(builder) {
   const old = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-b', 'develop');
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-2.0.0', builder }));
+  writeRelease(path.join(project, '.harness/releases/fx-2.0.0'));
   git('commit', '-qam', 'release fx-2.0.0 on develop');
   const wt = path.join(tmp('wt'), 'w');
   git('worktree', 'add', '-q', '-b', 'topic', wt, old);
@@ -651,6 +653,22 @@ test("the checkout check names the main worktree branch separately from the defa
   assert.match(doctor.stdout, /^next: confirm the checkout update.*git merge refs\/heads\/develop/m);
   assert.doesNotMatch(doctor.stdout, /^next: hb upgrade --bump patch/m);
   assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
+});
+
+for (const [holds, builder, next] of [
+  ['holds the release', thisHb(), /^next: confirm the checkout update.*git merge refs\/heads\/develop/m],
+  ['lacks such a release', { version: '0.0.2', fingerprint: 'd'.repeat(64) }, /^next: workflowRemote routing refused: hb-private must have one fetch and one push destination/m],
+]) test(`with a private remote that has two push addresses, hb doctor says what a copy needs when the local integration branch ${holds}`, () => {
+  const { project, wt } = longLivedBranch(builder);
+  const remote = path.join(tmp('private'), 'p.git');
+  const git = gitIn(project);
+  git('init', '-q', '--bare', remote);
+  git('remote', 'add', 'hb-private', remote);
+  for (const url of [remote, git('remote', 'get-url', 'origin')]) git('remote', 'set-url', '--add', '--push', 'hb-private', url);
+  for (const dir of [project, wt]) fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
+  const { stdout, stderr } = hbIn(wt, noAgent())('doctor', '--all');
+  assert.match(stdout, /^remotes unavailable: .*hb-private must have one fetch and one push destination/m, stderr);
+  assert.match(stdout, next);
 });
 
 test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {

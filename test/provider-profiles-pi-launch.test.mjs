@@ -13,6 +13,7 @@ import { preflightReport } from '../src/run-preflight-report.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, writeFile, writeJson } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
@@ -55,6 +56,7 @@ function project(vendor) {
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON },
     archon: { provider: 'pi', effort: 'high', models: { demo: { plan: pick } } }, providerProfiles: roster });
+  sealRelease(rel);
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant(model));

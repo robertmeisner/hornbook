@@ -1,5 +1,5 @@
 name: hornbook-groom
-# hb:about Turns a rough task into one clear enough to build, by having it written and then challenged by independent reviewers. A drafter writes it, two reviewers challenge it and a synthesizer merges their findings, for up to three rounds. The coordinator starts it with hb run hornbook-groom; it produces the refined task proposal and the findings and receipts the READY decision reads.
+# hb:about Turns a rough task into one clear enough to build, by having it written and then challenged by independent reviewers. A drafter writes it, two reviewers challenge it and a synthesizer merges their findings, for up to three rounds. The coordinator starts it with hb run hornbook-groom; it produces the refined task proposal and the findings and receipts needed to approve it as Ready.
 description: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
 provider: codex
 model: gpt-6.2-sol
@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.896 b8ca98e1eb352514f7ec641848ad4ba3b9d8a51c87120b6b097a913fd3c512b2
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.902 51e300cda48c7a6e518bf2d2ef97d74e12320f3dc05b2b6e7d847d25b0c07b7e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -1957,7 +1957,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.896 b8ca98e1eb352514f7ec641848ad4ba3b9d8a51c87120b6b097a913fd3c512b2
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.902 51e300cda48c7a6e518bf2d2ef97d74e12320f3dc05b2b6e7d847d25b0c07b7e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

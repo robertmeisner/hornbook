@@ -13,6 +13,7 @@ import { laneCheck, laneDrop, lanePrep } from '../src/lane.mjs';
 import { git } from './backlog-helpers.mjs';
 import { LANE_ENV, fixture } from './lane-fixture.mjs';
 import { preparedOnce } from './rewind.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -65,12 +66,14 @@ process.exit(fail ? 1 : 0);
   const full = { test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'suite.cjs').replaceAll('\\', '/')}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   if (single) fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: full, full, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  sealRelease(rel);
   const proc = path.join(p.root, 'empty-proc');
   fs.mkdirSync(proc, { recursive: true });
   process.env.HB_TEST_PROC_ROOT = proc;
   process.env.BISECT_LOG = path.join(p.root, 'bisect.log');
   if (lfs) {
     fs.writeFileSync(path.join(shared, 'lfs.json'), JSON.stringify({ runs: 'pointers' }));
+    sealRelease(rel);
     fs.writeFileSync(path.join(p.project, '.gitattributes'), '*.txt filter=lfs diff=lfs merge=lfs -text\n');
     git(p.project, 'add', '.gitattributes');
     git(p.project, 'commit', '-qm', 'LFS-filtered task files');

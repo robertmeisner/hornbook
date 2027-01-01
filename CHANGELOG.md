@@ -6,6 +6,86 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.900] - 2027-01-01
+
+### Before you update
+
+If you come from a version before 0.12.891, first read "Before you update" in each older entry below, down to your own version.
+
+Do steps 1 to 3 on one computer; your other computers come after that, in another order (step 4).
+
+1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.900`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.900` in the project instead, and write `npx hb` wherever these notes say `hb`. (`hb update` is something else: it renews the pinned parts of a project.)
+2. **Settle stopped builds.** A build that is still running needs nothing, and one that waits for your answer can be answered after the update. One that waits at a usage limit or was cut off cannot go on after step 3; `hb brief` names those. Either continue it with `hb run --resume <run-id> --as <who claimed the task>` and let it end first, or give it up:
+   - If it waits, run `hb run --cancel <run-id> --as <you>`.
+   - If it was cut off, run `hb run --wait <run-id> --as <you>`, copy out any file it says would be lost, and then run the command it prints.
+3. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder. Commit and push what it changes, together with `package.json` and its lock file when hb is in there. This time the change also takes more than 200 files out for good: the copies of the guide's pages ([see below](#fewer-files-in-your-project)).
+4. **On each of your other computers** do step 2 first, with the hb you still have there, then step 1, then `git pull` and `hb sync`. Keep this order: the newer hb may ask for the pull before it names the stopped builds. When hb is in the project's `package.json`, leave step 1 out there: after step 2 run `git pull`, `npm install` and `npx hb sync`. [Updating](docs/guide/updating.md).
+5. **Start `hb ui` again** on every computer where you use it.
+6. **Look whether your pump still runs,** if you use one (it builds tasks in the background and can bring the finished ones into your project): `hb monitor status` says so. This one time the old pump still hands over in the old way, which can end it, above all on Windows; start it again if it is gone. If an agent's chat started it with `--continuous`, let that chat run `hb start` within an hour of step 1, and then look once more.
+
+### Fewer files in your project
+
+- A new project now gets about half as many files in its Git: 432 in our count, where it was 928. The guide's pages are no longer copied into every project. `hb guide <page>` prints a page, for you and for your agents, and `hb guide guide` prints the list of all pages.
+- Your existing project loses only those copies, at the next upgrade. No command, check or setting goes away. If a file of your own points into `hb-guide/guide/`, write `hb guide <page>` there.
+- The optional reviewer plugin Elephant-Goldfish (`egm`) is switched off in new projects; hb's own reviews work as before. `hb component enable egm`, then `hb upgrade`, switches it on. An existing project keeps what it has.
+
+[What setup adds](docs/guide/getting-started.md#see-what-setup-adds-first).
+
+### Nothing waits without a reason
+
+- **The pump goes on after an update, on Windows too.** The pump is hb's background program: it builds tasks and brings the finished ones into your project, which hb calls landing. After an update of hb it starts a new pump and ends itself. On Windows the new pump ended together with the old one. A pump started for a fixed number of rounds could end at an update on any computer. Nobody was told. From the next update on the old pump waits up to an hour until the new one can start, and `hb monitor status` says what it waits for. It checks that the new one took over, and otherwise writes the reason into its log, with the command that starts it again. If an agent's chat started it with `--continuous`, let that chat run `hb start` within that hour; with [a private remote](docs/guide/pump-private-route.md), commit the update within it. [Hand-over](docs/guide/pump-continuous.md#hand-over).
+- **A yes you took back no longer holds up other work.** You can give your yes to landing a finished task, and take it back. The pump then leaves out only that task and lands the others by itself. It does the same when you send the task back or when it was reviewed again at a new commit. `hb brief` no longer sends you to land such a task by hand. [Taking a yes back](docs/guide/landing-together.md#taking-a-yes-back).
+- **You can answer a waiting build after `git pull`.** When the pull removed the copy of hb in your project that the build started with, hb brings that copy back from your project's history, takes your answer, and the build goes on. Before, it refused.
+
+### Your projects can leave each other notes
+
+- When you work with several projects on one computer, the agent that coordinates one of them can leave a question or a decision for the one that coordinates the other, also from Claude Code to Codex: `hb note send <project> "<question>" --as <you>`. Whoever coordinates there finds it at the next start and answers it. You no longer carry messages from chat to chat. Both projects need this version of hb.
+- The first time, the other side agrees. Until then it sees only who wants to write, not the text.
+- A note is only a report: it starts no work, gives no right and counts as no approval. It stays on this computer and wakes no closed chat.
+- If the other project was deleted or cloned anew, the sender learns that the note may have to be sent again.
+
+[Notes to another project](docs/guide/coordinator-note.md#notes-to-another-project).
+
+### One set of names in the app
+
+- In `hb ui` the stages of a task have the same plain names on every page: Idea, Refinement, Ready, Build, Review, Waiting to land, To accept, Done. The stations on its page Live show Build and Review as one place. Before, Live said "Waiting to land" where the Tasks board said "VERIFY". Point at a name to see the one the commands use; those do not change. [Tasks](docs/guide/ui-tasks.md).
+
+### Questions about the backlog are answered faster
+
+- `hb task status`, `show`, `list` and `next --parallel <n>` read only the files they need and ask Git each thing once. On our Windows computer the same question about one task took 1.4 seconds in place of 2.2, the middle of six tries each. The first question in a new copy of a large project still takes long, 84 seconds in place of 89, because hb then reads the whole backlog once.
+- One command keeps the same text file, such as a test result, as proof with several tasks at once: `hb task evidence <task> <task> --file <path> --as <you>`. [Evidence behind a decision](docs/guide/decision-evidence.md).
+
+### The 3D worlds say what waits for you
+
+The page Live in `hb ui` can show your project as a 3D world. One of these worlds, First Light, shows your open tasks as cut gems that travel from station to station. [Fun mode](docs/guide/ui-fun-mode.md).
+
+- When one thing waits for you, its amber label in the world now says what to do and which task it is about, for example "1 for you · Accept: Opening hours on the start page". Several say how many they are. Choose the label for a card that lists each of them and leads to its task.
+- In First Light everything else gets dark for about four seconds around what waits for you: when the world opens and when something new waits, and at most once a minute while the page stays open. It never does so when your computer is set to reduce motion, when the page has light colours, or while an agent is stopped or a run or landing has just failed.
+- A task you choose there becomes the largest gem of its pile and is easy to follow from station to station.
+- The label of another project says why it needs a look, such as "1 agent stopped, 1 for you".
+
+### Folder names and secrets stay out of the reasons you give
+
+- hb already took full folder paths, such as that of your home folder, and the secrets it recognises out of lessons and decision records. Now it does the same with every other text you type into a backlog command, such as the reason for a pause, a closed task or one you send back. In their place stands `<path>` or `<secret>`. A text with somebody's private e-mail address is refused, as before, until you take the address out.
+- A person's exact words that are kept as proof stay as they are, and so does everything an older version saved. Look there yourself if others can read your backlog.
+
+[What hb cleans, and what it leaves](docs/guide/tasks.md#what-hb-cleans-out-of-a-text-you-type).
+
+### Can you still change a finished film?
+
+- A finished film, render or document still opens when a script or a model it was made from got lost in a move, and you notice only when you want to change it. For a result you keep in hb's store, keep a short list of those files in Git, and `hb store sources <list> --folder <name>=<path>` tells after a move which of them are unchanged, changed, missing or unknown. It only reads: hb does not look for such files itself and copies nothing.
+
+[Checking that you can still change it](docs/guide/results-outside-git.md#checking-that-you-can-still-change-it).
+
+### Smaller things
+
+- The weekly retrospective counts every repeated run, also where runs have no price, as on a subscription. Its evidence and its guide page also say why the list of results you sent back can be longer than the number beside it: a task sent back twice counts once and is listed twice.
+- The record of a build that you started again names the real reason why it began anew.
+- When a script step in a workflow of your own starts an AI agent, the line `# hb:agent` under it makes `hb ui` say so instead of `automatic check`. [Your own workflows](docs/guide/operational-workflows.md).
+- On Linux `hb clean` also lists the small browser folders that a command stopped with Ctrl-C left in `/tmp`, once they are a day old, and `hb clean --yes` removes them.
+- If your project uses the local remote that `hb init --local-remote` made, `hb upgrade` can push to it by itself once you have committed the changes of an update. In two more cases in which your Git settings could send that push elsewhere, it now leaves the push to you.
+- The [first look](docs/guide/first-look.md), in which an agent opens a finished page before you do, no longer gives up after 30 seconds when a busy computer makes the browser slow; it waits up to two minutes.
+
 ## [0.12.891] - 2027-01-01
 
 ### Before you update

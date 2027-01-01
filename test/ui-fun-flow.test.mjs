@@ -34,29 +34,29 @@ test('a refined task, a small repair, a landing given up and a build sent back g
   const refined = [step(600, 'DH-1', 'draft'), start(590, 'g1', 'DH-1', 'hornbook-groom'), end(560, 'g1', 'DH-1', 'passed', 'hornbook-groom'), step(560, 'DH-1', 'grill'), step(550, 'DH-1', 'po-decision'),
     step(501, 'DH-1', 'claim'), start(500, 'b1', 'DH-1'), end(450, 'b1', 'DH-1'), step(450, 'DH-1', 'review'), landing(400, 380, 'l1', ['DH-1']), step(379, 'DH-1', 'verify'), step(300, 'DH-1', 'owner-decision')];
   assert.deepEqual(told(past(refined, { 'DH-1': task('DONE', 300) })), [
-    'DH-1 Idea > Refinement 600', 'DH-1 Refinement > Ready 550', 'DH-1 Ready > Build 500', 'DH-1 Build > Waiting to land 450', 'DH-1 Waiting to land > Landing 400', 'DH-1 Landing > To accept 380', 'DH-1 To accept > Done 300']);
+    'DH-1 Idea > Refinement 600', 'DH-1 Refinement > Ready 550', 'DH-1 Ready > Build and review 500', 'DH-1 Build and review > Waiting to land 450', 'DH-1 Waiting to land > Landing 400', 'DH-1 Landing > To accept 380', 'DH-1 To accept > Done 300']);
   assert.deepEqual(told(past([step(90, 'DH-2', 'goal-fit'), step(89, 'DH-2', 'fast-lane'), step(88, 'DH-2', 'po-decision'), start(80, 'b2', 'DH-2')], { 'DH-2': task('IMPLEMENTING', 81) })),
-    ['DH-2 Idea > Ready 88', 'DH-2 Ready > Build 80'], 'a small repair goes past the refinement');
+    ['DH-2 Idea > Ready 88', 'DH-2 Ready > Build and review 80'], 'a small repair goes past the refinement');
   assert.deepEqual(told(past([end(210, 'b3', 'DH-3'), landing(200, 180, 'l3', ['DH-3', 'DH-4'], 'given up'), landing(170, 150, 'l4', ['DH-3'])], { 'DH-3': task('ACCEPTANCE', 149), 'DH-4': task('VERIFY') })), [
-    'DH-3 Build > Waiting to land 210', 'DH-3 Waiting to land > Landing 200', 'DH-4 Waiting to land > Landing 200', 'DH-3 Landing > Waiting to land 180', 'DH-4 Landing > Waiting to land 180', 'DH-3 Waiting to land > Landing 170', 'DH-3 Landing > To accept 150']);
+    'DH-3 Build and review > Waiting to land 210', 'DH-3 Waiting to land > Landing 200', 'DH-4 Waiting to land > Landing 200', 'DH-3 Landing > Waiting to land 180', 'DH-4 Landing > Waiting to land 180', 'DH-3 Waiting to land > Landing 170', 'DH-3 Landing > To accept 150']);
   assert.deepEqual(told(past([start(100, 'b5', 'DH-5'), end(70, 'b5', 'DH-5', 'blocked'), end(69, 'b5', 'DH-5', 'blocked'), start(60, 'b6', 'DH-5'), end(59, 'b5', 'DH-5', 'cancelled')], { 'DH-5': task('IMPLEMENTING', 101) })),
-    ['DH-5 Ready > Build 100', 'DH-5 Build > Ready 70', 'DH-5 Ready > Build 60'], 'a late end of an earlier run moves nothing');
-  assert.deepEqual(told(past(refined, { 'DH-1': task('DONE', 300) }), T - 460 * MIN, T - 390 * MIN), ['DH-1 Build > Waiting to land 450', 'DH-1 Waiting to land > Landing 400'], 'only the moves of the span asked for');
+    ['DH-5 Ready > Build and review 100', 'DH-5 Build and review > Ready 70', 'DH-5 Ready > Build and review 60'], 'a late end of an earlier run moves nothing');
+  assert.deepEqual(told(past(refined, { 'DH-1': task('DONE', 300) }), T - 460 * MIN, T - 390 * MIN), ['DH-1 Build and review > Waiting to land 450', 'DH-1 Waiting to land > Landing 400'], 'only the moves of the span asked for');
 });
 
 // DH-3104: the backlog alone tells that another computer took a task or gave it back. DH-3105: such a task waits for a new
 // approval, so it goes back to Refinement and never to Ready.
 test('a task that somebody took goes from Ready to Build once, with and without a run here, and back when it is given back', () => {
   made(moves, 'which tasks went from one station to another');
-  const one = (events, stage, since) => told(past(events, { 'DH-1': task(stage, since) })), approved = step(100, 'DH-1', 'po-decision'), claim = step(90, 'DH-1', 'claim'), again = step(45, 'DH-1', 'po-decision'), READY = 'DH-1 Refinement > Ready 100', TAKEN = 'DH-1 Ready > Build 90', BACK = 'DH-1 Build > Refinement 50', AGAIN = ['DH-1 Refinement > Ready 45', 'DH-1 Ready > Build 40'];
+  const one = (events, stage, since) => told(past(events, { 'DH-1': task(stage, since) })), approved = step(100, 'DH-1', 'po-decision'), claim = step(90, 'DH-1', 'claim'), again = step(45, 'DH-1', 'po-decision'), READY = 'DH-1 Refinement > Ready 100', TAKEN = 'DH-1 Ready > Build and review 90', BACK = 'DH-1 Build and review > Refinement 50', AGAIN = ['DH-1 Refinement > Ready 45', 'DH-1 Ready > Build and review 40'];
   for (const [what, events, stage, expected] of [
     ['a claim alone', [claim], 'IMPLEMENTING', [TAKEN]],
     ['a claim after the approval', [approved, claim], 'IMPLEMENTING', [READY, TAKEN]],
     ['a claim and a later run', [claim, start(60, 'b1', 'DH-1')], 'IMPLEMENTING', [TAKEN]],
-    ['a run that ended after a claim', [claim, start(60, 'b1', 'DH-1'), end(50, 'b1', 'DH-1')], 'VERIFY', [TAKEN, 'DH-1 Build > Waiting to land 50']],
+    ['a run that ended after a claim', [claim, start(60, 'b1', 'DH-1'), end(50, 'b1', 'DH-1')], 'VERIFY', [TAKEN, 'DH-1 Build and review > Waiting to land 50']],
     ['a claim that a run made', [start(90, 'b1', 'DH-1'), step(89, 'DH-1', 'claim')], 'IMPLEMENTING', [TAKEN]],
     ['a claim given back', [claim, step(50, 'DH-1', 'release')], 'REFINING', [TAKEN, BACK]],
-    ['a run that failed, then given back', [claim, start(60, 'b1', 'DH-1'), end(55, 'b1', 'DH-1', 'blocked'), step(50, 'DH-1', 'release')], 'REFINING', [TAKEN, 'DH-1 Build > Ready 55', 'DH-1 Ready > Refinement 50']],
+    ['a run that failed, then given back', [claim, start(60, 'b1', 'DH-1'), end(55, 'b1', 'DH-1', 'blocked'), step(50, 'DH-1', 'release')], 'REFINING', [TAKEN, 'DH-1 Build and review > Ready 55', 'DH-1 Ready > Refinement 50']],
     ['given back and closed', [claim, step(50, 'DH-1', 'release'), step(40, 'DH-1', 'close')], 'CLOSED', [TAKEN, BACK]],
     ['sent back by a scope change', [claim, step(50, 'DH-1', 'scope-change')], 'REFINING', [TAKEN, BACK]],
     ['sent back by a scope change and closed', [claim, step(50, 'DH-1', 'scope-change'), step(40, 'DH-1', 'close')], 'CLOSED', [TAKEN, BACK]],
@@ -64,16 +64,16 @@ test('a task that somebody took goes from Ready to Build once, with and without 
     ['taken again', [claim, step(50, 'DH-1', 'release'), again, step(40, 'DH-1', 'claim')], 'IMPLEMENTING', [TAKEN, BACK, ...AGAIN]],
     ['taken again before the late end of the first run', [claim, start(60, 'b1', 'DH-1'), step(50, 'DH-1', 'release'), again, step(40, 'DH-1', 'claim'), end(30, 'b1', 'DH-1', 'cancelled')], 'IMPLEMENTING', [TAKEN, BACK, ...AGAIN]],
     ['an older claim given back', [step(50, 'DH-1', 'release')], 'REFINING', [BACK]],
-    ['a claim that ended with the work done', [claim, step(60, 'DH-1', 'verify'), step(50, 'DH-1', 'release')], 'ACCEPTANCE', [TAKEN, 'DH-1 Build > To accept 60']],
+    ['a claim that ended with the work done', [claim, step(60, 'DH-1', 'verify'), step(50, 'DH-1', 'release')], 'ACCEPTANCE', [TAKEN, 'DH-1 Build and review > To accept 60']],
   ]) assert.deepEqual(one(events, stage, stage === 'IMPLEMENTING' ? 90 : null), expected, what);
-  assert.deepEqual(one([claim, step(50, 'DH-1', 'release')], 'VERIFY', 55), [TAKEN, 'DH-1 Build > Waiting to land 55'], 'built elsewhere: the stage tells what no run here does, and the claim that ends then gives nothing back');
+  assert.deepEqual(one([claim, step(50, 'DH-1', 'release')], 'VERIFY', 55), [TAKEN, 'DH-1 Build and review > Waiting to land 55'], 'built elsewhere: the stage tells what no run here does, and the claim that ends then gives nothing back');
   const rejected = [claim, step(50, 'DH-1', 'release'), step(30, 'DH-1', 'owner-decision')];
-  assert.deepEqual(one(rejected, 'REFINING', 30), [TAKEN, 'DH-1 Build > Waiting to land 50', 'DH-1 Waiting to land > Refinement 30'], 'only finished work is decided on, so the claim ended with it');
+  assert.deepEqual(one(rejected, 'REFINING', 30), [TAKEN, 'DH-1 Build and review > Waiting to land 50', 'DH-1 Waiting to land > Refinement 30'], 'only finished work is decided on, so the claim ended with it');
   // The replay stands on the same moves: the task is at Refinement, and Ready has no more tasks than it had.
   for (const [name, stage] of [['release', 'REFINING'], ['scope-change', 'REFINING'], ['release', 'CLOSED'], ['scope-change', 'CLOSED']]) {
     const closed = stage === 'CLOSED', p = past([approved, claim, step(50, 'DH-1', name), ...(closed ? [step(20, 'DH-1', 'close')] : [])], { 'DH-1': task(stage, closed ? 20 : 50) });
     const at = (min) => stations(stateAt(live(), { at: ago(0), projects: [p] }, T - min * MIN).projects[0]).find((s) => s.tasks.length)?.name;
-    assert.deepEqual([at(95), at(60), at(30), at(10)], ['Ready', 'Build', 'Refinement', closed ? undefined : 'Refinement'], `${name}, ${stage}`);
+    assert.deepEqual([at(95), at(60), at(30), at(10)], ['Ready', 'Build and review', 'Refinement', closed ? undefined : 'Refinement'], `${name}, ${stage}`);
   }
 });
 
@@ -101,9 +101,9 @@ test('a late record of a finished task is no move, and an event that stands twic
 test('of an accepted and a sent-back task, both with a decision on record, only the accepted one goes to done', () => {
   made(moves, 'which tasks went from one station to another');
   const both = [step(60, 'DH-1', 'verify'), step(60, 'DH-2', 'verify'), step(50, 'DH-1', 'owner-decision'), step(50, 'DH-2', 'owner-decision')];
-  assert.deepEqual(told(past(both, { 'DH-1': task('DONE', 50), 'DH-2': task('IMPLEMENTING', 50) })), ['DH-1 Landing > To accept 60', 'DH-2 Landing > To accept 60', 'DH-1 To accept > Done 50', 'DH-2 To accept > Build 50']);
+  assert.deepEqual(told(past(both, { 'DH-1': task('DONE', 50), 'DH-2': task('IMPLEMENTING', 50) })), ['DH-1 Landing > To accept 60', 'DH-2 Landing > To accept 60', 'DH-1 To accept > Done 50', 'DH-2 To accept > Build and review 50']);
   const again = [step(60, 'DH-3', 'verify'), step(50, 'DH-3', 'owner-decision'), start(40, 'b3', 'DH-3'), end(30, 'b3', 'DH-3'), step(20, 'DH-3', 'verify'), step(10, 'DH-3', 'owner-decision')];
-  assert.deepEqual(told(past(again, { 'DH-3': task('DONE', 10) })), ['DH-3 Landing > To accept 60', 'DH-3 To accept > Build 40', 'DH-3 Build > Waiting to land 30', 'DH-3 Waiting to land > To accept 20', 'DH-3 To accept > Done 10'], 'sent back first and accepted later');
+  assert.deepEqual(told(past(again, { 'DH-3': task('DONE', 10) })), ['DH-3 Landing > To accept 60', 'DH-3 To accept > Build and review 40', 'DH-3 Build and review > Waiting to land 30', 'DH-3 Waiting to land > To accept 20', 'DH-3 To accept > Done 10'], 'sent back first and accepted later');
 });
 
 // Two agents and a landing with known ends, a run that never recorded its end and one that lost it to the next run.
@@ -122,8 +122,8 @@ test('at three times of a known history exactly the right agents and landings ar
   assert.deepEqual([seen(DAY + 1), seen(DAY - 1)], [[['old'], null], [[], null]], 'and at the latest after a day');
   assert.deepEqual(at(350).runs.map((r) => [r.task, r.kind, r.minutes]), [['DH-1', 'Build', 50], ['DH-2', 'Build', 40]]);
   const where = (min) => Object.fromEntries(stations(at(min)).flatMap((s) => s.tasks.map((x) => [x.id, s.name])));
-  assert.deepEqual(where(420), { 'DH-1': 'Ready', 'DH-2': 'Ready', 'DH-3': 'Ready', 'DH-9': 'Build' });
-  assert.deepEqual(where(320), { 'DH-1': 'Landing', 'DH-2': 'Build', 'DH-3': 'Ready', 'DH-9': 'Build' });
+  assert.deepEqual(where(420), { 'DH-1': 'Ready', 'DH-2': 'Ready', 'DH-3': 'Ready', 'DH-9': 'Build and review' });
+  assert.deepEqual(where(320), { 'DH-1': 'Landing', 'DH-2': 'Build and review', 'DH-3': 'Ready', 'DH-9': 'Build and review' });
   assert.deepEqual([at(350).waits, at(350).tasks.find((x) => x.id === 'DH-1').title], [[], 'A task'], 'what waits for a person is known for now only');
 });
 
@@ -187,14 +187,14 @@ test('the page draws each way with its tasks of the last hour and day, says it i
   const now = live({ tasks: [{ id: 'DH-2', title: 'Two', stage: 'IMPLEMENTING' }] });
   const way = (html, key) => new RegExp(`<a [^>]*data-key="way:${key}"[\\s\\S]*?</a>`).exec(html)?.[0].replace(/&gt;/g, '>') ?? '';
   const html = draw(now, { history });
-  assert.match(way(html, 'Ready:Build'), /aria-description="[^"]*1 task[^"]*last hour[^"]*4 [^"]*last day/, 'the three builds of the day and the newest one');
-  assert.match(way(html, 'Build:Ready'), /aria-description="[^"]*back[^"]*"/i, 'the way back says so');
+  assert.match(way(html, 'Ready:Build and review'), /aria-description="[^"]*1 task[^"]*last hour[^"]*4 [^"]*last day/, 'the three builds of the day and the newest one');
+  assert.match(way(html, 'Build and review:Ready'), /aria-description="[^"]*back[^"]*"/i, 'the way back says so');
   assert.match(way(html, 'To accept:Done'), /No task/, 'a way nobody went says so too');
   assert.doesNotMatch(html, /Back to now/);
   const then = draw(stateAt(now, history, T - 320 * MIN), { history, at: T - 320 * MIN });
   assert.match(then, /<h1[\s\S]*5 h 20 min ago[\s\S]*<\/h1>/);
   assert.match(then, /Back to now/);
-  const open = draw(now, { history, way: 'Ready:Build' });
+  const open = draw(now, { history, way: 'Ready:Build and review' });
   assert.match(open, /href="\/p\/shop\/task\/DH-3"/, 'the tasks that went a chosen way can be opened');
 });
 
@@ -224,7 +224,7 @@ test('two checkouts of one backlog give the ways, their lists, the stations and 
     'the landings in the second': [checkout('shop', [...steps, ...runs], null), checkout('twin', [...steps, ...lands], open, 'shop')],
     'the first one listed last': [checkout('twin', [...steps, ...lands], open, 'shop'), checkout('shop', [...steps, ...runs], null)],
   };
-  for (const min of [null, 0, 3, 8, 35, 95]) for (const way of ['Build:Waiting to land', 'Waiting to land:Landing', 'To accept:Done']) {
+  for (const min of [null, 0, 3, 8, 35, 95]) for (const way of ['Build and review:Waiting to land', 'Waiting to land:Landing', 'To accept:Done']) {
     const one = seen([shop], min, way);
     assert.ok(one.ways.length >= 7 && one.stations.length === 8, 'the page shows the ways and the stations');
     for (const [what, checkouts] of Object.entries(shared)) assert.deepEqual(seen(checkouts, min, way), one, `${what}, ${min ?? 'now'}, ${way}`);

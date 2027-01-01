@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { advance, commitOnTaskBranch, fixtures, git, ledgerTip, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -34,8 +35,9 @@ function commitAll(dir, message) {
 function setActive(project, release) {
   const exclude = path.join(project, '.git/info/exclude');
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
-  fs.appendFileSync(exclude, `${ACTIVE}\n`);
+  fs.appendFileSync(exclude, `${ACTIVE}\n.harness/releases/\n`);
   fs.writeFileSync(path.join(project, ACTIVE), `${JSON.stringify({ release, history: [] })}\n`);
+  sealRelease(path.join(project, '.harness/releases', release));
 }
 
 // A commit of its own on the task branch, the way an implementer's work arrives.

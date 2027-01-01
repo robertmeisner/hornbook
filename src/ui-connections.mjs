@@ -5,6 +5,7 @@ import { mediaIcons } from './ui-media-icons.mjs';
 // read at the page's ledger revision gives the nodes and edges; the Workflows view's live run list gives each node's run
 // state. DH-1310: an inline script pans, zooms and highlights.
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { nextSteps } from './ui-next.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
@@ -127,7 +128,7 @@ function node(link, t, run, x, y, kinds, step) {
 // DH-1566: its status, Done or Closed, sits right of the id and in its accessible name; DH-1681: after a check mark or
 // a cross, on a muted card (LINKS_STYLE).
 function endedCard(link, t, x, y, kinds) {
-  const status = t.stage.charAt(0) + t.stage.slice(1).toLowerCase();
+  const status = stageName(t.stage);
   const name = `${t.id}, ${status}: ${t.title ?? ''}${recorded(kinds)}`;
   return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${MARK[t.stage]} ${esc(status)}</text>`
@@ -152,6 +153,13 @@ function edge(e, at, slot, cls = '') {
   return `<g class="edge edge-${e.kind}${cls}" data-from="${esc(e.from)}" data-to="${esc(e.to)}"><title>${esc(title)}</title><path d="${d}" marker-end="url(#arrow-${e.kind})"/>${ends}</g>`;
 }
 
+// A column's heading. SVG text has no hidden part, so the stage's own name stands in its title and its label; the script
+// below writes `n` anew and keeps the rest.
+const columnHead = (attrs, stage, x, n) => {
+  const name = esc(stageName(stage));
+  return `<text class="column-head${attrs} x="${x}" y="18" role="img" data-name="${name}" aria-label="${name} (${esc(stage)}) · ${n}"><title>${esc(stage)}</title><tspan class="head-words">${name} · ${n}</tspan></text>`;
+};
+
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
 // a card's address; the script selects the drawn task `selected` on load.
 function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name, media, stepOf = () => null) {
@@ -162,7 +170,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   const cols = columns.map(([stage, list], c) => {
     const x = c * (W + GAP_X);
     const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y, media?.get(t.id)?.kinds, stepOf(t)?.short); }).join('');
-    return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
+    return `<g class="stage-column" data-stage="${esc(stage)}">${columnHead('"', stage, x, list.length)}${placed}</g>`;
   });
   // DH-2879: with no open task the picture is one card in size, so a chosen finished task still has one to stand in.
   const width = Math.max(1, columns.length) * (W + GAP_X) - GAP_X + 70;
@@ -216,7 +224,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   let next = ex;
   const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
   const cards = placedIds.map((id) => { const t = byId.get(id), p = at.get(id); p.x = xs.get(t.stage) + p.c * (W + GAP_X); return endedCard(link, t, p.x, p.y, media?.get(id)?.kinds); });
-  const heads = ends.filter((s) => stacks.get(s).length).map((s) => `<text class="column-head ended" data-ended="${esc(s)}" x="${xs.get(s)}" y="18">${esc(s)} · ${ended.filter((t) => t.stage === s).length}</text>`);
+  const heads = ends.filter((s) => stacks.get(s).length).map((s) => columnHead(` ended" data-ended="${esc(s)}"`, s, xs.get(s), ended.filter((t) => t.stage === s).length));
   const used = new Map();
   // A link end steps down the card's side, never below its last 8 units.
   const slot = (id, right) => { const k = `${id} ${right}`, i = used.get(k) ?? 0; used.set(k, i + 1); return Math.min(END(i), at.get(id).h - 8); };
@@ -438,7 +446,8 @@ function pan(box, dx, dy, scale) {
     // DH-1681: a finished column's heading counts its lit cards and hides when none is lit.
     for (const h of heads) {
       const s = h.getAttribute('data-ended'), n = nodes.filter((x) => x.getAttribute('data-ended') === s && !x.classList.contains('faded')).length;
-      h.textContent = s + ' · ' + n;
+      h.querySelector('.head-words').textContent = h.getAttribute('data-name') + ' · ' + n;
+      h.setAttribute('aria-label', h.getAttribute('data-name') + ' (' + s + ') · ' + n);
       h.classList.toggle('faded', !n);
     }
     if (said) said.textContent = t ? chosen.getAttribute('aria-label') : '';

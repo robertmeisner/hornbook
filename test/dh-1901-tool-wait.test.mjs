@@ -14,6 +14,7 @@ import { journals, launchIntegrate } from '../src/integrate.mjs';
 import { pumpCycle } from '../src/pump.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import * as tools from '../src/tools.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -45,6 +46,7 @@ const project = (opts) => {
   store();
   const p = fixture(opts);
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/release.json'), JSON.stringify(RELEASE));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   return p;
 };
 // origin's main moves on to a commit whose lock pins `version`, as a landing of another task would.

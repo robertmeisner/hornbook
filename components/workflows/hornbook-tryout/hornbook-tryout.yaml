@@ -1,5 +1,5 @@
 name: hornbook-tryout
-# hb:about Sends a few agents to use a reviewed change the way its users will, and keeps only the faults that hold up when a second agent repeats them. Started with hb run hornbook-tryout --task <id> at VERIFY or ACCEPTANCE; it saves proposal.json with the run and records nothing on the ledger; the coordinator hands the faults to the next repair with hb run --check <run> --digest <sha256>.
+# hb:about Sends a few agents to use a reviewed change the way its users will, and keeps only the faults that hold up when a second agent repeats them. Started with hb run hornbook-tryout --task <id> at Waiting to land or To accept; it saves proposal.json with the run and records nothing on the ledger; the coordinator hands the faults to the next repair with hb run --check <run> --digest <sha256>.
 description: Try out one task's reviewed change from two or three points of view. Searchers use the result in throwaway copies, one refuter repeats every finding, and only confirmed faults are listed, with steps, severity and a tried repair. It is advice, records no receipt until the coordinator confirms its list and changes nothing in the project. Start with --task <task id> --as <you>.
 provider: {{provider}}
 model: {{model}}

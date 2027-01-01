@@ -941,16 +941,30 @@ export function activeRelease(root = call.project) {
   } catch { return null; }
 }
 
-// The model that builds by default and its class, { model, class }, as the active release records it (DH-2821); undefined
-// without the record. A linked worktree holds no release of its own and reads the main checkout's. Read once per command.
+// The release this checkout works with, { id, dir }, asked once per command. A checkout keeps to the release its own
+// active.json names, also when the main checkout has another one active by now: it lies here, or in the main checkout under
+// the same id (DH-3189). A linked worktree without active.json works with the main checkout's. `dir` is null when the release
+// lies in neither; that is said once, and a command that only reads goes on without what the release sets.
+function workingRelease() {
+  if (call.release) return call.release;
+  const main = mainCheckout(), id = activeRelease() ?? activeRelease(main);
+  const dir = id && [call.project, main].map((root) => statePath(root, 'releases', id)).find((at) => fs.existsSync(path.join(at, 'release.json')));
+  call.release = { id, dir: dir || null };
+  if (id && !dir) out('stderr', `note: ${releaseNowhere(id)}; the model that builds by default and whether the project has checks are unknown here\n`);
+  return call.release;
+}
+const releaseNowhere = (id) => `release ${id}, which ${stateRel(call.project, 'active.json')} names, is neither in this checkout nor in the main checkout`;
+
+// The model that builds by default and its class, { model, class }, as the release records it (DH-2821); undefined without
+// the record. Read once per command.
 function defaultBuilder() {
-  if (!('builder' in call)) call.builder = [call.project, mainCheckout()].map((root) => {
+  if (!('builder' in call)) {
+    const { dir } = workingRelease();
     try {
-      const { release } = JSON.parse(fs.readFileSync(statePath(root, 'active.json'), 'utf8'));
-      const { model, class: cls } = JSON.parse(fs.readFileSync(statePath(root, 'releases', release, 'release.json'), 'utf8')).buildModels.default;
-      return typeof model === 'string' ? { model, class: cls } : undefined;
-    } catch { return undefined; }
-  }).find(Boolean);
+      const { model, class: cls } = JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')).buildModels.default;
+      call.builder = typeof model === 'string' ? { model, class: cls } : undefined;
+    } catch { call.builder = undefined; }
+  }
   return call.builder;
 }
 
@@ -967,20 +981,18 @@ export function checksNoneDeclaration() {
   } catch { return null; }
 }
 // The release id and the text of the two files checksNoneDeclaration() reads, null when missing; part of a result key.
-// A linked worktree without a release of its own reads the main checkout's, as defaultBuilder() does.
 function checksNoneSources() {
+  const { id, dir } = workingRelease();
   const read = (file) => { try { return fs.readFileSync(file(), 'utf8'); } catch { return null; } };
-  const at = (root) => {
-    const id = activeRelease(root);
-    const dir = id && statePath(root, 'releases', id);
-    return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
-  };
-  const own = at(call.project);
-  if (own.release !== null) return own;
-  const main = at(mainCheckout());
-  return main.release !== null ? main : own;
+  return { id, release: dir && read(() => path.join(dir, 'release.json')), declaration: dir && read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) };
 }
-export const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed; ${NO_CHECK}`;
+// Why no check evidence can be recorded here, or null: the release declares `checks: none`, or nobody can tell whether it does.
+export function checkEvidenceRefusal() {
+  const declared = checksNoneDeclaration(), { id, dir } = workingRelease();
+  if (declared) return checksNoneRefusal(declared);
+  return id && !dir ? `${releaseNowhere(id)}, so hb cannot tell whether the project has checks and records no check evidence; run hb doctor in the main checkout, or update this checkout` : null;
+}
+const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed; ${NO_CHECK}`;
 
 // In the default mode a confirmed missing branch stops creation, while an unreachable origin can still leave an idea.
 export function assertRemoteBranch(branch, source) {
@@ -1170,10 +1182,11 @@ const HELP = `usage: task.mjs <command> [args]
                                        with the task, stage, ledger commit and matching held paths. Neither form reserves files or authorizes edits.
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
-  evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
+  evidence <id>... --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
                                        keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
                                        1 MiB a call; no credential, absolute path or e-mail address) and print each reference
-                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
+                                       evidence/<id>/<sha256> for a decision's --channel; with several tasks named, each keeps
+                                       the same files in one write, or none does; list one task's, or print one file's bytes;
                                        evidence is text only: hb deliverables protect keeps a picture
   groom [<id>] | who | history [<id> | --task <id>] [--actor A] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
@@ -1395,7 +1408,7 @@ const EXAMPLES = {
   lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
   'path-ownership': 'hb task path-ownership APP-3 art/a.csv book/p.txt --prospective --json',
   findings: 'hb task findings APP-3 --subject task --json',
-  evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel)',
+  evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel); for several tasks: hb task evidence APP-3 APP-4 --file rerun.log --as claude:coordinator',
 };
 
 // The usage lines of one command (its line and the indented lines under it) with its example; null when HELP has none.
@@ -1418,12 +1431,13 @@ function helpOf(sub) {
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // outside: nothing names the project; it is only the folder the script was started in.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch, outside } = {}) {
+// answers: what hb just asked Git about this checkout and its remotes (remoteAnswers in lib/remotes.mjs), in-process only too.
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, answers, keepModel, batch, outside } = {}) {
   call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch, outside };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
-  openRemoteMemo();
+  openRemoteMemo(answers);
 }
 
 // Parses the arguments and returns the command to run, or null when the help already answered the call.

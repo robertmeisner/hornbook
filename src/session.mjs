@@ -15,7 +15,7 @@ import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { bashQuote, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
-import { localGit, releaseTarget, verifyTarget } from './release-target.mjs';
+import { localGit, releaseTarget, runRoute, verifyTarget } from './release-target.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { printedArg, releasePath, sharedUpdate } from './project.mjs';
@@ -60,13 +60,13 @@ export function integrationBranch(project, env = process.env) {
 
 // The project's release on that branch, from the local branch and from the route's tracking ref as of the last fetch
 // (origin's by default; nothing is fetched): [{ name, ref, commit, release, builder, activatedBy, contained, fetched }].
-// contained: this checkout has that commit.
+// contained: this checkout has that commit. route null: the local branch alone.
 export function upstreamReleases(project, branch, route = originRoute) {
   if (!branch) return [];
   const read = localGit(project);
   const out = [];
   const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
-  for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [route.ref(branch), `${route.alias}/${branch}`, true]]) {
+  for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], ...(route ? [[route.ref(branch), `${route.alias}/${branch}`, true]] : [])]) {
     const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
     const tree = read('ls-tree', '--full-tree', ref, '--', ...files);
     if (!tree.ok) {
@@ -105,9 +105,19 @@ export function integrationRelease(project, branch, release, me, route = originR
   return { behind: null, line: shown ? `integration release: this checkout holds ${release ?? 'none'} and is not behind ${shown.name} (${shown.release} at ${shown.commit})` : null };
 }
 
-export function pendingIntegrationRelease(project, branch, release, me) {
-  return upstreamReleases(project, branch).find((upstream) =>
+// The release this hb made on the integration branch that this checkout lacks, looked for on the local branch and on
+// the project's workflow route. The release gate, hb doctor and a pump's hand-over all ask here, so they agree where
+// the route can be verified (DH-3195). route null: the local branch alone. With no route given it is looked up here; when
+// that fails, its error is thrown only after the local branch held no such release either (DH-3200).
+export function pendingIntegrationRelease(project, branch, release, me, route) {
+  let unverified;
+  if (route === undefined) {
+    try { route = runRoute(project); } catch (e) { route = null; unverified = e; }
+  }
+  const pending = upstreamReleases(project, branch, route).find((upstream) =>
     !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
+  if (!pending && unverified) throw unverified;
+  return pending;
 }
 
 // The checkout gate and a new task may read different refs.
@@ -257,8 +267,11 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.
-    let newer;
-    try { newer = pendingIntegrationRelease(project, branch, rel, me); }
+    // Without a verified route only the local integration branch is compared, and when it holds no such release the usual
+    // notice follows; each command that needs the route refuses by itself (DH-3195, DH-3200).
+    let route = null, newer;
+    try { route = runRoute(project); } catch { /* the local branch alone */ }
+    try { newer = pendingIntegrationRelease(project, branch, rel, me, route); }
     catch (e) { return out ?? { state: 'refused', refuse: true, lines: [`hb: ${e.message}`] }; }
     if (newer) {
       if (out) return out;

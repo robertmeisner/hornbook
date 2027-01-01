@@ -54,7 +54,7 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
         inside: document.querySelector('iframe').contentDocument };
     });
     assert.ok(seen.legend >= 3 && seen.things > 20, JSON.stringify(seen)); assert.equal(seen.places, seen.agents);
-    const [landing, station] = seen.bars.map((l) => l.means); assert.match(landing, /^Landing \d+ %: 3$/, 'the landing has its bar of progress'); assert.equal(station, 'Building: 0', 'a label without a share has none');
+    const [landing, station] = seen.bars.map((l) => l.means); assert.match(landing, /^Landing \d+ %: 3$/, 'the landing has its bar of progress'); assert.equal(station, 'Build: 0', 'a label without a share has none');
     assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['_template', null, ['_template'], [], [], null]);
   });
 

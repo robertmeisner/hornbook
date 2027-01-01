@@ -3,6 +3,7 @@ import { deepseekPrice, isDeepseekStep } from './deepseek.mjs';
 // Spend limits: what a run and a day may cost, and the spend Archon reports. Pure functions of Archon's JSON,
 // except releaseLimits, which reads one file.
 import path from 'node:path';
+import { releaseHas } from './release-whole.mjs';
 import { readJson } from './util.mjs';
 
 // From Archon's record for dev-harness on 2026-11-04: the largest run $16.59 and 29.3M tokens, the largest capped step
@@ -46,8 +47,12 @@ export function resolveLimits(own = {}, manifest = 'the manifest') {
   return limits;
 }
 
-// A release built before spend limits, or before a key, has no such entry and runs on the defaults for it.
-export const releaseLimits = (releaseDir) => ({ ...DEFAULT_LIMITS, ...readJson(sharedWorkflowFile(releaseDir, 'limits.json'), {}) });
+// A release built before spend limits, or before a key, has no such entry and runs on the defaults for it. Throws for a folder that
+// is not whole and lacks the file, whose limits nobody can tell.
+export function releaseLimits(releaseDir) {
+  const file = sharedWorkflowFile(releaseDir, 'limits.json');
+  return { ...DEFAULT_LIMITS, ...(releaseHas(releaseDir, file) && readJson(file)) };
+}
 
 const AI = new Set(['agent', 'loop']);
 const FINISHED = new Set(['completed', 'failed']);

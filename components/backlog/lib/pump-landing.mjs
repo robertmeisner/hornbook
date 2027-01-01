@@ -26,7 +26,7 @@ export const ordinaryPumpLane = (lane) => lane.preparedBy === 'pump' && !lane.be
 
 // What becomes of an ordinary pump lane whose yes was taken back (DH-3170): a running pump settles it alone; the two lane
 // commands are for a person without one. `yes` is the command that gives the yes again; `lane` is named while its check may run.
-export const takenBackWays = (yes, lane) => `a running hb pump --land drops ${lane ? `lane ${lane}` : 'this lane'} ${lane ? 'by itself once its check has ended' : 'by itself'} and lands the other tasks; the task itself lands after a new yes${lane ? ', and one given before the check has ended still lands this lane without a second check' : ''}: ${yes}; where no pump runs, hb lane land --as <coordinator> lands this lane after that yes without a second check, or hb lane drop${lane ? ', once no check runs,' : ''} removes it for the other tasks`;
+export const takenBackWays = (yes, lane) => `a running hb pump --land drops ${lane ? `lane ${lane}` : 'this lane'} ${lane ? 'by itself once its check has ended' : 'by itself'} and lands the other tasks; the task itself lands after a new yes or, when it was sent back, like any task after its next review; a new yes given before the drop still lands this lane without a second check, with hb lane land when the pump was started again meanwhile: ${yes}; where no pump runs, hb lane land --as <coordinator> lands this lane after that yes without a second check, or hb lane drop${lane ? ', once no check runs,' : ''} removes it for the other tasks`;
 
 const real = (dir) => fs.realpathSync(dir);
 

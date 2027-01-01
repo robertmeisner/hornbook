@@ -8,6 +8,7 @@ import test from 'node:test';
 import { sha256 } from '../src/util.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
 import { COORD, fixture, originMain, receipts, message, untouched, checksRun } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const node = process.execPath.replaceAll('\\', '/');
 const FLAKY = 'test/flaky.test.mjs';
@@ -49,6 +50,7 @@ process.exit(plan.exit || 0);
   const full = { test: `"${node}" "${path.join(rel, 'suite.cjs').replaceAll('\\', '/')}"` };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: full, full, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  sealRelease(rel);
   const proc = path.join(p.root, 'empty-proc');
   fs.mkdirSync(proc, { recursive: true });
   process.env.HB_TEST_PROC_ROOT = proc;

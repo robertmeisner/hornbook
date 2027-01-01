@@ -9,6 +9,7 @@ import { nextMoves, rankMoves } from '../src/brief-moves.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { laneStatus } from '../src/lane.mjs';
 import { statePath } from '../src/names.mjs';
+import { startWithPump } from '../src/start-models.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -87,6 +88,16 @@ test('landing batch: pump.lane 2 takes the high-priority tasks at VERIFY in ledg
   assert.equal(nextMoves({ flow: BOTTLENECK, tasks: VERIFYING })[0].command, 'hb lane prep DH-2 DH-3 DH-1');
   // No bottleneck, no landing move.
   assert.deepEqual(nextMoves({ flow: CALM, tasks: VERIFYING, laneSetting: 2 }), []);
+  // DH-3193: no move names a task whose yes to its reviewed commit was taken back, whatever the pump does; a yes to an earlier
+  // commit says nothing about this one.
+  const [now, before] = ['a', 'b'].map((c) => c.repeat(40)), took = (commit) => ({ landYesTakenBack: { commit, by: 'claude:coord', at: at(1), reason: 'a doubt' } });
+  const doubted = VERIFYING.map((t) => ({ ...t, reviewedHead: now, ...(t.id === 'DH-2' && took(now)), ...(t.id === 'DH-3' && took(before)) }));
+  for (const [state, settings] of [['stopped', null], ['idle', { land: false }], ['stalled', { land: true }], ['idle', { land: true }]]) for (const privateRoute of [false, true]) {
+    const facts = { flow: BOTTLENECK, pump: { pump: { state }, settings }, privateRoute }, said = JSON.stringify(nextMoves({ ...facts, tasks: doubted }));
+    assert.match(said, /hb lane prep DH-3 DH-1"/, `${state} ${privateRoute}`);
+    assert.doesNotMatch(said, /DH-2/, `${state} ${privateRoute}`);
+    assert.deepEqual(nextMoves({ ...facts, tasks: doubted.filter((t) => t.id === 'DH-2') }), [], `${state} ${privateRoute}`);
+  }
 });
 
 test('empty: a result with nothing to do prints the one line Best next moves: none', () => {
@@ -248,10 +259,35 @@ test('the first line for a finished task is the pump: how to start a stopped one
     assert.match(first(project, 'idle'), /the pump lands DH-1 and DH-2 after the coordinator's yes/);
   }
   assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
+  // DH-3193: wherever this line named the landing by hand, a task whose yes was taken back gets the command that gives it again.
+  const reviewedHead = 'a'.repeat(40), yesAgain = `hb task land-yes DH-1@${reviewedHead} --as claude:coord`;
+  const rows = [{ id: 'DH-1', reviewedHead, coordinator: 'claude:coord', landYesTakenBack: { commit: reviewedHead, reason: 'a doubt' } }, { id: 'DH-2', reviewedHead, coordinator: 'claude:coord', landYesTakenBack: null }];
+  const landing = { land: true }, both = ['hb lane prep DH-1 DH-2', 'hb lane check', 'hb lane land --as claude:coord'];
+  for (const [name, state, settings, more] of [['no pump', 'stopped', null], ['a pump without --land', 'idle', { land: false }], ['unknown settings', 'working', null], ['a stalled pump', 'stalled', landing],
+    ['a pump at its usage limit', 'quota-held', landing], ['a pump that cannot be read', 'unavailable', landing], ['a setting the pump refuses', 'idle', landing, { yes: 'yes' }],
+    ['the pump of another coordinator', 'idle', landing, { requests: [{ key: 'roles:DH-1:claude:other', tasks: ['DH-1'] }] }], ['a private route', 'idle', landing, { privateRoute: true }]]) {
+    const facts = { read: { pump: { state }, settings }, as: 'claude:coord', verifying: () => rows, ...more };
+    for (const lines of [both, ['hb deliver DH-1 --as claude:coord']]) {
+      const said = pumpFirst(lines, facts);
+      assert.equal(said.length, 1, name);
+      assert.ok(said[0].includes(yesAgain), `${name}: ${said[0]}`);
+      assert.doesNotMatch(said[0], /hb (?:lane prep|deliver)[^,;]* DH-1\b/, name);
+      assert.equal(said[0].includes('hb lane prep DH-2, then hb lane check, then hb lane land --as claude:coord'), lines === both, `${name}: ${said[0]}`);
+    }
+  }
+  // A lane that is open already keeps its own next step.
+  assert.deepEqual(pumpFirst(both, { read: { pump: { state: 'stopped' } }, verifying: () => rows, lanes: { own: { tasks: ['DH-1'], next: () => 'hb lane check' } } }), ['hb lane check']);
   // On a private route a pump lands nothing, whether it runs or not.
   writeJsonFile(one.project, 'harness.json', {});
   git(one.project, 'add', 'harness.json');
   const { project } = privateRoute(one);
   task(project, ['list']); // fetches the private remote
   for (const state of ['stopped', 'idle']) assert.equal(first(project, state), 'DH-1: hb lane prep DH-1', state);
+  const at1 = task(project, ['show', 'DH-1', '--json']).derived.reviewedHead;
+  task(project, ['land-yes', `DH-1@${at1}`], { as: 'claude:coord' });
+  task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: 'claude:coord' });
+  const again = `the yes to landing DH-1 was taken back, so it is not to land until that is given again: hb task land-yes DH-1@${at1} --as claude:coord`;
+  for (const state of ['stopped', 'idle']) assert.equal(first(project, state), `DH-1: ${again}`, state);
+  // hb start prints the same line.
+  assert.equal(await startWithPump(project, 'next, for DH-1 at VERIFY:\n  hb lane prep DH-1\n  hb lane check\n', 'claude:coord'), `next, for DH-1 at VERIFY:\n  ${again}\n`);
 });

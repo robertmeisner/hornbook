@@ -7,6 +7,7 @@ import { closedLanes, laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { COORD, LANE_ENV, fixture, originMain, receipts } from './lane-fixture.mjs';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { preparedOnce } from './rewind.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 process.env.REPORT_OPT_IN = '1';
@@ -41,6 +42,7 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   write(path.join(shared, 'checks.json'), tiers.full);
   if (!whole) write(path.join(shared, 'host-check-omit-env.json'), omissions);
   write(path.join(shared, 'check-setup.json'), [process.execPath, 'trace.cjs', 'setup']);
+  sealRelease(path.join(project, '.harness/releases/test'));
   const trace = () => fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').trim().split('\n');
   // Rollback reader: the fixture installs the unchanged claim-baseline backlog CLI.
   const verified = id => {

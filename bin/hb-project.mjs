@@ -1,19 +1,20 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
+import { noHarnessProject, NO_HARNESS_LINE } from '../components/backlog/lib/no-harness.mjs';
 import { hbId, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, orientation, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { builderRoot, startEnv } from '../src/identity.mjs';
 import { hbOrigin } from '../src/cli-origin.mjs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { printedArg, readActive, verify } from '../src/project.mjs';
+import { printedArg, readActive, verifyScripts } from '../src/project.mjs';
 import { hostPath, hostRelease, verifyHost } from '../src/host.mjs';
-import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs';
+import { manifestName, statePath, stateRel } from '../src/names.mjs';
 import { exists } from '../src/util.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, remoteAnswers, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { asksHelp, taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+import { typedRead, typedScript } from '../src/task-reads.mjs';
 import { projectAbove } from '../src/wrong-turns.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
@@ -74,9 +75,6 @@ function checkOrientation(projectDir, name, rest, flags, session, active, metric
   return { state: gate.state, told: gate.lines.length > 0, identity: gateIdentity, active: JSON.stringify(active) };
 }
 
-// A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
-export const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
-
 export function guardStagedGitContext() {
   try { guardWorkflowGitContext(process.env); }
   catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
@@ -121,6 +119,8 @@ async function knowsPreflight(projectDir) {
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 export async function forwardTask(taskAt) {
+  // Every way out of here ends the process, so the answers last for this one command.
+  openRemoteMemo();
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
   const called = process.argv.slice(2);
   const flag = process.argv.indexOf('--project');
@@ -145,7 +145,7 @@ export async function forwardTask(taskAt) {
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error(`hb: ${noTaskScript(projectDir)}`); process.exit(1);
   }
-  const drift = verify(projectDir).filter(inStateScripts);
+  const drift = verifyScripts(projectDir);
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   if (process.argv[taskAt + 1] === 'direct' && process.argv.includes('--preflight') && !process.argv.includes('--help') && !(await knowsPreflight(projectDir))) {
     console.error('hb: the installed task script of this project does not know hb task direct --preflight yet; nothing was asked or written. Bring the project to the current release with hb upgrade, then ask again');
@@ -154,6 +154,13 @@ export async function forwardTask(taskAt) {
   // HB_PROJECT pins the script to the project whose release was just verified.
   // HB_TYPED_PROJECT is the --project the person typed, or empty: a corrected command repeats it.
   const env = { ...process.env, HB_PROJECT: projectDir, HB_TYPED_PROJECT: flag > 1 ? called[flag - 1] : '' };
+  const args = process.argv.slice(taskAt + 1);
+  // Runs the verified script in this process, with options no environment variable can set, and ends with its status.
+  const answer = async (script, options) => {
+    const res = await script.run(args, { project: projectDir, env, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s), ...options });
+    await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
+    process.exit(res.status);
+  };
   // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
   // script in this process, as an option no environment variable can set.
   // Its --preflight judges no run, so it needs no Archon.
@@ -162,12 +169,16 @@ export async function forwardTask(taskAt) {
     let live;
     try { live = [...new Set(listRuns(projectDir).filter((r) => !['completed', 'failed', 'cancelled'].includes(r.status)).map((r) => r.task).filter(Boolean))]; }
     catch (e) { console.error(`hb: cannot read this project's runs from Archon (${e.message}); nothing recorded`); process.exit(1); }
-    const { run: runTask } = await import(pathToFileURL(script).href);
-    const res = await runTask(process.argv.slice(taskAt + 1), { project: projectDir, env, cwd: process.cwd(), live, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) });
-    await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
-    process.exit(res.status);
+    await answer(await import(pathToFileURL(script).href), { cwd: process.cwd(), live });
   }
-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, ...startEnv(env), windowsHide: true });
+  const loaded = typedRead(args) ? await typedScript(script) : null;
+  if (loaded) {
+    // The script would ask Git the same about the checkout and its remotes. The notice is of use only before the answer, as in
+    // the program's own start.
+    const notice = (s) => { try { fs.writeSync(2, s); } catch { process.stderr.write(s); } };
+    await answer(loaded, { cwd: projectDir, answers: remoteAnswers(), notice });
+  }
+  const res = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit', cwd: projectDir, env, ...startEnv(env), windowsHide: true });
   process.exit(res.status ?? 1);
 }
 

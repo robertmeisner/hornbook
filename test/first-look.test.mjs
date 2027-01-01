@@ -130,6 +130,14 @@ test('a command gets no variable of the run and no key of an agent, and its outp
   });
   await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
   assert.equal(/^got .*/m.exec(claudeText(agent.calls()[1]))[0], 'got SHOP_MAPS_API_KEY.');
+  // DH-3189: without the record nobody knows the shared keys, so the command does not run and the look names what is missing.
+  for (const [gone, missing] of [['.hornbook/releases/shop-1', 'release.json'], ['.hornbook/active.json', 'active.json']]) {
+    fs.renameSync(path.join(shop.dir, gone), path.join(shop.dir, 'away'));
+    await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
+    fs.renameSync(path.join(shop.dir, 'away'), path.join(shop.dir, gone));
+    assert.deepEqual(agent.calls().slice(2).map((call) => /^got .*/m.exec(claudeText(call))[0]), [], `the command ran without ${missing}`);
+    assert.match(await read(shop.art, 1), new RegExp(`^The first look is missing: ${missing.replace('.', '\\.')} .*keys a command must not get`));
+  }
 });
 
 test('what a command prints arrives as a terminal shows it: both outputs in their order, and a line that writes over itself once', async () => {
@@ -439,6 +447,19 @@ test('what fades in late and what the site\'s own folder holds is in a picture, 
   assert.match(answer, /^The page asked for 2 files that were not found\.$/m);
 });
 
+test('a browser that never answers ends the look of a page and of a picture with its reason, after two minutes for one command', { skip: !POSIX && 'a script cannot stand in for the browser on Windows' }, async (t) => {
+  const silent = path.join(scratch('silent'), 'browser.cjs');
+  fs.writeFileSync(silent, `#!${process.execPath}\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+  // The browser's limits, for an answer and for its end, run out at once.
+  const { setTimeout: real } = globalThis;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => real(fn, [5000, 30000, 120000].includes(ms) ? 20 : ms, ...rest));
+  for (const [open, files] of [['page.html', { 'page.html': '<p>Hall</p>' }], ['picture.svg', { 'picture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }]]) {
+    const { dir, art } = project(`First look: open: ${open} | who: a visitor`, files);
+    await look(art, 1, 'claude', 'm', { source: dir, env: programs(standIn({ answer: 'x' })), browserFor: () => ({ binary: silent }), ...quiet });
+    assert.match(await read(art, 1), /missing: .*Browser\.getVersion: no answer within 120000 ms/, open);
+  }
+});
+
 const full = POSIX ? findFullBrowser() : { reason: 'an installed Chrome on Windows does not start in the home folder of a test' };
 test('a full Chrome keeps no download and leaves the temporary folder empty, also when the look is stopped while a file never comes', { skip: full?.binary ? false : full?.reason ?? 'no full Chrome was found' }, async (t) => {
   const home = scratch('home'), tmp = fs.mkdtempSync(path.join(BROWSER_TMP, 't-')), before = process.env.TMPDIR;
@@ -446,9 +467,9 @@ test('a full Chrome keeps no download and leaves the temporary folder empty, als
   let asked = 0, late = 0;
   const server = http.createServer(() => { asked++; });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  // Counts each limit of 30 seconds, the browser's for one answer and for a page to load, that ran out.
+  // Counts each limit of 120 seconds, the browser's for one answer and for a page to load, that ran out.
   const { setTimeout: real } = globalThis;
-  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => real(ms === 30000 ? () => { late++; fn(); } : fn, ms, ...rest));
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => real(ms === 120000 ? () => { late++; fn(); } : fn, ms, ...rest));
   process.env.TMPDIR = tmp;
   try {
     const files = { 'plan.html': '<p>Hall</p><script>const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["x"])); a.download = "plan.txt"; a.click();</script>',

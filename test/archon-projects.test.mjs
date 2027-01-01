@@ -16,6 +16,7 @@ import { doctor, printDoctor, projectWarnings } from '../src/doctor.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -86,6 +87,7 @@ function world() {
   writeJson(path.join(p, '.harness/releases/test/release.json'), {
     id: 'test', components: {}, plugins: [], skills: {}, gates: { 'hornbook-selftest': ['done'] }, tools: { archon: TOOL },
   });
+  sealRelease(path.join(p, '.harness/releases/test'));
   fs.mkdirSync(path.join(root, 'wt'), { recursive: true });
   return { root, p, wt: path.join(root, 'wt') };
 }

@@ -5,7 +5,8 @@
 // are always kept. Run records (Archon's artifacts, logs, runs.jsonl, last-run logs) are never touched, except as hb
 // clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651); the workflow copies of
 // finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320), and so do the message folders that ended runs left
-// behind (src/clean-message-folders.mjs, DH-3140). On a private workflow route only the folders of
+// behind (src/clean-message-folders.mjs, DH-3140) and the short folders a stopped browser left in /tmp
+// (src/clean-browser-folders.mjs, DH-3183). On a private workflow route only the folders of
 // landings go, each proven by the private remote; no branch and no ref does (DH-2562).
 import { operatorCli, refusal, toolVersion, workflowArgs } from './archon-cli.mjs';
 import fs from 'node:fs';
@@ -34,6 +35,7 @@ import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
 import { MESSAGE_KIND, messageChanged, messagePlan, messageRemove } from './clean-message-folders.mjs';
+import { BROWSER_KIND, browserChanged, browserPlan, browserRemove } from './clean-browser-folders.mjs';
 import { engineLines, engineReport } from './clean-engines.mjs';
 import { primaryOf } from './changes.mjs';
 import { recoveryCheck } from './clean-recovery.mjs';
@@ -41,7 +43,7 @@ import { recoveryCheck } from './clean-recovery.mjs';
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const KINDS = ['worktree', 'baseline-checkout', 'temp-worktree', 'branch', 'origin-branch', ...RELEASE_KINDS, COPY_KIND, MESSAGE_KIND];
+const KINDS = ['worktree', 'baseline-checkout', 'temp-worktree', 'branch', 'origin-branch', ...RELEASE_KINDS, COPY_KIND, MESSAGE_KIND, BROWSER_KIND];
 // A baseline check works in a detached checkout at <temporary folder>/hb-groom-baseline-<run id>-<random>/checkout (a
 // groom) or hb-baseline-<run id>-<random>/checkout (a task run) and removes it when it ends; a run that was cancelled
 // or killed leaves it behind, still registered as a worktree. The value is the workflow that makes each.
@@ -1000,6 +1002,10 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     remove.push(...m.remove);
     keep.push(...m.keep);
     phase('message-folders');
+    const b = browserPlan();
+    remove.push(...b.remove);
+    keep.push(...b.keep);
+    phase('browser-folders');
     engines = engineReport(project, { listings, verdicts: checked, foreign: (row) => foreignRun(row, own) });
     phase('engines');
   }
@@ -1023,8 +1029,8 @@ export function formatClean({ remove, keep, gone = [], removed = [], failed = []
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' })), ...gone.map((i) => ({ ...i, verb: 'gone' }))]).map((i) => line(i.verb, i)),
     ...Object.entries(estimates ?? {}).map(([name, g]) => `${name}: ${g.count} worktrees (${g.bytes} bytes)`),
-    ...(landingsOnly ? [`private workflow route ${landingsOnly}: only the folders of landings go here and nothing else is cleaned; branches, the folders of other runs, saved releases, workflow copies and message folders stay`] : []),
-    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}${count(MESSAGE_KIND) ? `, ${count(MESSAGE_KIND)} message folders (${mb(sum(MESSAGE_KIND))} MB)` : ''}; keep ${keep.length} items${gone.length ? `; ${gone.length} gone` : ''}`,
+    ...(landingsOnly ? [`private workflow route ${landingsOnly}: only the folders of landings go here and nothing else is cleaned; branches, the folders of other runs, saved releases, workflow copies, message folders and browser folders stay`] : []),
+    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}${count(MESSAGE_KIND) ? `, ${count(MESSAGE_KIND)} message folders (${mb(sum(MESSAGE_KIND))} MB)` : ''}${count(BROWSER_KIND) ? `, ${count(BROWSER_KIND)} browser folders (${mb(sum(BROWSER_KIND))} MB)` : ''}; keep ${keep.length} items${gone.length ? `; ${gone.length} gone` : ''}`,
     ...(engines ? engineLines(engines) : []), ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
@@ -1508,7 +1514,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       progress(`clean: remove ${remove.indexOf(item) + 1}/${remove.length} ${item.kind} ${item.name}`, item);
       why ??= RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
         : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState())
-        : item.kind === MESSAGE_KIND ? messageChanged(item, copyState ??= readCopyState()) : changed(project, item, ledger, remote.view.receipts, fresh);
+        : item.kind === MESSAGE_KIND ? messageChanged(item, copyState ??= readCopyState())
+        : item.kind === BROWSER_KIND ? browserChanged(item) : changed(project, item, ledger, remote.view.receipts, fresh);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {
@@ -1522,6 +1529,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
           : RELEASE_KINDS.includes(item.kind) ? releaseRemove(item)
           : item.kind === COPY_KIND ? copyRemove(item)
           : item.kind === MESSAGE_KIND ? messageRemove(item)
+          : item.kind === BROWSER_KIND ? browserRemove(item)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         files = r.files ?? null;

@@ -7,7 +7,7 @@ export const legend = [
   {
     sign: '⌂',
     means:
-      'A little stage is an agent at work. Thin columns divide the shelf: building at the right, the review left of it, and at the far left whoever ' +
+      'A little stage is an agent at work. Thin columns divide the shelf: Build at the right, Review left of it, and at the far left whoever ' +
       'works on a task after its review. With more agents another shelf comes out and the machine grows.',
   },
   {

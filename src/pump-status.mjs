@@ -11,6 +11,7 @@ import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './run-effort.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
+import { forgetWhole } from './release-whole.mjs';
 import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 import { currentNiceness } from './pump-priority.mjs';
@@ -77,7 +78,8 @@ function tap(fn, self, args, ok, fail = () => {}) {
   return out;
 }
 
-// hb pump with its status file. Same arguments and result as pump().
+// hb pump with its status file. Same arguments and result as pump(), and handOver(args, held): the hand-over that takes
+// the lock still held, where pump()'s own reexec(args) is called after its release.
 export function observePump(project, actor, options = {}) {
   // An explicit --profile judges holds and pacing on that profile's own route and account (DH-1593).
   const env = options.env ?? process.env;
@@ -101,7 +103,7 @@ export function observePump(project, actor, options = {}) {
   const continuous = options.continuous === true;
   let failed = false;
   const fail = () => { failed = true; };
-  // The lock a continuous hand-over keeps (DH-1606): { write, end } until options.reexec(args, held) takes it.
+  // The lock a hand-over keeps (DH-1606): { write, end } until options.handOver(args, held) takes it.
   let deferred = null, detach;
   const write = (changes = {}) => {
     if (!status) return;
@@ -119,6 +121,8 @@ export function observePump(project, actor, options = {}) {
   const output = (kind, ref) => write({ lastOutput: { at: now(), kind, ref } });
   const landing = (since) => { if (status && status.landingSince !== since) write({ landingSince: since }); };
   const startCycle = (changes = {}) => {
+    // The release folder can lose files between two cycles, so each one asks again.
+    forgetWhole();
     open = true;
     held = [];
     read = [];
@@ -161,9 +165,11 @@ export function observePump(project, actor, options = {}) {
         status = null;
         return release(...rest);
       };
-      // DH-1606: a continuous pump's hand-over keeps the lock and its status; the hand-over module ends both.
-      if (continuous && handoff) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
-      return end({ phase: handoff ? 'handoff' : 'ended', endedReason: options.route?.stopped() ? options.route.endedReason() : handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
+      // DH-1606: a hand-over keeps the lock and its status; the hand-over module ends both. A pump whose private route
+      // stopped hands nothing over.
+      const stopped = options.route?.stopped();
+      if (options.handOver && handoff && !stopped) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
+      return end({ phase: handoff && !stopped ? 'handoff' : 'ended', endedReason: stopped ? options.route.endedReason() : handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
     };
   };
   // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump
@@ -239,8 +245,7 @@ export function observePump(project, actor, options = {}) {
       wrapped.release = (...args) => tap(io.release, io, args, clear, clear);
     }
   }
-  if (!continuous) return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep });
-  const reexec = (args) => { const held = deferred; deferred = null; return options.reexec(args, held); };
+  const reexec = options.handOver ? (args) => { const held = deferred; deferred = null; return options.handOver(args, held); } : options.reexec;
   // A hand-over that never reached reexec still ends its status and releases the lock.
   return pump(project, actor, { ...options, io: wrapped, lock: observedLock, drift: observedDrift, sleep: observedSleep, reexec })
     .finally(() => deferred?.end({ phase: 'ended', endedReason: 'error' }));

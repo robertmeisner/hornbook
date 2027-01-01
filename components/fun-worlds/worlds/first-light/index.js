@@ -202,7 +202,7 @@ export default {
   picture: { managed: false }, lens: { fov: [38, 56], near: 0.5, far: 900 },
   legend: [
     { sign: '△', means: 'The prism is the main branch. Work comes in as white light and leaves it as stars.' },
-    { sign: '○', means: 'A lens is a station: idea, refining, ready, building, review, waiting to land. Many waiting tasks grow around it like a flower.' },
+    { sign: '○', means: 'A lens is a station: idea, refinement, ready, build, review, waiting to land. Many waiting tasks grow around it like a flower.' },
     { sign: '◆', means: 'A gem is an open task, cut finer from station to station. Magenta is urgent, violet medium, blue can wait, white is not rated.' },
     { sign: '➤', means: 'A bird of glass is an agent. Builders circle their gem and cut it, reviewers hover and look. Slow wings: silent for a while.' },
     { sign: '◔', means: 'The ring of segments round a gem shows the steps of the run on it.' },

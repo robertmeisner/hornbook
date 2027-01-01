@@ -9,6 +9,7 @@ import { statePath } from './names.mjs';
 import { ONLY_THERE } from './ui-assets/fun/now.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { badge, chip, details, escapeHtml as esc, fold, howLink, panel, problems, stableLink, taskLink } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { retroReads, retroSection } from './ui-retro.mjs';
 
@@ -276,7 +277,7 @@ function logSection(ctx, { log, known, list }) {
     const links = ids.map(id => {
       const task = known.get(id);
       if (!task) return `${esc(id)} · ${list.problem ? 'Task list unavailable' : 'Missing task'}`;
-      return `<span>${ctx.link(id)} ${ctx.text(task.stage) || 'Unknown stage'}${paused(task) ? ' · PAUSED' : ''}</span>`;
+      return `<span>${ctx.link(id)} ${ctx.text(stageName(task.stage)) || 'Unknown stage'}${paused(task) ? ' · PAUSED' : ''}</span>`;
     }).join('') || 'No linked task';
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const measured = measure(evidence);

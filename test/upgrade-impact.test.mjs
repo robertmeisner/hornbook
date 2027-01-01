@@ -740,11 +740,12 @@ test('a preview names the changed file of the active release and the step that p
   git(p, 'commit', '-qm', 'keep the release');
   git(p, 'push', '-q', 'origin', 'main');
   previewWorks(p);
-  for (const damage of [() => fs.appendFileSync(path.join(p, bin), '// edited\n'), () => fs.rmSync(path.join(p, bin))]) {
+  // hb doctor puts a file that is gone back by itself, and leaves a changed one to a person (DH-3189).
+  for (const [damage, repair] of [[() => fs.appendFileSync(path.join(p, bin), '// edited\n'), /: run (git restore .+); then hb doctor again/], [() => fs.rmSync(path.join(p, bin)), null]]) {
     damage();
     assert.equal(activeReason(p), `a file of the active release was changed: ${bin}; ${step}`);
     const doctor = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'doctor', '--project', p], { cwd: p, encoding: 'utf8', env: { ...process.env, HB_HOME: tmp() }, windowsHide: true });
-    runPrinted(p, /: run (git restore .+); then hb doctor again/.exec(doctor.stdout)?.[1] ?? assert.fail(doctor.stdout + doctor.stderr));
+    if (repair) runPrinted(p, repair.exec(doctor.stdout)?.[1] ?? assert.fail(doctor.stdout + doctor.stderr));
     previewWorks(p);
   }
 });

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { laneCheck, laneDrop, lanePrep, laneStatus } from '../src/lane.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 // A file every commit of the lane holds; the fake singleTest takes it as its test file.
@@ -99,6 +100,7 @@ process.exitCode = fail ? 1 : 0;
 `);
   const command = { test: `"${process.execPath}" "${script}"`.replaceAll('\\', '/') };
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(command));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const tiers = path.join(shared, 'check-tiers.json');
@@ -106,6 +108,7 @@ process.exitCode = fail ? 1 : 0;
     fs.writeFileSync(output, text);
     if (single) fs.writeFileSync(tiers, JSON.stringify({ quick: command, full: command, singleTest: [process.execPath, script, 'alone', '{test}'] }));
     else fs.rmSync(tiers, { force: true });
+    sealRelease(rel);
     const checked = laneCheck(p.project);
     assert.equal(checked.ok, false, checked.lines.join('\n'));
     return checked;

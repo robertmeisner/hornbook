@@ -8,6 +8,7 @@ import { writeFile, writeJson } from '../src/util.mjs';
 import { doctorPiCatalog } from '../src/doctor.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
 import { preflightReport } from '../src/run-preflight-report.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // Simulate direct node --test startup before installing the fixture override.
 process.env.PI_CODING_AGENT_DIR = 'synthetic-only';
@@ -33,6 +34,7 @@ const platform = `${process.platform}-${process.arch}`;
 const archon = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 const release = { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon }, archon: { provider: 'pi', models } };
 writeJson(path.join(project, '.harness/releases/test/release.json'), release);
+sealRelease(path.join(project, '.harness/releases/test'));
 writeJson(path.join(project, '.harness/active.json'), { release: 'test' });
 writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
 const nodes = Object.entries(demo).map(([id, p]) => `  - id: ${id}\n    provider: pi\n    model: ${p.model}\n    prompt: go\n`).join('');

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseNodes } from './models.mjs';
 import { builderRoot } from './identity.mjs';
+import { releasePath } from './project.mjs';
 import { RELEASE_LOCK, WORKFLOW_RENAMES, statePath, workflowFile, workflowLayout } from './names.mjs';
 import { readAbout } from './workflow-about.mjs';
 
@@ -66,6 +67,8 @@ export function parseDefinition(text, name = 'workflow') {
         about: steps[node.id]?.about ?? null, lane: steps[node.id]?.lane ?? null, model: own('model'), effort: own('effort'),
         // DH-1839: a gate as src/build.mjs marks it, `# hb:gate` on the step's `- id:` line.
         gate: /# hb:gate/.test(lines[node.line]),
+        // DH-3182: a script that starts an agent carries `# hb:agent` beside its about text.
+        ...(steps[node.id]?.agent && { startsAgent: true }),
       };
     }),
   };
@@ -84,7 +87,7 @@ const SHIPPED = new Set([...entries(path.join(builderRoot, 'components', 'workfl
 function ownComponent(dir) {
   try {
     const { release } = JSON.parse(fs.readFileSync(statePath(dir, 'active.json'), 'utf8'));
-    const { components } = JSON.parse(fs.readFileSync(statePath(dir, 'releases', release, RELEASE_LOCK), 'utf8'));
+    const { components } = JSON.parse(fs.readFileSync(path.join(releasePath(dir, release), RELEASE_LOCK), 'utf8'));
     return Object.entries(components).some(([id, c]) => c?.kind === 'workflows' && id !== 'workflows');
   } catch { return false; }
 }

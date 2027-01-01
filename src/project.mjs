@@ -8,7 +8,7 @@ import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { readRuns } from './evidence.mjs';
 import { pinnedArchon, pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
+import { HARNESS_GITIGNORE, STATE_GIT_FILES, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic, writeStateGitFiles } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
@@ -308,7 +308,7 @@ export function setupPreview(project, built) {
   }
   const json = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
   count(lockName(project), fs.readFileSync(path.join(built, RELEASE_LOCK)));
-  if (!noop || !same(build)) count(stateRel(project, '.gitignore'), Buffer.from(HARNESS_GITIGNORE));
+  if (!noop || !same(build)) for (const [name, text] of Object.entries(STATE_GIT_FILES)) count(stateRel(project, name), Buffer.from(text));
   if (!noop) {
     const owned = Object.fromEntries([...next.desired].filter(([rel]) => !next.preexisting[rel]).map(([rel, src]) => [rel, hashFile(src)]));
     count(stateRel(project, 'ledger.json'), json(nextLedger(next.ledger, id, owned, next)));
@@ -591,11 +591,15 @@ export function releaseJev(dir, release) {
   return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
 }
 
-// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
+// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }. It keeps no answer:
+// callers read twice on purpose, to see a change between the two.
 export function readRelease(project, id) {
-  const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
-  if (!/^[\w+-][\w.+-]*$/.test(id)) return { missing: true };
+  return /^[\w+-][\w.+-]*$/.test(id) ? proveRelease(releasePath(project, id)) : { missing: true };
+}
+
+// The same for a release folder anywhere, such as a copy that recovery makes.
+export function proveRelease(dir) {
   // A folder that lost its release.json is still missing, but its top-level entries say what is left (DH-2201).
   if (!exists(path.join(dir, 'release.json'))) return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? { missing: true, entries: fs.readdirSync(dir).sort() } : { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
@@ -758,7 +762,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const writes = { ...(prior?.files ?? {}) };
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { ...prior, target: id, from: active.release, action, files: writes });
-  writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
+  writeStateGitFiles(stateDir(project));
   // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
   // under the state folder's replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
   const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
@@ -861,7 +865,7 @@ export function rollback(project, { to, force = false, ignoreUnreadableRuns = fa
 }
 
 // What the harness needs to run; every other file under the state folder is a record (run log, saved releases, ...).
-const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', '.gitignore'];
+const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', ...Object.keys(STATE_GIT_FILES)];
 
 // The owned files that are there: those unchanged since hb wrote them (uninstall removes them) and the edited ones (it keeps them).
 function ownedFiles(project) {
@@ -922,25 +926,30 @@ export function uninstall(project, { removeRecords = false } = {}) {
   return { removed, kept, records: { kept: recordsKept, removed: [...wentRecords].sort() } };
 }
 
-// Differences between the ledger and the project; empty means no drift.
-export function surfaceFiles(project, ledger = readLedger(project)) {
+// The folders hb runs the task script from: its programs and its grooming rules, under either state folder.
+export const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
+
+// Differences between the ledger and the project; empty means no drift. `only` narrows both to the folders it accepts.
+export function surfaceFiles(project, ledger = readLedger(project), only = () => true) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
   const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(ownRoots(project)).filter(Boolean);
   const rulesRoot = statePath(project, 'rules');
   const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${stateName(project)}/rules/${e.name}`) : [];
-  return [...new Set([workflowLayout(project, 'installed').installed, stateRel(project, 'bin'), ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  return [...new Set([workflowLayout(project, 'installed').installed, stateRel(project, 'bin'), ...rules, ...skills, ...owned])].filter((r) => only(`${r}/`)).flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
 // The complete managed-surface set, shared by live recording and the trusted groom proof producer.
-export function surfaceDrift(project, ledger = readLedger(project)) {
+export function surfaceDrift(project, ledger = readLedger(project), only = () => true) {
   const problems = [];
   for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
+    if (!only(rel)) continue;
     const file = path.join(project, rel);
-    if (!exists(file)) problems.push({ rel, kind: 'missing' });
-    else if (hashFile(file) !== hash) problems.push({ rel, kind: 'modified' });
+    let now = null;
+    try { now = hashFile(file); } catch (e) { if (exists(file)) throw e; }
+    if (now !== hash) problems.push({ rel, kind: now === null ? 'missing' : 'modified' });
   }
-  for (const rel of surfaceFiles(project, ledger)) {
+  for (const rel of surfaceFiles(project, ledger, only)) {
     if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push({ rel, kind: 'unowned' });
   }
   return problems;
@@ -969,9 +978,15 @@ export function lineEndingCopies(project) {
   });
 }
 
+const driftLine = ({ rel, kind }) => `${kind}: ${rel}`;
+
+// What verify() says about the files the task script runs from, without reading any other (DH-3186): the question before
+// hb task, hb deliver, hb lane and hb pump run it.
+export const verifyScripts = (project) => surfaceDrift(project, readLedger(project), inStateScripts).map(driftLine);
+
 export function verify(project) {
   const ledger = readLedger(project);
-  const problems = surfaceDrift(project, ledger).map(({ rel, kind }) => `${kind}: ${rel}`);
+  const problems = surfaceDrift(project, ledger).map(driftLine);
   problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;

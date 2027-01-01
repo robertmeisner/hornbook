@@ -39,7 +39,7 @@ test('recorded runs show their end, result, tokens and cost, and a start only wh
   const history = JSON.parse((await page.get(`/hb-ui/fun/history.json?project=${key}`)).html);
   const [own] = history.projects, runs = own.events.filter((e) => e.kind.startsWith('run-'));
   assert.deepEqual(runs.map((e) => [e.id, e.kind]), [[OLD, 'run-started'], [OLD, 'run-ended'], [BLOCKED, 'run-ended'], [PASSED, 'run-started'], [PASSED, 'run-ended']]);
-  const begun = ways(history, Date.parse(history.at)).filter((w) => w.to === 'Build').flatMap((w) => w.day);
+  const begun = ways(history, Date.parse(history.at)).filter((w) => w.to === 'Build and review').flatMap((w) => w.day);
   assert.deepEqual(begun.map((m) => [m.task, m.at]).sort(), [['DH-1', own.events.find((e) => e.step === 'claim').at], ['DH-3', runs[3].at]]);
 });
 

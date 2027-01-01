@@ -224,6 +224,7 @@ test('a secret in a variable or in JSON is hidden; a count, a reference and an e
     ['api_keys: 12345678', 'api_keys: <secret>'],
     ['tokens: 1234567890123', 'tokens: <secret>'],
     ['?access_token=<token>&refresh_token=value1', '?access_token=<token>&refresh_token=<secret>'],
+    ['?access_token=demo&refresh_token=$TOKEN', '?access_token=<secret>&refresh_token=$TOKEN'],
     ['"token":' + ['', 'srv', 'file,part'].join('/'), '"token":<path>'],
     ...['a,b', 'a[b]'].map((part) => ['"token": ' + ['', 'home', part, 'file'].join('/'), '"token": <path>']),
   ]) {

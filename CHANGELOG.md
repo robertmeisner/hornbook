@@ -6,6 +6,26 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.903] - 2027-01-01
+
+### A missing file can no longer loosen your project's rules
+
+If files are missing from the active release, hb tries to restore them from your project's Git history first. If that copy is unavailable, it tries to rebuild the release. When hb still cannot read a required limit or check, it stops before starting work. A partially copied release could previously leave a check out or apply a default limit.
+
+If someone changed a file in that folder, hb leaves it alone. Run `hb doctor` to see the next step. [Recovering a damaged release](docs/guide/short-answers.md#a-damaged-release).
+
+### Other fixes
+
+- During an update, the pump checks that both the hb program and the files used to build the release are stable before handing work over. If it cannot verify a private workflow remote, it waits up to an hour for the connection to return.
+- `hb store sources` reports a broken link as missing and recognises more ways of spelling the same Unicode file name after a move between computers.
+- The descriptions of lead time, cycle time and throughput now use the same stage names as the task board.
+
+### Updating
+
+Follow the [update guide](docs/guide/updating.md). On the main computer, update hb to `v0.12.903`, settle stopped builds and run `hb upgrade --bump patch` in the project. Include the new `.hornbook/.gitattributes` file when you save the setup. It marks the release copy as generated so that it takes less space in a code review.
+
+On a second computer, settle stopped builds with the old hb first. Then update hb, pull the project and run `hb sync`.
+
 ## [0.12.900] - 2027-01-01
 
 ### Before you update

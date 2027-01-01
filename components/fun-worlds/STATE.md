@@ -84,7 +84,7 @@ The second column says what a fact can be:
 | `work` | number | How much goes on: 0 is nothing, 1 is a very full hour, 1.5 the most |
 | `sentence` | text | What goes on, in one breath |
 | `alarms` | list of [an alarm](#an-alarm) | What must be seen first, the worst first. Empty when all is well |
-| `trouble` | yes or no, or null | Whether something failed or stopped in one of the projects of the picture: an agent that stands still, a landing that failed, only while it is open, or a run that ended failed in the last ten minutes, which has no alarm. `null` in the past |
+| `trouble` | yes or no, or null | Whether something failed or stopped in one of the projects of the picture: an agent that stands still, a landing that failed, only while it is open, or, with no alarm of its own, a run that ended failed in the last ten minutes, unless its task was taken up again. `null` in the past |
 | `tasks` | list of [a task](#a-task) | Every open task, never a finished one |
 | `agents` | list of [an agent](#an-agent) | Every agent, also one that stopped |
 | `landing` | [the landing](#the-landing), or null | The landing that is going on |

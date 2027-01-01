@@ -106,6 +106,12 @@ hb hands a long run message to Archon through a file in a small folder of its ow
 
 Every one of these is checked again right before the removal. A failed run may lose its folder: `hb run --resume` and `hb run --answer` put the file back from the copy in the run's artifacts.
 
+## Browser folders that stopped commands left behind
+
+On Linux a full Chrome cannot start under a temporary folder with a long path, so hb gives it a short one, `/tmp/hb-browser-<random>` ([the browser](ui-inspect.md#the-browser)). The folder goes when the command ends, also with an error. It stays when the command was stopped with Ctrl-C or a kill.
+
+`hb clean` lists such a folder as `browser-folder`, in its own `clean: browser-folders` progress phase, with its size, and `hb clean --yes` removes it. It lists the folders of your user on this computer, whichever project made them. A folder is kept, with the reason, while it is less than a day old or the command that made it still runs, and both are checked again right before the removal. A folder from an older release does not name its command and goes by its age alone. A link, a file and another user's folder are not listed.
+
 ## Old engine folders and programs
 
 Each Archon engine version a machine ran keeps its own home, `<base>/hornbook-engines/<version>`, and its own program, `<hb home>/tools/archon/<version>`, and both stay after every project has moved to a newer engine. `hb clean`, `hb clean --yes` and `--json` (under `engines`) report them, in their own `clean: engines` progress phase, after the listing. A version counts as used when the active release of this project or of any project `hb projects` lists pins it; used homes and programs are not named.

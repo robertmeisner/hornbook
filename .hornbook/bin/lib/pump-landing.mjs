@@ -24,8 +24,9 @@ export const reachedOrigin = (lane) => !!(lane.pushed || lane.partial || lane.re
 // A lane the pump prepared after each yes. Its landing step reads the yes again only to see whether it was taken back.
 export const ordinaryPumpLane = (lane) => lane.preparedBy === 'pump' && !lane.beforeYes && !reachedOrigin(lane);
 
-// The two ways on from an ordinary pump lane whose yes was taken back; `yes` is the command that gives it again.
-export const takenBackWays = (yes, { checking = false } = {}) => `give the yes again with ${yes}, and ${checking ? 'the pump lands the lane by itself while its check still runs; after a refused landing ' : ''}hb lane land --as <coordinator> lands it without a second check; or run hb lane drop${checking ? ' once no check runs' : ''}, and the pump prepares the other tasks again by itself`;
+// What becomes of an ordinary pump lane whose yes was taken back (DH-3170): a running pump settles it alone; the two lane
+// commands are for a person without one. `yes` is the command that gives the yes again; `lane` is named while its check may run.
+export const takenBackWays = (yes, lane) => `a running hb pump --land drops ${lane ? `lane ${lane}` : 'this lane'} ${lane ? 'by itself once its check has ended' : 'by itself'} and lands the other tasks; the task itself lands after a new yes${lane ? ', and one given before the check has ended still lands this lane without a second check' : ''}: ${yes}; where no pump runs, hb lane land --as <coordinator> lands this lane after that yes without a second check, or hb lane drop${lane ? ', once no check runs,' : ''} removes it for the other tasks`;
 
 const real = (dir) => fs.realpathSync(dir);
 

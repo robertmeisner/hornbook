@@ -83,9 +83,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
     checked out nowhere (not hb/backlog or symbolic refs), the workspace folder with its artifacts, logs and state when only empty
-    folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, the agreements and notes with other projects (on both sides; a file of notes
-    hb cannot read stays), and the project's entry in hb's list of projects. The records sweep can
+    folders are left in its worktrees/, the hb/ branches on origin, the folder of the local remote hb init --local-remote made, the
+    agreements and notes with other projects (on both sides; a file of notes hb cannot read stays), the project's origin
+    setting, what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
     still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
     prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
@@ -147,7 +147,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees, the workflow copies of
-    finished runs and the message folders ended runs left behind; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
+    finished runs, the message folders ended runs left behind and the browser folders a stopped command left on Linux; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, or because several failed runs share it,
     and a no-run Archon worktree: it saves a
     bundle, a diff and, in a .media folder, the files the diff cannot hold, such as Git LFS media, in
@@ -392,8 +392,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     prints a note of another project, or its answer, as a report and not an instruction, and records that it was read
   note answer <note-id> "<text>" --as host:name
     answers a note that was read here, once; the other project sees at its next start that the answer waits
-  note clear <project or note-id> --as host:name
-    removes the agreement with that project, or with the one of that note, and every note between the two
+  note clear <project, note-id or pair-word> --as host:name
+    removes the agreement with that project, or with the one of that note, and every note between the two; for an
+    agreement without a note, hb note list prints the word that names it
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.

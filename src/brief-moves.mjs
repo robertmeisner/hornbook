@@ -6,7 +6,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { currentWorkflow } from './names.mjs';
 import { signInCommand } from './sign-in.mjs';
-import { yesCommand } from './pump-gather.mjs';
+import { takenBack, yesCommand } from './pump-gather.mjs';
 import { pluginListTimedOut, refusalCheckout } from './workflow-plugins.mjs';
 
 const MAX = 3;
@@ -51,26 +51,37 @@ function landingStop(size, manifest, requests) {
 // of the pump is held, unless it only waits for the yes or for a dependency; one whose landing the pump leaves to its own
 // coordinator keeps the landing by hand. Without that setting the pump still leaves out a task whose yes was taken back
 // (DH-3170): `verifying` reads the rows of the tasks at VERIFY. With no pump, a lane that already holds a task goes on with
-// its own next step (DH-3147). Every other step, state and a private route keep their lines.
+// its own next step (DH-3147). Every other state and a private route keep the landing by hand, without a task whose yes to its
+// reviewed commit was taken back: in place of it stands the command that gives the yes again (DH-3193).
 export const LAND_NOW = 'for a task that has to land now:';
 export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, verifying = () => [], privateRoute, as }) {
   const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(lines[0])?.[1].trim().split(' ');
-  if (!ids || privateRoute) return lines;
+  if (!ids) return lines;
+  const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
+  const doubted = (of) => verifying().filter((t) => of.includes(t.id) && takenBack(t));
+  // `start` is the pump command that stands first where no pump runs.
+  const byHand = (start) => {
+    const back = doubted(ids), others = ids.filter((id) => !back.some((t) => t.id === id));
+    if (!back.length) return start ? [start, LAND_NOW, ...lines] : lines;
+    const landing = [`hb lane prep ${others.join(' ')}`, ...lines.slice(1)].join(', then ');
+    return [[`the yes to landing ${named(back.map((t) => t.id))} was taken back, so ${back.length > 1 ? 'they are' : 'it is'} not to land until that is given again: ${yesCommand(back)}`,
+      ...(others.length ? [`${named(others)} can land: ${start ? `${start}; ${LAND_NOW} ` : ''}${landing}`] : [])].join('; ')];
+  };
+  if (privateRoute) return byHand();
   const state = read?.pump?.state;
   if (state === 'stopped') {
     const open = [lanes.own, lanes.main].find((l) => l?.tasks?.some((t) => ids.includes(t)));
     const next = open?.next();
-    return next ? [open === lanes.own ? next : `${next} (in the main checkout, where this lane is open)`] : [landPump(as), LAND_NOW, ...lines];
+    return next ? [open === lanes.own ? next : `${next} (in the main checkout, where this lane is open)`] : byHand(landPump(as));
   }
-  if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return lines;
+  if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return byHand();
   const laneStop = openLaneStop(lanes.main, requests);
-  if (!laneStop && asksOf(requests, 'roles:').some((r) => r.tasks.some((t) => ids.includes(t)))) return lines;
+  if (!laneStop && asksOf(requests, 'roles:').some((r) => r.tasks.some((t) => ids.includes(t)))) return byHand();
   const stop = laneStop ?? landingStop(size, manifest, requests);
   if (stop) return [`the pump lands nothing now: ${stop}`];
-  const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
   const asked = new Set(requests.filter((r) => !/^(?:land:yes|ready-wait):/.test(r.key)).flatMap((r) => r.tasks));
   const held = ids.filter((id) => asked.has(id)), unasked = ids.filter((id) => !asked.has(id));
-  const back = yes || !unasked.length ? [] : verifying().filter((t) => unasked.includes(t.id) && t.reviewedHead && t.landYesTakenBack?.commit === t.reviewedHead);
+  const back = yes || !unasked.length ? [] : doubted(unasked);
   const free = unasked.filter((id) => !back.some((t) => t.id === id));
   return [[
     ...(held.length ? [`the pump waits for a repair or a decision before it lands ${named(held)}; ${SHOWN}`] : []),
@@ -81,11 +92,11 @@ export function pumpFirst(lines, { read, yes = false, size, manifest, requests =
 }
 
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
-// tasks, parents and tasks whose clone lacks the history that confirms their landing (historyFetch, DH-2740) skipped, up
-// to the lane size.
+// tasks, parents, tasks whose clone lacks the history that confirms their landing (historyFetch, DH-2740) and tasks whose yes
+// was taken back (DH-3193) skipped, up to the lane size.
 export function landingBatch(tasks, size) {
   const order = (t) => Number(t.ordinal ?? 1e9);
-  return tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length && !t.historyFetch)
+  return tasks.filter((t) => t.stage === 'VERIFY' && t.condition !== 'PAUSED' && !t.children?.length && !t.historyFetch && !takenBack(t))
     .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || order(a) - order(b) || (a.id < b.id ? -1 : 1))
     .slice(0, size).map((t) => t.id);
 }

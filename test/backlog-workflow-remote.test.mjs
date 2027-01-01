@@ -4,12 +4,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { clone, git, ledgerTip, makeProject, makeReady, refine, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, makeProject, makeReady, recordScript, refine, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 import { clearRefs, fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { thisHb } from '../src/changes.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { projectArg } from './project-arg.mjs';
+import { preloadEnv } from './runtime-fakes.cjs';
 
 const REMOTE = 'hb-private';
 const LEDGER = 'refs/heads/hb/backlog';
@@ -502,6 +503,47 @@ test('a CAS race cannot send its retry to a changed push URL', () => {
   assert.ok(evidence.contacts().some((line) => line.includes('git-receive-pack') && line.includes(privateRepo)));
   assert.ok(evidence.contacts().every((line) => !line.includes(publicRepo)));
   absent(publicRepo, LEDGER);
+});
+
+// DH-3186: hb remembers the answers about the checkout and the remotes while it starts the script; a write that has to
+// push again reads the ledger and the route afresh.
+test('a write typed as hb task that loses its first push builds on the new backlog, and never follows a changed address', () => {
+  for (const moved of [false, true]) {
+    const { root, project, privateRepo, publicRepo } = fixture();
+    const { ledger: before } = init(project);
+    recordScript(project);
+    const rival = git(project, 'commit-tree', `${before}^{tree}`, '-p', before, '-m', 'concurrent ledger write');
+    const steps = [['push', '-q', REMOTE, `${rival}:${LEDGER}`], ...(moved ? [['remote', 'set-url', '--push', REMOTE, publicRepo]] : [])];
+    const done = path.join(root, 'rival-wrote');
+    const preload = path.join(root, 'rival.cjs');
+    // Another writer gets in right before the first push of the command, whichever process makes it.
+    fs.writeFileSync(preload, `const cp = require('node:child_process'), fs = require('node:fs');
+const { syncBuiltins } = require('${path.join(import.meta.dirname, 'runtime-fakes.cjs').replaceAll('\\', '/')}');
+const real = cp.spawnSync;
+cp.spawnSync = function (command, args, options) {
+  if (command === 'git' && args.includes('push') && !fs.existsSync(${JSON.stringify(done)})) {
+    fs.writeFileSync(${JSON.stringify(done)}, '');
+    for (const step of ${JSON.stringify(steps)}) cp.execFileSync('git', step, { cwd: ${JSON.stringify(project)}, windowsHide: true });
+  }
+  return real.call(this, command, args, options);
+};
+syncBuiltins();
+`);
+    const evidence = trace(root, 'typed-race.trace');
+    const env = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_READONLY: '', HB_HOME: path.join(root, 'home'), NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: path.join(root, 'no-proc'), ...evidence.env };
+    const result = spawnSync(process.execPath, [hb, 'task', 'new', 'Contested private task', '--as', COORD.as, '--project', project], { cwd: project, encoding: 'utf8', env: { ...env, ...preloadEnv(preload, env) }, windowsHide: true });
+    assert.ok(fs.existsSync(done), 'the other writer came first');
+    if (moved) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /routing refused/);
+      assert.equal(ledgerTip(privateRepo), rival);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(git(privateRepo, 'rev-parse', `${LEDGER}^`), rival);
+    }
+    assert.ok(evidence.contacts().every((line) => !line.includes(publicRepo)));
+    absent(publicRepo, LEDGER);
+  }
 });
 
 test('refresh rechecks the merge worktree and review selects the private task head', (t) => {

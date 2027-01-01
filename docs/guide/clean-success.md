@@ -30,6 +30,6 @@ This saves the two estimates and capture time locally for this project. The part
 hb clean --completed-worktrees-only --yes
 ```
 
-This makes a new plan and checks the sharing runs, verdicts and checkout again before removal. Only successful worktrees and their attached local run branches can go. Failed worktrees, standalone and remote branches, workflow copies, message folders, logs, records and releases stay. Review any reported failures before trying again.
+This makes a new plan and checks the sharing runs, verdicts and checkout again before removal. Only successful worktrees and their attached local run branches can go. Failed worktrees, standalone and remote branches, workflow copies, message folders, browser folders, logs, records and releases stay. Review any reported failures before trying again.
 
 Keep the narrow option on the confirmation command. Plain `hb clean --yes` has a broader selection and can retire failed work. The narrow option takes no worktree path and cannot be combined with `--archive` or `--records`. Use `--save-preview` only without `--yes`.

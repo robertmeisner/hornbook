@@ -16,6 +16,14 @@ Each file is stored once per distinct content at `evidence/<id>/<sha256>` on the
 hb task accept APP-3 --channel "chat 2026-12-09: accepted; rerun output evidence/APP-3/<sha256>" --as claude:coordinator
 ```
 
+When one file backs decisions on several tasks, name them all in one call:
+
+```
+hb task evidence APP-3 APP-4 APP-5 --file rerun.log --as claude:coordinator
+```
+
+Every named task then keeps the same files and gets its own receipt, all in one ledger commit, and the command prints each task's references in the order you named the tasks. A task named twice counts once. If one of the tasks is refused, because it does not exist or you have no role on it, nothing is written for any of them, and the refusal names that task and the reason. With `--json` the answer for several tasks is the ledger commit and one entry per task with its `id` and its `evidence`; for one task it stays `id`, `ledger` and `evidence`.
+
 Only the task's coordinator, PO or owner, or a delegate recorded for one of those roles, may add evidence. `hb task record <id> evidence` is refused; this command is the only way to write the receipt. The receipt counts for no gate and changes no stage. Retained evidence is never deleted or replaced, and the ledger is as public as wherever it is pushed.
 
 ## Reading it back
@@ -23,11 +31,11 @@ Only the task's coordinator, PO or owner, or a delegate recorded for one of thos
 - `hb task evidence <id>` lists the retained files; with `--json` each entry has `reference`, `name`, `bytes`, `sha256`, `actor` and `date`.
 - `hb task evidence <id> --show <sha256>` prints one file's exact bytes after checking them against the digest. A digest the task has not retained exits 1.
 
-Both are read-only.
+Both are read-only and take one task.
 
 ## Limits and refusals
 
-A file is at most 256 KiB, and one call at most 1 MiB. Every file is checked before anything is written, and a refusal names the file and writes nothing. These are refused:
+A file is at most 256 KiB, and one call at most 1 MiB. That limit counts each file once, however many tasks the call names. Every file is checked before anything is written, and a refusal names the file and writes nothing. These are refused:
 
 - a missing path, or anything but a regular file (a directory or a symlink);
 - content that is not valid UTF-8 text, such as a picture (see below);

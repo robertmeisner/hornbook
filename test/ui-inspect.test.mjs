@@ -3,7 +3,7 @@
 // the CLI from a temp folder with HB_UI_BROWSER set to the browser the drawn-page helper finds. Without a browser the
 // drawn cases are skipped with the lookup's reason.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { inspect as drawShots, inspectCommand, openBrowser as startBrowser, withPage } from '../src/ui-inspect.mjs';
 import { BROWSER_TMP, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { tempOwnerLive } from '../src/util.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const SHOTS = ['1440-light', '1440-dark', '1440-green', '390-light', '390-dark', '390-green'];
@@ -150,14 +151,15 @@ test('close removes a profile recreated by a late write and preserves its neighb
 });
 
 // DH-2851: a script that stands in for the browser: it answers every command on its pipes 3 and 4 and runs `onClose` when
-// asked to close. There `profile` is its profile folder and `helper(code)` starts a program that holds the same pipes.
-function standIn(name, onClose) {
+// asked to close, and `onStart` before all. There `profile` is its profile folder and `helper(code)` starts a program that holds the same pipes.
+function standIn(name, onClose, onStart = '') {
   const file = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'stand-in-')), `${name}.cjs`);
   fs.writeFileSync(file, `#!${process.execPath}
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const profile = process.argv.find((a) => a.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
 const helper = (code) => spawn(process.execPath, ['-e', code, profile, __dirname], { stdio: ['ignore', 'ignore', 2, 3, 4], windowsHide: true });
+${onStart}
 let text = '';
 for (const chunk = Buffer.alloc(4096); ;) {
   const size = fs.readSync(3, chunk);
@@ -217,14 +219,19 @@ test('a browser that does not answer the close is ended by force, and one that c
 // DH-3180: Chrome makes a socket in a folder of its own under TMPDIR, and Linux allows 107 bytes for its path.
 test('a browser under a long temporary folder gets a short one that goes with it, and one under a short folder keeps it', { skip: noScripts }, async (t) => {
   const socket = (tmp) => path.join(tmp, '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
-  const room = 107 - Buffer.byteLength(socket(BROWSER_TMP)) - 1;
-  const fits = room > 0 ? path.join(BROWSER_TMP, 'f'.repeat(room)) : BROWSER_TMP;
+  // Under a long test root there is no room for a folder that just fits, so Linux takes one in /tmp (DH-3183).
+  const short = process.platform === 'linux' ? fs.mkdtempSync('/tmp/hb-fits-') : BROWSER_TMP;
+  if (short !== BROWSER_TMP) t.after(() => fs.rmSync(short, { recursive: true, force: true }));
+  const room = 107 - Buffer.byteLength(socket(short)) - 1;
+  const fits = room > 0 ? path.join(short, 'f'.repeat(room)) : short;
   const long = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'tmp-')), 'x'.repeat(60));
   for (const dir of [fits, long]) fs.mkdirSync(dir, { recursive: true });
-  const file = standIn('notes-tmpdir', "fs.writeFileSync(__dirname + '/tmpdir', process.env.TMPDIR); fs.writeFileSync(process.env.TMPDIR + '/left', ''); process.exit(0);");
+  const notes = (name, onClose) => standIn(name, onClose, "fs.writeFileSync(__dirname + '/tmpdir', process.env.TMPDIR); fs.writeFileSync(process.env.TMPDIR + '/left', ''); try { fs.copyFileSync(process.env.TMPDIR + '/owner.json', __dirname + '/owner.json'); } catch {}");
+  const noted = (file) => fs.readFileSync(path.join(path.dirname(file), 'tmpdir'), 'utf8');
+  const file = notes('notes-tmpdir', 'process.exit(0);');
   const given = async (TMPDIR) => {
     await (await startBrowser(file, { profileIn: TEST_TMP, env: { ...process.env, TMPDIR } })).close();
-    return fs.readFileSync(path.join(path.dirname(file), 'tmpdir'), 'utf8');
+    return noted(file);
   };
   assert.equal(await given(fits), fits, 'a folder whose socket path just fits is kept');
   assert.ok(fs.existsSync(path.join(fits, 'left')), 'a folder that was given stays');
@@ -232,6 +239,27 @@ test('a browser under a long temporary folder gets a short one that goes with it
   if (process.platform !== 'linux') return assert.equal(got, long, 'only Linux has the limit');
   assert.ok(Buffer.byteLength(socket(got)) <= 107, `Chrome socket exceeds the Linux limit: ${socket(got)}`);
   assert.equal(fs.existsSync(got), false, 'the short folder is removed');
+  assert.equal(tempOwnerLive(path.dirname(file)), process.pid, 'the short folder names the process that made it, as hb clean reads it');
+
+  // The browser takes the folder as it is written, so its length counts with every `..` and slash (DH-3183).
+  for (const written of [`${short}${`/${path.basename(fits)}/..`.repeat(2)}`, `${short}${'/'.repeat(60)}`]) {
+    const instead = await given(written);
+    assert.notEqual(instead, written, 'a folder that is long only as it is written is replaced too');
+    assert.ok(Buffer.byteLength(socket(instead)) <= 107, instead);
+  }
+
+  // A command that ends by itself without close, also with an error, takes the folder with it (DH-3183).
+  const browserModule = new URL('../components/backlog/lib/browser.mjs', import.meta.url).href;
+  for (const [end, status] of [['process.exit(0)', 0], ["throw new Error('broke')", 1]]) {
+    const unclosed = notes('unclosed', '');
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { openBrowser } from ${JSON.stringify(browserModule)};
+      await openBrowser(${JSON.stringify(unclosed)}, { profileIn: ${JSON.stringify(TEST_TMP)} }); ${end};`], { env: { ...process.env, TMPDIR: long }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, status, r.stderr);
+    assert.match(noted(unclosed), /^\/tmp\/hb-browser-/);
+    const stayed = fs.existsSync(noted(unclosed));
+    if (stayed) fs.rmSync(noted(unclosed), { recursive: true, force: true });
+    assert.equal(stayed, false, `the short folder stays after ${end}`);
+  }
 
   const make = fs.mkdtempSync;
   t.mock.method(fs, 'mkdtempSync', (prefix, ...rest) => {

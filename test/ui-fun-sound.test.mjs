@@ -34,7 +34,7 @@ const NOTES = `if (window === top) {
 
 describe('a 3D world that can be heard, in a browser', { skip: lookup.reason ?? false }, () => {
   let browser;
-  before(async () => { if (lookup.error) throw lookup.error; browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 60000 }); });
+  before(async () => { if (lookup.error) throw lookup.error; browser = await openBrowser(lookup.binary, { software3d: true, commandMs: 150000 }); });
   after(() => browser?.close());
 
   async function panel(t, name) {
@@ -51,9 +51,10 @@ describe('a 3D world that can be heard, in a browser', { skip: lookup.reason ?? 
   // Opens the world and hands on what a person can do in it.
   const open = (address, use, { width = 1440, preload = '', world: over = true } = {}) => withPage(browser, address, { width, features: [{ name: 'prefers-color-scheme', value: 'dark' }], preload: NOTES + preload }, async ({ sessionId, evaluate }) => {
     const send = (method, params = {}) => browser.send(method, params, sessionId);
-    // Waits in the page until fn() gives something, also while the page is loaded again.
+    // Waits in the page until fn() gives something, also while the page is loaded again. On a busy computer the sound engine took 45 seconds to run
+    // again, so it waits two minutes, and the browser's limit for one command is above that (DH-3183).
     const see = async (fn) => {
-      const text = `(async () => { for (const end = Date.now() + 40000; Date.now() < end;) { const got = (${fn})(); if (got) return got; await new Promise((ok) => requestAnimationFrame(ok)); } throw new Error('never seen in the page: ' + ${JSON.stringify(String(fn))}); })()`;
+      const text = `(async () => { for (const end = Date.now() + 120000; Date.now() < end;) { const got = (${fn})(); if (got) return got; await new Promise((ok) => requestAnimationFrame(ok)); } throw new Error('never seen in the page: ' + ${JSON.stringify(String(fn))}); })()`;
       for (;;) try { return await evaluate(text); } catch (e) { if (!/navigated|context|not find/i.test(e.message)) throw e; }
     };
     const world = () => see(() => document.querySelector('html.over-world') && document.querySelector('.fun-signs-of') && true);

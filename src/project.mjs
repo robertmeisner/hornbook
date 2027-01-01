@@ -922,25 +922,30 @@ export function uninstall(project, { removeRecords = false } = {}) {
   return { removed, kept, records: { kept: recordsKept, removed: [...wentRecords].sort() } };
 }
 
-// Differences between the ledger and the project; empty means no drift.
-export function surfaceFiles(project, ledger = readLedger(project)) {
+// The folders hb runs the task script from: its programs and its grooming rules, under either state folder.
+export const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
+
+// Differences between the ledger and the project; empty means no drift. `only` narrows both to the folders it accepts.
+export function surfaceFiles(project, ledger = readLedger(project), only = () => true) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
   const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(ownRoots(project)).filter(Boolean);
   const rulesRoot = statePath(project, 'rules');
   const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${stateName(project)}/rules/${e.name}`) : [];
-  return [...new Set([workflowLayout(project, 'installed').installed, stateRel(project, 'bin'), ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  return [...new Set([workflowLayout(project, 'installed').installed, stateRel(project, 'bin'), ...rules, ...skills, ...owned])].filter((r) => only(`${r}/`)).flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
 // The complete managed-surface set, shared by live recording and the trusted groom proof producer.
-export function surfaceDrift(project, ledger = readLedger(project)) {
+export function surfaceDrift(project, ledger = readLedger(project), only = () => true) {
   const problems = [];
   for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
+    if (!only(rel)) continue;
     const file = path.join(project, rel);
-    if (!exists(file)) problems.push({ rel, kind: 'missing' });
-    else if (hashFile(file) !== hash) problems.push({ rel, kind: 'modified' });
+    let now = null;
+    try { now = hashFile(file); } catch (e) { if (exists(file)) throw e; }
+    if (now !== hash) problems.push({ rel, kind: now === null ? 'missing' : 'modified' });
   }
-  for (const rel of surfaceFiles(project, ledger)) {
+  for (const rel of surfaceFiles(project, ledger, only)) {
     if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push({ rel, kind: 'unowned' });
   }
   return problems;
@@ -969,9 +974,15 @@ export function lineEndingCopies(project) {
   });
 }
 
+const driftLine = ({ rel, kind }) => `${kind}: ${rel}`;
+
+// What verify() says about the files the task script runs from, without reading any other (DH-3186): the question before
+// hb task, hb deliver, hb lane and hb pump run it.
+export const verifyScripts = (project) => surfaceDrift(project, readLedger(project), inStateScripts).map(driftLine);
+
 export function verify(project) {
   const ledger = readLedger(project);
-  const problems = surfaceDrift(project, ledger).map(({ rel, kind }) => `${kind}: ${rel}`);
+  const problems = surfaceDrift(project, ledger).map(driftLine);
   problems.push(...verifyReused(ledger, claudeSkillsRoot(Object.keys(ledger.reused ?? {}).length ? activeArchon(project) : undefined)));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;

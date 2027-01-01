@@ -420,15 +420,17 @@ test('it gets dark again when something new waits, but not within a minute', asy
 });
 /** What is seen after the world got dark at its opening, one telling after the other and each a jump, for which the page tells no moments. anew: with a new
  * list of finished work, for which the stage makes the world anew. */
+const APPROVE = { task: 'DH-7', what: 'Approve READY', action: 'Approve' }, BUILT = { tasks: [{ ...SHOP.tasks[0], stage: 'IMPLEMENTING' }] };
 const BOTH = [ACCEPT, ANSWER], ALL = { key: null, mill: { waiting: 1, waits: [ACCEPT] } }, away = { ...ALL, mill: { waiting: null, waits: [] } }, lost = { ...ALL, mill: { ...away.mill, tasks: null } };
 for (const [why, plays, opens, ...next] of [
   ['the same still waits after fifteen minutes', false, {}, [900, {}]], ['something new waits after fifteen minutes', true, {}, [900, { waits: BOTH }]],
   ['another thing took its place in fifteen minutes', true, {}, [900, { waits: [ANSWER] }]], ['one task asks for a second answer', true, { waits: [ANSWER] }, [900, { waits: [ANSWER, ANSWER] }]],
-  ['the page comes back from the past to the same', false, {}, [90, { past: true }], [180, {}]], ['the page comes back from the past to something new', true, {}, [90, { past: true }], [180, { waits: BOTH }]],
+  ['the same task waits with another request after fifteen minutes', true, {}, [900, { waits: [APPROVE] }]],
+  ['the page comes back to the same from a past in which its task stood at another station', false, {}, [90, { past: true, shop: BUILT }], [180, {}]], ['the page comes back from the past to something new', true, {}, [90, { past: true }], [180, { waits: BOTH }]],
   ['a new list of finished work comes with the same', false, {}, [90, {}, 'anew']], ['a new list of finished work comes with something new', true, {}, [90, { waits: BOTH }, 'anew']],
   ['a project is back with the same', false, ALL, [90, lost], [180, ALL]], ['a project is back with one more', true, ALL, [90, lost], [180, { ...ALL, mill: { waiting: 2, waits: BOTH } }]],
   ['a project whose tasks stayed known is back with the same', false, ALL, [90, away], [180, ALL]],
-  ['a result that was sent back waits again', true, {}, [900, { waits: [], shop: { tasks: [{ ...SHOP.tasks[0], stage: 'IMPLEMENTING' }] } }], [1800, {}]],
+  ['a result that was sent back waits again', true, {}, [900, { waits: [], shop: BUILT }], [1800, {}]],
 ]) test(`after a jump it ${plays ? 'gets' : 'does not get'} dark when ${why}`, async () => {
   await forget(); let p = await play({ finished: finishedWork([]) }), most = 0;
   try {

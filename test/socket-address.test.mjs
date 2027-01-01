@@ -21,11 +21,13 @@ test('on Windows the address is a named pipe', () => {
 });
 
 test('on a path system the address lies under the test root, however long the folder, and a root too long for it is refused naming the limit and HB_TEST_TMP', () => {
-  const address = socketAddress(long, 'ipc', 'darwin');
-  assert.equal(path.dirname(address), path.resolve(process.env.HB_TEST_TMP));
+  // A short root of its own, because the real one may be long where a socket has no path (DH-3183).
+  const short = path.resolve('/t');
+  const address = socketAddress(long, 'ipc', 'darwin', short);
+  assert.equal(path.dirname(address), short);
   assert.ok(Buffer.byteLength(address) <= SOCKET_PATH_MAX, address);
-  assert.equal(socketAddress(long, 'ipc', 'darwin'), address, 'one folder and name give one address');
-  assert.notEqual(socketAddress(path.join(long, 'other'), 'ipc', 'darwin'), address, 'another folder gives another address');
+  assert.equal(socketAddress(long, 'ipc', 'darwin', short), address, 'one folder and name give one address');
+  assert.notEqual(socketAddress(path.join(long, 'other'), 'ipc', 'darwin', short), address, 'another folder gives another address');
   const room = SOCKET_PATH_MAX - Buffer.byteLength(path.basename(address)) - 1;
   const root = path.join('/', 'r'.repeat(room - 1));
   assert.equal(Buffer.byteLength(socketAddress(long, 'ipc', 'darwin', root)), SOCKET_PATH_MAX, 'exactly the limit fits');

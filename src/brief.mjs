@@ -36,6 +36,7 @@ import { launchStop } from './quota-admission.mjs';
 import { pacingOf, quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
+import { REGISTER_FIX } from './task-launch.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
@@ -127,7 +128,7 @@ const openLane = (dir, next) => part(() => {
 // What pumpFirst rests on beside the pump's state, read alike for hb brief and hb start (DH-3147). An unreadable
 // pump.landAfterYes is null, since the pump then lands nothing. The pump lands from the main checkout and sees only the
 // lane there. Its requests are unfiltered: one the brief shows elsewhere holds its task as well. `verifying` gives the rows of
-// the tasks at VERIFY, read only when a task may land without a yes; unread, none has lost one.
+// the tasks at VERIFY, read only where a yes that was taken back changes the line; unread, none has lost one.
 export function pumpFacts(project, { settings = pumpSettingsOf(project), verifying = () => part(() => taskJson(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch'])).tasks ?? [], next = (dir) => laneWaiting(dir, []).lane?.next } = {}) {
   const main = primaryOf(project) ?? project;
   return { yes: settings?.unavailable ? null : settings?.landAfterYes, size: settings?.lane, manifest: manifestName(main),
@@ -318,9 +319,6 @@ function hasProposal(project, row, client) {
     return false;
   }
 }
-
-// The run that makes a new engine know the project. Any first run does; the self-test fits every task and runs no model.
-export const REGISTER_FIX = 'Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);

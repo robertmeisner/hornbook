@@ -74,7 +74,7 @@ import { extractRoute } from '../src/extract.mjs';
 import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, inStateScripts, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verifyScripts } from '../src/project.mjs';
 import { readGuide, readGuidePage } from '../src/guide.mjs';
 import { LANE_WORDS } from '../src/wrong-turns.mjs';
 import { nearest } from '../components/backlog/lib/nearest.mjs';
@@ -100,7 +100,7 @@ import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolve
 import { HELP } from '../src/help-text.mjs';
 import { guestOf, guestScreen } from '../src/guest-start.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
-import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate, noTaskScript } from './hb-project.mjs';
+import { guardStagedGitContext, guardStagedWorkflow, localOrientationGate, noTaskScript } from './hb-project.mjs';
 
 export async function beforeProject(cmd, args, opts) {
   // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
@@ -1172,7 +1172,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         try { return await fn(); } finally { process.stdout.write = write; }
       };
       await onStderr(() => recoverRelease(project));
-      const drift = verify(project).filter(inStateScripts);
+      const drift = verifyScripts(project);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       const actor = opts.as ?? process.env.HB_ACTOR;
       const options = { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile };
@@ -1186,7 +1186,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
-        const drift = (host ? host.verify : verify)(project).filter(inStateScripts);
+        const drift = (host ? host.verifyScripts : verifyScripts)(project);
         if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       }
       if (host) await host.revalidate();
@@ -1249,7 +1249,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const { admitPump } = await import('../src/pump-route.mjs');
       const route = admitPump(project, opts, actor, () => { const dir = hostPath(hostRelease(project).builder); return exists(dir) ? dir : builderRoot; });
       await recoverRelease(project);
-      const drift = verify(project).filter(inStateScripts);
+      const drift = verifyScripts(project);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       // DH-2268: every check above and the CLI's gates have run here; the same pump starts detached from this chat.
       if (opts.detach) {
@@ -1969,7 +1969,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
           const installed = await import(pathToFileURL(path.join(snapshot, 'src/project.mjs')).href);
           if (typeof lane.laneLand !== 'function' || typeof build.recoverRelease !== 'function' || typeof installed.verify !== 'function') throw new Error('the active release host does not support verified lane landing');
-          await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verify: installed.verify, revalidate });
+          // A release from before verifyScripts (DH-3186) looks at every installed file.
+          const narrow = installed.verifyScripts ?? ((dir) => installed.verify(dir).filter(inStateScripts));
+          await handler({ laneLand: lane.laneLand, recoverRelease: build.recoverRelease, verifyScripts: narrow, revalidate });
         }
         else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
           // A release built before hb lane existed has a host without it; that host would only print the usage text.

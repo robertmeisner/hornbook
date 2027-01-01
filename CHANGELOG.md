@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.905] - 2027-01-01
+## [0.12.906] - 2027-01-02
 
 ### A missing file can no longer loosen your project's rules
 
@@ -40,7 +40,7 @@ Leave any of the [six worlds](docs/guide/ui-fun-mode.md#watch-it-as-a-3d-world) 
 
 ### Updating
 
-Follow the [update guide](docs/guide/updating.md). On the main computer, update hb to `v0.12.905`, settle stopped builds and run `hb upgrade --bump patch` in the project. Include the new `.hornbook/.gitattributes` file when you save the setup. It marks the release copy as generated so that it takes less space in a code review.
+Follow the [update guide](docs/guide/updating.md). On the main computer, update hb to `v0.12.906`, settle stopped builds and run `hb upgrade --bump patch` in the project. Include the new `.hornbook/.gitattributes` file when you save the setup. It marks the release copy as generated so that it takes less space in a code review.
 
 On a second computer, settle stopped builds with the old hb first. Then update hb, pull the project and run `hb sync`.
 

@@ -106,7 +106,8 @@ export function integrationRelease(project, branch, release, me, route = originR
 }
 
 // The release this hb made on the integration branch that this checkout lacks, looked for on the project's workflow
-// route. The release gate, hb doctor and a pump's hand-over all ask here, so they agree (DH-3195).
+// route. The release gate, hb doctor and a pump's hand-over all ask here, so they agree where the route can be
+// verified (DH-3195).
 export function pendingIntegrationRelease(project, branch, release, me, route = runRoute(project)) {
   return upstreamReleases(project, branch, route).find((upstream) =>
     !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
@@ -259,8 +260,10 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   } else {
     const branch = integrationBranch(project, env);
     // Only a release this very hb built or activated is the way forward for this checkout; anything else is behind too.
-    let newer;
-    try { newer = pendingIntegrationRelease(project, branch, rel, me); }
+    // A route that cannot be verified shows no release; each command that needs the route refuses by itself (DH-3195).
+    let route, newer;
+    try { route = runRoute(project); } catch { /* the usual notice */ }
+    try { newer = route && pendingIntegrationRelease(project, branch, rel, me, route); }
     catch (e) { return out ?? { state: 'refused', refuse: true, lines: [`hb: ${e.message}`] }; }
     if (newer) {
       if (out) return out;

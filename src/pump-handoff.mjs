@@ -52,29 +52,32 @@ function sessionRefusal(project, carried, active, me, r, actor) {
     : `the agent session ${sessionArg(carried)} that started this pump has not run hb start on ${active.release} with hb ${hb}`;
 }
 
-// Whether a successor would start: { unmet } naming the first condition that does not hold, or { active, me }. It asks
-// what the successor's own start asks (releaseGate, admitPump and hostRelease), at the same place, and nothing more.
+// Whether a successor would start: { unmet } naming the first condition that does not hold, or { active }, each with the
+// hb on disk as `me` once it was read. It asks what the successor's own start asks (releaseGate, admitPump and
+// hostRelease), at the same place, and one thing more: in hb's own checkout the hb on disk must have built or activated
+// the release, although a start by hand passes there with a newer hb.
 export function successorSafety(project, carried, readers, actor) {
   const r = readersOf(readers);
   let active;
   try { active = r.readActive(project); } catch (e) { return { unmet: `the active release cannot be read (${e.message.split('\n')[0]})` }; }
   if (!active?.release) return { unmet: 'the project has no readable active release' };
   const me = r.me();
-  if (!me.fingerprint) return { unmet: 'the hb on disk cannot be read' }; // its checkout may be changing just now
+  const unmet = (why) => ({ unmet: why, me });
+  if (!me.fingerprint) return unmet('the hb on disk cannot be read'); // its checkout may be changing just now
   let route;
-  try { route = r.route(project); } catch (e) { return { unmet: `the workflow route cannot be verified (${causeOf(e)})` }; }
+  try { route = r.route(project); } catch (e) { return unmet(`the workflow route cannot be verified (${causeOf(e)})`); }
   const order = releaseOrder(me, active);
   if (order === 'newer') {
     let pending;
-    try { pending = r.pending(project, active.release, me, route); } catch (e) { return { unmet: `the integration branch's release cannot be read (${e.message.split('\n')[0]})` }; }
-    if (pending) return { unmet: `release ${pending.release} on ${pending.name} is not yet in this checkout, which is at ${active.release}` };
+    try { pending = r.pending(project, active.release, me, route); } catch (e) { return unmet(`the integration branch's release cannot be read (${e.message.split('\n')[0]})`); }
+    if (pending) return unmet(`release ${pending.release} on ${pending.name} is not yet in this checkout, which is at ${active.release}`);
   }
   // In another project the release gate lets a newer shared hb pass, and refuses an older one.
-  if (order !== 'same' && r.own(project)) return { unmet: `the active release ${active.release} was neither built nor activated by the hb on disk ${hbId(me)}` };
-  if (order === 'older') return { unmet: `the hb on disk ${hbId(me)} is older than the hb that built the active release ${active.release}` };
-  if (route.key && activeDrift(project)) return { unmet: `the activation of ${active.release} is not committed here, and ${route.alias} needs it committed; git status lists its files` };
+  if (order !== 'same' && r.own(project)) return unmet(`the active release ${active.release} was neither built nor activated by the hb on disk ${hbId(me)}`);
+  if (order === 'older') return unmet(`the hb on disk ${hbId(me)} is older than the hb that built the active release ${active.release}`);
+  if (route.key && activeDrift(project)) return unmet(`the activation of ${active.release} is not committed here, and ${route.alias} needs it committed; git status lists its files`);
   const refused = sessionRefusal(project, carried, active, me, r, actor);
-  return refused ? { unmet: refused } : { active, me };
+  return refused ? unmet(refused) : { active, me };
 }
 
 // The successor's fence, before its lock: throws one line when the release, hb or carried session is not as expected.
@@ -140,6 +143,7 @@ async function takeover(project, child, { say, needs, clock, sleep, probe, readS
 
 // The hand-over. held: { write, end } from observePump, with the lock still held; spawn(args) starts the successor and
 // answers its child process. Waits, rechecking every CHECK_MS, until the successor is safe or DEADLINE_MS has passed, and
+// hands over only to an hb that two looks in a row found, since one in the middle of its update can be read too. It
 // ends the status either way before the lock's release: `handoff` and one successor, or `handoff-refused` and none. After
 // a spawn it checks the takeover (probe and readStatus replace the lock probe and status reader for tests). Each way to
 // end without a successor says one NEEDS COORDINATOR line with the reason and the command that starts this pump again.
@@ -148,10 +152,16 @@ async function handOver(project, args, held, {
 } = {}) {
   const deadline = clock() + DEADLINE_MS;
   const needs = (why) => say(`NEEDS COORDINATOR: ${why}. This pump does not try again. Start it again with this command, which starts nothing if a pump runs by then: ${restartCommand(project, args, platform)}`);
-  let ended = false, said = null;
+  let ended = false, said = null, hb = null;
   try {
     for (;;) {
       const safe = successorSafety(project, carried, readers, args.actor);
+      const before = hb;
+      hb = safe.me?.fingerprint ?? null;
+      if (!safe.unmet && hb !== before) {
+        if (!before) { await sleep(TAKEOVER_CHECK_MS); continue; }
+        safe.unmet = 'the hb on disk changed between two looks; its update may not be finished';
+      }
       if (!safe.unmet) {
         const expect = { expectRelease: safe.active.release, expectHb: safe.me.fingerprint };
         ended = true;

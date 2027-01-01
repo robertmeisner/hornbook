@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { scrub } from '../components/backlog/lib/jev.mjs';
 import { readsOnly } from '../src/session.mjs';
-import { fixtures, ledgerTip, run, task, tmp } from './backlog-helpers.mjs';
+import { fixtures, git, ledgerTip, run, task, tmp } from './backlog-helpers.mjs';
 
 const dir = tmp();
 let n = 0;
@@ -43,6 +43,42 @@ test('retained evidence reads back after its source is removed', () => {
   const verified = task(p.project, ['verify', '--json']);
   assert.deepEqual(verified.problems, []);
   assert.ok(!verified.warnings.some((w) => /evidence/.test(w)), verified.warnings.join('\n'));
+});
+
+// DH-3186: one file often proves something for several tasks.
+test('one call keeps the same file with several tasks in one ledger commit', () => {
+  const p = fixtures.tasks(3);
+  const file = put('one proof for three\n', 'shared.log');
+  const digest = sha('one proof for three\n');
+  const before = ledgerTip(p.remote);
+  const kept = run(p.project, ['evidence', 'DH-1', 'DH-2', 'DH-3', 'DH-2', '--file', file], { as: 'claude:coord' });
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.deepEqual(kept.stdout.trimEnd().split('\n'), ['DH-1', 'DH-2', 'DH-3'].map((id) => `evidence/${id}/${digest} shared.log 20 bytes`));
+  assert.equal(git(p.remote, 'rev-parse', `${ledgerTip(p.remote)}^`), before, 'one ledger commit');
+  for (const id of ['DH-1', 'DH-2', 'DH-3']) {
+    assert.equal(task(p.project, ['evidence', id, '--json']).evidence.length, 1, `${id}: one receipt, also for a task named twice`);
+    assert.equal(run(p.project, ['evidence', id, '--show', digest]).stdout, 'one proof for three\n');
+  }
+  assert.deepEqual(task(p.project, ['verify', '--json']).problems, []);
+  const entry = (id, sha256) => ({ id, evidence: [{ reference: `evidence/${id}/${sha256}`, name: 'next.log', bytes: 5, sha256 }] });
+  const next = put('next\n', 'next.log');
+  const many = task(p.project, ['evidence', 'DH-3', 'DH-1', '--file', next, '--json'], { as: 'claude:coord' });
+  assert.deepEqual(many, { ledger: ledgerTip(p.remote), tasks: [entry('DH-3', sha('next\n')), entry('DH-1', sha('next\n'))] });
+  const one = task(p.project, ['evidence', 'DH-2', '--file', next, '--json'], { as: 'claude:coord' });
+  assert.deepEqual(one, { id: 'DH-2', ledger: ledgerTip(p.remote), evidence: entry('DH-2', sha('next\n')).evidence });
+  // Reading still takes one task.
+  for (const read of [[], ['--show', digest]]) assert.match(refused(p, ['evidence', 'DH-1', 'DH-2', ...read]).stderr, /evidence takes one word after its name, so it does not read DH-2/);
+});
+
+test('one refused task keeps the file with none of them, and the refusal names it', () => {
+  const p = fixtures.tasks(1);
+  task(p.project, ['new', 'Of another coordinator', '--coordinator', 'claude:other', '--po', 'claude:other', '--owner', 'human:other'], { as: 'claude:coord' });
+  const file = put('for both or none\n');
+  const unknown = refused(p, ['evidence', 'DH-1', 'DH-99', '--file', file]).stderr;
+  assert.match(unknown, /DH-99: there is no such task/);
+  assert.doesNotMatch(unknown, /DH-1:/);
+  assert.match(refused(p, ['evidence', 'DH-1', 'DH-2', '--file', file]).stderr, /DH-2: claude:coord may not add evidence to it; only the coordinator \(claude:other\)/);
+  assert.match(refused(p, ['evidence', 'DH-1', 'dh-2', '--file', file]).stderr, /hb task evidence DH-1 DH-2 --file/);
 });
 
 test('oversized evidence is refused', () => {

@@ -10,6 +10,7 @@ import { lastFetch, recordFetch, recordGone } from '../components/backlog/lib/ca
 import { setField } from '../components/backlog/lib/format.mjs';
 import { gitVersion } from '../src/git-version.mjs';
 import { statePath } from '../src/names.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -71,6 +72,13 @@ export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } 
 export function startedOnly(project) {
   const script = statePath(project, 'bin/task.mjs');
   fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace(/^export const IN_PROCESS_READS = 1;$/m, ''));
+}
+
+// Records the project's task script as the installed one of a release, so that hb itself (bin/hb.mjs) agrees to run it.
+export function recordScript(project) {
+  const files = Object.fromEntries(walk(statePath(project, 'bin')).map((f) => [`.harness/bin/${f}`, hashFile(statePath(project, `bin/${f}`))]));
+  fs.writeFileSync(statePath(project, 'active.json'), JSON.stringify({ release: 'fx-1.0.0' }));
+  fs.writeFileSync(statePath(project, 'ledger.json'), JSON.stringify({ release: 'fx-1.0.0', files, preexisting: {}, reused: {} }));
 }
 
 // Runs the task script; returns parsed JSON for --json calls.

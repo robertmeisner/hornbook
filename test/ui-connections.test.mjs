@@ -1172,12 +1172,14 @@ test('DH-1681: a lit path\'s Done and Closed tasks stand under their own heading
   const { svg, node } = live([...CLOSED_8, { id: 'DH-12', title: 'Alone', stage: 'IDEA' }], {});
   const head = (stage) => svg.querySelectorAll('.column-head').find((h) => h.getAttribute('data-ended') === stage);
   fire(node('DH-3'), 'click');
-  for (const [stage, text] of [['DONE', 'DONE · 1'], ['CLOSED', 'CLOSED · 1']]) {
+  // DH-3182: the count is written anew on a selection; the plain name and, for pointing and a screen reader, the stage's own stay.
+  const said = (h) => [h.querySelector('.head-words')?.textContent, h.textContent, h.children.some((x) => x.tag === 'title'), h.getAttribute('aria-label')];
+  for (const [stage, name] of [['DONE', 'Done'], ['CLOSED', 'Closed']]) {
     assert.ok(head(stage).classList.contains('ended') && !head(stage).classList.contains('faded'), `${stage}: the heading shows with the selection`);
-    assert.equal(head(stage).textContent, text, `${stage}: it counts the lit cards only`);
+    assert.deepEqual(said(head(stage)), [`${name} · 1`, '', true, `${name} (${stage}) · 1`], `${stage}: it counts the lit cards only`);
   }
   fire(node('DH-8'), 'click');
-  assert.equal(head('DONE').textContent, 'DONE · 2', 'DH-8 lights DH-1 and itself');
+  assert.equal(said(head('DONE'))[0], 'Done · 2', 'DH-8 lights DH-1 and itself');
   fire(node('DH-12'), 'click');
   for (const stage of ['DONE', 'CLOSED']) assert.ok(head(stage).classList.contains('faded'), `${stage}: a column with no lit card shows no heading`);
   assert.match(STYLE, /\.conn-graph \.ended\{display:none\}/, 'the headings hide with the finished cards');

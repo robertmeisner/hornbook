@@ -6,6 +6,7 @@ import { finishedWork } from '../components/fun-worlds/stage/finished.js';
 import { attention, escape } from '../src/ui-assets/fun/draw.mjs';
 import { sentence, stations } from '../src/ui-assets/fun/now.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
+import { moments } from '../components/fun-worlds/sample.js';
 import { wrongScene } from './fun-worlds-form.mjs';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
@@ -259,4 +260,12 @@ test('two checkouts of one backlog give a world the numbers of one alone, also w
   const moments = (checkouts) => worldMoments(told(checkouts), told(checkouts, { change, at })).map((m) => [m.kind, m.target.split(':').at(-1), m.words, m.station, m.tasks]).sort();
   assert.deepEqual(moments([all]).map(([kind]) => kind), ['agent-end', 'done', 'landed', 'move', 'move'], 'and there is something to tell');
   for (const [what, checkouts] of Object.entries(SHARED)) assert.deepEqual(moments(checkouts), moments([all]), what);
+});
+
+// DH-3182: a world shows building and review apart, each under the name of the board. The sample of somebody who builds a
+// world is not made by hb, so it is held to the same names.
+test('a world calls its stations what the board calls its columns, and the sample of a world does the same', () => {
+  const names = ({ stations: list }) => list.map((s) => s.name), { state } = facts(now(busy));
+  assert.deepEqual(names(state), ['Idea', 'Refinement', 'Ready', 'Build', 'Review', 'Waiting to land', 'Landing', 'To accept', 'Done', 'Versions']);
+  for (const [name, sample] of Object.entries(moments)) assert.deepEqual(names(sample.state), names(state), `the sample ${name}`);
 });

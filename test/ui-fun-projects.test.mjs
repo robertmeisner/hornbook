@@ -47,6 +47,10 @@ test('each project has a row with its values and their links, also one that is c
       const { says, href } = of(html, key, `stage:${stage}`);
       assert.deepEqual([number({ says }), href], [String(count), `/p/${key}/tasks?layout=board#stage-${stage}`], `${key} at ${stage}`);
     }
+    // DH-3182: the plain names of the board, and the stage's own name on pointing and for a screen reader.
+    const tiles = [...rowOf(html, key).matchAll(/<li data-stage="(\w+)"[^>]*><a [^>]*aria-description="([^"]*)"[^>]*><span class="strip-name">([^<]*)</g)];
+    assert.deepEqual(tiles.map((m) => m[3]), ['Idea', 'Refinement', 'Ready', 'Build', 'Review', 'Waiting to land', 'To accept'], `${key}: the names of its tiles`);
+    for (const [, stage, about, name] of tiles) assert.ok(about.includes(`at the stage ${name} (${stage}).`), `${key}: ${about}`);
     const quiet = [...rowOf(html, key).matchAll(/<li data-stage="(\w+)"[^>]*><a class="[^"]*\bstrip-zero\b/g)].map((m) => m[1]);
     assert.deepEqual(quiet, Object.keys(stages[key]).filter((stage) => !stages[key][stage]), `${key}: every zero and nothing else is quiet`);
   }

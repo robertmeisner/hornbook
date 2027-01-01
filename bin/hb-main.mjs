@@ -1840,8 +1840,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) await handler();
         else await runRetainedCheck(snapshot);
       } else if (cmd === 'deliver' || cmd === 'lane' || (dispatchRun && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined && opts.retire === undefined && opts.park === undefined && opts['clear-route-hold'] === undefined)) {
-        // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
-        // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+        // An active release that is missing or lost files is put back before a host is chosen, as the run and deliver
+        // handlers did before selecting a host; the copy is accepted only at the recorded content hash.
         await recoverRelease(project);
         let snapshot;
         let retainedDetail;

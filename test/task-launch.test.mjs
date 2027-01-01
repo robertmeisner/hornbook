@@ -14,7 +14,7 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, matchingTaskRun, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
-import { noteOwner, playLaterProgram } from './later-program.mjs';
+import { noteOwner, playLaterProgram, withOriginalHolder } from './later-program.mjs';
 
 test('launch cleanup retries handle locks only and surfaces persistent errors', async t => {
   let waits = 0;
@@ -220,7 +220,7 @@ test('a cut-off build does not hold up the launch of its task although a later p
   const match = id => matchingTaskRun([{ id, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1)',
     metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } }], 'DH-1', 'codex:w1')?.run;
   noteOwner('launch-noted', process.pid);
-  assert.equal(match('launch-noted'), 'launch-noted', 'the owner itself still runs');
+  assert.equal(withOriginalHolder(() => match('launch-noted')), 'launch-noted', 'the owner itself still runs');
   playLaterProgram(t);
   assert.equal(match('launch-noted'), undefined);
   assert.equal(match('launch-without-a-note'), 'launch-without-a-note');

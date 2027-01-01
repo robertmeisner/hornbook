@@ -19,7 +19,7 @@ import { setup, snapshot } from './backlog-helpers.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { hbHere } from './hb-here.mjs';
-import { noteOwner, playLaterProgram, playWindows } from './later-program.mjs';
+import { noteOwner, playLaterProgram, playWindows, withOriginalHolder } from './later-program.mjs';
 import { ownerGone } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { readInFlight, watchAll } from '../src/waiting.mjs';
@@ -133,7 +133,7 @@ for (const [name, owner] of [['a live owner on this machine', LIVE], ['an owner 
 test('a run is cut off although a later program has its number, when hb noted that number before the program started', (t) => {
   const cutOff = (id, owner = LIVE) => ownerGone({ id, metadata: { execution_owner: owner } });
   noteOwner('noted', process.pid);
-  assert.equal(cutOff('noted'), false, 'the owner itself still runs');
+  assert.equal(withOriginalHolder(() => cutOff('noted')), false, 'the owner itself still runs');
   playLaterProgram(t);
   assert.equal(cutOff('noted'), true);
   assert.equal(cutOff('noted', { ...LIVE, host: REMOTE.host }), false, 'the note says nothing about another computer');

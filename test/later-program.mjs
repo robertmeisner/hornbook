@@ -16,6 +16,12 @@ export function playWindows(started, more = {}, reader = tree.startTimes ?? {}) 
   Object.assign(reader, { system: () => 'win32', read: () => started?.toISOString() ?? null, kept: new Map(), ...more });
   return () => Object.assign(reader, real);
 }
+// The live control must predate the hour-old record even on a real Windows host.
+// Restore the reader and its cache before simulating a different holder of the same number.
+export function withOriginalHolder(read) {
+  const restore = playWindows(new Date(Date.now() - 2 * 3600_000));
+  try { return read(); } finally { restore(); }
+}
 // For one case: every live number belongs to a program that started just now.
 export const playLaterProgram = (t, started = new Date()) => t.after(playWindows(started));
 

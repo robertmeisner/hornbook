@@ -14,7 +14,7 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { clearRecordLocks, gitStarts, untilGone } from './run-detach-helpers.mjs';
-import { hourAgo, playLaterProgram } from './later-program.mjs';
+import { hourAgo, playLaterProgram, withOriginalHolder } from './later-program.mjs';
 import { recordLockHolder, withRecordLock } from '../src/verdict-recording.mjs';
 
 const restoreKill = installDeadPid();
@@ -132,7 +132,7 @@ test('a record lock whose number a later program has on Windows belongs to an en
   const s = staleRepo(1000, { holder: { pid: process.pid, at: hourAgo().toISOString() } });
   const take = (fn) => withRecordLock(s.repo, RUN, fn, { waitMs: 300, pollMs: 20, patient: () => true, patientMs: 1500, say: () => {} });
   try {
-    assert.equal(recordLockHolder(s.repo, RUN).pid, process.pid, 'the holder itself still runs');
+    assert.equal(withOriginalHolder(() => recordLockHolder(s.repo, RUN).pid), process.pid, 'the holder itself still runs');
     playLaterProgram(t);
     assert.equal(recordLockHolder(s.repo, RUN), null);
     await assert.rejects(take(() => assert.fail('ran without the lock')), /git lock file .*waited 60 seconds/, 'a young lock file is in the way, and nobody waits longer for an ended holder');

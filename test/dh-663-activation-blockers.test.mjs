@@ -15,7 +15,7 @@ import { readActive } from '../src/project.mjs';
 import { statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
-import { noteOwner, playLaterProgram } from './later-program.mjs';
+import { noteOwner, playLaterProgram, withOriginalHolder } from './later-program.mjs';
 
 // This file tests an option a workflow run refuses, so it must not inherit the run's HB_READONLY when the suite runs in one.
 delete process.env.HB_READONLY;
@@ -323,7 +323,7 @@ test('a paused integration run in the legacy home holds an activation after 0.17
 test('a leftover record holds nothing although a later program has the number of its owner', (t) => {
   const held = (id) => asked([run(id, { working_path: project, metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } })]).held.length;
   noteOwner('dh-663-noted', process.pid);
-  assert.equal(held('dh-663-noted'), 1, 'the owner itself still runs');
+  assert.equal(withOriginalHolder(() => held('dh-663-noted')), 1, 'the owner itself still runs');
   playLaterProgram(t);
   assert.equal(held('dh-663-noted'), 0);
   assert.equal(held('dh-663-without-a-note'), 1);

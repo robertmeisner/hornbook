@@ -70,7 +70,16 @@ const ABOUT = {
       lines: [['Test files', l.tests && `${l.tests.done} of ${l.tests.total} passed`], ['Under way', forLong(l.minutes)], ['Left', l.minutesLeft && `about ${minutes(l.minutesLeft)}`]], links: taskLinks(l.tasks),
     };
   },
-  needs: (_, { state, project }) => (state.project.needsYou ? { name: count(state.project.needsYou, 'open question'), title: 'Something waits until a person has answered', href: live(project, 'first'), status: 'Waits for a person', tone: 'warn' } : null),
+  needs(_, { state, project }) {
+    const n = state.project.needsYou, things = (state.alarms ?? []).filter((a) => a.kind === 'needs' && a.task), one = n === 1 && things.length === 1 ? things[0] : null;
+    if (!n) return null;
+    const there = (a) => !one && state.tasks.some((t) => t.key === a.task), same = (a) => things.filter((b) => b.task === a.task && b.action === a.action);
+    const words = (a) => [a.task, a.title, same(a).length > 1 && `(${same(a).length} things)`].filter(Boolean).join(' '), told = things.filter((a) => same(a)[0] === a);
+    return {
+      name: `${count(n, 'thing')} for you`, title: '', href: one ? taskPage(...own(project, one.task)) : live(project, 'first'), status: 'Waits for a person', tone: 'warn',
+      lines: told.filter((a) => !there(a)).map((a) => [a.action, words(a)]), links: told.filter(there).map((a) => ({ id: `task:${a.task}`, words: `${a.action}: ${words(a)}` })),
+    };
+  },
   version(id, { state, project, parts }) {
     const users = parts?.map((x) => x.state.project).filter((p) => p.release === id).map((p) => p.name);
     return { name: id, title: 'A version of hb', href: setup(project), status: users?.length ? `In use: ${users.join(', ')}` : id === state.project.release ? 'In use' : 'An earlier one', tone: 'good' };
@@ -83,7 +92,7 @@ const ABOUT = {
     const o = state.others.find((x) => x.key === id);
     return o && {
       name: o.name, title: 'Another project', href: `/p/${encodeURIComponent(id)}/live?world=${encodeURIComponent(world)}`, open: 'Go there', status: `${count(o.agents, 'agent')} at work`, tone: o.stopped || o.failed ? 'bad' : '',
-      lines: [['Stopped agents', o.stopped], ['Failed tests', o.failed], ['Open tasks', o.open], ['Waits for a person', o.needsYou], ['Version', o.release]],
+      lines: [['Stopped agents', o.stopped], ['Failed checks', o.failed], ['Open tasks', o.open], ['Waits for a person', o.needsYou], ['Version', o.release]],
     };
   },
 };

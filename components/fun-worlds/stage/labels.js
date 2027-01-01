@@ -17,7 +17,7 @@ const STYLE = `
 .fun-label b { font-weight: 680; color: #f6f2ff; font-variant-numeric: tabular-nums; } .fun-label span { font-variant-numeric: tabular-nums;
   } .fun-label span:not(:empty) { margin-left: .4em; }
 .fun-label i { display: block; height: 3px; margin: 5px 0 1px; border-radius: 2px; background: linear-gradient(90deg, #ff4fa3, #8b5cff, #36c9ff);
-  transform-origin: 0 50%; }
+  transform-origin: 0 50%; } .fun-label i[hidden] { display: none; }
 .fun-label.plain { padding: 3px 7px 4px; background: rgb(12 9 26 / .5); box-shadow: none; }
 .fun-label.big { font-size: 13px; } .fun-label.big b { font-size: 16px; letter-spacing: -.01em; }
 .fun-label.still { color: #a79fc0; } .fun-label.still b { color: #cfc8e2; }
@@ -123,7 +123,7 @@ export class Labels {
     for (const l of live) {
       if (!l.on || l.glides || !l.item.side) continue;
       const taken = [...walls, ...live.filter((o) => o.on && o !== l).map((o) => this.#rect(o))],
-        box = wishedPlace({ ...l.item, w: l.w, h: l.h }, { taken, things, frame });
+        box = wishedPlace({ ...l.item, w: l.w, h: l.h, box: this.#rect(l) }, { taken, things, frame });
       if (!box || Math.hypot(box[0] - l.x, box[1] - l.y) < LEAD * 2) continue;
       l.dx = box[0] - l.item.x; l.dy = box[1] - l.item.y; l.glides = true; return;
     }

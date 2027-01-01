@@ -128,7 +128,7 @@ export const WAYS = ['idea>refine', 'refine>ready', 'idea>ready', 'ready>build',
   'review>build', 'build>ready', 'waiting>ready', 'landing>waiting', 'landing>ready', 'waiting>accept', 'ready>landing'];
 
 /** What waits for the person stands in front, near the lower edge. */
-export const needsAt = (i, tall) => (tall ? [4.5 + i * 3.7, -22.5 - (i % 2) * 1.2, 10] : [9 + i * 4.2, -14.6 - (i % 2) * 1.2, 11 - i * 1.4]);
+export const needsAt = (i, tall) => (tall ? [4.5 + i * 3.7, -22.5 - (i % 2) * 1.2, 10] : [5.6 + i * 3.4, -14.6 - (i % 2) * 1.6, 11 - i]);
 /**
  * The other projects are small prisms far away in the same sky. A place comes from its number alone, so it stays while other projects come and go: the
  * golden angle sets each new one into the widest gap that is left, and each stands a little farther away than the one before.

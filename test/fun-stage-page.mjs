@@ -13,7 +13,7 @@ const shipped = () => fs.readdirSync(path.join(ROOT, WORLDS)).filter((id) => fs.
 const tried = (to) => [
   ['second', 'a second world', 'second.js'], ['notes', 'a world that takes notes', 'notes.js'], ['guards', 'a world that guards the eye', 'guards.js'],
   ...['made', 'told', 'drawn', 'again'].map((when) => [`breaks-${when}`, `breaks when ${when}`, `breaks.js?when=${when}`]),
-  ['hangs', 'a world that hangs', 'hangs.js'],
+  ['hangs', 'a world that hangs', 'hangs.js'], ['bars', 'a world that measures the bars of its labels', 'bars.js'],
   ...['tries', 'links', 'goes', 'refreshes', 'sends', 'clicks'].map((what) => [`hostile-${what}`, `a hostile world that ${what}`, `hostile.js?what=${what}&to=${to}`]),
 ].map(([id, name, file]) => ({ id, name: `Test: ${name}`, about: '', file: `/worlds/${file}` }));
 

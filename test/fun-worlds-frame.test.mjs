@@ -47,12 +47,14 @@ describe('the frame of the 3D worlds, drawn', { skip }, () => {
   test('the example world draws in the frame, and the page hears of its things and asks where they are', async () => {
     const seen = await inFrame({ world: '_template', moment: 'busy', size: '900x560' }, async (arg, { until }) => {
       const { stage } = fun, { state } = fun.moments.busy; await until(() => stage.info().drawn > 3 && stage.info().labels.length);
-      const places = await Promise.all(state.agents.map((a) => stage.where(a.id)));
-      return { world: stage.current.id, legend: stage.current.legend.length, places: places.filter((p) => p?.seen).length, agents: state.agents.length,
-        things: stage.info().things, none: await stage.where('task:none'), worlds: fun.worlds, errors: fun.errors, failed: fun.failed,
+      const none = await stage.where('task:none'), places = await Promise.all(state.agents.map((a) => stage.where(a.id)));
+      const { id, legend } = stage.current, { things } = stage.info(), worlds = [...fun.worlds]; await stage.world('bars'); await until(() => stage.current?.id === 'bars' && stage.current.legend.length || fun.failed.length);
+      return { bars: stage.current.legend, world: id, legend: legend.length, places: places.filter((p) => p?.seen).length, agents: state.agents.length,
+        things, none, worlds, errors: fun.errors, failed: fun.failed,
         inside: document.querySelector('iframe').contentDocument };
     });
     assert.ok(seen.legend >= 3 && seen.things > 20, JSON.stringify(seen)); assert.equal(seen.places, seen.agents);
+    const [landing, station] = seen.bars.map((l) => l.means); assert.match(landing, /^Landing \d+ %: 3$/, 'the landing has its bar of progress'); assert.equal(station, 'Building: 0', 'a label without a share has none');
     assert.deepEqual([seen.world, seen.none, seen.worlds, seen.errors, seen.failed, seen.inside], ['_template', null, ['_template'], [], [], null]);
   });
 

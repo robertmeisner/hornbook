@@ -12,7 +12,7 @@ import { othersOf, projectFacts, reportsReader, unlisted } from './ui-fun-projec
 import { runsReader } from './ui-fun-runs.mjs';
 import { KEPT_MS, LATELY_MS, releaseReader, stepsReader } from './ui-fun-watch.mjs';
 import { cut, waitingItems } from './ui-next.mjs';
-import { actionOf } from './ui-work-facts.mjs';
+import { actionOf, verbOf } from './ui-work-facts.mjs';
 import { allArgs } from './ui-tasks.mjs';
 
 // How long the first look waits in all for a project that is still being read, unless the page server sets its own limit
@@ -83,7 +83,7 @@ export function nowReader(state) {
     const checks = new Map(waitingItems(project).filter((i) => i.check || i.until).map((i) => [i.id, cut(needsText(i))]));
     // DH-3081: the backlog tells them, so they are known also in remote mode and where the run list is not.
     const elsewhere = await tryTo(() => state.elsewhere(project, shown), [], 'what is built on another computer is not known');
-    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: actionOf(i) ?? 'look at it', media: facts.media(i.id), ...(i.check && { says: checks.get(i.id) }) }));
+    const waits = (project.needsYou ?? []).map((i) => ({ task: i.id, what: actionOf(i) ?? 'look at it', action: verbOf(i), media: facts.media(i.id), ...(i.check && { says: checks.get(i.id) }) }));
     return {
       key: project.key, name: project.name, release: away ? null : release ?? project.release ?? null, remote: away ? mode : null,
       // The first checkout of the same backlog, which tells what stands in it.

@@ -54,6 +54,24 @@ test('a label gives way when a part of the page opens over it', () => {
   assert.ok(got.get('a') !== box && !touches(got.get('a'), [290, 200, 500, 400]));
 });
 
+test('a label gives way when the chosen gem comes under it, and the own label of the gem stays', () => {
+  const body = [360, 313, 30, 'extra:chosen'], box = [300, 300, 420, 326], around = { walls: [], frame, things: [[360, 313, 10, 'station:accept'], [360, 313, 10, 'task:X-1'], body] };
+  const clear = ([l, t, r, b]) => Math.hypot(Math.max(l - 360, 0, 360 - r), Math.max(t - 313, 0, 313 - b)) >= 30, put = (more, where = around) => placeAll([label('station:accept', 360, 313, more)], where).get('station:accept');
+  const first = put({}, { ...around, things: [] }); assert.ok(first && !clear(put({ box: first, y: 295 }, { ...around, things: [] })), 'the label stands before the gem comes');
+  const next = put({ box: first }); assert.ok(next && next !== first && clear(next), `it went to ${next}`); assert.equal(put({ box: next }), next, 'and stands still there');
+  for (const must of [false, true]) { const tight = put({ box, must }, { ...around, frame: [290, 290, 430, 380] }); assert.ok(!tight || clear(tight), 'nor does it come back onto the gem where there is no other room'); }
+  assert.equal(placeAll([label('task:X-1', 360, 270, { box, chosen: true })], around).get('task:X-1'), box);
+});
+
+test('the own label of the chosen gem goes over it also where the wide circle of the landing lies behind, and never onto the gem', () => {
+  const gem = [360, 313, 30, 'extra:chosen'], landing = [400, 240, 146, 'landing'], it = label('task:X-1', 360, 283, { r: 4, side: 'above', chosen: true, box: [300, 300, 420, 326] }), free = { taken: [], frame };
+  const over = wishedPlace(it, { ...free, things: [gem] }); assert.ok(over && over[3] <= 283, `over the gem: ${over}`);
+  assert.deepEqual(wishedPlace(it, { ...free, things: [landing, gem] }), over); assert.equal(wishedPlace({ ...it, y: 313 }, { ...free, things: [gem] }), null);
+  assert.equal(wishedPlace(it, { ...free, things: [[360, 262, 9, 'agent:a'], gem] }), null, 'it still keeps off small things beside the gem');
+  assert.equal(wishedPlace({ ...it, box: [300, 360, 420, 386] }, { ...free, things: [landing, gem] }), null, 'one that lies beside the gem stays where it is');
+  assert.equal(wishedPlace({ ...it, chosen: false }, { ...free, things: [landing, gem] }), null, 'any other label keeps off the landing');
+});
+
 test('no more labels than asked for, and one that must be seen comes first', () => {
   const many = [1, 2, 3, 4].map((i) => label(`l${i}`, i * 250, 300, { rank: 100 - i })),
     got = placeAll([...many, label('must', 700, 700, { rank: 0, must: true })], { walls: [], frame, most: 2 });
@@ -95,9 +113,42 @@ test('a small screen gets few labels', () => { assert.ok(roomFor(390, 844) <= 9)
 test('what is not on record is not claimed', () => {
   assert.deepEqual(labelWords('landing', { state: state({ landing: { tasks: ['X-1'], failed: [], tests: null, share: null, minutesLeft: null } }) }),
     { head: 'Landing', text: '1 task' });
+  const failed = (files, narrow) => { const w = labelWords('landing', { state: state({ landing: { tasks: ['X-1'], failed: files } }) }, narrow); return `${w.head} ${w.text}`.trim(); };
+  assert.deepEqual([failed(['the full check']), failed(['a', 'b']), failed(['a'], true)], ['1 check failed in a landing of 1 task', '2 checks failed in a landing of 1 task', '1 check failed'],
+    'a landing can fail without naming a test');
   const review = { id: 'station:review', key: 'review', name: 'Review', count: null, known: false };
   assert.equal(labelWords('station:review', { state: state({ stations: [review] }) }).text, '');
   assert.equal(labelWords('task:X-9', { state: state() }), null);
+});
+
+/** What waits for the person as an alarm says it: the action and the task it is about. */
+const asks = (task, title, action = 'Accept') => ({ kind: 'needs', target: 'needs', words: `${task} waits`, task, title, action });
+test('the label of one waiting thing says what to do and names it, the label of several how many they are', () => {
+  const says = (needsYou, alarms, narrow) => { const w = labelWords('needs', { state: state({ project: { needsYou }, alarms }) }, narrow); return w && `${w.head} ${w.text}`.trim(); };
+  const one = [asks('X-12', 'Opening hours on the start page')], stop = { kind: 'stopped', target: 'agent:a', words: 'It stopped', task: null, title: null, action: null };
+  for (const [what, needsYou, alarms, wide, phone] of [
+    ['one', 1, one, '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
+    ['one beside a stopped agent', 1, [stop, ...one], '1 for you · Accept: Opening hours on the start page', '1 for you · Accept X-12'],
+    ['a long name ends after a word', 1, [asks('X-12', 'Opening hours and the way to the shop on the start page of the bakery')], '1 for you · Accept: Opening hours and the way to the shop…', '1 for you · Accept X-12'],
+    ['a long name in other letters too', 1, [asks('X-12', 'Часы работы пекарни, мельницы и магазина на главной странице')], '1 for you · Accept: Часы работы пекарни, мельницы и…', '1 for you · Accept X-12'],
+    ['a sign made of several letters at the cut stays whole', 1, [asks('X-12', `${'Ab'.repeat(18)}cde👩‍🍳 and the oven`)], `1 for you · Accept: ${'Ab'.repeat(18)}cde👩‍🍳…`, '1 for you · Accept X-12'],
+    ['a sign that is no letter is one sign', 1, [asks('X-12', '🥐'.repeat(40))], `1 for you · Accept: ${'🥐'.repeat(40)}`, '1 for you · Accept X-12'],
+    ['a long word after a short one is cut', 1, [asks('X-12', `The ${'crust'.repeat(12)}`)], `1 for you · Accept: The ${'crust'.repeat(7)}c…`, '1 for you · Accept X-12'],
+    ['a name nobody knows', 1, [asks('X-12', null, 'Look at')], '1 for you · Look at X-12', '1 for you · Look at X-12'],
+    ['three', 3, [...one, asks('X-13', 'Two'), asks('X-14', 'Three')], '3 for you', '3 for you'],
+    ['a number and no thing', 1, [], '1 for you', '1 for you'],
+    ['nothing', 0, [], null, null], ['nobody knows', null, [], null, null],
+  ]) assert.deepEqual([says(needsYou, alarms), says(needsYou, alarms, true)], [wide, phone], what);
+});
+
+test('the label of another project says why it needs a look, and never that a stopped agent is quiet', () => {
+  const says = (more, narrow) => { const other = { key: 'mill', name: 'Mill', agents: 0, stopped: 0, failed: 0, needsYou: 0, ...more }; const w = labelWords('project:mill', { state: state({ others: [other] }) }, narrow); return [w.text, w.tone]; };
+  for (const [more, wide, phone, tone] of [
+    [{ stopped: 1, needsYou: 1 }, '1 agent stopped, 1 for you', '1 agent stopped, 1 for you', 'bad'],
+    [{ stopped: 2, agents: 3 }, '2 agents stopped, 3 at work', '2 agents stopped', 'bad'],
+    [{ failed: 1 }, '1 check failed', '1 check failed', 'bad'], [{ failed: 4, stopped: 1 }, '4 checks failed, 1 agent stopped', '4 checks failed, 1 agent stopped', 'bad'],
+    [{ needsYou: 2 }, '2 for you, quiet', '2 for you', 'wait'], [{ agents: 2 }, '2 at work', '', null], [{}, 'quiet', '', null],
+  ]) assert.deepEqual([says(more), says(more, true)], [[wide, tone], [phone, tone]], JSON.stringify(more));
 });
 
 test('a chosen task speaks for its agents, and a far crowd of agents is quiet', () => {

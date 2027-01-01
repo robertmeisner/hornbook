@@ -25,9 +25,11 @@ export class Others {
       o.arm.count(p.done ?? 0); o.arm.uniforms.uRoot.value = 0.4; o.heart.uniforms.uOpen.value = p.landing ? 1 : 0;
       o.heart.landing = p.landing ? { failed: p.failed ? ['?'] : [] } : null; if (instant) o.heart.fail = p.failed ? 1 : 0;
     }
-    const bad = this.rest.filter((p) => p.failed + p.stopped).length, wait = this.rest.filter((p) => p.needsYou).length, n = this.rest.length;
-    this.crowd.words = { head: `${n} more ${n === 1 ? 'project' : 'projects'}`, tone: bad ? 'bad' : wait ? 'wait' : null,
-      text: [bad && `${bad} ${bad === 1 ? 'needs' : 'need'} a look`, wait && `${wait} with something for you`].filter(Boolean).join(', ') };
+    const n = this.rest.length, sum = (k) => this.rest.reduce((all, p) => all + (p[k] ?? 0), 0),
+      failed = sum('failed'), stopped = sum('stopped'), waits = sum('needsYou');
+    this.crowd.words = { head: `${n} more ${n === 1 ? 'project' : 'projects'}`, tone: failed + stopped ? 'bad' : waits ? 'wait' : null,
+      text: [failed && `${failed} ${failed === 1 ? 'check' : 'checks'} failed`, stopped && `${stopped} ${stopped === 1 ? 'agent' : 'agents'} stopped`,
+        waits && `${waits} for you`].filter(Boolean).join(', ') };
   }
   #settle(p) {
     const taken = new Set([...this.far.values()].map((o) => o.slot)), slot = Array.from({ length: FAR_MOST }, (_, i) => i).find((i) => !taken.has(i));

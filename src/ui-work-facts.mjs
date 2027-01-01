@@ -19,6 +19,9 @@ import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows
 const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
 // What a waiting item asks for; DH-2984: a check after the landing that is not made yet names itself.
 export const actionOf = ({ outcome, check }) => (check ? cut(`Check after landing (${check.line}): ${check.text}`) : ACTIONS[outcome] ?? outcome);
+// DH-3176: the same in a word or two, for the small label in a 3D world.
+const VERBS = { Acceptance: 'Accept', Decision: 'Answer', 'PO approval': 'Approve' };
+export const verbOf = ({ outcome, check }) => (check ? 'Check' : VERBS[outcome] ?? 'Look at');
 
 // One project's runs in progress as rows (a paused one marked), or the reason a source could not say. DH-1469: the rows
 // come from Archon's run list, so no console started (DH-1373) is no note; a console adds its live step detail.

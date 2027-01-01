@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { Scene } from './fun-world-scene.mjs';
 import { moments } from '../components/fun-worlds/sample.js';
 
+/** The same moment with `n` things that wait for the person, one alarm for each, and nothing that failed or stopped, here or in another project. */
+export function waiting({ state, ...sample }, n) {
+  const things = Array.from({ length: n }, (_, i) => state.tasks[i % state.tasks.length]).map((t) => ({ kind: 'needs', target: 'needs', words: `${t.key} waits for a person`, task: t.key, title: t.title, action: 'Accept' }));
+  return { ...sample, state: { ...state, project: { ...state.project, needsYou: n }, alarms: things, trouble: false, others: state.others.filter((p) => !p.failed && !p.stopped) } };
+}
 /** The busy sample with exactly `n` open tasks, all of them at one station and none with an agent; no other project stands beside it. */
 export function crowded(n, station) {
   const { state, flows, finished } = moments.busy, like = state.tasks.find((t) => t.station === station);
@@ -12,12 +17,13 @@ export function crowded(n, station) {
 }
 const said = (scene) => [...scene.things().values()].filter((t) => t.words && /not drawn/.test(`${t.words.head} ${t.words.text}`));
 
-/** A world that draws at most `most` tasks at this station says once how many it leaves out, and nothing while all of them are drawn. */
-export function saysWhatItLeavesOut(def, { station = 'ready', most }) {
+/** A world that draws at most `most` tasks at this station says once how many it leaves out, and nothing while all of them are drawn. asks: so many
+ * things wait for the person meanwhile. */
+export function saysWhatItLeavesOut(def, { station = 'ready', most, asks = 0 }) {
   for (const tall of [false, true]) {
-    const when = `${tall ? 'on a phone' : 'on a wide page'}, ${station}`, scene = new Scene(def, crowded(most, station), { tall });
+    const when = `${tall ? 'on a phone' : 'on a wide page'}, ${station}, ${asks} waiting`, told = (n) => waiting(crowded(n, station), asks), scene = new Scene(def, told(most), { tall });
     try {
-      const tell = (n) => { scene.show(crowded(n, station), { seconds: 1 }); return said(scene); };
+      const tell = (n) => { scene.show(told(n), { seconds: 1 }); return said(scene); };
       assert.deepEqual(tell(most), [], `${when}: ${most} tasks are all drawn, so there is no sign`);
       const signs = tell(most + 37); assert.equal(signs.length, 1, `${when}: one sign for the tasks that are not drawn`);
       assert.match(signs[0].words.head, /^37 /, when); assert.equal(signs[0].label, true, `${when}: it is read without pointing at it`);

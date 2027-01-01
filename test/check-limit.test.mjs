@@ -1966,8 +1966,10 @@ test('clock step: waiters that read the same or an earlier millisecond still que
   const logs = [[], [], []];
   const waiters = [];
   const now = Date.now;
+  // The repeated and earlier times must still belong to this live waiter on Windows.
+  const first = now() + 50;
   try {
-    for (const [n, at] of [1000000, 1000000, 999950].entries()) {
+    for (const [n, at] of [first, first, first - 50].entries()) {
       Date.now = () => at;
       try { waiters.push(acquireHeavyCheck({ project: `/work/w${n}`, run: `w${n}`, env: lineEnv(home), pollMs: 20, waitLimitMs: 600000, log: (t) => logs[n].push(t) })); }
       finally { Date.now = now; }
@@ -1996,7 +1998,7 @@ function holdSlots(home, ...slots) {
 }
 function earlierWaiter(home, extra) {
   fs.mkdirSync(lockDir(home), { recursive: true });
-  const at = Date.now() - 60000;
+  const at = Date.now();
   const file = path.join(lockDir(home), `wait-${at}-${process.pid}-0123456789ab.json`);
   fs.writeFileSync(file, JSON.stringify({ pid: process.pid, start: processStart(process.pid), project: '/work/earlier', run: 'earlier', at, ...extra }));
   return file;

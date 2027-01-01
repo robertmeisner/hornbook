@@ -56,7 +56,7 @@ test('imports and rechecks the complete host, including paths with spaces', (t) 
 });
 
 
-test('DH-3173: a copy brings the guide of its own code, outside its fingerprint', () => {
+test('DH-3173: a copy brings the guide of its own code, outside its fingerprint', (t) => {
   const source = path.join(root, 'guide source');
   const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true }); fs.writeFileSync(path.join(source, f), text); };
   const git = (...args) => {
@@ -90,6 +90,34 @@ test('DH-3173: a copy brings the guide of its own code, outside its fingerprint'
   fs.rmSync(path.join(host, 'docs'), { recursive: true });
   assert.equal(importHost(host, builder, env), host);
   assert.deepEqual(fs.readdirSync(path.dirname(host)), [path.basename(host)]);
+
+  // A page that is a link is no page, and its target keeps its rights. A temporary folder that stays behind stops nothing.
+  const own = { hostFingerprint: treeHash(source, code) };
+  const env2 = { HB_HOME: path.join(root, 'guide home 2') };
+  const target = path.join(root, 'linked page.md');
+  fs.writeFileSync(target, 'elsewhere');
+  const mode = fs.statSync(target).mode;
+  if (process.platform !== 'win32') fs.symlinkSync(target, path.join(source, 'docs/guide/linked.md'));
+  const remove = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (...args) => {
+    if (fs.existsSync(path.join(hostPath(own, env2), 'docs'))) throw Object.assign(new Error('read-only'), { code: 'EACCES' });
+    return remove(...args);
+  });
+  const copy = importHost(source, own, env2);
+  t.mock.restoreAll();
+  assert.deepEqual(walk(copy), [...code, ...pages].sort());
+  assert.deepEqual(read(copy), ['later', 'later']);
+  assert.equal(fs.statSync(target).mode, mode);
+
+  // This hb holds other code than the copy, and no revision is recorded: that is known without a walk of its checkout.
+  const checkout = path.resolve(import.meta.dirname, '..');
+  fs.rmSync(path.join(copy, 'docs'), { recursive: true });
+  const listed = t.mock.method(fs, 'readdirSync');
+  importHost(checkout, own, env2);
+  const folders = listed.mock.calls.map((call) => path.resolve(String(call.arguments[0])));
+  t.mock.restoreAll();
+  assert.ok(!folders.includes(checkout), 'the checkout was walked for pages it cannot give');
+  assert.equal(fs.existsSync(path.join(copy, 'docs')), false);
 });
 
 test('retains the complete host from a locally recorded legacy revision', (t) => {

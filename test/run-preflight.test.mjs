@@ -232,7 +232,7 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.equal(report.ok, false);
   assert.ok(report.lines.at(-1).includes(REFRESH) && report.lines.at(-1).endsWith(POINTER), report.lines.join('\n'));
   assert.equal(refreshCalls(project), 0);
-  assert.match(report.lines.join('\n'), /build source: origin\/hb\/task\/.*release rel-A .*activation unknown/);
+  assert.match(report.lines.join('\n'), /build source: origin\/hb\/task\/.*release rel-A \(verified ref\)/);
 });
 
 test('a stale task branch with its own commits gets only the merge route', () => {

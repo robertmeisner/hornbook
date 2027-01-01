@@ -298,7 +298,8 @@ export const lfsEnv = (project, release) => {
   return setting?.runs === 'pointers' ? { GIT_LFS_SKIP_SMUDGE: '1' } : {};
 };
 // The environment of a run's Archon process and of host checks and their worktrees: `base` with the release's lfs
-// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
+// variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when the lfs.json of a whole
+// release cannot be read.
 // A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
 // the base or a Git config the project reads already sets is kept, and no Git config file is written.
 // Any other release promises the content, so a skip in the Git settings (`git lfs install --skip-smudge` writes --skip into

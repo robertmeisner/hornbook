@@ -67,6 +67,7 @@ test('the own label of the chosen gem goes over it also where the wide circle of
   const gem = [360, 313, 30, 'extra:chosen'], landing = [400, 240, 146, 'landing'], it = label('task:X-1', 360, 283, { r: 4, side: 'above', chosen: true }), free = { taken: [], frame };
   const over = wishedPlace(it, { ...free, things: [gem] }); assert.ok(over && over[3] <= 283, `over the gem: ${over}`);
   assert.deepEqual(wishedPlace(it, { ...free, things: [landing, gem] }), over); assert.equal(wishedPlace({ ...it, y: 313 }, { ...free, things: [gem] }), null);
+  assert.equal(wishedPlace(it, { ...free, things: [[360, 262, 9, 'agent:a'], gem] }), null, 'it still keeps off small things beside the gem');
   assert.equal(wishedPlace({ ...it, chosen: false }, { ...free, things: [landing, gem] }), null, 'any other label keeps off the landing');
 });
 

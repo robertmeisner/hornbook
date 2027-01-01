@@ -55,11 +55,12 @@ const CHOSEN = 'extra:chosen';
 const onChosen = (it, box, things, gap = 0) => !it.chosen && things.some((t) => t[3] === CHOSEN && covers(box, t, gap));
 
 /** The place right beside its thing on the side a label wishes for, when it is free now; else null. With less air than a new place has, two labels
- * could push each other away again and again. */
+ * could push each other away again and again. For the own label of a chosen gem a thing wider than the gem, such as the landing, is a background: else it
+ * would hold the label on the gem when the eye has come near. */
 export function wishedPlace(it, { taken, things, frame }) {
   const side = SIDES.find(([name]) => name && name === it.side); if (!side) return null;
-  const box = boxOn(it, side[1], side[2], 0);
-  return stands(box, taken, frame, AIR) && !things.some((t) => t[3] !== it.id && covers(box, t)) && !onChosen(it, box, things, AIR) ? box : null;
+  const box = boxOn(it, side[1], side[2], 0), gem = it.chosen && things.find((t) => t[3] === CHOSEN), near = gem ? things.filter((t) => t[2] <= gem[2]) : things;
+  return stands(box, taken, frame, AIR) && !near.some((t) => t[3] !== it.id && covers(box, t)) && !onChosen(it, box, things, AIR) ? box : null;
 }
 
 /**

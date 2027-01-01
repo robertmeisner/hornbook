@@ -60,7 +60,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md`, "Seeing what is going on" (it binds `127.0.0.1` only), `README.md`, "Quickstart", the closed part "What the agent does next, and what changes in your project", step 5. Sixth round |
 | The app is real, the project is made up for the picture | `scripts/product-pictures.mjs` starts hb ui itself over a made-up project. Sixth round |
 | Live: who works on what, what waits for you, and the row of boxes from idea to done | The picture, and `docs/guide/ui-fun-mode.md`. Sixth round |
-| The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". Sixth round |
+| The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". The columns have the names that the whole app uses, such as Idea, Refinement, Ready and Build: `src/ui-assets/fun/stage-names.mjs`. Sixth round |
 | The checks run first, then another agent reviews, and what it finds is repaired and reviewed again | The picture, drawn from `components/workflows/hornbook-task/hornbook-task.yaml`, and `docs/guide/tasks.md`, "A task from idea to done", step 5: up to three rounds. Sixth round |
 | Decisions are kept with the task, in the project's Git repository | `docs/guide/overview.md`, "Where work goes: branches and releases". Sixth round |
 

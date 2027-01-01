@@ -1,29 +1,49 @@
 // hb store sources (DH-3184): a list in Git names a finished result by its hash and the files needed to change it later,
 // each by a folder name and a path inside that folder. This only reads, and tells which of them are still there.
-// No line and no refusal prints where a folder lies on this computer, so a raw system message, which does, never gets out.
+// No line and no refusal prints the place of a folder given with --folder, so a raw system message, which does, never gets out.
 import fs from 'node:fs';
 import path from 'node:path';
 import { prospectiveRealpath, within } from './names.mjs';
 import { hashFile, objectPath, parseHash, storeRoot } from './store.mjs';
 
 const isLine = (v) => typeof v === 'string' && v.trim() !== '' && !/[\p{Cc}\u2028\u2029]/u.test(v);
-const FOLDER = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u;
+const FOLDER = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}._-]*$/u;
 // Two spellings that one of Linux, macOS and Windows takes for the same file count as one on all of them.
 const fold = (rel) => rel.normalize('NFC').toLowerCase();
+
+// A field name for a refusal; one with a slash can be a private place, so it is left out.
+const named = (key) => (/[\\/]/.test(key) ? '' : ` ${JSON.stringify(key)}`);
+
+// Refuses valid JSON in which an object names a field twice: JSON.parse keeps only the last one, so files would go unreported.
+function refuseTwice(text) {
+  const open = [];
+  for (const { 0: token, 1: key, index } of text.matchAll(/("[^"\\]*(?:\\.[^"\\]*)*")(?:\s*:)?|[{}]/g)) {
+    if (token === '{') open.push(new Set());
+    else if (token === '}') open.pop();
+    else if (token !== key) {
+      const field = JSON.parse(key);
+      if (open.at(-1).has(field)) throw new Error(`line ${text.slice(0, index).split('\n').length}: the field${named(field)} is written twice`);
+      open.at(-1).add(field);
+    }
+  }
+}
 
 function readList(file) {
   const name = path.basename(file);
   const bad = (why) => new Error(`${name} is not a valid list: ${why}`);
   let text, list;
   try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new Error(`cannot read the list ${name} (${e.code})`); }
-  try { list = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { throw bad(e.message); }
+  text = text.replace(/^\uFEFF/, '');
+  // The message of JSON.parse can end with a piece of the text in quotes, which can hold a private place.
+  try { list = JSON.parse(text); } catch (e) { throw bad(e.message.split(/, (?:\.{3})?"/)[0]); }
+  try { refuseTwice(text); } catch (e) { throw bad(e.message); }
   // An unknown field is refused, because a mistyped "rebuilt" would otherwise read as nobody tried.
   const fields = (where, value, names, optional = []) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw bad(`${where} must be an object with ${names.join(', ')}`);
     const missing = names.find((k) => !Object.hasOwn(value, k));
     if (missing) throw bad(`${where} has no "${missing}"`);
     const extra = Object.keys(value).find((k) => !names.includes(k) && !optional.includes(k));
-    if (extra !== undefined) throw bad(`${where} has an unknown field ${JSON.stringify(extra)}`);
+    if (extra !== undefined) throw bad(`${where} has an unknown field${named(extra)}`);
   };
   const line = (where, value, key) => { if (!isLine(value[key])) throw bad(`${where}: "${key}" must be one line of text`); };
   const hash = (where, value, orUnknown = '') => {
@@ -38,8 +58,9 @@ function readList(file) {
     const at = `file ${i + 1}`;
     fields(at, entry, ['role', 'folder', 'path', 'sha256']);
     for (const key of ['role', 'folder', 'path']) line(at, entry, key);
-    if (!FOLDER.test(entry.folder)) throw bad(`${at}: "folder" must be a short name of letters, digits, dots, dashes and underscores`);
-    const { role, folder, path: rel } = entry;
+    const folder = entry.folder.normalize('NFC');
+    if (!FOLDER.test(folder)) throw bad(`${at}: "folder" must be a short name of letters, digits, dots, dashes and underscores`);
+    const { role, path: rel } = entry;
     // An absolute path can itself be a private place, so the refusal does not repeat it.
     if (/^(?:[\\/]|[a-z]:)/i.test(rel)) throw new Error(`${at} (${role}, in ${folder}): its path is absolute or has a drive letter; write the path inside the folder`);
     const label = `${at} (${role}, ${folder}/${rel})`;
@@ -57,13 +78,15 @@ function readFolders(options, files) {
   const used = [...new Set(files.map((f) => f.folder))];
   const places = new Map();
   for (const option of options) {
-    const [, name, place] = /^([^=]+)=(.+)$/s.exec(option) ?? [];
-    if (!name) throw new Error('--folder takes <name>=<path>, such as --folder work=../moved/work');
+    const [, given = '', place] = /^([^=]+)=(.+)$/s.exec(option) ?? [];
+    const name = given.normalize('NFC');
+    if (!FOLDER.test(name)) throw new Error('--folder takes <name>=<path>, such as --folder work=../moved/work');
     if (!used.includes(name)) throw new Error(`--folder ${name}: the list does not use this folder name; it uses ${used.join(', ')}`);
     if (places.has(name)) throw new Error(`--folder ${name} is given twice`);
     let real;
     try { if (fs.statSync(place).isDirectory()) real = fs.realpathSync.native(place); } catch (e) {
       if (!gone(e)) throw new Error(`--folder ${name}: its path cannot be read (${e.code})`);
+      if (place.startsWith('~')) throw new Error(`--folder ${name}: its path is not found, because the shell did not replace ~; give the full or a relative path`);
     }
     if (!real) throw new Error(`--folder ${name}: its path is not a folder`);
     places.set(name, real);
@@ -74,29 +97,41 @@ function readFolders(options, files) {
 const gone = (e) => e.code === 'ENOENT' || e.code === 'ENOTDIR';
 const failed = (e) => (gone(e) ? { state: 'missing' } : { state: 'unknown', why: `it cannot be read${e.code ? `, ${e.code}` : ''}` });
 
-// The place of a link that cannot be followed to its end, as far as it can be followed.
-function reachOf(link) {
-  let target = path.resolve(path.dirname(link), fs.readlinkSync(link));
-  for (;;) {
-    try { return prospectiveRealpath(target); } catch (e) {
-      if (target === path.dirname(target)) throw e;
-      target = path.dirname(target);
+// Whether a path that cannot be followed to its end leads out of `root`, as far as its links can be followed.
+function leadsOut(file, root) {
+  for (let links = 0; links < 40; links++) {
+    // The longest beginning that can be followed, and the part after it, which is a link or the end.
+    let dir = path.dirname(file), part = path.basename(file), real;
+    while (!real) {
+      try { real = prospectiveRealpath(dir); } catch {
+        if (dir === path.dirname(dir)) return true; // the top of another drive
+        part = path.basename(dir);
+        dir = path.dirname(dir);
+      }
     }
+    const at = path.join(real, part);
+    if (!within(at, root)) return true;
+    let target;
+    try { target = fs.readlinkSync(at); } catch { return false; }
+    // Not path.join, which would drop a .. together with the link before it.
+    file = path.isAbsolute(target) ? target : `${real}${path.sep}${target}`;
   }
+  return false;
 }
+
+// `name` in the Unicode form in which the folder `dir` holds it; a move between systems can change the form.
+const storedName = (dir, name) => [name, name.normalize('NFC'), name.normalize('NFD')]
+  .find((form) => fs.lstatSync(path.join(dir, form), { throwIfNoEntry: false })) ?? name;
 
 // The real place of an entry. Each part is followed on its own, so that a link out of the folder is refused even where
 // what lies behind it cannot be read.
 function placeOf(root, { parts, label }) {
   let at = root;
   for (const part of parts) {
-    const next = path.join(at, part);
+    const next = path.join(at, storedName(at, part));
     let error;
-    try { at = prospectiveRealpath(next); } catch (e) {
-      error = e;
-      if (fs.lstatSync(next).isSymbolicLink()) at = reachOf(next);
-    }
-    if (!within(at, root)) throw Object.assign(new Error(`${label}: a link leads out of the folder`), { refused: true });
+    try { at = prospectiveRealpath(next); } catch (e) { error = e; }
+    if (error ? leadsOut(next, root) : !within(at, root)) throw Object.assign(new Error(`${label}: a link leads out of the folder`), { refused: true });
     if (error) throw error;
   }
   return at;

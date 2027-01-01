@@ -406,9 +406,9 @@ test('--yes removes the run worktrees, the local hb/ branches except hb/backlog,
   assert.match(out, new RegExp(`^dropped \\d entr(y|ies) for ${esc(f.p)} from ${esc(projectsFile())}$`, 'm'));
   assert.equal(fs.readFileSync(path.join(f.p, 'app.txt'), 'utf8'), 'v1\n');
   assert.equal(fs.existsSync(path.join(f.p, 'backlog/.git')), true, 'the backlog/ worktree stays');
-  // the steps run in the order the task names: the local ones, then origin's, then the records, then the list of projects
+  // the steps run in the order the task names: the local ones, then origin's with the notes before its setting, then the records, then the list of projects
   const at = (re) => { const i = out.split('\n').findIndex((l) => re.test(l)); assert.ok(i >= 0, String(re)); return i; };
-  const order = [/^removed worktree /, /^deleted local branch /, new RegExp(`^deleted ${esc(f.ws)}$`), /^deleted origin branch /, /^deleted .*\.git$/, /^removed the project's origin remote$/, /^removed \d+ files and the records /, /^removed the agreement and every note with 1 other project /, /^dropped /, /^hb left in place:/];
+  const order = [/^removed worktree /, /^deleted local branch /, new RegExp(`^deleted ${esc(f.ws)}$`), /^deleted origin branch /, /^deleted .*\.git$/, /^removed the agreement and every note with 1 other project /, /^removed the project's origin remote$/, /^removed \d+ files and the records /, /^dropped /, /^hb left in place:/];
   assert.deepEqual(order.map(at), order.map(at).sort((a, b) => a - b));
 });
 
@@ -420,6 +420,20 @@ test('the same run also removed the records, hb/ branches on the remote and the 
   assert.throws(() => git(f.p, 'remote', 'get-url', 'origin'));
   assert.match(allYes().out, /^deleted origin branch hb\/task\/DH-1$/m);
   assert.match(allYes().out, /^deleted origin branch hb\/backlog$/m);
+});
+
+test('a request that waits is gone also when --yes stopped at the records and was run again', (t) => {
+  const f = fixture(), print = () => {}, list = () => ({ runs: [], total: 0, scopeFallback: false });
+  writeJson(statePath(f.other, 'active.json'), { release: 'test' });
+  sendNote(f.other, f.p, 'WAITSTEXT', { as: 'claude:coord', roles: () => ({ coordinator: 1 }) });
+  const remove = fs.rmSync, stop = t.mock.method(fs, 'rmSync', (file, ...rest) => {
+    if (file === statePath(f.p, 'runs.jsonl')) throw new Error('EBUSY');
+    return remove(file, ...rest);
+  });
+  assert.equal(apply(f.p, plan(f.p), { print, list }).failed?.name, 'remove the project files and records');
+  stop.mock.restore();
+  assert.equal(apply(f.p, plan(f.p), { print, list }).failed, null);
+  assert.doesNotMatch(fs.readFileSync(notesFile(), 'utf8'), /WAITSTEXT/);
 });
 
 // Archon 0.20.2 stores a run's workflow files read-only (DH-2721). Fails before the fix on Linux and macOS, not as root.

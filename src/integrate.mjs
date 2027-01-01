@@ -139,11 +139,16 @@ function refuse(code, message, at) {
 // lock so two recoverers never both remove it; a live owner's lock is never removed.
 export function withLock(file, fn) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const take = () => { try { fs.writeFileSync(file, JSON.stringify({ pid: process.pid, host: os.hostname(), at: now() }), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
+  // A full disk makes the file and cannot write into it; the empty file would refuse every later call, so it goes again.
+  const make = (made, owner) => {
+    const fd = fs.openSync(made, 'wx');
+    try { try { fs.writeFileSync(fd, owner); } finally { fs.closeSync(fd); } } catch (e) { fs.rmSync(made, { force: true }); throw e; }
+  };
+  const take = () => { try { make(file, JSON.stringify({ pid: process.pid, host: os.hostname(), at: now() })); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
   if (!take()) {
     const recover = `${file}.recover`;
     let owner = null;
-    try { fs.writeFileSync(recover, String(process.pid), { flag: 'wx' }); } catch { throw new Refusal('lock-held', `${file} is being recovered by another process`); }
+    try { make(recover, String(process.pid)); } catch (e) { throw new Refusal('lock-held', e.code === 'EEXIST' ? `${file} is being recovered by another process` : `${file} is there already, and hb cannot check whether its process still runs: ${e.message}`); }
     try {
       try { owner = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* being written or gone */ }
       if (owner?.host === os.hostname() && gone(owner.pid)) fs.rmSync(file, { force: true });

@@ -80,6 +80,19 @@ export function earlyTasks(steps, verifying) {
   return { gone: steps.length ? null : 'it holds no task', missing };
 }
 
+// DH-3193: why an ordinary landing of the pump, [{ task, reviewedHead }], can no longer land, as [{ why, seen? }]: a task of it left
+// VERIFY, has another reviewed commit or lost its yes (DH-3170). A paused one is no reason, and neither is a commit that one side
+// does not record. `seen` names a pair of commits: the same pair again means a task list older than the landing.
+export const landingOver = (steps, verifying) => steps.flatMap(({ task, reviewedHead }) => {
+  const row = verifying.find((r) => r.id === task);
+  if (!row) return [{ why: `${task} is no longer at VERIFY` }];
+  if (!reviewedHead || !row.reviewedHead) return [];
+  if (row.reviewedHead !== reviewedHead) return [{ why: `${task} has a new reviewed commit`, seen: `${task} ${reviewedHead} ${row.reviewedHead}` }];
+  return takenBack(row) ? [{ why: `the yes was taken back for ${task} (${row.landYesTakenBack.reason})` }] : [];
+});
+// Whether the yes to the reviewed commit of this task row was taken back.
+export const takenBack = (row) => !!row.reviewedHead && row.landYesTakenBack?.commit === row.reviewedHead;
+
 // What the pump does about its early landing now: `start` one, or none; with one open, `land` it, `drop` it (why) or `keep`
 // it (missing: the rows that still lack a yes). ready and wait: the agreed tasks and their short wait (gatherWait); unread:
 // the reviewed tasks that lack only their yes; last: the pump's last cycle. Whether the check still counts is asked elsewhere.

@@ -53,7 +53,7 @@ test('a marked interrupted lane is dropped and prepared again', async () => {
   assert.deepEqual(p.lanes(), ['lane drop', 'lane prep DH-2', 'lane check', 'lane land']);
   assert.deepEqual(p.needs(), []);
   // A refused drop keeps today's drop-refused line, is tried once and prepares nothing.
-  const refused = project({ lane: cutOff(), drop: new Error('the lane is locked') });
+  const refused = project({ lane: cutOff(), drop: new Error('the lane is locked'), verify: ['DH-1', 'DH-2'] });
   await refused.cycle();
   await refused.cycle();
   assert.deepEqual(refused.lanes(), ['lane drop']);
@@ -63,7 +63,7 @@ test('a marked interrupted lane is dropped and prepared again', async () => {
 
 test('an unmarked interrupted lane is left alone', async () => {
   for (const lane of [cutOff({ preparedBy: undefined }), cutOff({ checks: 'checking' }), cutOff({ checks: 'not run on this head' })]) {
-    const p = project({ lane });
+    const p = project({ lane, verify: ['DH-1', 'DH-2'] });
     await p.cycle();
     assert.deepEqual(p.lanes(), [], JSON.stringify(lane));
     assert.equal(p.needs().length, 1, p.lines.join('\n'));

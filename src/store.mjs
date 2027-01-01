@@ -46,7 +46,7 @@ export function parseHash(text) {
   return m[1].toLowerCase();
 }
 
-const objectPath = (root, hex) => path.join(root, hex.slice(0, 2), hex);
+export const objectPath = (root, hex) => path.join(root, hex.slice(0, 2), hex);
 
 // Returns the hex hash. An existing object is kept when its content still matches the hash; a damaged one is replaced by the
 // good file (DH-3121). Its modification time becomes now either way, so the prune sees a fresh put.

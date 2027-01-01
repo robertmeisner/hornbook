@@ -101,9 +101,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     the task's coordinator or PO keeps a fixed copy of one file the task depends on in
     hb-deliverables/<task>/references/ of the main checkout; every later hornbook-task run of the task gets it
   deliverables list [--task <id>] [--json]  protected references and preserved run outputs, with their project paths
-  store put <file> | get <hash> <dest> | verify [<hash>...] | prune [--yes]
+  store put <file> | get <hash> <dest> | verify [<hash>...] | prune [--yes] | sources <list> [--folder <name>=<path>]...
     keep a large file once by its SHA-256 in <git common dir>/hb-store, shared by every worktree; get and verify rehash it;
-    prune lists objects no ref tip cites and that are over 7 days old, and removes them with --yes
+    prune lists objects no ref tip cites and that are over 7 days old, and removes them with --yes;
+    sources only reads: it tells which files a list names as needed to change a finished result are still there
   bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>]
     [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
@@ -483,7 +484,7 @@ let opts, positionals, tokens;
 try {
   const options = {
     preview: { type: 'boolean' }, candidate: { type: 'string' },
-    remote: { type: 'string', multiple: true },
+    remote: { type: 'string', multiple: true }, folder: { type: 'string', multiple: true },
     'expect-journal': { type: 'string' }, 'confirm-reconciled': { type: 'boolean' },
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
     version: { type: 'boolean' }, 'validation-only': { type: 'boolean' },
@@ -518,6 +519,7 @@ try {
         (opts.candidate !== undefined && !/^[\w+-][\w.+-]*$/.test(opts.candidate))) throw new Error();
   }
   if (opts.remote && (positionals[0] !== 'ui' || positionals.length !== 1)) throw new Error("unknown option '--remote'");
+  if (opts.folder && (positionals[0] !== 'store' || positionals[1] !== 'sources')) throw new Error("unknown option '--folder'");
   if (opts.simulate && (positionals[0] !== 'events' || positionals[1] !== 'wake')) throw new Error('--simulate requires hb events wake');
   if (positionals[0] !== 'recover' && (opts['expect-journal'] !== undefined || opts['confirm-reconciled'])) throw new Error('journal options require hb recover');
   if (positionals[0] !== 'recover' && (opts['expect-lock'] !== undefined || opts['confirm-inactive-everywhere'])) throw new Error('delivery lock options require hb recover');

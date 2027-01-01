@@ -26,7 +26,7 @@ export const HELP = {
   probe: 'hb probe [--only <id>[,<id>]] [--paid] [--json] [--list]',
   outdated: 'hb outdated [--json]',
   deliverables: 'hb deliverables protect <file> --task <id> --as host:name | hb deliverables list [--task <id>] [--json]',
-  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...] | hb store prune [--yes]',
+  store: 'hb store put <file> | hb store get <hash> <dest> | hb store verify [<hash>...] | hb store prune [--yes] | hb store sources <list> [--folder <name>=<path>]...',
   bench: 'hb bench [--resume] [--batch <k>] [--work <dir>] [--dataset <name> | --dataset-file <path>] [--instances <id>[,<id>] | --sample <n> [--seed <text>]] [--model <provider>/<model>] [--effort <level>] [--hb <path>] (HB_CLAUDE_CONFIG_DIR selects the Claude subscription login; subscription costs are list prices)',
   'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay run --plan --set <replay-set.json> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--json] (size, setups and estimated cost; starts nothing) | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseNodes } from './models.mjs';
 import { builderRoot } from './identity.mjs';
+import { releasePath } from './project.mjs';
 import { RELEASE_LOCK, WORKFLOW_RENAMES, statePath, workflowFile, workflowLayout } from './names.mjs';
 import { readAbout } from './workflow-about.mjs';
 
@@ -86,7 +87,7 @@ const SHIPPED = new Set([...entries(path.join(builderRoot, 'components', 'workfl
 function ownComponent(dir) {
   try {
     const { release } = JSON.parse(fs.readFileSync(statePath(dir, 'active.json'), 'utf8'));
-    const { components } = JSON.parse(fs.readFileSync(statePath(dir, 'releases', release, RELEASE_LOCK), 'utf8'));
+    const { components } = JSON.parse(fs.readFileSync(path.join(releasePath(dir, release), RELEASE_LOCK), 'utf8'));
     return Object.entries(components).some(([id, c]) => c?.kind === 'workflows' && id !== 'workflows');
   } catch { return false; }
 }

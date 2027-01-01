@@ -17,6 +17,7 @@ import { cut } from './ui-next.mjs';
 import { uiState as uiStateOf, uiStateText } from './ui-state.mjs';
 import { currentWorkflow, statePath, WORKFLOW_RENAMES } from './names.mjs';
 import { laneWaiting } from './lane.mjs';
+import { releasePath } from './project.mjs';
 import { isProfileSource } from './provider-profiles.mjs';
 import { runRecordReader } from './runs.mjs';
 import { pumpRequests, shownInReport } from './pump-requests.mjs';
@@ -127,7 +128,7 @@ const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infini
 function releasePicks(project, release) {
   if (!/^[\w.+-]+$/.test(String(release ?? ''))) return [];
   let models;
-  try { models = JSON.parse(fs.readFileSync(statePath(project, 'releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return []; }
+  try { models = JSON.parse(fs.readFileSync(path.join(releasePath(project, String(release)), 'release.json'), 'utf8'))?.archon?.models; } catch { return []; }
   return Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
 }
 

@@ -14,7 +14,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checkDependency, checkEvidenceRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, otherCase, out, ownerHolder, ownerInForce, parallelProposal, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, stepView, TARGET_FIELDS, task, write } from '../task.mjs';
 import { retypeTask } from '../lib/task-args.mjs';
 import { laneHolding, ordinaryPumpLane, reachedOrigin, takenBackWays } from '../lib/pump-landing.mjs';
 
@@ -596,15 +596,15 @@ export default {
     const usage = 'usage: direct <id> --range <base>..<head> --implementer <actor>[,<actor>] [--repo <sibling checkout> --branch <branch>] | direct --from <file of "<id> <base> <head> <implementer>[,<implementer>]" lines>, with --checks <file> --channel "<the owner\'s authorisation and where it was given>" --as <PO, owner or a delegate>';
     if (opts.preflight) {
       if (!opts._.length || ['range', 'from', 'implementer', 'checks', 'channel', 'repo', 'branch'].some((k) => opts[k] !== undefined)) throw new Error('usage: direct --preflight <id>... --as <who would record it>; it takes no range, checks or channel');
-      const undeclared = checksNoneDeclaration();
-      if (undeclared) throw refuse(checksNoneRefusal(undeclared));
+      const refused = checkEvidenceRefusal();
+      if (refused) throw refuse(refused);
       return directPreflight(opts, actor);
     }
     if ((opts.range === undefined) === (opts.from === undefined) || (opts.range !== undefined ? opts._.length !== 1 : opts._.length > 0 || opts.implementer !== undefined)
       || !opts.checks || !String(opts.channel ?? '').trim() || opts.review !== undefined || opts.integrated !== undefined
       || ((opts.repo !== undefined || opts.branch !== undefined) && (opts.range === undefined || !String(opts.repo ?? '').trim() || !String(opts.branch ?? '').trim()))) throw new Error(usage);
-    const none = checksNoneDeclaration();
-    if (none) throw refuse(checksNoneRefusal(none));
+    const none = checkEvidenceRefusal();
+    if (none) throw refuse(none);
     if (opts.range !== undefined && !opts.implementer) throw refuse(`${opts._[0]}: no implementer named; give --implementer <actor>[,<actor>], whoever built the change`);
     if (!Array.isArray(call.live)) throw refuse('direct needs the tasks of the runs that have not ended, which hb task direct reads from Archon; run it as hb task direct, not through the script alone');
     const read = (file, what) => { try { return fs.readFileSync(path.resolve(call.cwd, file), 'utf8'); } catch (e) { throw refuse(`cannot read the ${what} file ${file}: ${e.message}`); } };

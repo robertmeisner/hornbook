@@ -11,6 +11,7 @@ import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '
 import { targetLock, withLock } from '../src/integrate.mjs';
 
 import { COORD, BOTH, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -70,6 +71,7 @@ test('prep refuses while the checkout holds an activation HEAD does not and writ
   const p = fixture();
   git(p.project, 'add', '-f', '.harness/active.json');
   git(p.project, 'commit', '-qm', 'activate test');
+  fs.cpSync(path.join(p.project, '.harness/releases/test'), path.join(p.project, '.harness/releases/next'), { recursive: true });
   fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'next' }));
   const worktrees = git(p.project, 'worktree', 'list');
   assert.match(message(() => lanePrep(p.project, ['DH-1', 'DH-2'])), /activation is written but not committed.*commit and push/);
@@ -102,6 +104,7 @@ test('a lane head with no proof of its own runs the full tier; the afterFix tier
   const marker = path.join(p.root, 'smaller-tier.count');
   const smaller = `"${process.execPath.replaceAll('\\', '/')}" -e "require('fs').appendFileSync('${marker.replaceAll('\\', '/')}', 'x')"`;
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: smaller }, full, afterFix: { test: smaller }, singleTest: ['node', '{test}'] }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const checked = laneCheck(p.project);

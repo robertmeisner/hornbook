@@ -11,6 +11,7 @@ import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './run-effort.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
+import { forgetWhole } from './release-whole.mjs';
 import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 import { currentNiceness } from './pump-priority.mjs';
@@ -120,6 +121,8 @@ export function observePump(project, actor, options = {}) {
   const output = (kind, ref) => write({ lastOutput: { at: now(), kind, ref } });
   const landing = (since) => { if (status && status.landingSince !== since) write({ landingSince: since }); };
   const startCycle = (changes = {}) => {
+    // The release folder can lose files between two cycles, so each one asks again.
+    forgetWhole();
     open = true;
     held = [];
     read = [];

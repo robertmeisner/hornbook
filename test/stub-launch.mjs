@@ -7,6 +7,7 @@ import { prepareRun } from '../src/run-prepare.mjs';
 import { writeDeliveryLine } from '../src/verdict-recording.mjs';
 import { git } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ACTOR = 'claude:tester';
 export const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
@@ -41,17 +42,18 @@ git(root, 'clone', '-q', remote, project);
 git(project, 'config', 'user.name', 'tester');
 git(project, 'config', 'user.email', 'tester@example.com');
 fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
-fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n.archon/\n');
+fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.archon/\n');
 fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
 fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
 fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'rel-B', files: {} }));
+fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
 const head = commit(project, 'release B');
 git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/hb/task/${ID}`);
-fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
 fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
   id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },
 }));
+sealRelease(path.join(project, '.harness/releases/rel-B'));
 const shared = path.join(project, '.archon/workflows/hornbook/.shared');
 fs.mkdirSync(shared, { recursive: true });
 fs.mkdirSync(path.join(project, '.archon/workflows/hornbook/hornbook-task'), { recursive: true });

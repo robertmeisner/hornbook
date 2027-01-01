@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sharedWorkflowFile } from './names.mjs';
+import { requireWhole } from './release-whole.mjs';
 import { readJson } from './util.mjs';
 
 const GB = 1e9;
@@ -32,9 +33,11 @@ export function diskDecision({ free, error, needGB = null, path: where }) {
 }
 
 // The check a launch makes: the release's requirement against the free space under `where`, the folder the run's
-// worktree is made in (`<ARCHON_HOME>/workspaces`). A release built without the setting has no disk.json and so no requirement.
+// worktree is made in (`<ARCHON_HOME>/workspaces`). A release built without the setting has no disk.json and so no requirement;
+// a folder that is not whole stops the launch.
 export function diskCheck(releaseDir, where, env = process.env) {
+  const file = sharedWorkflowFile(releaseDir, 'disk.json');
   let needGB = null;
-  try { needGB = readJson(sharedWorkflowFile(releaseDir, 'disk.json'), {})?.runGB ?? null; } catch { /* unreadable: no requirement, as for lfs.json */ }
+  try { needGB = readJson(file).runGB ?? null; } catch { requireWhole(releaseDir, file, 'cannot be read'); }
   return diskDecision({ ...readFree(where, env), needGB, path: where });
 }

@@ -9,6 +9,7 @@ import { selectChecks, selectionLine } from '../src/lane-selection.mjs';
 import { tierDigest } from '../src/lane-report-proof.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 import { git, tmp } from './backlog-helpers.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const DIR = 'docs/investigations';
@@ -31,6 +32,7 @@ function repository() {
   policy('checks.json', tiers.full);
   policy('check-limit.json', { seconds: 300 });
   fs.writeFileSync(path.join(project, 'text'), 'text');
+  sealRelease(path.join(project, '.harness/releases/test'));
   const blob = git(project, 'hash-object', '-w', 'text');
   fs.writeFileSync(path.join(project, 'text'), 'other');
   const other = git(project, 'hash-object', '-w', 'text');
@@ -132,6 +134,7 @@ if (tier === 'quick') {
   write(path.join(shared, 'check-tiers.json'), tiers);
   write(path.join(shared, 'checks.json'), tiers.full);
   write(path.join(shared, 'check-setup.json'), ['node', 'trace.cjs', 'setup']);
+  sealRelease(path.join(project, '.harness/releases/test'));
   const shown = (lines) => lines.map((l) => l.trim()).filter((l) => l.startsWith('checks to run:'));
   const status = () => { const s = laneStatus(project); return { lines: shown(s.lines), json: s.lane ? s.selection : s.last.selection, checks: s.checks }; };
   // The status the coordinator reads while the check runs: the state its first command saw, owned by another live process,

@@ -11,6 +11,7 @@ import { validateTiers } from '../src/manifest.mjs';
 import { readHostTiming } from '../src/metrics-timing.mjs';
 import { COORD, fixture, originMain, receipts } from './lane-fixture.mjs';
 import { git, tmp } from './backlog-helpers.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -41,6 +42,7 @@ function repository(reportOnly, files) {
   write(path.join(shared, 'check-tiers.json'), tiers);
   write(path.join(shared, 'checks.json'), tiers.full);
   write(path.join(shared, 'check-limit.json'), { seconds: 300 });
+  sealRelease(path.join(project, '.harness/releases/test'));
   const [before, after] = ['before', 'after'].map((text) => {
     fs.writeFileSync(path.join(project, 'text'), text);
     return git(project, 'hash-object', '-w', 'text');
@@ -135,6 +137,7 @@ if (tier === 'links.mjs') fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.str
   write(policy, tiers);
   write(path.join(shared, 'checks.json'), tiers.full);
   write(path.join(shared, 'check-setup.json'), ['node', 'trace.cjs', 'setup']);
+  sealRelease(path.join(project, '.harness/releases/test'));
   const ran = () => {
     const rows = fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     fs.writeFileSync(process.env.LANE_CHECK_COUNTER, '');

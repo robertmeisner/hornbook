@@ -8,7 +8,7 @@ import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { readRuns } from './evidence.mjs';
 import { pinnedArchon, pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic } from './util.mjs';
+import { HARNESS_GITIGNORE, STATE_GIT_FILES, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic, writeStateGitFiles } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
@@ -308,7 +308,7 @@ export function setupPreview(project, built) {
   }
   const json = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
   count(lockName(project), fs.readFileSync(path.join(built, RELEASE_LOCK)));
-  if (!noop || !same(build)) count(stateRel(project, '.gitignore'), Buffer.from(HARNESS_GITIGNORE));
+  if (!noop || !same(build)) for (const [name, text] of Object.entries(STATE_GIT_FILES)) count(stateRel(project, name), Buffer.from(text));
   if (!noop) {
     const owned = Object.fromEntries([...next.desired].filter(([rel]) => !next.preexisting[rel]).map(([rel, src]) => [rel, hashFile(src)]));
     count(stateRel(project, 'ledger.json'), json(nextLedger(next.ledger, id, owned, next)));
@@ -591,11 +591,15 @@ export function releaseJev(dir, release) {
   return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
 }
 
-// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
+// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }. It keeps no answer:
+// callers read twice on purpose, to see a change between the two.
 export function readRelease(project, id) {
-  const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
-  if (!/^[\w+-][\w.+-]*$/.test(id)) return { missing: true };
+  return /^[\w+-][\w.+-]*$/.test(id) ? proveRelease(releasePath(project, id)) : { missing: true };
+}
+
+// The same for a release folder anywhere, such as a copy that recovery makes.
+export function proveRelease(dir) {
   // A folder that lost its release.json is still missing, but its top-level entries say what is left (DH-2201).
   if (!exists(path.join(dir, 'release.json'))) return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? { missing: true, entries: fs.readdirSync(dir).sort() } : { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
@@ -758,7 +762,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const writes = { ...(prior?.files ?? {}) };
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { ...prior, target: id, from: active.release, action, files: writes });
-  writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
+  writeStateGitFiles(stateDir(project));
   // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
   // under the state folder's replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
   const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
@@ -861,7 +865,7 @@ export function rollback(project, { to, force = false, ignoreUnreadableRuns = fa
 }
 
 // What the harness needs to run; every other file under the state folder is a record (run log, saved releases, ...).
-const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', '.gitignore'];
+const STATE_FILES = ['ledger.json', 'active.json', 'pending.json', 'local.json', 'ui.json', 'providers.json', ...Object.keys(STATE_GIT_FILES)];
 
 // The owned files that are there: those unchanged since hb wrote them (uninstall removes them) and the edited ones (it keeps them).
 function ownedFiles(project) {

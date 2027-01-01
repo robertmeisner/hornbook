@@ -10,6 +10,7 @@ import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const RUN = 'run-models';
 // The run's start commit: provenance.json names it and Archon recorded it as the checkout baseline, so the run's start is verified.
@@ -30,6 +31,7 @@ function setup(archon) {
   const workflow = path.join(p, '.harness/releases/test/archon/hornbook/hornbook-task/hornbook-task.yaml');
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
   fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
+  sealRelease(path.join(p, '.harness/releases/test'));
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
@@ -107,6 +109,7 @@ const run = (archon, nodes, extra = {}, profile = null) => {
   const rel = path.join(p, '.harness/releases/test');
   writeJson(path.join(rel, 'release.json'), { ...readJson(path.join(rel, 'release.json')), ...extra });
   if (extra.providerProfiles) writeJson(path.join(rel, 'provider-profiles.json'), extra.providerProfiles);
+  sealRelease(rel);
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt, { recursive: true });
   const art = path.join(root, 'artifacts/runs', RUN);

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { baseManifestPath, LOCK_NAMES, statePath } from './names.mjs';
+import { baseManifestPath, LOCK_NAMES } from './names.mjs';
 import { bareFileName, exists, git, readJson, replaceFile, run, sha256, storeDir } from './util.mjs';
 import { boundHome, engineHome, engineTag, matchesProviderReceipt, planProviderRegistration, providerReceipts } from './archon-home.mjs';
 import { providerProfileFacts } from './models.mjs';
 import { builderRoot, compareVersions } from './identity.mjs';
+import { releasePath } from './project.mjs';
 import { proxyFetch, requestFailure } from './proxy.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
@@ -109,7 +110,7 @@ export const lockedTools = (release, lock) => enabledTools(release).flatMap(([na
 export function providerPlan(project, release, version) {
   // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
   // after the bundle is verified against its hashed authority.
-  const profiles = release.providerProfiles ? providerProfileFacts(release, statePath(project, 'releases', release.id), {}) : null;
+  const profiles = release.providerProfiles ? providerProfileFacts(release, releasePath(project, release.id), {}) : null;
   const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
   const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
   return planProviderRegistration({ home: engineHome(version), version, configured });
@@ -134,7 +135,7 @@ export function providerGap(project, release, env = process.env) {
   if (!/^\d+\.\d+\.\d+/.test(tool.version) || compareVersions(tool.version, '0.19.0') < 0) return null;
   // The verified profile bundle, as validate seeds; an unverifiable one is refused by the profile check, so it adds none here.
   let profiles = null;
-  try { profiles = release.providerProfiles ? providerProfileFacts(release, statePath(project, 'releases', release.id), {}) : null; } catch { /* refused elsewhere */ }
+  try { profiles = release.providerProfiles ? providerProfileFacts(release, releasePath(project, release.id), {}) : null; } catch { /* refused elsewhere */ }
   const home = boundHome(env) ?? engineHome(tool.version, env);
   const held = new Set(providerReceipts(home).filter((r) => matchesProviderReceipt(r, tool.version)).map((r) => r.id));
   const missing = releaseProviders(release, profiles).filter((id) => !held.has(id));

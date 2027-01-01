@@ -10,6 +10,7 @@ import { deliver } from '../src/deliver.mjs';
 import { releasePath } from '../src/project.mjs';
 import { sharedWorkflowFile, statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // The packet's commands take a short heavy-check slot (DH-2206): keep it in a private store, never the person's.
 process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'dh-1398-home-'));
@@ -40,6 +41,7 @@ function fixture(acceptance, { files = {}, singleTest, limit, setup, lfs, integr
   if (limit) writeJson(shared('check-limit.json'), { seconds: limit });
   if (setup) writeJson(shared('check-setup.json'), setup);
   if (lfs) writeJson(shared('lfs.json'), lfs);
+  sealRelease(releasePath(project, 'r1'));
   const receipts = {
     [VERIFY]: { task: 'DH-1', type: 'verify', run: 'source-1', integration: 'main', integrated: integrated ?? head, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] },
     [DELEGATION]: { task: '*', type: 'delegation', role: 'owner', delegate: 'codex:worker', scope: '*', actor: { kind: 'human', id: 'human:owner' } },

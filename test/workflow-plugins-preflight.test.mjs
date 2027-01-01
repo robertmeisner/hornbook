@@ -15,6 +15,7 @@ import { variantFile } from '../src/provider-profiles.mjs';
 import { hashFile, writeFile, writeJson } from '../src/util.mjs';
 import { shellFolder } from '../src/claude-config.mjs';
 import * as workflowPlugins from '../src/workflow-plugins.mjs';
+import { saveSetup, sealRelease } from './release-fixture.mjs';
 
 const { workflowPluginsProblem } = workflowPlugins;
 const pluginListTimedOut = (text) => workflowPlugins.pluginListTimedOut(text);
@@ -65,11 +66,13 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture', history: [] });
     writeJson(path.join(dir, '.harness/ledger.json'), { release: 'fixture', files: {} });
     writeJson(path.join(dir, '.harness/releases/fixture/release.json'), release);
+    sealRelease(path.join(dir, '.harness/releases/fixture'));
     writeFile(path.join(dir, '.archon/workflows/hornbook/demo/demo.yaml'),
       'name: demo\nprovider: ' + provider + '\nmodel: test\nnodes:\n' + (nodes ??
         '  - id: work\n    prompt: "do nothing"\n    plugins: ' + JSON.stringify(release.plugins.map((p) => p.name + '@skills-dir')) + '\n'));
   };
   install(project);
+  saveSetup(project);
   const readCalls = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [];
   const push = (...folders) => {
     for (const folder of folders.length ? folders : ['guard-dir']) {
@@ -232,6 +235,7 @@ test('launch preparation refuses when the active release changes during the plug
   f.push();
   f.env.PLUGIN_SWITCH_ACTIVE = path.join(f.project, '.harness/active.json');
   writeJson(path.join(f.project, '.harness/releases/next/release.json'), { ...f.release, id: 'next' });
+  sealRelease(path.join(f.project, '.harness/releases/next'));
   assert.throws(() => prepareFixture(f), /active release changed from fixture to next.*Nothing launched/);
   assert.equal(f.readCalls().length, 1);
 });

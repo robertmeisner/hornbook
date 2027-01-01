@@ -12,6 +12,7 @@ import test, { after } from 'node:test';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { armStallDump } from './stall-dump.mjs';
+import { sealRelease } from './release-fixture.mjs';
 import { prepareRecovery, recoverSourceIntent } from '../src/run-resume.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { prepareRun } from '../src/run-prepare.mjs';
@@ -172,6 +173,7 @@ const WORKFLOWS = {
 `,
 };
 
+const OFF = { retrospective: 'off' };
 // A disposable project with a test release, the workflow copies the route check reads, and (when asked) a stub task
 // script whose show and status answer a claimed hornbook-task task.
 function project(name, { workflow = [], task = false } = {}) {
@@ -188,7 +190,7 @@ function project(name, { workflow = [], task = false } = {}) {
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'test', builder: builderIdentity() }));
   fs.writeFileSync(path.join(dir, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({
-    id: 'test', improvement: { retrospective: 'off' },
+    id: 'test', improvement: OFF,
     gates: { 'hornbook-task': ['provenance'], 'hornbook-selftest': ['provenance'], w: [], cmd: [] },
     tools: { archon: { version: 'test', bin: { [PLAT]: NODE_BASE } } },
   }));
@@ -200,6 +202,8 @@ function project(name, { workflow = [], task = false } = {}) {
     fs.mkdirSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}`), { recursive: true });
     fs.writeFileSync(path.join(dir, `.harness/releases/test/archon/hornbook/${w}/${w}.yaml`), text);
   }
+  fs.writeFileSync(path.join(dir, '.harness/releases/test/harness-settings.json'), JSON.stringify({ improvement: OFF, jev: false }));
+  sealRelease(path.join(dir, '.harness/releases/test'));
   if (task) stubTask(dir);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'base\n');
   sh(dir, 'add', '-A');

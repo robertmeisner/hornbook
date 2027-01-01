@@ -259,6 +259,26 @@ test('a release with no declaration keeps the set-checks refusal and a lone decl
   assert.match(forged.stderr, /set checks in/);
 });
 
+// DH-3189: an update can take the run's release out of the main checkout while the run goes on.
+test('without its release in the main checkout a gate reads the record of the claim baseline, or names the release', () => {
+  const r = gateRepo();
+  r.writeIn(`${SHARED}/checks.json`, {});
+  r.git('add', '-f', '.harness/releases/r1');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'release r1');
+  const claimBaseline = r.git('rev-parse', 'HEAD');
+  fs.rmSync(path.join(r.repo, '.harness/releases/r1'), { recursive: true });
+  const verify = () => r.gate(['checks', r.out, 'verify'], { WORKFLOW_ID: 'run' });
+  const unpinned = verify();
+  assert.equal(unpinned.status, 1, unpinned.stdout);
+  assert.match(unpinned.stderr, /release r1/);
+  assert.doesNotMatch(unpinned.stderr, /set checks in/);
+  writeIn(r.out, 'provenance.json', { run: 'run', claimBaseline });
+  r.writeIn('.harness/runs.jsonl', `${JSON.stringify({ run: 'run', workflow: 'hornbook-task', deliveryLaunch: { claimBaseline } })}\n`);
+  const pinned = verify();
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.deepEqual(r.record('checks-not-applicable.json').declaration, { file: 'hornbook.json', line: 'checks: none' });
+});
+
 test('the implement stop check records checks not-applicable and starts no suite', () => {
   const r = gateRepo();
   const remote = path.join(path.dirname(r.repo), 'remote.git');
@@ -327,6 +347,13 @@ test('a task cannot record or claim check evidence, and the fast lane is not off
   assert.equal(direct.status, 1);
   refused(direct.stderr);
   assert.equal(ledgerTip(), before, 'a refused receipt writes nothing');
+  // DH-3189: a copy whose release is nowhere cannot say that the project has checks, so no evidence is taken on it.
+  writeJson(path.join(p.project, '.harness/active.json'), { release: 'gone-1.0.0' });
+  for (const args of [['record', 'DH-1', 'verify', '--file', batch], ['record-batch', '--file', batch], ['direct', '--preflight', 'DH-1']]) {
+    assert.match(task(p.project, args, { as: 'human:robert', fail: true }), /gone-1\.0\.0/, args[0]);
+  }
+  assert.equal(ledgerTip(), before, 'a refused receipt writes nothing');
+  writeJson(path.join(p.project, '.harness/active.json'), { release: 'graded-1.0.0' });
   // The full route is still selectable, and it selects no fast lane.
   assert.match(task(p.project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' }), /Full route selected/);
   makeReady(p.project, 'DH-1');

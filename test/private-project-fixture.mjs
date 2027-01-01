@@ -143,9 +143,9 @@ export function assertSetupSteps(s, alias, commit) {
   };
   // A release whose files were changed keeps its own message: the missing commit is not what stops it.
   const active = JSON.parse(fs.readFileSync(statePath(s.project, 'active.json'), 'utf8')).release;
-  const file = path.join(statePath(s.project, 'releases'), active, 'release.json');
+  const file = path.join(statePath(s.project, 'releases'), active, 'archon/hornbook/.shared/limits.json');
   const bytes = fs.readFileSync(file);
-  fs.rmSync(file);
+  fs.appendFileSync(file, '\n');
   assert.deepEqual(said(commands[2]).lines, []);
   fs.writeFileSync(file, bytes);
 

@@ -123,8 +123,8 @@ test('the CLI takes --profile for hb lane recheck only; every other hb lane comm
     assert.match(r.stderr, /^hb: --profile applies only to hb run, hb deliver and hb pump$/m, sub);
   }
   // The same check refuses the others before anything else, so hb lane recheck passing it shows the option is taken;
-  // this fixture records no active release, so what stops it afterwards is that.
+  // this fixture's release is in no commit, so what stops it afterwards is that.
   const recheck = hb('recheck', '--as', COORD);
   assert.doesNotMatch(recheck.stderr, /--profile applies only/);
-  assert.match(recheck.stderr, /no active record/);
+  assert.match(recheck.stderr, /the Hornbook setup is not committed yet/);
 });

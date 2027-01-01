@@ -4,10 +4,10 @@ import path from 'node:path';
 import { lockName, manifestName, showState, stateRel } from './names.mjs';
 import { readActive, readLedger } from './project.mjs';
 import { ownCheckout, sourceVersionRecords } from './source-release.mjs';
-import { exists, git, run, walk } from './util.mjs';
+import { STATE_GIT_FILES, exists, git, run, walk } from './util.mjs';
 
 // The state files a later apply or a fresh worktree reads, besides the release's own files in the ledger.
-const setupState = (project) => ['.gitignore', 'active.json', 'ledger.json'].map((f) => stateRel(project, f));
+const setupState = (project) => [...Object.keys(STATE_GIT_FILES), 'active.json', 'ledger.json'].map((f) => stateRel(project, f));
 
 // Repo-relative paths Git reports as changed against HEAD or the index, staged and unstaged, each untracked file
 // under its own name, mapped to its two status letters. With -z Git never quotes a path, so spaces, metacharacters

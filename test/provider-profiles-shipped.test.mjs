@@ -19,6 +19,7 @@ import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
@@ -203,6 +204,7 @@ function project() {
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
   const conventional = { provider: 'claude', model: 'opus', effort: 'high' };
   writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON }, archon: { provider: 'claude', effort: 'high', models: { demo: { plan: conventional } } }, providerProfiles: roster });
+  sealRelease(rel);
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant(conventional));

@@ -30,7 +30,11 @@ Do what the last `next:` line says, then run `hb doctor` again, until the first 
 
 ### A damaged release
 
-The release folder, such as `.hornbook/releases/shop-1.0.0`, never changes after it was built. When it did, one `next:` line repairs it, whether the damage is only in the folder, staged or already committed:
+The release folder, such as `.hornbook/releases/shop-1.0.0`, never changes after it was built, and hb reads your project's rules there.
+
+**When files are missing**, hb puts them back by itself: from the history of your integration branch, or else by building the release again. It adds only the missing files and writes over none. `hb doctor` does it, and so does every command that starts, checks or lands work, before it reads a limit or a check.
+
+**When a file was changed or added**, hb leaves the folder alone, and such a command stops. One `next:` line repairs the folder, whether the damage is only there, staged or already committed:
 
 ```
 release shop-1.0.0 is damaged: files that are not part of it were added: notes.txt
@@ -41,7 +45,9 @@ next: move notes.txt out of .hornbook/releases/shop-1.0.0 if you want to keep it
 - `git clean` deletes the added files for good, so move out first what you want to keep.
 - If Git holds no undamaged copy, as before the first commit of the setup, the line removes the folder, and the next `hb doctor` builds it again.
 
-hb repairs nothing by itself here; it only names the commands.
+You run these commands yourself, because they undo a change somebody made.
+
+hb never takes a built-in limit, time or check in place of one it cannot read. A command that needs the value stops with `release shop-1.0.0 is not whole` and the name of the missing file. Commands that only show something, such as `hb diff` or `hb ui`, leave the value out and go on.
 
 ## How hb deliver ends
 

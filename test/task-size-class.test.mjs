@@ -8,7 +8,7 @@ import { setField } from '../components/backlog/lib/format.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { statePath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
-import { git, setup, task, taskPath } from './backlog-helpers.mjs';
+import { git, run, setup, task, taskPath } from './backlog-helpers.mjs';
 import { ID, startBuild } from './stub-launch.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
@@ -43,6 +43,21 @@ test('a linked worktree without a release reads the release of the main checkout
   git(project, 'worktree', 'add', '-q', '--detach', linked);
   assert.ok(!fs.existsSync(statePath(linked, 'releases')));
   assert.match(sizeLine(linked), /^task size: large \(from claude-opus-5-5/);
+});
+
+test('a checkout keeps to the release its active.json names, and says once when that one is nowhere', () => {
+  const { project } = setup(1);
+  const linked = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'linked-')), 'wt');
+  git(project, 'worktree', 'add', '-q', '--detach', linked);
+  writeJson(statePath(linked, 'active.json'), { release: 'rel-1' });
+  activate(project, built('claude-sonnet-5-5', 'mid'));
+  activate(project, { ...built('claude-opus-5-5', 'frontier'), id: 'rel-2' });
+  assert.match(sizeLine(linked), /^task size: small \(from claude-sonnet-5-5/, 'the release of the run, which lies in the main checkout');
+  fs.rmSync(statePath(project, 'releases/rel-1'), { recursive: true });
+  const { status, stdout, stderr } = run(linked, ['brief']);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /task size: small \(hb's default\)/);
+  assert.equal(stderr.match(/release rel-1/g)?.length, 1, stderr);
 });
 
 test('the setting wins over the model and the card over both, and a write stores no word that came from the release', () => {

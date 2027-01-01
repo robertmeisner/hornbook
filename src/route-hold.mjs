@@ -11,7 +11,7 @@ import { CREDITS_WORDINGS, creditsWording } from '../components/backlog/lib/prov
 import { claudeConfig, claudeEnv } from './claude-config.mjs';
 import { chargeMode } from './limits.mjs';
 import { deepseekRelease, keyNeeds, parsedModels, parseNodes } from './models.mjs';
-import { readRelease } from './project.mjs';
+import { readRelease, releasePath } from './project.mjs';
 import { currentWorkflow, statePath, workflowFile, workflowLayout } from './names.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
 
@@ -447,7 +447,7 @@ function unprofiledDomain(project, steps, env) {
   try {
     const { release } = readJson(statePath(project, 'active.json'));
     if (!release) return null;
-    const { archon, providerProfiles } = readJson(statePath(project, 'releases', release, 'release.json'));
+    const { archon, providerProfiles } = readJson(path.join(releasePath(project, release), 'release.json'));
     if (!archon || providerProfiles || deepseekRelease(archon.models)) return null;
     const prepared = claudeEnv(claudeConfig(archon, env), env).env;
     if ([...keyNeeds(archon.models, archon.modelSource).keys()].some((key) => !String(prepared[key] ?? '').trim())) return null;

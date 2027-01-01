@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
 import { COORD, fixture, checksRun, receipts, message } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -26,6 +27,7 @@ if (process.env.AFTERFIX_FAIL) { console.log('not ok 1 - src/dh-2/DH-2.txt'); pr
 `);
   const command = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'changed.cjs').replaceAll('\\', '/')}"`;
   fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-tiers.json'), JSON.stringify({ afterFix: { test: command } }));
+  sealRelease(rel);
   process.env.AFTERFIX_COUNTER = path.join(p.root, 'afterfix.count');
   process.env.AFTERFIX_BASE = path.join(p.root, 'afterfix.base');
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);

@@ -15,6 +15,7 @@ import { deliver } from '../src/deliver.mjs';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { authorizationStatement, handoverRequest } from '../components/backlog/lib/handover.mjs';
 import { canonical, sha256 } from '../components/backlog/lib/format.mjs';
+import { sealRelease } from './release-fixture.mjs';
 // Cases here change the ledger on the remote outside the project and read it at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -31,6 +32,7 @@ const laneFixtureCopy = () => {
   const rel = path.join(p.project, '.harness/releases/test');
   fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'),
     JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  sealRelease(rel);
   return p;
 };
 const show = (p, id = 'DH-1') => task(p, ['show', id, '--json']);

@@ -12,7 +12,7 @@ import { COORD, fixture, message } from './lane-fixture.mjs';
 process.env.HB_HEAVY_CHECKS = '0';
 
 test('only task conflicts: prep, the hand-off and status say nothing lands and give hb lane drop, then the conflict run', () => {
-  const p = fixture({ file: 'app.mjs', base: { '.harness/ledger.json': '{"release":"test"}\n' } });
+  const p = fixture({ file: 'app.mjs', base: { '.harness/ledger.json': '{"release":"test"}\n', '.harness/active.json': '{"release":"test"}\n' } });
   // DH-1's change of the long line is on origin's main already, so DH-2 conflicts with the branch itself.
   git(p.remote, 'update-ref', 'refs/heads/main', 'refs/heads/hb/task/DH-1');
   const prep = lanePrep(p.project, ['DH-2']);

@@ -11,6 +11,7 @@ import { targetLock, withLock } from '../src/integrate.mjs';
 
 import { COORD, fixture, originMain, checksRun, receipts, message, untouched, prepared, pushedWithoutRecord } from './lane-fixture.mjs';
 import { privateMain, privateRoute, publicHb } from './private-route-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -181,6 +182,7 @@ test('DH-869 lane setup evidence controls checks, reuse and landing', () => {
   const marker = path.join(p.root, 'setup-count');
   const setup = [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(marker)},'s');console.log("setup output")`];
   fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(setup));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const first = laneCheck(p.project);
   assert.equal(first.ok, true, first.lines.join('\n'));
   assert.equal(fs.readFileSync(marker, 'utf8'), 's');
@@ -208,6 +210,7 @@ test('DH-869 lane setup failure and timeout retain output and prevent checks and
     const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
     fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: timedOut ? 0.2 : 120 }));
     fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', code]));
+    sealRelease(path.join(p.project, '.harness/releases/test'));
     const result = laneCheck(p.project);
     assert.equal(result.ok, false, tag);
     assert.equal(checksRun(p), 0);

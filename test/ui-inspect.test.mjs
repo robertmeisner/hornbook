@@ -11,7 +11,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { inspect as drawShots, inspectCommand, openBrowser as startBrowser, withPage } from '../src/ui-inspect.mjs';
-import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { BROWSER_TMP, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -212,6 +212,33 @@ test('a browser that does not answer the close is ended by force, and one that c
   const broken = path.join(TEST_TMP, 'no-interpreter');
   fs.writeFileSync(broken, `#!${path.join(TEST_TMP, 'no-such-interpreter')}\n`, { mode: 0o755 });
   await assert.rejects(startBrowser(broken, { profileIn: TEST_TMP }), { code: 'ENOENT' });
+});
+
+// DH-3180: Chrome makes a socket in a folder of its own under TMPDIR, and Linux allows 107 bytes for its path.
+test('a browser under a long temporary folder gets a short one that goes with it, and one under a short folder keeps it', { skip: noScripts }, async (t) => {
+  const socket = (tmp) => path.join(tmp, '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
+  const room = 107 - Buffer.byteLength(socket(BROWSER_TMP)) - 1;
+  const fits = room > 0 ? path.join(BROWSER_TMP, 'f'.repeat(room)) : BROWSER_TMP;
+  const long = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'tmp-')), 'x'.repeat(60));
+  for (const dir of [fits, long]) fs.mkdirSync(dir, { recursive: true });
+  const file = standIn('notes-tmpdir', "fs.writeFileSync(__dirname + '/tmpdir', process.env.TMPDIR); fs.writeFileSync(process.env.TMPDIR + '/left', ''); process.exit(0);");
+  const given = async (TMPDIR) => {
+    await (await startBrowser(file, { profileIn: TEST_TMP, env: { ...process.env, TMPDIR } })).close();
+    return fs.readFileSync(path.join(path.dirname(file), 'tmpdir'), 'utf8');
+  };
+  assert.equal(await given(fits), fits, 'a folder whose socket path just fits is kept');
+  assert.ok(fs.existsSync(path.join(fits, 'left')), 'a folder that was given stays');
+  const got = await given(long);
+  if (process.platform !== 'linux') return assert.equal(got, long, 'only Linux has the limit');
+  assert.ok(Buffer.byteLength(socket(got)) <= 107, `Chrome socket exceeds the Linux limit: ${socket(got)}`);
+  assert.equal(fs.existsSync(got), false, 'the short folder is removed');
+
+  const make = fs.mkdtempSync;
+  t.mock.method(fs, 'mkdtempSync', (prefix, ...rest) => {
+    if (path.dirname(prefix) === '/tmp') throw Object.assign(new Error('read-only file system'), { code: 'EROFS' });
+    return make(prefix, ...rest);
+  });
+  assert.equal(await given(long), long, 'without a short folder the browser starts with the given one');
 });
 
 // DH-2753: only the browser's own report tells; a page without WebGL can still have waited for the drivers.

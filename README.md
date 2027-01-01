@@ -54,14 +54,14 @@ The agent in your chat, the coordinator, writes the tasks, approves them ([or yo
 
 <picture>
   <source media="(max-width: 700px)" srcset="site/img/live-small-dark.webp">
-  <img src="site/img/live-dark.webp" alt="The Live page of the Hornbook app. Its headline says that 3 agents are at work and 1 thing waits for a person. Below it stand the finished task that waits for an answer and the way of a task from idea to done; on a wide window also a card for each agent at work, one of them on the download button">
+  <img src="site/img/live-dark.webp" alt="The Live page of the Hornbook app. Its headline says that 3 agents are at work and 1 thing waits for a person. Below it stand the finished task that waits for an answer and, under the heading From idea to done, the number of tasks at each place; on a wide window also a card for each agent at work, one of them on the download button">
 </picture>
 
 *Hornbook's own page on your computer, filled with example tasks. “1 thing waits for a person”: that is you.*
 
 ## The small print, in large print
 
-- **It costs more than one agent alone.** Hornbook is free, the AI work is not: [about 13 dollars](docs/site/sources.md#what-a-task-costs) for a typical task of ours, at list prices. On a subscription, it uses up your allowance first. [A shorter route](docs/guide/overview.md#fast-lane-for-small-changes) for small changes costs about 3, once you switch it on, but there nobody checks your request. For a typo, ask your agent alone: not every comma needs a second opinion.
+- **It costs more than one agent alone.** Hornbook is free, the AI work is not: [about 13 dollars](docs/site/sources.md#what-a-task-costs) for a task of ours that is refined first, at list prices. On a subscription, it uses up your allowance first. [A shorter route](docs/guide/overview.md#fast-lane-for-small-changes) for small changes costs about 3, once you switch it on, but there nobody checks your request. For a typo, ask your agent alone: not every comma needs a second opinion.
 - **The spending limit may not cover you.** It starts at 10 dollars a run and 25 a day, but by default it does not count work on a subscription, and it never counts work on Codex. [Set a limit in tokens](docs/guide/models.md#spend-limits) for those: the first task alone can use millions.
 - **The agents can do what you can do on this computer.** They run commands without asking you. They work in a copy of the project, but it is no sandbox: your other files are within their reach.
 - **Finished work goes in before your yes.** What you send back stays in until it is repaired. If your website or app is published from the main branch, [choose another](docs/guide/overview.md#where-work-goes-branches-and-releases) first.

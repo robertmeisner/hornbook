@@ -59,7 +59,7 @@ if (process.platform === 'linux') {
 
 if (process.platform === 'linux') {
   // A program that stands in for Chrome and adds a line per start to its record. 'late-crash' answers and then ends badly at
-  // every start, 'late-crash-once' only at its first.
+  // every start, 'hang' never answers, 'late-hang' answers and never ends, and with '-once' only the first start does so.
   const standIn = (mode) => {
     const executable = path.join(TEST_TMP, mode);
     const record = executable + '.jsonl';
@@ -74,10 +74,10 @@ if ('${mode}' === 'crash') process.exit(2);
 const pipe = new (require('node:net').Socket)({ fd: 3 });
 pipe.on('data', data => {
   const { id, method } = JSON.parse(data.toString().slice(0, -1));
-  if (method === 'Browser.getVersion' && '${mode}' === 'hang') return;
+  if (method === 'Browser.getVersion' && ('${mode}' === 'hang' || !again && '${mode}' === 'hang-once')) return;
   if (method !== 'Browser.getVersion' && method !== 'Browser.close') process.exit(3);
   fs.writeSync(4, JSON.stringify({ id, result: {} }) + '\\0');
-  if (method === 'Browser.close') process.exit(again && '${mode}' === 'late-crash-once' ? 0 : 4);
+  if (method === 'Browser.close' && '${mode}' !== 'late-hang') process.exit(again && '${mode}'.endsWith('-once') ? 0 : 4);
 });
 `, { mode: 0o755 });
     return { executable, starts: () => fs.readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line)) };
@@ -98,8 +98,9 @@ pipe.on('data', data => {
   for (const [mode, error, count] of [
     ['missing', 'selection failed (missing or unusable executable)'],
     ['crash', 'Browser.getVersion failed (launch or pipe failure)', 1],
-    ['hang', 'Browser.getVersion failed (deadline exceeded)', 1],
+    ['hang', 'Browser.getVersion failed (deadline exceeded)', 2],
     ['late-crash', 'shutdown failed (abnormal browser exit)', 2],
+    ['late-hang', 'shutdown failed (deadline exceeded)', 1],
   ]) test(`hosted preparation rejects ${mode} without exposing output or leaving a browser`, async () => {
     const { executable, starts } = mode === 'missing' ? { executable: path.join(TEST_TMP, mode) } : standIn(mode);
     const destination = executable + '.env';
@@ -107,11 +108,14 @@ pipe.on('data', data => {
     assert.equal(fs.existsSync(destination), false);
     if (!starts) return;
     await expectNothingLeft(starts());
-    assert.equal(starts().length, count, 'only a browser that answered and then ended badly is started once more');
+    assert.equal(starts().length, count, 'only a browser that ended badly after its answer, or gave none in time, is started once more');
   });
 
-  test('hosted preparation starts a browser that answered and then ended badly once more', async (t) => {
-    const { executable, starts } = standIn('late-crash-once');
+  for (const [mode, what] of [
+    ['late-crash-once', 'answered and then ended badly'],
+    ['hang-once', 'did not answer in time'],
+  ]) test(`hosted preparation starts a browser that ${what} once more`, async (t) => {
+    const { executable, starts } = standIn(mode);
     const destination = executable + '.env';
     const log = t.mock.method(console, 'log', () => {});
     await prepareBrowser({ ...env, GITHUB_ENV: destination }, executable, 10000);

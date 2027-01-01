@@ -550,9 +550,8 @@ export function cleanText(text, kind, field) {
 // Keeps a typed text the cleaning changed, as it is saved, for the line that tells its writer (DH-3190). `name` is its option
 // or WORDS, and `typed` the text before this cleaning. Of a text that is cleaned twice only the last form is shown.
 export function cleaned(name, typed, saved, changed = scrub(typed) !== typed) {
-  if (!changed) return saved;
   const earlier = call.cleaned.find((c) => c.name === name && c.saved === typed);
-  if (earlier) earlier.saved = saved; else call.cleaned.push({ name, saved });
+  if (earlier) earlier.saved = saved; else if (changed) call.cleaned.push({ name, saved });
   return saved;
 }
 

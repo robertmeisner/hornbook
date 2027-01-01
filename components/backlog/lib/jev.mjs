@@ -629,7 +629,8 @@ export function improvementAnswers(decisions, questions) {
 // secrets, absolute paths and e-mail addresses are replaced by <secret>, <path> and <email> before anything is written.
 const KEY = '(?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?';
 // The value of a key ends where the next key with a value begins: `token: ` can stand at the end of a value without a space.
-const NEXT_KEY = `\uffff?(?:\\b|(?<=_))` + KEY + '\\s*[:=]\\s*\\S';
+// Stop before the query separator so a following variable keeps its name on the next pass.
+const NEXT_KEY = `\uffff?(?:[&?](?:[a-z0-9_]+_)?|\\b|(?<=_))` + KEY + '\\s*[:=]\\s*\\S';
 const NO_SECRET = /^["']?(?:none|no|\*{3,}|\[REDACTED\])["'`.,;:!?)\]}]*$/i;
 const COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'`.,;:!?)\]}]*$/i;
 const METRIC = /^["']?-?\d+(?:\.\d+)?(?:e[+-]?\d+)?["'`,;]?$/i;

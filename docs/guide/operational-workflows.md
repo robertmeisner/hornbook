@@ -60,7 +60,7 @@ nodes:
 What each part does:
 
 - **`# hb:gate` on `preflight`.** hb's build refuses a workflow without a gate, and `hb run --check` blocks a run whose gate did not complete. Its first two lines are the provenance step every shipped workflow starts with: they check that the run uses the active, pushed release and write `provenance.json`, which names the release the run started on. `{{releaseId}}` and `{{coreDigest}}` are filled in by the build.
-- **`# hb:about` and `# hb:lane`.** One plain sentence for the workflow and for each step; hb ui shows them, and the build warns about a step without one. Archon ignores both.
+- **`# hb:about` and `# hb:lane`.** One plain sentence for the workflow and for each step; hb ui shows them, and the build warns about a step without one. A script step that starts an AI agent also takes a bare `# hb:agent`, and hb ui then says so instead of `automatic check`. Archon ignores all three.
 - **`set -euo pipefail`.** A failed command fails its step, and the steps after it do not run.
 - **The four steps.** `preflight` checks before anything changes, `verify` checks the commit, `run` changes staging, and `record` checks the result and keeps it. Your own commands replace `npm`, `rsync` and `curl`.
 

@@ -14,7 +14,7 @@ This page says where you find each part of the former Overview page. `hb ui` now
 | Needs you: each waiting task, what to do and the sign for pictures | [Live](ui-fun-mode.md), **Look here first** |
 | The table of projects: waiting on you, running with the open landing, paused, done in the last 24 hours | Live with all projects, [**Projects**](ui-fun-mode.md#compare-your-projects) |
 | Tasks per stage, with `piles up here` and its reason | Live with all projects, **Projects**; for one project **From idea to done** |
-| Flow: started and landed per day, the time from READY to VERIFY, the bottleneck | Live of one project, under **From idea to done** |
+| Flow: started and landed per day, the time from “Ready” to “Waiting to land”, the bottleneck | Live of one project, under **From idea to done** |
 | The pump line | Live of one project, near the end |
 | Running now | Live, **Agents at work**; each run with its strip of steps in [Workflows](ui-workflows.md#the-steps-of-a-run-in-progress) |
 | The open landing | Live, **Landing**; Workflows, the first row |

@@ -22,7 +22,7 @@ A click on a row unfolds its record: the decision, its consequences, the decisio
 - A project decision is a record on the backlog ledger, written with `hb task decision record`: a title, its context, what was decided and its consequences.
 - The record does not say who decided, so the page says that hb does not record it. A decision without a readable date stands last.
 - A later decision can supersede an earlier one, in whole or in part. The earlier one's row names the decision that replaced it, and one superseded only in part stays in force.
-- Decisions about a single task, such as a PO's [READY](glossary.md#ready) approval or an owner's [acceptance](glossary.md#acceptance), are on that task's page, in its History.
+- Decisions about a single task, such as a PO's [Ready](glossary.md#ready) approval or an owner's [acceptance](glossary.md#acceptance), are on that task's page, in its History.
 
 ### How to use it
 

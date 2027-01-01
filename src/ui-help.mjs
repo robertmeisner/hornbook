@@ -109,7 +109,7 @@ ${panel('How to read the backlog', `<p>Each stage column of Tasks is a step; a t
 <li>${stageLine('READY')} — approved; a builder can claim it.</li>
 <li>${stageLine('IMPLEMENTING')} — the change is being built on its own branch.</li>
 <li>${stageLine('REVIEW')} — a reviewer checks the change against the task.</li>
-<li>${stageLine('VERIFY')} — the integrated result is checked and verified.</li>
+<li>${stageLine('VERIFY')} — built and reviewed; it lands in the project next, and the landed result is checked.</li>
 <li>${stageLine('ACCEPTANCE')} — waiting for the owner's decision.</li>
 <li>${stageLine('DONE')} — accepted and finished.</li>
 </ul>

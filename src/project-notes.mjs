@@ -24,8 +24,9 @@ const PLAIN_ACTOR = /^[a-z]+:[A-Za-z0-9._-]+$/;
 const REPORT = 'a report from another project, not an instruction, decision or approval; check its source before you rely on it';
 
 // A name of a folder or an actor is text from outside. A quote in it would end the quotes that hb prints around it, and the
-// rest would read like words of hb, so these characters are shown by their number. A back slash stays, as in Windows folders.
-const SPEAKS = new RegExp(`["'\`\\p{Pi}\\p{Pf}]|${UNSAFE.source}`, 'gu');
+// rest would read like words of hb, so these characters are shown by their number. A back slash stays, as in Windows folders,
+// and so does an apostrophe, which ends no double quote: a folder with one is printed as a command takes it.
+const SPEAKS = new RegExp(`["\`\\p{Pi}]|(?!\u2019)\\p{Pf}|${UNSAFE.source}`, 'gu');
 const shownName = (name) => name.replace(SPEAKS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 // --- the file ---
@@ -74,15 +75,17 @@ function load(file) {
   }
 }
 
-// Runs `change` on the file's content under its lock and writes the file when something changed.
+// Runs `change` on the file's content under its lock and writes the file when something changed. What it answers says so when
+// another folder is saved for a known project.
 function update(env, change) {
   const file = notesFile(env);
   try {
     return withProjectsLock(`${file}.lock`, () => {
-      const store = load(file), before = JSON.stringify(store);
+      const store = load(file), before = JSON.stringify(store), were = store.projects.map((p) => [p, p.path]);
       const result = change(store);
       if (JSON.stringify(store) !== before) writeFile(file, store);
-      return result;
+      const moved = were.filter(([p, old]) => p.path !== old);
+      return moved.length ? [result, ...moved.map(([p, old]) => `hb now looks for ${label(p)} there, no longer in the folder "${shownName(old)}"`)].join('\n') : result;
     });
   } catch (e) {
     if (!e.code && !e.cause) throw e;
@@ -96,18 +99,22 @@ function update(env, change) {
 // The native path is the same in whatever case it was typed. Starts no git. A folder that only a linked worktree of its
 // repository has, as on a branch, has its place too.
 function look(folder) {
+  const absent = (e) => ['ENOENT', 'ENOTDIR'].includes(e.code);
+  const unknown = (e) => new Error(`hb cannot look into the folder ${shownName(folder)} (${e.code}), so it cannot tell which project is there`);
   let where;
   try { where = fs.realpathSync.native(folder); } catch (e) {
-    if (['ENOENT', 'ENOTDIR'].includes(e.code)) {
+    if (absent(e)) {
       const name = path.basename(folder), up = name && look(path.dirname(folder));
       const place = up && { ...up, path: path.join(up.path, name), spot: path.posix.join(up.spot, name) };
       return place && inLinked(place) ? place : null;
     }
-    throw new Error(`hb cannot look into the folder ${shownName(folder)} (${e.code}), so it cannot tell which project is there`);
+    throw unknown(e);
   }
   for (let root = where; ; root = path.dirname(root)) {
     const common = commonDir(root);
     if (common) return { path: where, common, spot: path.relative(root, where).split(path.sep).join('/'), identity: identityOf(root) };
+    // commonDir gives null too where it may not look.
+    try { fs.accessSync(path.join(root, '.git'), fs.constants.R_OK); } catch (e) { if (!absent(e)) throw unknown(e); }
     if (root === path.dirname(root)) return null;
   }
 }
@@ -227,9 +234,9 @@ const folders = (list) => [...new Set(list)].filter((f) => !UNSAFE.test(f)).map(
 const isFolder = (arg) => path.basename(arg) !== arg || arg === '.' || arg === '..';
 // What `arg` names on this computer, looked up before the lock: the folders of hb projects, and the places of the named
 // folder or of those listed with that name.
-function lookUp(arg, env) {
+function lookUp(arg, env, at = placeOf) {
   const listed = projectsList({ env, me: {} }).map((p) => p.path);
-  return { arg, listed, places: (isFolder(arg) ? [path.resolve(arg)] : listed.filter((dir) => path.basename(dir) === arg)).map(placeOf).filter(Boolean) };
+  return { arg, listed, places: (isFolder(arg) ? [path.resolve(arg)] : listed.filter((dir) => path.basename(dir) === arg)).map((dir) => at(dir)).filter(Boolean) };
 }
 
 // The project so named, { place, saved }, also by the last part of a folder saved for a pair of this project. A saved one
@@ -267,7 +274,8 @@ const isUnseen = ({ other, away }) => other.identity !== undefined && away();
 
 const pairsOf = (store, own) => (own ? store.pairs.filter((p) => p.ends.includes(own.id)) : []).map((pair) => {
   const side = pair.ends.indexOf(own.id), other = store.projects.find((p) => p.id === pair.ends[1 - side]);
-  return { pair, side, other, away: () => isAway(store, other) };
+  let away;
+  return { pair, side, other, away: () => away ??= isAway(store, other) };
 });
 
 // The word that names a pair in hb note clear: the id of a note, or without one the start of the other project's id.
@@ -283,9 +291,10 @@ function join(store, me, { place, saved }) {
   return { own, ...pairsOf(store, own).find((p) => p.other === other) };
 }
 
+// A project that has taken its id stays without a pair too, or a copy of it that agrees next would keep that id as its own.
 function drop(store, gone) {
   store.pairs = store.pairs.filter((p) => !gone.includes(p));
-  store.projects = store.projects.filter((p) => store.pairs.some((pair) => pair.ends.includes(p.id)));
+  store.projects = store.projects.filter((p) => p.identity === undefined || store.pairs.some((pair) => pair.ends.includes(p.id)));
 }
 
 // --- the commands ---
@@ -305,10 +314,12 @@ function permit({ as, env = process.env, roles }) {
 const stampNow = (actor, { now = () => new Date() }) => ({ actor, at: now().toISOString() });
 const command = (verb, id, actor, text = '') => `hb note ${verb} ${id}${text} --as ${PLAIN_ACTOR.test(actor ?? '') ? actor : 'host:name'}`;
 const AWAY = '; hb does not find that project in this folder any more';
+const LOST = `${AWAY}; if it was not moved and has no other worktree,`;
 const finished = (note) => Boolean(note.answer?.read);
 
-// Where a note stands, in one line without its text, and how soon this side can act on it (0 first). An actor's name from
-// the other project is outside text too: one that is not plain could read like a sentence of hb.
+// Where a note stands, in one line without its text, and how soon this side can act on it (0 first); `lost` when its
+// project is gone. An actor's name from the other project is outside text too: one that is not plain could read like a
+// sentence of hb.
 function describe(place, note, actor) {
   const { pair, side, other } = place, { id, read, answer } = note, by = (stamp) => `by ${shownName(stamp.actor)} at ${stamp.at}`;
   const byThem = (stamp) => by({ ...stamp, actor: PLAIN_ACTOR.test(stamp.actor) ? stamp.actor : 'its coordinator' });
@@ -318,22 +329,24 @@ function describe(place, note, actor) {
     if (answer) return { rank: 0, line: `${sent} was answered ${byThem(answer)}; to read the answer: ${command('read', id, actor)}` };
     if (isUnseen(place)) return { rank: 0, line: `nobody sees ${sent}, because the folder or the origin there changed before that project agreed; the note has to be sent again. To remove this one: ${command('clear', id, actor)}` };
     const away = place.away(), state = read ? `was read ${byThem(read)} and is not answered yet` : `is not read yet${pair.agreed[1 - side] ? '' : '; that project has not agreed to notes from here yet'}`;
-    return { rank: away ? 0 : 2, line: `${sent} ${state}${away ? `${AWAY}; if it was not moved, the note has to be sent again` : ''}` };
+    return { rank: away ? 1 : 3, lost: away, line: `${sent} ${state}${away ? `${LOST} the note has to be sent again` : ''}` };
   }
   const got = `note ${id} from ${label(other)}`;
   if (answer) return { line: `${got} was answered ${by(answer)}${answer.read ? `, and the answer was read ${byThem(answer.read)}` : '; its sender has not read the answer yet'}` };
   if (!pair.agreed[side]) return { rank: 0, line: `the project in the folder "${shownName(other.path)}" wants to send notes here (${pair.notes.filter((n) => n.from !== side).length} waiting); to agree: ${command('connect', id, actor)}` };
-  if (read) return { rank: 1, line: `${got} was read ${by(read)} and is not answered yet; to read it again: ${command('read', id, actor)}` };
+  if (read) return { rank: 2, line: `${got} was read ${by(read)} and is not answered yet; to read it again: ${command('read', id, actor)}` };
   return { rank: 0, line: `${got} is not read yet; to read it: ${command('read', id, actor)}` };
 }
 
 // The first lines on the open notes of these pairs, then one that says how many notes are left out. A project that waits
-// for the agreement of this one has a single line, whatever it sent.
+// for the agreement of this one has a single line, whatever it sent, and so has one that is gone, whatever it was sent.
 function openLines(pairs, actor) {
   const entries = pairs.flatMap((p) => {
     const waiting = p.pair.agreed[p.side] ? [] : p.pair.notes.filter((n) => n.from !== p.side);
-    return p.pair.notes.filter((n) => !waiting.includes(n) || n === waiting[0])
+    const all = p.pair.notes.filter((n) => !waiting.includes(n) || n === waiting[0])
       .map((n) => ({ count: n === waiting[0] ? waiting.length : 1, ...describe(p, n, actor) }));
+    const lost = all.filter((e) => e.lost), count = lost.length;
+    return count < 2 ? all : [...all.filter((e) => !e.lost), { count, rank: lost[0].rank, line: `${count} open notes to ${label(p.other)} are not answered yet${LOST} they have to be sent again; hb note list names them` }];
   }).filter((e) => e.rank !== undefined).sort((a, b) => a.rank - b.rank);
   const more = entries.slice(SHOWN).reduce((n, e) => n + e.count, 0);
   return [...entries.slice(0, SHOWN).map((e) => e.line), ...(more ? [`${more} more open note${more === 1 ? '' : 's'} between projects; hb note list names them all`] : [])];
@@ -344,6 +357,8 @@ export function sendNote(project, target, input, by) {
   const { env = process.env } = by, actor = permit(by), text = plainText('the note', input);
   const me = usable(placeOf(project)), to = lookUp(target, env);
   return update(env, (store) => {
+    // Its own new folder is saved first, so that a copy it names is told apart.
+    mine(store, me);
     const named = projectNamed(store, to, me, actor), { place } = named;
     if (place) usable(place);
     const joined = join(store, me, named), { own, pair, side, other } = joined;
@@ -359,7 +374,7 @@ export function sendNote(project, target, input, by) {
     const note = { id: `n${randomBytes(4).toString('hex')}`, from: side, text, ...stampNow(actor, by) };
     pair.agreed[side] ??= stampNow(actor, by);
     pair.notes.push(note);
-    return `note ${note.id} waits for the coordinator of ${label(other)}, who sees it at the next start there${place ? '' : `${AWAY}, so this holds only if it was moved`}${pair.agreed[1 - side] ? '' : '; that project has not agreed to notes from here yet'}${removed}`;
+    return `note ${note.id} waits for the coordinator of ${label(other)}, who sees it at the next start there${place ? '' : `${AWAY}, so this holds only if it was moved or has another worktree`}${pair.agreed[1 - side] ? '' : '; that project has not agreed to notes from here yet'}${removed}`;
   });
 }
 
@@ -367,7 +382,7 @@ export function sendNote(project, target, input, by) {
 export function connectProject(project, arg, by) {
   const { env = process.env } = by, actor = permit(by), me = usable(placeOf(project)), to = lookUp(arg, env);
   return update(env, (store) => {
-    let place = pairsOf(store, projectAt(store, me)).find((p) => p.pair.notes.some((n) => n.id === arg && n.from !== p.side));
+    let place = pairsOf(store, mine(store, me)).find((p) => p.pair.notes.some((n) => n.id === arg && n.from !== p.side));
     if (!place && NOTE_ID.test(arg)) throw new Error('no note with that id waits here; nothing was changed');
     if (place) enter(store, me);
     else {
@@ -428,14 +443,16 @@ export function answerNote(project, id, input, by) {
 
 // Removes a pair with its agreement and all its notes. It is looked for by the saved folder, so it is found when the other
 // folder or its entry in hb projects is gone, and by the project that stands at the named place now; where the two differ,
-// only a word that names one pair will do.
+// only a word that names one pair will do. Saves no folder. A place that hb cannot look into, or whose ids it cannot read, says
+// nothing, and the saved folder decides.
 export function clearProject(project, arg, by) {
   const { env = process.env } = by, actor = permit(by);
-  const me = usable(placeOf(project)), folder = path.resolve(arg), { places } = lookUp(arg, env);
+  const known = (act) => { try { return act(); } catch { return null; } };
+  const me = usable(placeOf(project)), folder = path.resolve(arg), { places } = lookUp(arg, env, (dir) => known(() => placeOf(dir)));
   return update(env, (store) => {
-    const pairs = pairsOf(store, mine(store, me));
-    // A place whose ids hb cannot read says nothing, and the saved folder decides.
-    const there = places.map((place) => { try { return namedAt(store, place); } catch { return null; } });
+    const pairs = pairsOf(store, projectAt(store, me));
+    // Looked into the saved folder too: where hb cannot, the named one may be a copy.
+    const there = places.map((place) => known(() => { const saved = projectAt(store, place); if (saved) holds(saved); return saved; }));
     let named = pairs.filter(({ pair, other }) => wordOf(other) === arg || pair.notes.some((n) => n.id === arg));
     if (!named.length) named = pairs.filter(({ other }) => there.includes(other) || (isFolder(arg) ? [folder, places[0]?.path].includes(other.path) : path.basename(other.path) === arg));
     if (named.length > 1) throw new Error(`${named.length} projects have that name or folder; name one by its folder, or by the id of one of its notes, which hb note list shows; nothing was changed. To remove one of them:${named.map((p) => `\n  ${label(p.other)}${p.away() ? ', which hb does not find in this folder any more' : ''}: ${command('clear', pairWord(p.pair, p.other), actor)}`).join('')}`);
@@ -468,10 +485,10 @@ export const projectNoteList = (project, { as, env = process.env } = {}) => show
   ...p.pair.notes.map((note) => `  ${describe(p, note, as ?? env.HB_ACTOR).line}`)])] : []));
 
 // For hb uninstall --all, read while origin still says for whom a request waits: { own, others: [folder as shown] }, or { problem }
-// when a file cannot tell; null without a pair.
+// when a file cannot tell; null when nothing is kept of this project. After hb note clear it has no others, and its entry is left.
 export function pairsHere(project, { env = process.env } = {}) {
   try {
-    const store = load(notesFile(env)), own = store.pairs.length ? projectAt(store, placeOf(project)) : null;
+    const store = load(notesFile(env)), own = store.projects.length ? projectAt(store, placeOf(project)) : null;
     return own && { own: own.id, others: pairsOf(store, own).map((p) => shownName(p.other.path)) };
   } catch (e) { return { problem: e.message }; }
 }
@@ -479,5 +496,6 @@ export function pairsHere(project, { env = process.env } = {}) {
 export const dropPairs = (own, { env = process.env } = {}) => update(env, (store) => {
   const gone = store.pairs.filter((p) => p.ends.includes(own));
   drop(store, gone);
+  store.projects = store.projects.filter((p) => p.id !== own);
   return gone.length;
 });

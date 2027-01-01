@@ -690,7 +690,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-3105: what waits is in the backlog, so without it no zero stands there, and beside others the number is a part.
   const lost = told.filter(p => p.error).map(p => p.name), why = `What waits for a person is not known: the backlog of ${escape(lost.join(', '))} cannot be read`;
   const needs = lost.length && lost.length === told.length && !needYou ? `<span class="counter unread" title="${why}">need you not known</span>`
-    : `<span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you${lost.length ? ` <span class="dash" title="${why}">partial</span>` : ''}</span>`;
+    : `<span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need${needYou === 1 ? 's' : ''} you${lost.length ? ` <span class="dash" title="${why}">partial</span>` : ''}</span>`;
   // DH-1737: each counter links the part of Live it counts; need you is amber only when something waits.
   const start = all ? '/live' : `/p/${key}/live`;
   const load = hostLoadHtml(hostLoad);

@@ -6,11 +6,11 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.890] - 2026-12-31
+## [0.12.891] - 2027-01-01
 
 ### Before you update
 
-If you come from a version before 0.12.879, first read "Before you update" of the versions in between below.
+If you come from a version before 0.12.879, first read "Before you update" of the versions in between below. Version 0.12.890 stood on the `main` branch without a release, and this entry replaces its notes. If you use it, you already have the new Archon.
 
 Four things can stop work that went through before. Most projects have none of them:
 
@@ -21,16 +21,17 @@ Four things can stop work that went through before. Most projects have none of t
 
 Then update. Do steps 1 to 4 on one computer; your other computers come after that, in another order (step 5).
 
-1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.890`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.890` in the project instead, and write `npx hb` wherever these notes say `hb`. (`hb update` is something else: it renews the pinned parts of a project.)
+1. **Update hb itself.** In the folder where you cloned it, run `git fetch --tags`, then `git checkout v0.12.891`, then `npm install -g .`. Leave the last command out if you start hb by its path. If your project keeps hb in its `package.json`, run `npm install --save-dev git+https://github.com/robertmeisner/hornbook.git#v0.12.891` in the project instead, and write `npx hb` wherever these notes say `hb`. (`hb update` is something else: it renews the pinned parts of a project.)
 2. **Update Claude Code, if your workflows use it.** Run `claude update`. The new Archon starts no Claude step on a Claude Code older than 2.1.327, and `hb doctor` asks for 2.1.334 or newer.
-3. **Settle stopped builds.** A build that is still running needs nothing: it finishes on the release it started on. One that waits for your answer can still be answered after the update. One that waits at a usage limit or was cut off cannot go on after step 4; `hb brief` names those. Continue it with `hb run --resume <run-id> --as <who claimed the task>` and let it end before step 4. To give it up instead, run `hb run --cancel <run-id> --as <you>` for one that waits. For one that was cut off, run `hb run --wait <run-id> --as <you>`, copy out any file it says would be lost, and then run the command that it prints. If you miss one, it goes on only after you activate the release it started on again; the refusal names that release.
+3. **Settle stopped builds.** A build that is still running needs nothing: it finishes on the release it started on. One that waits for your answer can still be answered after the update on the computer where you run step 4; on your other computers answer it before `git pull` (step 5). One that waits at a usage limit or was cut off cannot go on after step 4; `hb brief` names those. Continue it with `hb run --resume <run-id> --as <who claimed the task>` and let it end before step 4. To give it up instead, run `hb run --cancel <run-id> --as <you>` for one that waits. For one that was cut off, run `hb run --wait <run-id> --as <you>`, copy out any file it says would be lost, and then run the command that it prints. If you miss one, hb refuses to continue it and names the release it started on; activate that release again, and the build can go on.
 4. **Upgrade each project.** Run `hb upgrade --bump patch` once in its main folder. It downloads the new Archon first, which can take several minutes. Commit and push what it changes, together with `package.json` and its lock file when hb is in there. If it stops and lists tasks, nothing was activated: read the list, then accept it with the command it prints, or settle a task first and run the upgrade again. [What to do](docs/guide/updating.md#when-the-new-release-reads-a-task-at-another-stage).
-5. **On each of your other computers** do steps 2 and 3 first, with the hb you still have there, then step 1, then `git pull` and `hb sync`, which also downloads the new Archon. Keep this order: once the newer hb and the pushed update are there, `hb brief` first asks you to bring the project up to date and does not list the stopped builds. When hb is in the project's `package.json`, leave step 1 out: after step 3 run `git pull`, `npm install` and `npx hb sync`. [Updating](docs/guide/updating.md).
-6. **Start `hb ui` again** on every computer where you use it. A pump started with `--continuous` moves to the new release by itself. If an agent's chat started the pump, let that chat, or a new chat of the same coordinator, run `hb start` after the update. The pump waits an hour for it, sometimes counted from step 1; after that it ends, and you start it again.
+5. **On each of your other computers** do steps 2 and 3 first, with the hb you still have there, then step 1, then `git pull` and `hb sync`, which also downloads the new Archon. Before `git pull`, also answer each build there that waits for your answer, and let it end: `hb run --wait <run-id> --as <you>` shows when. The pull removes the release it started on, and hb then takes neither your answer nor the check of that build. Keep this order: once the newer hb and the pushed update are there, `hb brief` first asks you to bring the project up to date and does not list the stopped builds. When hb is in the project's `package.json`, leave step 1 out: after step 3 run `git pull`, `npm install` and `npx hb sync`. [Updating](docs/guide/updating.md).
+6. **Start `hb ui` again** on every computer where you use it. The pump, which builds and lands tasks in the background, moves to the new release by itself if you started it with `--continuous`. If an agent's chat started the pump, let that chat, or a new chat of the same coordinator, run `hb start` after the update. The pump waits an hour for it, sometimes counted from step 1; after that it ends, and you start it again.
 
 ### Your key moves along to the new Archon
 
 - Each Archon version has a folder of its own and reads only that one. When hb first sets up the folder of a newer version, it now copies your `.env` and your `config.yaml` into it from the folder of the last version your project used on this computer, and says so in one line that shows no key. Before, both stayed behind, and a step that signs in with that key could not start after the update.
+- This also works when this computer skipped a version: hb passes over the folder of a version that was never really set up here, even if Archon made that folder just to look something up.
 - After the update, change a key in the new folder, `~/.archon/hornbook-engines/0.21.2` (or the same place under your `ARCHON_HOME`). hb copies only once and does not keep the two folders in step.
 - **You learn when another key counts.** When an upgrade or a rollback moves your project to another Archon version and the two folders hold different keys or settings, hb says so in one line for each file. After a mere `git pull`, compare them yourself. Open the new file before the next run, because its key decides which account pays. hb changes neither file. [What moves along](docs/guide/short-answers.md#sign-in-first).
 - If an earlier update left your files behind, [copy them by hand](docs/guide/short-answers.md#sign-in-first).
@@ -38,7 +39,7 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 ### A failed landing check names every broken test file
 
 - Before finished work lands, hb runs all your tests. When some fail, the result now names each file that needs a repair, with the place of its output. Before, it named only the first, and you learned of the next one after another repair and another full check. It needs a project that tells hb how to run one test file alone (`singleTest`) and whose tests write the results list.
-- hb still stops a hopeless check early: when a test file fails that the work itself added or changed, and on Linux also once five files have failed again on their own. So one result names five files at most; on macOS and Windows it names none when more than 20 have failed.
+- hb still stops a hopeless check early: when a test file fails that the work itself added or changed, and on Linux also once five files have failed again on their own. So one result names five files at most. On macOS and Windows only the first of these two stops it, and with `hb deliver`, which lands one task by itself, neither does. In these cases the result names no file when more than 20 have failed.
 - When the cause lay outside your work, such as a full disk or a fault in somebody else's change, the same commit can be checked once more without a change to it: give your yes to the landing after the failure. If you had already given it, take it back first. The message of the pump, which lands finished work in the background, names both commands.
 - On Linux, a landing no longer waits for test programs that an interrupted check left behind. It ends them after about 15 seconds and starts.
 
@@ -46,7 +47,7 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 
 ### Take back your yes to a landing
 
-- This is mainly for you if `"pump": { "landAfterYes": true }` stands in your `hornbook.json`, so that nothing lands before you have read it. When a doubt comes up after your yes, take it back: `hb task land-yes <task> --take-back --reason "<why>" --as <you>`. Give it again when the doubt is settled. Before, you had to pause the task or send it back.
+- This is mainly for you if `"pump": { "landAfterYes": true }` stands in your `hornbook.json`, so that nothing lands before you have read it. When a doubt comes up after your yes, take it back: `hb task land-yes <task> --take-back --reason "<why>" --as <you>`. Give it again when the doubt is settled. Before, you had to pause the task or send it back. Without that setting, give the yes again at once. Otherwise the pump still prepares the task, its landing is refused, and no other task lands until you give the yes and run `hb lane land --as <you>` on the computer whose pump lands.
 - If the pump had already prepared a landing with this task, that landing stays open until you decide, and the pump starts no other one meanwhile. On the computer whose pump lands, the answer to the command names both ways on.
 - An older hb still counts a yes that was taken back. First update every computer where you give or take back a yes, and the one whose pump lands.
 
@@ -68,7 +69,7 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 ### Folder names with a space
 
 - Commands that hb prints for you to copy now work when the project lies in a folder whose name has a space.
-- **A user name of two words no longer stays half visible.** hb takes the path of your home folder out of the lessons and decisions it saves with a task. The second word, often a family name, could stay there. Now both go. The reason you give when you pause, close or send back a task is saved as you write it, so leave such a path out there. In a folder hb does not know, such as the home folder of another computer, it still removes only the part before the space.
+- **A user name of two words no longer stays half visible.** hb takes the path of your home folder out of the lessons and decisions it saves with a task. The second word, often a family name, could stay there. Now both go. The reason you give when you pause, close or send back a task is saved as you write it, so leave such a path out there. What an older version saved stays as it is; look there yourself if others can read your backlog. In a folder hb does not know, such as the home folder of another computer, it still removes only the part before the space.
 
 ### Smaller things
 
@@ -81,7 +82,9 @@ Then update. Do steps 1 to 4 on one computer; your other computers come after th
 - A [first look](docs/guide/first-look.md) shows an application down to its end, also when a notice such as a cookie question lies in front of it.
 - `hb task rejoin`, which brings back work from a separate copy of the backlog, also works when that work completed a larger task. [Bringing work back](docs/guide/rejoin.md).
 - `hb clean` also lists the small folders that ended runs left in the temporary folder, and `hb clean --yes` removes them. [Which ones](docs/guide/run-records.md#message-folders-that-runs-left-behind).
-- The demo project in the 3D worlds of Fun mode has invented names only. Before, it was called like a real chain of cafés.
+- When exactly one thing waits for you, `hb ui` and `hb report` now say `1 needs you`. On Live, the row of boxes that shows how many tasks stand at each place is now headed "From idea to done".
+- On Linux, `hb ui inspect` and the first look at a page during a build now also work with an ordinary Chrome when the path of your temporary folder is longer than 53 characters. Before, the browser ended at once.
+- The demo project in the 3D worlds of Fun mode has invented names only.
 
 ## [0.12.879] - 2026-12-30
 

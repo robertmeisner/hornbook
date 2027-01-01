@@ -333,7 +333,7 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
       const kept = () => ({ load: globalThis.sameLoad === true, playing: Boolean(document.querySelector('#fun-stage.playing')), day: document.querySelector('.fun-opened')?.textContent.includes('DH-3') ?? false });
       assert.deepEqual(await see(kept), { load: true, playing: true, day: true }, 'while the mark stands');
       release();
-      await see(() => { const said = document.querySelector('.counters')?.textContent ?? ''; return /1 need you/.test(said) && !/old/.test(said); });
+      await see(() => { const said = document.querySelector('.counters')?.textContent ?? ''; return /1 needs you/.test(said) && !/old/.test(said); });
       assert.deepEqual(await see(kept), { load: true, playing: true, day: true }, 'when the mark has gone and the counter has changed');
     });
   });

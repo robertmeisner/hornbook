@@ -19,7 +19,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | Title, description and the preview for links (`og:` lines, `share.jpg`) | The same words as below in this table. The tests before the merge: `docs/guide/tasks.md:252` |
 | An open-source tool for Git projects, MIT licence | `LICENSE:1`, `README.md`, the licence badge under "Read on" |
 | Each task is written down | `README.md`, "How a task gets done" and "Can't I just ask another agent to check?" |
-| Built by one agent, reviewed by another | `README.md`, the third paragraph, `docs/guide/overview.md:177`, `docs/guide/tasks.md:238` |
+| Built by one agent, reviewed by another | `README.md`, the second paragraph, `docs/guide/overview.md:177`, `docs/guide/tasks.md:238` |
 | You talk to one agent, the coordinator, which directs the others | `README.md`, "What you do", `docs/guide/tasks.md:9`, `docs/guide/tasks.md:69` |
 | hb merges a change only after the review and the project's checks have passed | `README.md`, "Can't I just ask another agent to check?", `docs/guide/tasks.md:252` (the merge starts only for the reviewed state, then the checks run on the exact merge) |
 | An agent alone: you describe a change in a chat and read the diff yourself, the reasons stay in that chat | `README.md`, "How hard can a download button be?", the last sentence: with one agent alone, finding the mistakes would have been your job. The commit stays too, so the page speaks only of the reasons |
@@ -59,7 +59,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | The coordinator can open the app | `README.md`, "Quickstart", the closed part "What the agent does next, and what changes in your project", step 5. Sixth round |
 | `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md`, "Seeing what is going on" (it binds `127.0.0.1` only), `README.md`, "Quickstart", the closed part "What the agent does next, and what changes in your project", step 5. Sixth round |
 | The app is real, the project is made up for the picture | `scripts/product-pictures.mjs` starts hb ui itself over a made-up project. Sixth round |
-| Live: who works on what, what waits for you, and the way of a task | The picture, and `docs/guide/ui-fun-mode.md`. Sixth round |
+| Live: who works on what, what waits for you, and the row of boxes from idea to done | The picture, and `docs/guide/ui-fun-mode.md`. Sixth round |
 | The board has a column for each stage, and a card for each task | The picture, and `docs/guide/features.md`, "How work moves". Sixth round |
 | The checks run first, then another agent reviews, and what it finds is repaired and reviewed again | The picture, drawn from `components/workflows/hornbook-task/hornbook-task.yaml`, and `docs/guide/tasks.md`, "A task from idea to done", step 5: up to three rounds. Sixth round |
 | Decisions are kept with the task, in the project's Git repository | `docs/guide/overview.md`, "Where work goes: branches and releases". Sixth round |

@@ -69,8 +69,9 @@ export async function prepareBrowser(env, binary = '/opt/google/chrome/chrome', 
     fs.appendFileSync(env.GITHUB_ENV, `HB_TEST_UI_BROWSER=${binary}\n`);
     console.log('ci-prepare: Browser.getVersion answered and Chrome shut down cleanly' + (second ? ' at the second try' : ''));
   } catch {
-    // A browser that answered can still end badly by chance on a busy machine, so it gets one more full try.
-    if (!second && stage === 'shutdown' && reason === 'abnormal browser exit') return prepareBrowser(env, binary, deadline, true);
+    // On a busy machine a browser can by chance end badly after its answer or not answer in time, so it gets one more full try.
+    const chance = ['shutdown: abnormal browser exit', 'Browser.getVersion: deadline exceeded'].includes(`${stage}: ${reason}`);
+    if (!second && chance) return prepareBrowser(env, binary, deadline, true);
     throw new Error(`browser ${stage} failed (${reason})`);
   }
 }

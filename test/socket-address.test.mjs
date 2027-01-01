@@ -20,11 +20,16 @@ test('on Windows the address is a named pipe', () => {
   assert.match(socketAddress(long, 'ipc', 'win32'), /^\\\\\.\\pipe\\hb-test-ipc-[0-9a-f]{16}$/);
 });
 
-test('on a path system a path that fits is kept, and one over the limit is refused at once naming the limit and HB_TEST_TMP', () => {
-  assert.equal(socketAddress('/tmp/t', 'ipc', 'darwin'), path.join('/tmp/t', 'ipc'));
-  const dir = path.join('/', 'd'.repeat(SOCKET_PATH_MAX - 5));
-  assert.equal(socketAddress(dir, 'ipc', 'darwin'), path.join(dir, 'ipc'), 'exactly the limit fits');
-  assert.throws(() => socketAddress(long, 'ipc', 'darwin'), (error) => error.message.includes(`limit of ${SOCKET_PATH_MAX}`) && error.message.includes('HB_TEST_TMP'));
+test('on a path system the address lies under the test root, however long the folder, and a root too long for it is refused naming the limit and HB_TEST_TMP', () => {
+  const address = socketAddress(long, 'ipc', 'darwin');
+  assert.equal(path.dirname(address), path.resolve(process.env.HB_TEST_TMP));
+  assert.ok(Buffer.byteLength(address) <= SOCKET_PATH_MAX, address);
+  assert.equal(socketAddress(long, 'ipc', 'darwin'), address, 'one folder and name give one address');
+  assert.notEqual(socketAddress(path.join(long, 'other'), 'ipc', 'darwin'), address, 'another folder gives another address');
+  const room = SOCKET_PATH_MAX - Buffer.byteLength(path.basename(address)) - 1;
+  const root = path.join('/', 'r'.repeat(room - 1));
+  assert.equal(Buffer.byteLength(socketAddress(long, 'ipc', 'darwin', root)), SOCKET_PATH_MAX, 'exactly the limit fits');
+  assert.throws(() => socketAddress('/t', 'ipc', 'darwin', root + 'r'), (error) => error.message.includes(`limit of ${SOCKET_PATH_MAX}`) && error.message.includes('HB_TEST_TMP'));
 });
 
 test('a socket that cannot open rejects at once, naming the address and the system code', { skip: process.platform === 'win32' && 'a path socket is a Unix socket', timeout: 60000 }, async () => {

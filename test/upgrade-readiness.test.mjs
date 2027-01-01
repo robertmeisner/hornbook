@@ -214,13 +214,36 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
 
   // An address that is not UTF-8: in a UTF-8 locale a pattern over the whole name skips that rule, which Git still follows.
   git(dir, 'config', '--unset', `url.${other}.insteadOf`);
-  fs.appendFileSync(path.join(dir, '.git/config'), Buffer.from(`[url "/caf\xe9/other.git"]\n\tpushInsteadOf = ${JSON.stringify(local)}\n`, 'latin1'));
+  const config = path.join(dir, '.git/config');
+  const plain = fs.readFileSync(config);
+  fs.appendFileSync(config, Buffer.from(`[url "/caf\xe9/other.git"]\n\tpushInsteadOf = ${JSON.stringify(local)}\n`, 'latin1'));
   const locale = process.env.LC_ALL;
   process.env.LC_ALL = 'C.UTF-8';
   let foreign;
   try { foreign = await upgrade(dir, pass); } finally { if (locale === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = locale; }
   assert.match(formatUpgrade(foreign), /rewrites a push away from the local bare repository; nothing was pushed/);
-  for (const row of [pushed, rewritten, fetched, foreign]) {
+  const rows = [pushed, rewritten, fetched, foreign];
+
+  if (process.platform !== 'win32') {
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).trim();
+    const upgradeWith = async (name, script) => {
+      const bin = path.join(TEST_TMP, `git-${name}`);
+      writeFile(path.join(bin, 'git'), `#!/bin/sh\n${script}\nexec '${real}' "$@"\n`);
+      fs.chmodSync(path.join(bin, 'git'), 0o755);
+      const PATH = process.env.PATH;
+      process.env.PATH = bin + path.delimiter + PATH;
+      try { return await upgrade(dir, pass); } finally { process.env.PATH = PATH; }
+    };
+    // DH-3180: Git on macOS finds nothing for any pattern while the settings hold a name that is not UTF-8.
+    const silent = await upgradeWith('silent', `case " $* " in *" --get-regexp "*) '${real}' config --list | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || exit 1;; esac`);
+    assert.match(formatUpgrade(silent), /rewrites a push away from the local bare repository; nothing was pushed/);
+    // With no rule left only the failed listing can hold the push back.
+    fs.writeFileSync(config, plain);
+    const unlisted = await upgradeWith('unlisted', 'case " $* " in *" --list "*) exit 128;; esac');
+    assert.match(formatUpgrade(unlisted), /origin push: git cannot list its settings.*; nothing was pushed/);
+    rows.push(silent, unlisted);
+  }
+  for (const row of rows) {
     assert.match(formatUpgrade(row), /nothing was pushed.*verify the integration branch.*before pushing/s);
     assert.doesNotMatch(formatUpgrade(row), /git push /);
   }

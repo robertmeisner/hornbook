@@ -49,7 +49,7 @@ const rowOf = (html, id) => words((html.split('<li class="task-row').slice(1).fi
 const waiting = (html) => [...html.matchAll(/<(\w+)[^>]* data-key="waits:[\s\S]*?<\/\1>/g)].map((m) => words(m[0]));
 const counted = (html) => ({
   menu: Number(/ title="(\d+) tasks? waits? for your approval or acceptance"/.exec(html)?.[1] ?? 0),
-  top: Number(/>(\d+) need you</.exec(html)?.[1]),
+  top: Number(/>(\d+) needs? you</.exec(html)?.[1]),
 });
 
 test('a delivered task in the panel shows what it waits for', { timeout: 120000 }, async (t) => {

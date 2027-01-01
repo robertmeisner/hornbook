@@ -174,13 +174,26 @@ test('resumeDecision: an unanswered coordinator stop blocks; the run message or 
 });
 
 test('resumeDecision: the pinned Archon starts fresh with the unsupported mechanism recorded, and the source it would have used', () => {
-  const world = prior({ runs: [launch('r1', '2026-01-01T00:00:00.000Z'), line('r1', '2026-01-01T00:00:10.000Z')], records: [rec('r1')] });
-  const d = decide(world, { mechanism: crossRunResume({ tools: { archon: { version: '0.14.0' } } }) });
+  const worldOf = (over) => prior({ runs: [launch('r1', '2026-01-01T00:00:00.000Z'), line('r1', '2026-01-01T00:00:10.000Z')], records: [rec('r1', over)] });
+  const world = worldOf();
+  const mechanism = crossRunResume({ tools: { archon: { version: '0.14.0' } } });
+  const d = decide(world, { mechanism });
   assert.equal(d.action, 'fresh');
   assert.equal(d.code, 'unsupported');
   assert.match(d.reason, /Archon 0\.14\.0/);
   assert.equal(d.source.run, 'r1');
   assert.equal(d.source.sessionId, 's2');
+  // What the prior run ran on, or left unrecorded, is not the reason: the record keeps the facts it has.
+  const criteriaSnapshot = { id: TASK, version: VERSION.slice(0, 12) };
+  for (const [name, over, facts] of [
+    ['another model', { bindings: { implement: { provider: 'claude', requestedModel: 'sonnet' } } }, { provider: 'claude', model: 'sonnet', sessionId: 's2' }],
+    ['no recorded provider and model', { bindings: undefined, provenance: { criteriaSnapshot }, steps: { implement: { state: 'failed', sessionIds: ['s1'] } } }, { provider: null, model: null, sessionId: 's1' }],
+    ['no recorded session', { steps: { implement: { provider: 'claude', state: 'failed', sessionIds: [] } } }, { provider: 'claude', model: 'opus', sessionId: null }],
+  ]) {
+    const { code, source } = decide(worldOf(over), { mechanism });
+    assert.equal(code, 'unsupported', name);
+    assert.deepEqual({ run: source.run, provider: source.provider, model: source.model, sessionId: source.sessionId }, { run: 'r1', ...facts }, name);
+  }
   // A supported mechanism (a future Archon) would resume the same source.
   assert.equal(decide(world).action, 'resume');
 });

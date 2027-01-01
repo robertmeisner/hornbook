@@ -41,6 +41,8 @@ export const MASKED_TYPES = new Set(['draft', 'grill', 'review', 'recheck', 'adj
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Says that this script can be loaded at once and answers hb's reads in hb's own process (src/task-reads.mjs, DH-2829).
 export const IN_PROCESS_READS = 1;
+// A report can share its read-only ledger with the other reads in a batch.
+export const SHARED_REPORT = 1;
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
 // { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr, notice }, status, store, cmd }.
@@ -241,6 +243,8 @@ export const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 // answers left in memory would never be stored. A report that names another revision than the tip it reads keeps nothing,
 // so the kept model of the revision the page shows stays.
 export function loadLocal(opts) {
+  // A read-only report batch shares the first local revision and its model with status and history (DH-3206).
+  if (call.cmd === 'report' && call.batch && call.env.HB_TASK_CACHE === 'read') return load({ ...opts, noFetch: true });
   const commit = tip(call.project, call.route);
   if (!commit) throw noLedger();
   if (call.cmd === 'report' && call.keepModel === 'reads' && !call.batch) {

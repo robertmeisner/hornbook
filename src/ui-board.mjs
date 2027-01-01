@@ -164,7 +164,7 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
 // no landing mark on their VERIFY cards (DH-2276); journal: the run journal (readJournal), for the merges hb refused;
 // remote: in remote mode, the line that says so (DH-3077).
-export function boardView(project, { read, now, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null, remote = null }) {
+export function boardView(project, { read, agents, now, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null, remote = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id)) + mediaIcons(media?.get(id)?.kinds);
   // DH-2879: the whole title opens the task too; the keyboard stops once per card, at the id.
   const titleLink = (id, title) => `<a class="card-title" href="${esc(href ? href(id) : `/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(id)}`)}" tabindex="-1">${esc(title ?? '')}</a>`;
@@ -196,7 +196,7 @@ export function boardView(project, { read, now, allDone = false, selected = null
   // first stage that does.
   const groups = byStage(tasks);
   const running = loading ? [] : runningNow(project, live, lane, now);
-  const agents = loading ? [] : agentItems(project);
+  agents ??= loading ? [] : agentItems(project, read);
   const start = tasks.find((t) => t.id === selected)?.stage ?? (!loading && project.needsYou?.length ? 'needs-you'
     : running.length ? 'running-now' : agents.length ? 'with-agents' : groups.get('VERIFY')?.length ? 'VERIFY'
       : [...groups].find(([, list]) => list.length)?.[0] ?? 'with-agents');

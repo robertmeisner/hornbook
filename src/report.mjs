@@ -20,7 +20,7 @@ import { laneWaiting } from './lane.mjs';
 import { releasePath } from './project.mjs';
 import { isProfileSource } from './provider-profiles.mjs';
 import { runRecordReader } from './runs.mjs';
-import { pumpRequests, shownInReport } from './pump-requests.mjs';
+import { pumpQueue, pumpRequests, shownInReport } from './pump-requests.mjs';
 
 // hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
 // its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
@@ -156,6 +156,11 @@ export function statusOf({ needsYou = [], done = [], running = [], next = [], nu
   return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
 }
 
+// Older scripts load the ledger again for a report or cannot batch at all. Keep their usual report.
+function sharedReport(script) {
+  try { return /^export const SHARED_REPORT = 1;\r?$/m.test(fs.readFileSync(script, 'utf8')); } catch { return false; }
+}
+
 export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env, ui = uiStateOf } = {}) {
   now ??= new Date().toISOString();
   since ??= new Date(Date.parse(now) - WINDOW_MS).toISOString();
@@ -166,14 +171,21 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const script = statePath(project, 'bin/task.mjs');
   let data = null, ledgerError = null;
   const ledgerEnv = { ...env, HB_ACTOR: '', HB_SESSION: '' };
-  const ledgerRead = fs.existsSync(script)
-    ? runAsync(process.execPath, [script, 'report', '--json', '--no-fetch', '--now', now, '--since', since], { cwd: project, env: ledgerEnv, ...startEnv(ledgerEnv) })
-    : null;
+  const queue = pumpQueue(project), args = ['report', '--json', '--no-fetch', '--now', now, '--since', since];
+  const batchRead = queue.reads.length && sharedReport(script);
+  const ledgerRead = !batchRead && fs.existsSync(script)
+    ? runAsync(process.execPath, [script, ...args], { cwd: project, env: ledgerEnv, ...startEnv(ledgerEnv) }) : null;
   const listing = Promise.resolve(runs(project, env));
   listing.catch(() => {}); // awaited below, after the ledger child: a rejection meanwhile is not unhandled
-  if (!ledgerRead) ledgerError = 'no backlog in this project';
+  const answers = new Map();
+  if (!batchRead && !ledgerRead) ledgerError = 'no backlog in this project';
   else {
-    const res = await ledgerRead;
+    let res;
+    if (batchRead) {
+      const batch = taskReads(project, [args, ...queue.reads], { env: { ...ledgerEnv, HB_TASK_CACHE: 'read' } });
+      [res] = batch;
+      queue.reads.forEach((key, i) => { if (!batch[i + 1].status) answers.set(key, batch[i + 1].stdout); });
+    } else res = await ledgerRead;
     if (res.status !== 0) ledgerError = (res.stderr ?? '').trim() || `the task script exited ${res.status}`;
     else {
       try { data = JSON.parse(res.stdout); } catch { ledgerError = "the task script's report is unreadable"; }
@@ -230,7 +242,13 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       });
     }
   }
-  needsYou.push(...pumpRequests(project, shownInReport([...needsYou, ...waiting])));
+  const current = (key) => {
+    if (ledgerError) return null;
+    if (!batchRead && key[0] === 'status' && data?.finished?.includes(key[1])) return { stage: 'DONE' };
+    const row = answers.has(key) && JSON.parse(answers.get(key));
+    return row.ledger === ledger ? row : null;
+  };
+  needsYou.push(...pumpRequests(project, shownInReport([...needsYou, ...waiting]), current, queue));
   if (laneCheck) running.push(laneCheck);
   const today = Number.isFinite(nowMs) ? new Date(nowMs).toISOString().slice(0, 10) : '';
   if (ledgerError) running.push(unavailable('Ledger', ledgerError));

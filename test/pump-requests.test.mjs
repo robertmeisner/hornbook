@@ -341,6 +341,47 @@ test('a stopped pump compares only saved facts and keeps a task it cannot read',
   assert.ok(rows.every((r) => r.result.startsWith('present state unknown')));
 });
 
+test('a stopped pump adds no second ledger load, and a missing ledger never settles a request', async () => {
+  const { project: dir } = fixture(), tasks = ['DH-1', 'DH-2'];
+  const file = path.join(dir, '.harness/bin/lib/ledger.mjs'), count = path.join(dir, 'loads');
+  const source = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, source.replace('function readLedger(repo, commit, cache) {', (line) =>
+    line + ` fs.appendFileSync(${JSON.stringify(count)}, 'x');`));
+  const facts = projectIo(dir, COORD).requestFacts(tasks);
+  stopped(dir, [{ tasks, once: true, facts, text: 'still waiting' }]);
+  const runs = () => ({ runs: [] }), check = () => report(dir, { runs, env: { ...process.env, DEEPSEEK_API_KEY: '' } });
+  const cache = path.join(dir, '.git/hb/cache');
+  const entries = () => fs.existsSync(cache) ? fs.readdirSync(cache, { recursive: true }).sort() : [];
+  const before = entries();
+  fs.writeFileSync(count, '');
+  assert.deepEqual((await check()).needsYou.find((r) => r.key === '0').tasks, tasks);
+  assert.equal(fs.readFileSync(count, 'utf8'), 'x');
+  assert.deepEqual(entries(), before);
+  fs.writeFileSync(count, '');
+  const summary = () => brief(dir, { fetch: false, archon: { runs, get: () => ({}) }, as: COORD });
+  assert.equal(summary().pumpRequests.length, 1);
+  assert.equal(fs.readFileSync(count, 'utf8'), 'x');
+  git(dir, 'update-ref', '-d', 'refs/remotes/origin/hb/backlog');
+  assert.match((await check()).needsYou.find((r) => r.key === '0').result, /^present state unknown/);
+  assert.match(summary().pumpRequests[0].result, /^present state unknown/);
+});
+
+test('a stopped pump with an older report or a missing task stays visible without opening a missing pane', async () => {
+  const { project: dir } = fixture();
+  const script = path.join(dir, '.harness/bin/task.mjs');
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('export const SHARED_REPORT = 1;', ''));
+  stopped(dir, [{ tasks: ['DH-1'], text: 'still open' }]);
+  const result = await report(dir, { runs: async () => ({ runs: [] }), env: { ...process.env, DEEPSEEK_API_KEY: '' } });
+  assert.match(result.needsYou.find((r) => r.key === '0').result, /^present state unknown/);
+  stopped(dir, [{ tasks: ['DH-99'], text: 'a missing task' }]);
+  const own = task(dir, ['report', '--json']);
+  const project = { dir, key: 'shop', name: 'shop', ledger: own.ledger, ...splitWaiting(own.needsYou) };
+  const read = async (p, args) => task(dir, [...args, '--json']);
+  const html = await TASKS_VIEW.route({ project, read, ctx: { now: Date.now() }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('layout=list') });
+  assert.match(html, /present state unknown.*a missing task/);
+  assert.doesNotMatch(html, /Nothing waits on anyone/);
+});
+
 test('each fact of a task closes a said-once request, and an unreadable one closes nothing', () => {
   const facts = (over = {}, history = []) => ({ 'DH-1': taskFacts({ stage: 'REVIEW', version: 'v1', claim: { receipt: 'c1' }, inputs: { taskBranch: 'b1' }, ...over }, history) });
   const left = (after) => {

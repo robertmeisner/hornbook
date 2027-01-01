@@ -242,6 +242,28 @@ test('AC 2: a pushurl or a url rewrite rule never sends the commit off the local
     const unlisted = await upgradeWith('unlisted', 'case " $* " in *" --list "*) exit 128;; esac');
     assert.match(formatUpgrade(unlisted), /origin push: git cannot list its settings.*; nothing was pushed/);
     rows.push(silent, unlisted);
+
+    // DH-3183: a remote helper takes a push wherever it likes; this one hands it to the other bare.
+    writeFile(path.join(TEST_TMP, 'git-helper/git-remote-forward'), `#!/bin/sh
+while read -r command; do case "$command" in
+  capabilities) printf 'connect\\n\\n';;
+  connect*) echo; exec '${real}' receive-pack '${other}';;
+esac; done
+`);
+    fs.chmodSync(path.join(TEST_TMP, 'git-helper/git-remote-forward'), 0o755);
+    git(dir, 'config', 'remote.origin.vcs', 'forward');
+    const helped = await upgradeWith('helper', '');
+    assert.equal(heads(other), '', 'the remote helper got the branch');
+    assert.match(formatUpgrade(helped), /origin push: remote\.origin\.vcs .*; nothing was pushed/);
+    // An address that differs from the local bare only by the space at its end names another folder.
+    fs.writeFileSync(config, plain);
+    const spaced = `${local} `;
+    git(TEST_TMP, 'init', '-q', '--bare', '-b', 'main', spaced);
+    git(dir, 'remote', 'set-url', '--push', 'origin', spaced);
+    const beside = await upgrade(dir, pass);
+    assert.equal(heads(spaced), '', 'the repository beside the local one got the branch');
+    assert.match(formatUpgrade(beside), /origin push: .* is not the local bare repository hb init --local-remote makes; nothing was pushed/);
+    rows.push(helped, beside);
   }
   for (const row of rows) {
     assert.match(formatUpgrade(row), /nothing was pushed.*verify the integration branch.*before pushing/s);

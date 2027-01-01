@@ -126,13 +126,16 @@ function wayOn(name, most, words) {
   return most === 1 && words.every((word) => TASK_ID.test(word)) ? `; run hb task ${name} once for each task` : '';
 }
 
+// evidence keeps its files with every task named (DH-3186); it lists and prints those of one.
+const severalTasks = (cmd, opts) => cmd === 'evidence' && opts[TYPED].some((o) => o.key === 'file');
+
 // Refuses the first option or word the command does not read. A name that is no command has no row and is left to its caller.
 export function checkTaskArgs(opts) {
   const [cmd, sub] = opts._;
   const group = Object.hasOwn(READS, `${cmd} ${sub}`);
   const name = group ? `${cmd} ${sub}` : cmd;
   if (!Object.hasOwn(READS, name ?? '')) return;
-  const [most, own, usage] = READS[name];
+  const [limit, own, usage] = READS[name];
   const keys = own.split(' ').filter(Boolean);
   const refuse = (text) => { throw new Error(`${text}; nothing was written${usage ? `; usage: ${usage}` : ''}`); };
   for (const o of opts[TYPED]) {
@@ -143,6 +146,7 @@ export function checkTaskArgs(opts) {
     if (cmd === 'retarget' && o.missingValue) refuse(`${o.name} needs a value before the next option`);
   }
   const words = opts._.slice(group ? 2 : 1);
+  const most = severalTasks(name, opts) ? ANY : limit;
   if (words.length > most) refuse(`${name} takes ${['no word', 'one word', 'two words'][most]} after its name, so it does not read ${words.slice(most).join(' ')}${wayOn(name, most, words)}`);
 }
 
@@ -164,10 +168,11 @@ export function asksHelp(args) {
 // Refuses a missing task id, and one in the wrong case with the command that works, before a task is read (DH-3065). A
 // batch names its tasks in its file. `right` gives the id as the project writes it (rightId in nearest.mjs), or null;
 // `typed` are all words after hb task, so that the corrected command keeps every option (DH-3072).
-export function checkTaskId([cmd, id], opts, right, typed) {
+export function checkTaskId([cmd, id, ...more], opts, right, typed) {
   if (id === undefined && opts.batch === undefined && FIRST_ID.has(cmd)) throw new Error(`${cmd} needs a task id: hb task ${cmd} <id>; hb task list shows the ids`);
   const ids = {};
   if (Object.hasOwn(READS, cmd) && READS[cmd][0] === 1) ids[1] = right(id);
+  if (severalTasks(cmd, opts)) more.forEach((other, i) => { ids[i + 2] = right(other); });
   if (Object.hasOwn(TASK_OPTION, cmd)) ids[TASK_OPTION[cmd]] = right(opts[TASK_OPTION[cmd]]);
   const wrong = Object.entries(ids).filter(([, as]) => as);
   if (wrong.length) throw new Error(`${writesIds(wrong.map(([, as]) => as))}; run ${retypeTask(opts, typed, Object.fromEntries(wrong))}`);

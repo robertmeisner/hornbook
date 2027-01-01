@@ -11,6 +11,8 @@ import { KEY, inPage } from './first-look-in-page.mjs';
 
 const WIDTHS = [[390, 'on a phone'], [1440, 'on a desktop']];
 const MAX_PICTURES = 6;
+// How long the browser may take for one command: on a busy computer 30 seconds were not enough (DH-3183).
+export const COMMAND_MS = 120000;
 // A model gets a picture whose longer side has at most about this many pixels; it would make a larger one smaller itself.
 export const LONGEST = 1560;
 // How long one place may take to stand still, and one on a page that already did not.
@@ -181,7 +183,7 @@ export async function drawPage({ page, copy, root, seen, env, open, browserFor }
   let heard;
   try {
     // Without a graphics card the browser draws 3D on the processor, as it would for a visitor.
-    const browser = await open(() => openBrowser(binary, { profileIn: root, prefix: 'browser-', software3d: true, env }));
+    const browser = await open(() => openBrowser(binary, { profileIn: root, prefix: 'browser-', commandMs: COMMAND_MS, software3d: true, env }));
     heard = listen(browser, server.origin);
     for (const [width, where] of WIDTHS) {
       const scale = width <= 480 ? 1.5 : 1;

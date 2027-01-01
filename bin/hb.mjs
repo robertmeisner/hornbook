@@ -147,7 +147,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees, the workflow copies of
-    finished runs and the message folders ended runs left behind; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
+    finished runs, the message folders ended runs left behind and the browser folders a stopped command left on Linux; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, or because several failed runs share it,
     and a no-run Archon worktree: it saves a
     bundle, a diff and, in a .media folder, the files the diff cannot hold, such as Git LFS media, in

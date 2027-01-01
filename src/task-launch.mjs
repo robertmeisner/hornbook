@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { REGISTER_FIX } from './brief.mjs';
 import { currentWorkflow } from './names.mjs';
 import { processStart, windowsCreation, windowsStart } from './retrospect.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
@@ -325,6 +324,9 @@ export function takeActivationLock(project, actor = 'activation', { waitMs = 300
     }
   }
 }
+
+// The run that makes a new engine know the project. Any first run does; the self-test fits every task and runs no model.
+export const REGISTER_FIX = 'Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>';
 
 // The scoped read supplies attribution when the run's original checkout has gone. The all-projects read covers
 // registrations made from linked worktrees with a different Archon project ID.

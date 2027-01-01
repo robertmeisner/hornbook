@@ -15,7 +15,7 @@ import { fileSuggestions } from './suggestions.mjs';
 import { noteTaskRecord } from './task-record.mjs';
 import { preserveDeliverables } from './deliverables.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { INTEGRATE, Refusal, closeIntegrate, finishIntegrate, forgottenAnswer } from './integrate.mjs';
+import { INTEGRATE, Refusal, askRecordedHome, closeIntegrate, finishIntegrate, forgottenAnswer } from './integrate.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { boundHome } from './archon-home.mjs';
 import { STATE_DIRS, statePath, currentWorkflow } from './names.mjs';
@@ -486,6 +486,7 @@ export async function settle(project, runId, ms = 60000) {
 export async function checkRun(project, runId, actor, options = {}) {
   // A run is settled through the engine home that owns it (DH-1152); a protected recheck records no Archon run.
   if (options?.recovery || protectedLaunchOf(project, runId)) return withProgress(() => checkRunBody(project, runId, actor, options));
+  if (!boundHome()) askRecordedHome(project, runId);
   return withProgress(() => withRunHome(project, runId, () => checkRunBody(project, runId, actor, options)));
 }
 

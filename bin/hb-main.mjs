@@ -44,7 +44,7 @@ import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { taskScript, notStartedLine, runRoute } from '../src/task-branch.mjs';
 import { checkRun, checkTimingLine, recordedHere, journalLines, runBillings, settledRunLine, storedRunVerdict, withRecordLock, conflictAnchor, protectedControl, protectedLaunchOf } from '../src/verdict-recording.mjs';
 import { launchFailureOf, recordLaunchFailure } from '../src/launch-failure.mjs';
-import { INTEGRATE, beforeIntent, endPaused, forgottenAnswer, landingOf, recoverLaunch } from '../src/integrate.mjs';
+import { INTEGRATE, askRecordedHome, beforeIntent, blocking, endPaused, forgottenAnswer, landingOf, recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
@@ -347,6 +347,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // historical route: the host recorded for its own release.
     const query = hostRelease(project, { query: true });
     releaseTools(query.release, query.dir);
+    if (cmd === 'run') askRecordedHome(project, id);
     // A pre-cutover run stays in the legacy home, so its owning home is found before the run is read (DH-1152). Without
     // one, the selected route answers and its refusal stands, as before.
     const found = runHomeFor(project, id);
@@ -373,7 +374,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // An ended landing that never reached its update has its journal for the missing record; the check then refuses it for
       // good, or finishes it when its run completed.
       const j = !launchFailureOf(detail) && landingOf(project, id);
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      let close = '';
       if (j && beforeIntent(j) && TERMINAL_RUN.includes(detail.status)) {
+        // Where neither rule below settles it and the record cannot be restored, closing is the one way out (DH-3170).
+        if (blocking(j)) close = `. Where they cannot be restored, close the landing, so that a new one of ${j.task} can start; ${j.integration} was not changed: hb run --check ${id} --close --as ${actor ?? '<you>'}`;
         const completed = detail.status === 'completed';
         try { const bound = pinned(j); if (bound.release.id === j.release) return completed ? { bound, detail, query } : { bound, here: true }; }
         catch (gone) { if (gone.retirable && !completed) return { gone, here: true }; /* else the refusal below stands */ }
@@ -381,7 +386,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // A run Archon still reports active may not have written it yet; only hb run --wait polls for it (untilStarted).
       // The starting error carries the run's detail and, only when Archon named an absolute transcript path, its file.
       // An ended run's error carries the detail too, so --check and --wait can record a launch failure (DH-1128).
-      throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry${j ? endPaused(id, detail.status, opts.as ?? process.env.HB_ACTOR) : ''}`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
+      throw Object.assign(new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry${close}${j ? endPaused(id, detail.status, actor) : ''}`), ACTIVE.includes(detail.status) ? { starting: file, detail } : { detail });
     }
     const baseline = detail.checkout_baseline?.commit;
     if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);

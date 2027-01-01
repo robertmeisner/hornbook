@@ -238,6 +238,11 @@ test('hb start begins a finished task with the pump, and names its command once 
   // DH-3147: as hb brief says it, after a failed conflict repair, and where a lane with the task is open and no pump runs.
   const asked = { at: new Date().toISOString(), open: [{ key: 'repair:DH-1:1798686796815', tasks: ['DH-1'], text: 'test', at: new Date().toISOString() }] };
   assert.deepEqual(await running({ land: true, requests: asked }), ['the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"; the pump lands DH-2']);
+  // DH-3170: nor is a task said to land whose yes was taken back.
+  const reviewed = task(project, ['show', 'DH-1', '--json']).derived.reviewedHead;
+  task(project, ['land-yes', `DH-1@${reviewed}`], { as: 'claude:coord' });
+  task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: 'claude:coord' });
+  assert.deepEqual(await running({ land: true }), [`the yes to landing DH-1 was taken back, so the pump leaves it out until that is given again: hb task land-yes DH-1@${reviewed} --as claude:coord; the pump lands DH-2`]);
   const current = statePath(project, 'integration/lane/current.json');
   writeJson(current, { v: 1, id: 'lane-1-ab', integration: 'main', base: 'b'.repeat(40), worktree: `${project}-lane`, steps: [{ task: 'DH-1', merge: 'a'.repeat(40) }], conflicts: [], result: null, pushed: null, at: asked.at });
   assert.deepEqual(next(start(project, '--as', 'claude:coord').stdout), ['hb lane check']);

@@ -91,6 +91,45 @@ test('an engine home that gives no answer keeps a landing no other home knows', 
   });
 });
 
+// DH-3170: the run may go on in the home it started in, so a copy of it elsewhere proves nothing while that home is silent.
+test('a copy of the run in another engine home decides nothing while the home the landing started in gives no answer', async (t) => {
+  const a = await cutOff(t);
+  const home = path.join(process.env.ARCHON_HOME, 'hornbook-engines/second');
+  const engine = path.join(path.dirname(path.dirname(archonBin)), 'second');
+  t.after(() => { for (const dir of [home, engine]) removeFolder(dir); });
+  fs.mkdirSync(home, { recursive: true });
+  fs.appendFileSync(path.join(a.p.project, '.harness/runs.jsonl'), `${JSON.stringify({ run: a.run, workflow: 'hornbook-integrate', task: 'DH-1', archonHome: home })}\n`);
+  // Silent first because its engine is not installed, then because its engine gives no answer.
+  fs.writeFileSync(path.join(home, 'archon.db'), '');
+  for (const [why, set] of [
+    ['its engine is not installed', () => {}],
+    ['its engine is silent', () => { fs.cpSync(path.dirname(archonBin), engine, { recursive: true }); fs.writeFileSync(a.at('silent'), home); }],
+  ]) {
+    set();
+    a.engine('failed');
+    for (const args of [['--check'], ['--wait'], ['--check', '--close']]) await t.test(`${args.join(' ')}: ${why}`, () => {
+      const before = a.journalAt({});
+      const r = a.say(args[0], a.run, ...args.slice(1), '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), /gave no answer/);
+      assert.ok(said(r).includes(home), said(r));
+      a.unchanged(before, why);
+    });
+    await t.test(`hb upgrade: ${why}`, () => {
+      a.journalAt({ phase: 'refused', refusal: { code: 'wrong-actor', kind: 'retry', from: 'running' } });
+      const lines = readyIntegrations(a.p.project);
+      assert.equal(journal(a.p, a.run).refusal.code, 'closed');
+      assert.deepEqual(bases(a.p), [a.base], lines.join('\n'));
+      assert.match(lines.join('\n'), new RegExp(`git branch -D ${a.base}`));
+    });
+  }
+  // Once that home answers, its word settles the landing.
+  a.silence(false);
+  a.journalAt({});
+  const closed = a.say('--check', a.run, '--close', '--as', COORD);
+  assert.deepEqual([closed.status, journal(a.p, a.run).refusal?.code, bases(a.p)], [0, 'closed', []], said(closed));
+});
+
 test('an upgrade closes a refused landing with its base branch, unless its run may still go on', async (t) => {
   const a = await cutOff(t);
   const refused = { phase: 'refused', refusal: { code: 'wrong-actor', kind: 'retry', from: 'running' } };

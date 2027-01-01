@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
 import { COORD, hb, journal } from './integrate-helpers.mjs';
-import { cutOff, said } from './integrate-late-helpers.mjs';
+import { closing, cutOff, said } from './integrate-late-helpers.mjs';
 
 test('an interrupted landing whose run ended without its own record is finished by the command hb names', async (t) => {
   const check = [['--check'], 1, 'run-failed'], wait = [['--wait'], 1, 'run-failed'], close = [['--check', '--close'], 0, 'closed'];
@@ -50,6 +50,45 @@ test('an interrupted landing whose run ended without its own record is finished 
     const brought = hb(a.p, ['host', 'import', '--check', a.run, '--close']);
     assert.equal(brought.status, 1, said(brought));
     assert.doesNotMatch(said(brought), /Cannot read properties/);
+  });
+
+  // DH-3170: a run that completed is finished by the hb of its release alone, so without that release, or the commit that names
+  // it, and without a record there is nothing left to finish it with.
+  const noRelease = (a) => {
+    const { project } = a.p;
+    git(project, 'checkout', '-q', '--detach');
+    for (const name of ['active', 'ledger']) {
+      const file = path.join(project, `.harness/${name}.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), release: 'gone' }));
+    }
+    git(project, 'commit', '-qam', 'an activation whose release is gone');
+    const target = git(project, 'rev-parse', 'HEAD');
+    git(project, 'checkout', '-q', 'main');
+    a.journalAt({ target, release: 'gone' });
+  };
+  for (const [why, set] of [['its target commit is gone', gone], ['its release is gone', noRelease]]) await t.test(`a run that completed without its own record names the closing command when ${why}`, async (t) => {
+    const a = await cutOff(t);
+    set(a);
+    a.engine('completed');
+    const { target, release } = journal(a.p, a.run);
+    const before = a.journalAt({ target, release });
+    for (const how of ['--check', '--wait']) {
+      const r = a.say(how, a.run, '--as', COORD);
+      assert.equal(r.status, 1, said(r));
+      assert.match(said(r), /has no readable provenance; restore its recorded artifacts/);
+      assert.ok(said(r).includes(closing(a.run)), said(r));
+      a.unchanged(before, how);
+    }
+    // A landing that has begun its update may have moved the branch: the same refusal as ever, and no way to close it.
+    const begun = a.journalAt({ target, release, phase: 'intent' });
+    const r = a.say('--check', a.run, '--as', COORD);
+    assert.match(said(r), /has no readable provenance; restore its recorded artifacts and retry$/m);
+    assert.doesNotMatch(said(r), /--close/);
+    a.unchanged(begun, 'its update has begun');
+    a.journalAt({ target, release });
+    const closed = a.say('--check', a.run, '--close', '--as', COORD);
+    assert.deepEqual([closed.status, journal(a.p, a.run).refusal?.code], [0, 'closed'], said(closed));
+    await a.landsAnew();
   });
 
   await t.test('from its update intent on, or under another release, the missing record keeps its refusal', async (t) => {

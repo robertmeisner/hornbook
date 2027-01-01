@@ -104,6 +104,7 @@ test('a path directly behind the answer stays out of the review', () => {
   const r = review(p, answers({ ...ALL_YES, 'Q0.1': 'yes:/srv/anna-nowak/report.md shows it' }));
   assert.equal(r.status, 0, r.stderr);
   assert.equal(lines(p)[0].answers[0].evidence, '<path> shows it');
+  assert.match(r.stderr, /^note: hb saved --answer as: Q0\.1=yes:<path> shows it$/m);
 });
 
 test('weak answers are filed', () => {

@@ -11,6 +11,11 @@ test('9: two clones adding different options keep both entries under different i
   assert.equal(optimise(other, ['add', '--option', 'Cut suite time', '--effect', 'e', '--evidence', 'r', '--status', 'works', '--json'], { as: 'claude:other' }).id, 'O2');
   assert.match(refused(other, ['add', '--option', 'batch  BUILDS', '--effect', 'e', '--evidence', 'r', '--status', 'works'], { as: 'claude:other' }), /O1/);
   assert.deepEqual(events(p.remote).map((e) => [e.id, e.option]), [['O1', 'Batch builds'], ['O2', 'Cut suite time']]);
+  // Two options that differ only in the address of a page are one option once they are cleaned, so the refusal shows that text.
+  optimise(p, ['add', '--option', 'Load /shop/cart first', '--effect', 'e', '--evidence', 'r', '--status', 'works']);
+  const twice = refused(other, ['add', '--option', 'Load /shop/checkout first', '--effect', 'e', '--evidence', 'r', '--status', 'works'], { as: 'claude:other' });
+  assert.match(twice, /O3 already has this option[^\n]*Load <path> first/);
+  assert.doesNotMatch(twice, /checkout/);
 });
 
 test('9: a push that loses a race retries on the new tip: different options are both kept, the same option is refused', () => {

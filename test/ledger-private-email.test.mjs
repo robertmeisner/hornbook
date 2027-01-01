@@ -2,6 +2,7 @@
 // and nothing is written; the review records a workflow run writes have the address replaced by <email>. Public addresses
 // pass in a card, and a task whose card already held an address can still be worked on.
 // DH-3178: the home folder, a public address and a secret in a text typed into a command are replaced before it is saved.
+// DH-3190: a command that replaced something in a typed text says so, and shows the text as it is saved.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -119,6 +120,8 @@ const SECRET = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_');
 const TYPED = `waits for ${LIST} from ${PUBLIC} with ${SECRET} at hand`;
 const CLEAN = 'waits for <path> from <email> with <secret> at hand';
 const passed = (p, args, as) => { const res = run(p.project, args, { as }); assert.equal(res.status, 0, `${args[0]}: ${res.stderr}`); };
+// What a command says on stderr about the typed texts it changed.
+const told = (p, args, as) => { const res = run(p.project, args, { as }); assert.equal(res.status, 0, `${args[0]}: ${res.stderr}`); return res.stderr.split('\n').filter((line) => /hb (?:saved|would save) /.test(line)); };
 // Every new commit of the ledger: its message, the names of its files and what it adds to them.
 const written = (p, tip) => git(p.remote, 'log', '-p', '--format=%B', `${tip}..refs/heads/hb/backlog`);
 
@@ -165,10 +168,26 @@ for (const [name, make, as, args] of SAID) {
     const p = make();
     const command = typeof args === 'function' ? args(p) : args;
     const tip = ledgerTip(p.remote);
-    passed(p, command, as);
+    const lines = told(p, command, as);
+    assert.ok(lines.length && lines.every((line) => line.includes(CLEAN)), `not told: ${lines.join('\n')}`);
     const commits = written(p, tip);
     for (const part of ['Anna', 'Nowak', 'list.md', PUBLIC, PRIVATE, SECRET]) assert.equal(commits.includes(part), false, `${part} is saved: ${commits}`);
     assert.ok(commits.includes(CLEAN), commits);
+  });
+}
+
+for (const [name, make, as, command, line] of [
+  ['reject --reason', () => fixtures.at('ACCEPTANCE'), PO, (text) => ['reject', 'DH-1', '--to', 'REVIEW', '--reason', text, '--channel', 'chat: no'], '--reason as'],
+  ['lesson', () => fixtures.tasks(1), CO, (text) => ['lesson', text, '--task', 'DH-1'], 'the typed words as'],
+]) {
+  test(`hb shows a typed text it changed, as it is saved, and says nothing about one it left: ${name}`, () => {
+    const p = make();
+    const text = 'see the page\n/shop/cart once more';
+    const tip = ledgerTip(p.remote);
+    assert.deepEqual(told(p, [...command(text), '--dry-run'], as), [`note: hb would save ${line}: see the page <path> once more`]);
+    assert.equal(ledgerTip(p.remote), tip, 'the dry run writes nothing');
+    assert.deepEqual(told(p, command(text), as), [`note: hb saved ${line}: see the page <path> once more`]);
+    assert.deepEqual(told(make(), command('see the cart page\nonce more'), as), []);
   });
 }
 

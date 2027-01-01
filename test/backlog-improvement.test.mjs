@@ -191,6 +191,15 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
   assert.equal(stale.jevFallback, 'jev-fallback');
   assert.equal(stale.jevFallbackCause, 'Jev model mismatch: expected jev-1.16.0, reported jev-1.14.0');
   assert.match(improvement(project, { cause: 'c4', title: 'T4', as: null, fail: true }), /--as/);
+  // DH-3190: a title hb changed is shown as it is saved; one that is only cut is not, nor one that files nothing.
+  const said = (title, cause) => {
+    const r = run(project, ['improvement', '--title', title, '--body', body(), '--cause', cause, '--run', 'r1', '--json'], { as: AS });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr.split('\n').filter((line) => line.startsWith('note: hb saved'));
+  };
+  assert.deepEqual(said('The page /shop/cart waits', 'c7'), ['note: hb saved --title as: The page <path> waits']);
+  assert.deepEqual(said('The page /shop/cart waits', 'c7'), []);
+  assert.deepEqual(said('The page waits '.repeat(20), 'c8'), []);
 });
 test('the request asks the task question only with open tasks; an answer counts only when every asked question settled among its choices', () => {
   const idea = { title: 't', cause: 'c', text: 'x' };

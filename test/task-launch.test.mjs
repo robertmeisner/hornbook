@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, matchingTaskRun, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, supervisorProcess, beginTaskAttempt, handoffTaskAttempt, matchingTaskRun, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
 import { noteOwner, playLaterProgram, withOriginalHolder } from './later-program.mjs';
 
@@ -294,6 +294,9 @@ test('Windows checks PID and full UTC precision, caching successful self reads o
   }
   reply = null;
   calls.length = 0;
+  // The log reader leaves Windows start times to laterProgram. Locks still need full identities.
+  for (let i = 0; i < 2; i++) assert.equal(supervisorProcess(process.ppid, { ...winOptions, probe }).state, 'live');
+  assert.deepEqual(calls, []);
   for (const pid of [process.pid, process.pid, process.ppid, process.ppid]) assert.equal(read(pid).identity, creation);
   assert.deepEqual(calls, [process.pid, process.ppid, process.ppid]);
 });

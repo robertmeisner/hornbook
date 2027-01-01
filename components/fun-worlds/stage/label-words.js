@@ -14,11 +14,13 @@ function agent(a, narrow) {
     tone: a.life !== null && a.life < 0.35 ? 'still' : null };
 }
 
+/** A landing can fail without naming a test, so what failed is called a check. */
+const checks = (n) => `${number(n)} ${n === 1 ? 'check' : 'checks'} failed`;
+
 function landing(l, narrow) {
   if (!l) return null;
   const tasks = `${l.tasks.length} ${l.tasks.length === 1 ? 'task' : 'tasks'}`;
-  if (l.failed.length) return { head: l.failed.length === 1 ? 'A test failed' : `${l.failed.length} tests failed`,
-    text: narrow ? '' : `in a landing of ${tasks}`, tone: 'bad' };
+  if (l.failed.length) return { head: checks(l.failed.length), text: narrow ? '' : `in a landing of ${tasks}`, tone: 'bad' };
   const left = Number.isFinite(l.minutesLeft) ? `${minutes(l.minutesLeft)} left` : '';
   if (l.share === null || !l.tests) return { head: 'Landing', text: list(tasks, left) };
   return { head: `Landing ${Math.floor(l.share * 100)} %`,
@@ -45,9 +47,8 @@ function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
     text: !one ? '' : narrow || !it.title ? `· ${it.action} ${it.task}` : `· ${it.action}: ${short(it.title)}` };
 }
 
-/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. A landing can fail without naming a
- * test, so it speaks of checks. */
-const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && `${number(failed)} ${failed === 1 ? 'check' : 'checks'} failed`,
+/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. */
+const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && checks(failed),
   stopped && `${number(stopped)} ${stopped === 1 ? 'agent' : 'agents'} stopped`, needsYou && `${number(needsYou)} for you`);
 
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */

@@ -405,6 +405,9 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         if (exists(p.folder)) throw new Error('still present after removal');
         return [`deleted ${p.folder}`];
       } },
+    // Before the origin setting goes: it says for whom a request waits, and a run after a stop has to find it again.
+    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
+      run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     { name: "remove the project's origin setting", skip: origin ?? p.stay,
       run() {
         const r = git(project, 'remote', 'remove', 'origin');
@@ -416,9 +419,6 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         const res = uninstall(project, { removeRecords: true });
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
-    // Found by the plan, while origin still said for whom a request waits.
-    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
-      run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.
     ...(listed ? [{ name: "drop the project from hb's list of projects", skip: null,
       run() { const n = forgetProject(project); return [`dropped ${n} entr${n === 1 ? 'y' : 'ies'} for ${path.resolve(project)} from ${projectsFile()}`]; } }] : []),

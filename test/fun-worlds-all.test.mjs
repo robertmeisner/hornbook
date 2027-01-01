@@ -63,6 +63,14 @@ for (const world of WORLDS) test(`in the world ${world} the label of what waits 
   }
 });
 
+test('the legend of every world calls the stations by the names beside them', async () => {
+  const names = ['idea', 'refine', 'ready', 'build', 'review', 'waiting'].map((key) => moments.usual.state.stations.find((s) => s.key === key).name);
+  const line = names.join(', ').toLowerCase(), legends = [];
+  for (const world of WORLDS) legends.push([world, (await import(`../components/fun-worlds/worlds/${world}/index.js`)).default.legend.map((l) => l.means).join(' ')]);
+  assert.deepEqual(legends.flatMap(([world, text]) => (text.match(/\b(?:ideas|refining|building|verify|acceptance)\b/gi) ?? []).map((old) => `${world}: ${old}`)), [], 'no old name');
+  assert.deepEqual(legends.filter(([, text]) => text.includes(line)).map(([world]) => world), ['first-light', 'popup'], `these two list them: ${line}`);
+});
+
 let lookup;
 try { lookup = findFullBrowser(); if (!lookup.binary) lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 // As in ui-fun-frame.test.mjs: the page's patience with a world runs slower, because a busy computer is no hanging world.

@@ -6,9 +6,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
 import { check, COORD, fixture, hb, integrate, journal, originMain, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
+import { ownerGone } from './integrate-recovery-helpers.mjs';
 import { privateMain, privateRoute, publicHb } from './private-route-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { targetLock } from '../src/integrate.mjs';
 
 // The fence the landing pushed with the candidate, on the private ledger.
 const fenced = (p, j) => git(p.privateRepo, 'log', '--format=%s', 'refs/heads/hb/backlog').split('\n').includes(`Integration fence ${j.intent.attempt}`);
@@ -56,6 +58,7 @@ test('landing recovery: after the private atomic push, the launch actor reconcil
   const j = journal(p, run);
   assert.deepEqual([j.phase, j.pushProof, privateMain(p)], ['intent', null, j.candidate]);
   assert.ok(fenced(p, j));
+  ownerGone(targetLock(p.project, 'main'));
   // Equality alone proves no push of this run; only the launch actor's reconcile closes the window.
   assert.equal(await refusal(check(p, run)), 'ambiguous-update');
   const reconciled = hb(p, ['run', '--check', run, '--as', COORD, '--reconcile']);

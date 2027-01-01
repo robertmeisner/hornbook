@@ -127,8 +127,8 @@ const end = async (x) => { await endRecordedPid(x.pid, x.startTime); await withi
 // DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
-// Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
-const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
+// Waits until a pid has ended; a wait that starts long after the end gives the start time of the process too. Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
+const gone = (pid, startTime) => within(new Promise((resolve) => { const check = () => (stillRuns(pid, startTime) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
 // The sentence every message that gives the abandon command carries (DH-934).
 const EFFECT = 'Archon\'s workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
@@ -329,7 +329,7 @@ beforeEach(() => {
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
     assert.ok(!stillRuns(run.pid, run.startTime), 'the stand-in Archon has ended');
-    await gone(grandchild.pid);
+    await gone(grandchild.pid, grandchild.startTime);
   });
 }
 
@@ -644,7 +644,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.equal(cancelled.status, 0, String(cancelled.stderr));
   assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
-  await gone(run.pid);
+  await gone(run.pid, run.startTime);
   await within(grandchild.closed, 'the descendant to end');
   assert.ok(!stillRuns(run.pid, run.startTime));
   assert.deepEqual(calls('cancel'), [['cancel', UUID]]);

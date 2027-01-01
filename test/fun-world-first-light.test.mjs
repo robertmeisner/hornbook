@@ -392,9 +392,9 @@ for (const [why, sample, { before = () => {}, pace = 1, look = 'dark', still = f
 /** What the page itself tells a world of a project in which this waits, and of the mill beside it. */
 const SHOP = { key: 'shop', name: 'Shop', release: null, stages: {}, tasks: [{ id: 'DH-7', title: 'Opening hours', stage: 'ACCEPTANCE', priority: null, holder: null }], runs: [], landing: null, lately: [], unknown: [] };
 const ACCEPT = { task: 'DH-7', what: 'Accept result', action: 'Accept' }, ANSWER = { task: 'DH-2', what: 'Answer groom question', action: 'Answer' }, OPENED = Date.parse('2026-12-20T10:00:00.000Z');
-const told = ({ waits = [ACCEPT], shop = {}, mill = {} }, seconds = 0) => {
+const told = ({ waits = [ACCEPT], shop = {}, mill = {}, key = 'shop', past = false }, seconds = 0) => {
   const at = new Date(OPENED + seconds * 1000).toISOString(), projects = [{ ...SHOP, waiting: waits.length, waits, ...shop }, { ...SHOP, key: 'mill', name: 'Mill', waiting: 0, waits: [], ...mill }];
-  return worldFacts({ now: { at, projects }, history: { projects: projects.map(({ key }) => ({ key, events: [], landing: null, unknown: [], tasks: {} })) }, finished: finishedWork([]), key: 'shop' });
+  return worldFacts({ now: { at, projects }, history: { projects: projects.map(({ key }) => ({ key, events: [], landing: null, unknown: [], tasks: {} })) }, finished: finishedWork([]), key, past });
 };
 const ended = (kind, seconds, more) => ({ lately: [{ kind, id: 'z', at: new Date(OPENED + seconds * 1000).toISOString(), ...more }] });
 const failedRun = (seconds) => ended('run', seconds, { task: 'DH-3', workflow: 'hornbook-task', name: 'Build', verdict: 'failed', says: 'failed' });
@@ -417,6 +417,28 @@ test('it gets dark again when something new waits, but not within a minute', asy
   const back = await play({ finished: book(one) }), late = await play({ finished: book(one) });
   try { back.tell(later(one, 130)); assert.equal(watch(back).most, 0, 'who comes back to the world within the minute sees none'); back.act.dispose();
     late.tell(later(one, 200)); assert.ok(watch(late).most > 0.9, 'and later one'); } finally { late.act.dispose(); }
+});
+/** What is seen after the world got dark at its opening, one telling after the other and each a jump, for which the page tells no moments. anew: with a new
+ * list of finished work, for which the stage makes the world anew. */
+const BOTH = [ACCEPT, ANSWER], ALL = { key: null, mill: { waiting: 1, waits: [ACCEPT] } }, away = { ...ALL, mill: { waiting: null, waits: [] } }, lost = { ...ALL, mill: { ...away.mill, tasks: null } };
+for (const [why, plays, opens, ...next] of [
+  ['the same still waits after fifteen minutes', false, {}, [900, {}]], ['something new waits after fifteen minutes', true, {}, [900, { waits: BOTH }]],
+  ['another thing took its place in fifteen minutes', true, {}, [900, { waits: [ANSWER] }]], ['one task asks for a second answer', true, { waits: [ANSWER] }, [900, { waits: [ANSWER, ANSWER] }]],
+  ['the page comes back from the past to the same', false, {}, [90, { past: true }], [180, {}]], ['the page comes back from the past to something new', true, {}, [90, { past: true }], [180, { waits: BOTH }]],
+  ['a new list of finished work comes with the same', false, {}, [90, {}, 'anew']], ['a new list of finished work comes with something new', true, {}, [90, { waits: BOTH }, 'anew']],
+  ['a project is back with the same', false, ALL, [90, lost], [180, ALL]], ['a project is back with one more', true, ALL, [90, lost], [180, { ...ALL, mill: { waiting: 2, waits: BOTH } }]],
+  ['a project whose tasks stayed known is back with the same', false, ALL, [90, away], [180, ALL]],
+  ['a result that was sent back waits again', true, {}, [900, { waits: [], shop: { tasks: [{ ...SHOP.tasks[0], stage: 'IMPLEMENTING' }] } }], [1800, {}]],
+]) test(`after a jump it ${plays ? 'gets' : 'does not get'} dark when ${why}`, async () => {
+  await forget(); let p = await play({ finished: finishedWork([]) }), most = 0;
+  try {
+    p.tell(told(opens)); assert.ok(watch(p).most > 0.9, 'when it opens');
+    for (const [i, [seconds, facts, anew]] of next.entries()) {
+      if (anew) { const was = p; p = await play({ finished: finishedWork([]) }); p.tell(told(facts, seconds)); was.act.dispose(); }
+      p.tell(told(facts, seconds)); ({ most } = watch(p)); if (i < next.length - 1) assert.equal(most, 0, `in between, as dark as ${most}`);
+    }
+    assert.ok(plays ? most > 0.9 : most === 0, `as dark as ${most}`);
+  } finally { p.act.dispose(); }
 });
 test('a number alone brings no second darkness, and a clock that goes back does not hold one up', async () => {
   const counts = (needsYou, seconds) => later(one, seconds, { project: { ...one.state.project, needsYou } });

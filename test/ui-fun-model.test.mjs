@@ -250,6 +250,11 @@ test('the card of what waits for a person lists each thing with what to do and l
   const unnamed = card(now(project({ waiting: 2 }))); assert.deepEqual([unnamed.name, unnamed.links, unnamed.lines, unnamed.href], ['2 things for you', [], [], '/p/shop/live?world=plain#part-first']);
 });
 
+test('the card of another project calls a check that failed without naming a test a failed check', () => {
+  const beside = now(project(), project({ key: 'mill', name: 'mill', landing: landing({ failed: true }) }));
+  assert.deepEqual(aboutThing('project:mill', { ...facts(beside, { key: 'shop' }), finished: finishedWork([]), project: 'shop', world: 'reef' }).lines, [['Failed checks', 1], ['Version', 'rel-1']]);
+});
+
 test('DH-3112: at every moment of the replay a backlog that cannot be read gives a dash at each station, and the project beside it is counted', () => {
   const lost = { key: 'dark', name: 'dark', tasks: null, waiting: null, unknown: [UNREADABLE] }, tasks = [{ id: 'DH-1', title: 'One', stage: 'READY' }], T = Date.parse('2026-12-20T10:00:00.000Z');
   const record = (key, unknown = []) => ({ key, name: key, events: [], landing: null, tasks: {}, unknown }), built = { ...record('dark', [UNREADABLE]), events: [{ kind: 'run-started', id: 'a', task: 'DH-7', workflow: 'hornbook-task', name: 'Build', at: '2026-12-20T09:00:00.000Z' }] };

@@ -54,6 +54,15 @@ test('a label gives way when a part of the page opens over it', () => {
   assert.ok(got.get('a') !== box && !touches(got.get('a'), [290, 200, 500, 400]));
 });
 
+test('a label gives way when the chosen gem comes under it, and the own label of the gem stays', () => {
+  const body = [360, 313, 30, 'extra:chosen'], box = [300, 300, 420, 326], around = { walls: [], frame, things: [[360, 313, 10, 'station:accept'], [360, 313, 10, 'task:X-1'], body] };
+  const clear = ([l, t, r, b]) => Math.hypot(Math.max(l - 360, 0, 360 - r), Math.max(t - 313, 0, 313 - b)) >= 30, put = (more, where = around) => placeAll([label('station:accept', 360, 313, more)], where).get('station:accept');
+  const first = put({}, { ...around, things: [] }); assert.ok(first && !clear(put({ box: first, y: 295 }, { ...around, things: [] })), 'the label stands before the gem comes');
+  const next = put({ box: first }); assert.ok(next && next !== first && clear(next), `it went to ${next}`); assert.equal(put({ box: next }), next, 'and stands still there');
+  for (const must of [false, true]) { const tight = put({ box, must }, { ...around, frame: [290, 290, 430, 380] }); assert.ok(!tight || clear(tight), 'nor does it come back onto the gem where there is no other room'); }
+  assert.equal(placeAll([label('task:X-1', 360, 270, { box, chosen: true })], around).get('task:X-1'), box);
+});
+
 test('no more labels than asked for, and one that must be seen comes first', () => {
   const many = [1, 2, 3, 4].map((i) => label(`l${i}`, i * 250, 300, { rank: 100 - i })),
     got = placeAll([...many, label('must', 700, 700, { rank: 0, must: true })], { walls: [], frame, most: 2 });
@@ -95,6 +104,9 @@ test('a small screen gets few labels', () => { assert.ok(roomFor(390, 844) <= 9)
 test('what is not on record is not claimed', () => {
   assert.deepEqual(labelWords('landing', { state: state({ landing: { tasks: ['X-1'], failed: [], tests: null, share: null, minutesLeft: null } }) }),
     { head: 'Landing', text: '1 task' });
+  const failed = (files, narrow) => { const w = labelWords('landing', { state: state({ landing: { tasks: ['X-1'], failed: files } }) }, narrow); return `${w.head} ${w.text}`.trim(); };
+  assert.deepEqual([failed(['the full check']), failed(['a', 'b']), failed(['a'], true)], ['1 check failed in a landing of 1 task', '2 checks failed in a landing of 1 task', '1 check failed'],
+    'a landing can fail without naming a test');
   const review = { id: 'station:review', key: 'review', name: 'Review', count: null, known: false };
   assert.equal(labelWords('station:review', { state: state({ stations: [review] }) }).text, '');
   assert.equal(labelWords('task:X-9', { state: state() }), null);

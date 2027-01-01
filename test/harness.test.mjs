@@ -547,7 +547,7 @@ require('module').syncBuiltinESMExports();\n`);
     const files = read(count, 'utf8').split('\n').filter(Boolean);
     assert.ok(files.length <= most, `hb ${args.join(' ')} opened ${files.length} release files`);
     // Its look for an altered release is the one proof hb brief already made.
-    assert.equal(files.filter((f) => f.endsWith('/x/0.md')).length, proofs);
+    assert.equal(files.filter((f) => f.replaceAll('\\', '/').endsWith('/x/0.md')).length, proofs);
   }
 });
 

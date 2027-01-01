@@ -163,6 +163,7 @@ test('an idle eye swings round an empty scene and changes distance, until a hand
   rig.use({ home, stops: () => [] });
   const first = step(1), across = step(7);
   assert.ok(Math.abs(first.x - across.x) > 5 && Math.abs(first.length() - across.length()) > 1, 'a visible arc, even with no events');
+  rig.attend(); close(across.distanceTo(step(1)), 0);
   rig.turn(0, 0);
   close(across.distanceTo(step(1)), 0);
   rig.turn(70, 0);
@@ -175,6 +176,11 @@ test('an idle eye swings round an empty scene and changes distance, until a hand
     close(step(10).distanceTo(step(35)), 0);
     assert.equal(rig.mode, mode);
   }
+  // The phone's fitted view can lie farther back than the zoom limit.
+  rig.use({ home, limits: { dist: [2, 20] } });
+  const fitted = step(6);
+  rig.turn(0, 0);
+  close(fitted.distanceTo(step(1)), 0);
   const calm = new Rig({ calm: true });
   calm.use({ home, stops: () => [{ goal: () => ({ ...home(), az: 1 }) }] });
   for (let i = 0; i < 900; i++) calm.frame(1 / 30, camera, area);

@@ -354,17 +354,23 @@ test('the whale stands out of the water in the leap, beside the door, and ends w
   }
 });
 test('the first view holds the breaching whale from the rise to the splash, even on a phone', async () => {
+  const { Rig } = await of('stage/camera.js');
   for (const page of PAGES) {
     const play = new Play(await world(), moments.usual.finished, { ...page, still: false });
-    const { w, h } = pageOf(page.tall), { whale } = play.live;
+    const { w, h } = pageOf(page.tall), { whale } = play.live, { camera } = play.act, area = { w, h, free: [0, 0, w, h] };
+    const ty = Math.tan(camera.fov * Math.PI / 360), rig = new Rig(), v = new THREE.Vector3();
     play.tell(moments.usual).run();
-    whale.leap([[2, 15, 0]], false);
-    for (let i = 1; i <= 20; i++) {
-      play.run(0.25);
-      const project = play.eye();
+    const home = () => { const view = play.live.view(null); return fit(view, view.holds, { tx: ty * w / h, ty }); };
+    rig.use({ home, guard: (p) => play.live.guard(p), limits: play.live.limits });
+    rig.frame(0.05, camera, area);
+    whale.leap([[2, 15, 0]], false); rig.goHome(1.6);
+    for (let i = 1; i <= 105; i++) {
+      rig.frame(0.05, camera, area); play.run(0.05);
       for (const [x, y, z, r] of whale.body) {
-        const [u, v, px] = project(x, y, z), margin = px * r;
-        assert.ok(u >= margin && u <= w - margin && v >= margin && v <= h - margin, `${w} at ${i / 4} s: ${u}, ${v}, radius ${margin}`);
+        v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+        const scale = h / 2 / ty / -v.z;
+        assert.ok(scale > 0 && (Math.abs(v.x) + r) * scale < w / 2 && (Math.abs(v.y) + r) * scale < h / 2,
+          `${w} at ${i / 20} s: ${v.toArray()}, radius ${r}`);
       }
     }
     play.end();

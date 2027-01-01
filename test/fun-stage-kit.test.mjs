@@ -154,6 +154,33 @@ test('nothing is never marked', () => {
 test('reduced motion: calm motion stands still, shows that were started still run', () => {
   const k = kit(true), n = kit(); for (let i = 0; i < 60; i++) { tick(k); tick(n); } assert.equal(k.t, 0); close(k.now, 1); close(n.t, 1);
 });
+test('an idle eye swings round an empty scene and changes distance, until a hand or a chosen view takes over', () => {
+  const home = () => ({ at: [0, 0, 0], az: 0, el: 0.3, dist: 30 }), area = { w: 800, h: 600, free: [0, 0, 800, 600] };
+  const camera = new THREE.PerspectiveCamera(), rig = new Rig(), step = (seconds) => {
+    for (let i = 0; i < seconds * 30; i++) rig.frame(1 / 30, camera, area);
+    return camera.position.clone();
+  };
+  rig.use({ home, stops: () => [] });
+  const first = step(1), across = step(7);
+  assert.ok(Math.abs(first.x - across.x) > 5 && Math.abs(first.length() - across.length()) > 1, 'a visible arc, even with no events');
+  rig.turn(0, 0);
+  close(across.distanceTo(step(1)), 0);
+  rig.turn(70, 0);
+  const turned = step(2);
+  assert.ok(turned.distanceTo(across) > 4);
+  close(turned.distanceTo(step(5)), 0);
+  assert.equal(rig.mode, 'hand');
+  for (const mode of ['follow', 'go']) {
+    rig.fly(home, { mode });
+    close(step(10).distanceTo(step(35)), 0);
+    assert.equal(rig.mode, mode);
+  }
+  const calm = new Rig({ calm: true });
+  calm.use({ home, stops: () => [{ goal: () => ({ ...home(), az: 1 }) }] });
+  for (let i = 0; i < 900; i++) calm.frame(1 / 30, camera, area);
+  close(camera.position.x, 0); close(camera.position.length(), 30);
+});
+
 test('reduced motion: the eye is there at once and does not sway', () => {
   const area = { w: 800, h: 600, free: [0, 0, 800, 600] }, camera = new THREE.PerspectiveCamera(),
     home = () => ({ at: [0, 0, 0], az: 0, el: 0.4, dist: 30 });

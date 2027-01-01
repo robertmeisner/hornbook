@@ -22,7 +22,7 @@ import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, checkTaskId, isTypedText, parseTaskArgs, retypeTask, taskWritesWorkflowRefs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, flags, isTypedText, parseTaskArgs, retypeTask, taskWritesWorkflowRefs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -477,12 +477,13 @@ export function write(opts, actor, prepare, saved, fetched) {
     const base = opts.noFetch ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
     attempt(base);
     notes();
+    if (last) call.saves = true;
     if (last?.plan.preview) return last.plan.preview;
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
   const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache(), route: call.route, fetched: fetched ?? followRedaction() });
-  if (!res.unchanged) notes();
+  if (!res.unchanged) { notes(); call.saves = true; }
   if (res.serverFaultPush) out('stderr', `note: the ledger push answered a server error; written on attempt ${res.serverFaultPush}\n`);
   if (res.trackingError) out('stderr', `note: wrote ${res.commit.slice(0, 12)} to ${BRANCH}, but could not update ${routeRef(BRANCH)}: ${res.trackingError}; backlog/ moves to that commit and the next read fetches the ledger\n`);
   const sync = syncCheckout(call.project, saved, { cache: cache(), route: call.route, ...(res.trackingError ? { target: res.commit } : {}) });
@@ -546,6 +547,20 @@ export function cleanText(text, kind, field) {
   return scrub(text);
 }
 
+// Keeps a typed text the cleaning changed, as it is saved, for the line that tells its writer (DH-3190). `name` is its option
+// or WORDS, and `typed` the text before this cleaning. Of a text that is cleaned twice only the last form is shown.
+export function cleaned(name, typed, saved, changed = scrub(typed) !== typed) {
+  if (!changed) return saved;
+  const earlier = call.cleaned.find((c) => c.name === name && c.saved === typed);
+  if (earlier) earlier.saved = saved; else call.cleaned.push({ name, saved });
+  return saved;
+}
+
+export const WORDS = 'the typed words';
+export const shownText = (text) => text.replace(/\s*[\r\n]\s*/g, ' ');
+// After the command, so that a refused write, or one with nothing to save, never claims that a text was saved.
+const tellCleaned = (saved) => { if (call.saves) for (const c of call.cleaned) out('stderr', `note: hb ${saved} ${c.name} as: ${shownText(c.saved)}\n`); };
+
 // The commands whose words are a text: how many words go before it, and what it is. They are joined first, as a folder's
 // name may have a space. A lesson cleans its own words and names the part of the card they go to.
 const TEXT_WORDS = { new: [0, 'title'], 'goal-fit': [2, 'reason'], fixes: [2, 'finding'] };
@@ -553,12 +568,12 @@ const TEXT_WORDS = { new: [0, 'title'], 'goal-fit': [2, 'reason'], fixes: [2, 'f
 // Cleans every typed text of a command before it runs, in place: the one way in for the options and the words. The texts
 // inside a file or a JSON value are cleaned where they are read (accept --batch, confirm-tryout --set-aside).
 function cleanTyped(cmd, opts) {
-  const clean = (text, field) => (typeof text === 'string' ? cleanText(text, `hb task ${cmd}`, field) : text);
+  const clean = (text, field, name = flags([field])) => (typeof text === 'string' ? cleaned(name, text, cleanText(text, `hb task ${cmd}`, field)) : text);
   for (const [key, value] of Object.entries(opts)) {
     if (isTypedText(cmd, key)) opts[key] = Array.isArray(value) ? value.map((text) => clean(text, key)) : clean(value, key);
   }
   const [before, field] = TEXT_WORDS[cmd] ?? [Infinity];
-  if (opts._.length > before) opts._ = [...opts._.slice(0, before), clean(opts._.slice(before).join(' '), field)];
+  if (opts._.length > before) opts._ = [...opts._.slice(0, before), clean(opts._.slice(before).join(' '), field, WORDS)];
 }
 
 // Where in a backlog file the matching text sits: a card's front-matter key or section, or a JSON file's field path.
@@ -1419,7 +1434,7 @@ function helpOf(sub) {
 // outside: nothing names the project; it is only the folder the script was started in.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
 function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch, outside } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch, outside };
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch, outside, cleaned: [], saves: false };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
@@ -1479,7 +1494,12 @@ function prepare(args, sync) {
   checkTaskId([cmd, ...opts._], opts, (id) => rightId(id, () => git(call.project, ['show', `${call.route.ref(BRANCH)}:config.yml`], { allowFail: true, raw: true }).out), call.typed);
   manifestName(call.project); lockName(call.project); stateName(call.project);
   fetchWindow(call.env);
-  return () => commands[cmd](opts);
+  return () => {
+    let done;
+    try { done = commands[cmd](opts); } catch (e) { if (e.dryRun) tellCleaned('would save'); throw e; }
+    tellCleaned(opts.dryRun ? 'would save' : 'saved');
+    return done;
+  };
 }
 
 function fail(e) {

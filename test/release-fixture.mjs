@@ -67,6 +67,12 @@ export function writeRelease(dir, files = {}, record = {}) {
   return release;
 }
 
+// Makes release folder `dir` whole again after a test wrote its files by hand; any other record it holds is kept.
+export function sealRelease(dir) {
+  const file = path.join(dir, 'release.json');
+  return writeRelease(dir, {}, fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
+}
+
 // The ledger a project activation would record for this release: the installed copies of its rendered workflows, so a
 // baseline ledger and the release agree before a run starts.
 export function ledgerFiles(dir) {

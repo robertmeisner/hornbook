@@ -22,7 +22,7 @@ import { writeJson } from '../src/util.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { fixture as integrateFixture, integrate, useArchon } from './integrate-helpers.mjs';
 import { fixture as laneFixture } from './lane-fixture.mjs';
-import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { releaseContent, writeLock, writeWorkflows, sealRelease } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -234,6 +234,7 @@ describe('AC 3: the host-check worktrees', () => {
     fs.writeFileSync(path.join(rel, 'checks.json'), JSON.stringify({ test: probeCheck }));
     writeJson(path.join(rel, 'check-setup.json'), probeSetup);
     if (release) pointers(path.join(p.project, '.harness/releases/test'));
+    sealRelease(path.join(p.project, '.harness/releases/test'));
     return { p, file: newProbe() };
   }
   const laneSees = ({ bin, skip, ...options }) => {

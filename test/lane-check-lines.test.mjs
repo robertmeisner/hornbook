@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneDrop, lanePrep, laneStatus } from '../src/lane.mjs';
 import { fixture } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -26,6 +27,7 @@ fs.writeFileSync(results, JSON.stringify([{ id, status: 'passed' }]));
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: node + ' full' }));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: node + ' quick' }, full: { test: node + ' full' },
     afterFix: { test: node + ' changed' }, singleTest: [process.execPath, script, 'solo', '{test}'] }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const result = laneCheck(p.project);

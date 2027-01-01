@@ -23,6 +23,7 @@ import { fixture as integrateFixture, integrate, journal, journalFiles, originMa
 import { fixture as laneFixture } from './lane-fixture.mjs';
 import { startTimeOf } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const SILENT = 1.5, STOOD = `stood still for ${SILENT} s`;
 const ROOT = path.dirname(import.meta.dirname), GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
@@ -168,6 +169,7 @@ test('a lane check that stands still is ended, and the landing says so everywher
   write(path.join(shared, 'checks.json'), full);
   write(path.join(shared, 'check-tiers.json'), { full, singleTest: [process.execPath, script, 'single', dir, '{test}'] });
   write(path.join(shared, 'check-limit.json'), { seconds: 60, quiet: { test: SILENT } });
+  sealRelease(rel);
   Object.assign(process.env, { HB_TEST_PROC_ROOT: proc, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-quiet-lane-')), HB_HEAVY_CHECKS: '1' });
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));

@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
 import { COORD, fixture, checksRun, receipts } from './lane-fixture.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -27,6 +28,7 @@ ${fail ? `if (process.env.${fail}) { console.log('not ok 1 - src/dh-2/DH-2.txt')
   const shared = path.join(rel, 'archon/hornbook/.shared');
   const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { test: counter('quick', 'QUICK_FAIL') }, full, afterFix: { test: counter('afterfix') } }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return p;
@@ -64,6 +66,7 @@ test('a quick command that is the same text as its full command runs the suite o
   const p = fixture();
   const full = JSON.parse(fs.readFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), 'utf8'));
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-tiers.json'), JSON.stringify({ quick: full, full }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const checked = laneCheck(p.project);

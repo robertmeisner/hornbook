@@ -7,6 +7,7 @@ import { prepareRun } from '../src/run-prepare.mjs';
 import { writeDeliveryLine } from '../src/verdict-recording.mjs';
 import { git } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const ACTOR = 'claude:tester';
 export const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
@@ -52,6 +53,7 @@ fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true })
 fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
   id: 'rel-B', archon: { effort: 'max' }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },
 }));
+sealRelease(path.join(project, '.harness/releases/rel-B'));
 const shared = path.join(project, '.archon/workflows/hornbook/.shared');
 fs.mkdirSync(shared, { recursive: true });
 fs.mkdirSync(path.join(project, '.archon/workflows/hornbook/hornbook-task'), { recursive: true });

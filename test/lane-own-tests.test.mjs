@@ -12,6 +12,7 @@ import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-check
 import { COORD, fixture, checksRun } from './lane-fixture.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 // Every case but the slot case runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
@@ -43,6 +44,7 @@ process.exit(fail ? 1 : 0);
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({
     quick: { test: counter('quick') }, full, afterFix: { test: counter('afterfix') }, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'],
   }));
+  sealRelease(rel);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   return p;
@@ -114,10 +116,16 @@ test('the own test file runs under the lane\'s slot', () => {
 
 // DH-2184: with no checkSetup the own test file may run with nothing set up, so its unknown and failed lines say so.
 const HINT = 'hb guide checks#check-setup';
-const withSetup = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '0']));
+const withSetup = (p) => {
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '0']));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
+};
 // DH-2912: a project that only lists the Git LFS files its checks read has no check setup of its own.
 const NEEDS_SCRIPT = '.archon/workflows/hornbook/.shared/lfs-needs.mjs';
-const withListOnly = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify(['node', NEEDS_SCRIPT, 'setup']));
+const withListOnly = (p) => {
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify(['node', NEEDS_SCRIPT, 'setup']));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
+};
 
 test('an unknown own test file names the check setup only when the release sets none', () => {
   const p = lane();

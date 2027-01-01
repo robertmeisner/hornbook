@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { advance, git, makeReady, refine, setup, sharedSnapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+import { sealRelease } from './release-fixture.mjs';
 import { setAside } from './rewind.mjs';
 
 const COORD = 'claude:coord';
@@ -96,6 +97,7 @@ function fixture(opts = {}) {
   const checks = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
   checks.test = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(p.project, '.harness/releases/test/check.cjs').replaceAll('\\', '/')}"`;
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(checks));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   process.env.LANE_CHECK_COUNTER = path.join(p.root, 'checks.count');
   return p;
 }

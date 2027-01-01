@@ -24,7 +24,7 @@ import { writeJson } from '../src/util.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { fixture as integrateFixture, integrate, useArchon } from './integrate-helpers.mjs';
 import { fixture as laneFixture } from './lane-fixture.mjs';
-import { releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { releaseContent, writeLock, writeWorkflows, sealRelease } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -201,6 +201,7 @@ describe('AC 5: the host-check and lane worktrees', () => {
     const rel = path.join(p.project, '.harness/releases/test');
     fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: probeCheck }));
     pointers(rel);
+    sealRelease(rel);
     const file = newProbe();
     // A post-checkout hook sees the environment of the git process that checks the lane worktree out.
     const hook = path.join(git(p.project, 'rev-parse', '--git-common-dir'), 'hooks/post-checkout');

@@ -15,6 +15,7 @@ import { fixture as integrateFixture, integrate, journal, journalFiles, originMa
 import { fixture } from './lane-fixture.mjs';
 import { startTimeOf } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 const LIMIT = 3, HANG_MS = 20000;
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
@@ -32,6 +33,7 @@ function limited(ids, source) {
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, script, '{test}'] }));
   fs.writeFileSync(path.join(shared, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
+  sealRelease(rel);
   const proc = path.join(p.root, 'empty-proc');
   fs.mkdirSync(proc);
   Object.assign(process.env, { HB_TEST_PROC_ROOT: proc, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-check-limit-')), HB_HEAVY_CHECKS: '1' });

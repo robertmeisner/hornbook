@@ -2,7 +2,7 @@
 // the worktree holds that release's workflows and task script at the run's start commit, provenance.json names the
 // release, and the run is checked with that release's installed copy and the host recorded for it. So an activation
 // beside such a run is safe and is not held. Two kinds of run are not pinned that way, and they hold it until they end.
-import { lockProcess } from './task-launch.mjs';
+import { supervisorProcess } from './task-launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
@@ -60,7 +60,7 @@ export function launchesInProgress(project, { protectedOnly = false } = {}) {
       if (RUN_ID.test(text)) continue;
       const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1] ?? name.match(LAUNCH_LOG)[1]);
       // The whole log is read only for a live pid; the exit line is written last, past the start a long log keeps.
-      const holder = lockProcess(pid, { details: true });
+      const holder = supervisorProcess(pid, { details: true });
       if (holder.state === 'dead' || /^archon exited /m.test(fs.readFileSync(path.join(dir, name), 'utf8'))) continue;
       const start = holder.startedAt ?? null, written = fs.statSync(path.join(dir, name)).mtimeMs;
       if (!laterProgram(pid, written) && (start === null || start <= written + CLOCK_SLACK_MS)) found.push({ name, pid });

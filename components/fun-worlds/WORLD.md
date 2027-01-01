@@ -384,7 +384,7 @@ You make no labels and listen to no pointer. `things()` answers with what is the
 | `along` | In place of `at`, for a long thing: a list of places |
 | `size` | How big it is: its radius in the world |
 | `anchor` | Where its label belongs, if that is not `at`. Give a thing that dances or circles one that rests: a label that must run after its thing blinks |
-| `body` | What labels had better leave visible, as balls `[x, y, z, radius]`: for a whale or a train, which one circle does not cover |
+| `body` | What labels had better leave visible, as balls `[x, y, z, radius]`: for a whale or a train, which one circle does not cover. Every label but its own leaves the body of a thing called `extra:chosen`, also one that stood there before: use it, with `hidden: true`, for a chosen task that moves or grows |
 | `side` | Where the label would like to stand: `left`, `right`, `above` or `below` |
 | `label` | `false`: a label only when it is pointed at, chosen, or has an alarm. `true`: whenever there is room. Leave it out, and the stage decides |
 | `rank` | How important the label is. Leave it out: the stage puts what matters first. Agents have 460, the landing 800 |

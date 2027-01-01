@@ -15,7 +15,7 @@ import { hbId, releaseOrder } from './changes.mjs';
 import { unknownWhy } from './identity.mjs';
 import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { bashQuote, powershellQuote } from '../components/backlog/lib/git-objects.mjs';
-import { localGit, releaseTarget, verifyTarget } from './release-target.mjs';
+import { localGit, releaseTarget, runRoute, verifyTarget } from './release-target.mjs';
 import { git, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { printedArg, releasePath, sharedUpdate } from './project.mjs';
@@ -105,8 +105,10 @@ export function integrationRelease(project, branch, release, me, route = originR
   return { behind: null, line: shown ? `integration release: this checkout holds ${release ?? 'none'} and is not behind ${shown.name} (${shown.release} at ${shown.commit})` : null };
 }
 
-export function pendingIntegrationRelease(project, branch, release, me) {
-  return upstreamReleases(project, branch).find((upstream) =>
+// The release this hb made on the integration branch that this checkout lacks, looked for on the project's workflow
+// route. The release gate, hb doctor and a pump's hand-over all ask here, so they agree (DH-3195).
+export function pendingIntegrationRelease(project, branch, release, me, route = runRoute(project)) {
+  return upstreamReleases(project, branch, route).find((upstream) =>
     !upstream.contained && upstream.release !== release && releaseOrder(me, upstream) === 'same');
 }
 

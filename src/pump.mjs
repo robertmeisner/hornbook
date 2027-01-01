@@ -2867,6 +2867,7 @@ export async function pump(project, actor, {
         memo.reviewController?.abort();
         await memo.landing;
         await memo.review;
+        if (route?.stopped()) break; // work in flight met a changed route: the pump ends below and hands nothing over
         const left = scheduled - c + 1;
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;

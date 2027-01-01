@@ -14,7 +14,7 @@ import { readJson } from './util.mjs';
 const REFUSED = 'workflowRemote routing refused: ';
 const refuse = (why) => new Error(`${REFUSED}${why}`);
 // A routing refusal names aliases only. Any other error could quote a remote, so its text stays out.
-const causeOf = (e) => (String(e.message).startsWith(REFUSED) ? e.message.slice(REFUSED.length).replace(/\s*\n\s*/g, ' ') : 'the route could not be verified');
+export const causeOf = (e) => (String(e.message).startsWith(REFUSED) ? e.message.slice(REFUSED.length).replace(/\s*\n\s*/g, ' ') : 'the route could not be verified');
 
 // monitor/pump-route.json in the primary checkout: { schema, alias, key, tasks, held }. A missing record is a first start.
 // tasks: claimed builds that wait for their start. held: runs with no recorded result as { run, task, since }, missing in

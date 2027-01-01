@@ -5,6 +5,10 @@ import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/
 import { STATE_DIRS, stateRel } from './names.mjs';
 import { run } from './util.mjs';
 
+// The workflow route of a run (DH-1073): origin, or the verified private remote. Its key is opaque, a hash of the alias
+// and the endpoint identity, so launch evidence binds the destination without holding a URL or a credential.
+export const runRoute = (project) => resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit);
+
 export function routeOf(project) {
   try {
     const config = workflowConfig(project, routeGit);

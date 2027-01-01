@@ -219,7 +219,7 @@ test('on a private route the hand-over and the release gate look for a pending r
 test('on a private route the pump waits until the activation is committed, as its successor requires', async () => {
   const before = { release: 'hornbook-0.12.394', builder: OLD, activatedBy: OLD };
   const active = { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW };
-  const dir = releasedElsewhere(before, before);
+  const dir = releasedElsewhere(before, { ...before, release: 'hornbook-0.12.390' });
   routed(dir);
   fs.writeFileSync(path.join(dir, '.hornbook', 'active.json'), JSON.stringify(active));
   let waiting;

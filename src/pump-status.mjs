@@ -164,8 +164,9 @@ export function observePump(project, actor, options = {}) {
       };
       // DH-1606: a hand-over keeps the lock and its status; the hand-over module ends both. A pump whose private route
       // stopped hands nothing over.
-      if (options.handOver && handoff && !options.route?.stopped()) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
-      return end({ phase: handoff ? 'handoff' : 'ended', endedReason: options.route?.stopped() ? options.route.endedReason() : handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
+      const stopped = options.route?.stopped();
+      if (options.handOver && handoff && !stopped) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
+      return end({ phase: handoff && !stopped ? 'handoff' : 'ended', endedReason: stopped ? options.route.endedReason() : handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
     };
   };
   // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump

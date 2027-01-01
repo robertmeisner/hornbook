@@ -5,10 +5,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { hbId, releaseOrder, thisHb } from './changes.mjs';
+import { activeDrift } from './host.mjs';
 import { printedArg, readActive } from './project.mjs';
 import { pumpLimitArgs } from './pump.mjs';
 import { probePump } from './pump-monitor.mjs';
+import { causeOf } from './pump-route.mjs';
 import { observePump, readPumpStatus } from './pump-status.mjs';
+import { runRoute } from './release-target.mjs';
 import { activatedAt, actorOriented, integrationBranch, orientation, pendingIntegrationRelease } from './session.mjs';
 import { ownCheckout } from './source-release.mjs';
 
@@ -31,8 +34,8 @@ export function parseSession(text) {
 
 // The readers the safety checks use, each replaceable by a test.
 const readersOf = (r = {}) => ({
-  readActive, own: ownCheckout, me: thisHb, orient: orientation, actorOriented, env: process.env,
-  pending: (project, release, me) => pendingIntegrationRelease(project, integrationBranch(project, r.env ?? process.env), release, me),
+  readActive, own: ownCheckout, me: thisHb, orient: orientation, actorOriented, env: process.env, route: runRoute,
+  pending: (project, release, me, route) => pendingIntegrationRelease(project, integrationBranch(project, r.env ?? process.env), release, me, route),
   ...r,
 });
 
@@ -49,20 +52,27 @@ function sessionRefusal(project, carried, active, me, r, actor) {
     : `the agent session ${sessionArg(carried)} that started this pump has not run hb start on ${active.release} with hb ${hb}`;
 }
 
-// Whether a successor would start: { unmet } naming the first condition that does not hold, or { active, me }.
+// Whether a successor would start: { unmet } naming the first condition that does not hold, or { active, me }. It asks
+// what the successor's own start asks (releaseGate, admitPump and hostRelease), at the same place, and nothing more.
 export function successorSafety(project, carried, readers, actor) {
   const r = readersOf(readers);
   let active;
   try { active = r.readActive(project); } catch (e) { return { unmet: `the active release cannot be read (${e.message.split('\n')[0]})` }; }
   if (!active?.release) return { unmet: 'the project has no readable active release' };
   const me = r.me();
-  let pending;
-  try { pending = r.pending(project, active.release, me); } catch (e) { return { unmet: `the integration branch's release cannot be read (${e.message.split('\n')[0]})` }; }
-  if (pending) return { unmet: `release ${pending.release} on ${pending.name} is not yet in this checkout, which is at ${active.release}` };
-  // In another project a newer shared hb is left to the successor's ordinary release gate.
-  if (r.own(project) && releaseOrder(me, active) !== 'same') {
-    return { unmet: `the active release ${active.release} was neither built nor activated by the hb on disk ${hbId(me)}` };
+  if (!me.fingerprint) return { unmet: 'the hb on disk cannot be read' }; // its checkout may be changing just now
+  let route;
+  try { route = r.route(project); } catch (e) { return { unmet: `the workflow route cannot be verified (${causeOf(e)})` }; }
+  const order = releaseOrder(me, active);
+  if (order === 'newer') {
+    let pending;
+    try { pending = r.pending(project, active.release, me, route); } catch (e) { return { unmet: `the integration branch's release cannot be read (${e.message.split('\n')[0]})` }; }
+    if (pending) return { unmet: `release ${pending.release} on ${pending.name} is not yet in this checkout, which is at ${active.release}` };
   }
+  // In another project the release gate lets a newer shared hb pass, and refuses an older one.
+  if (order !== 'same' && r.own(project)) return { unmet: `the active release ${active.release} was neither built nor activated by the hb on disk ${hbId(me)}` };
+  if (order === 'older') return { unmet: `the hb on disk ${hbId(me)} is older than the hb that built the active release ${active.release}` };
+  if (route.key && activeDrift(project)) return { unmet: `the activation of ${active.release} is not committed here, and ${route.alias} needs it committed; git status lists its files` };
   const refused = sessionRefusal(project, carried, active, me, r, actor);
   return refused ? { unmet: refused } : { active, me };
 }
@@ -137,7 +147,7 @@ async function handOver(project, args, held, {
   carried = null, say, spawn, platform, clock = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), probe = probePump, readStatus = readPumpStatus, ...readers
 } = {}) {
   const deadline = clock() + DEADLINE_MS;
-  const needs = (why) => say(`NEEDS COORDINATOR: ${why}. This pump does not try again. If hb monitor status shows no running pump, start it with: ${restartCommand(project, args, platform)}`);
+  const needs = (why) => say(`NEEDS COORDINATOR: ${why}. This pump does not try again. Start it again with this command, which starts nothing if a pump runs by then: ${restartCommand(project, args, platform)}`);
   let ended = false, said = null;
   try {
     for (;;) {

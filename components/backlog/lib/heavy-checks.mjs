@@ -1,7 +1,7 @@
 // Heavy checks share a bounded number of slots per machine and user (DH-636). The checks gate and the host integration
 // both read this file, so two copies are shipped byte-identical: components/workflows/.shared (gate.mjs) and
 // components/backlog/lib (src/integrate.mjs and its check supervisor). Node built-ins only.
-import { readPs } from './process-tree.mjs';
+import { laterProgram, readPs } from './process-tree.mjs';
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
@@ -137,10 +137,10 @@ export function identityGone(identity) {
 }
 
 // True only when no process group led by pid is left, or only ended members of it. On Windows there are no POSIX groups;
-// the process is the tree.
-export function groupGone(pid) {
+// the process is the tree, and `since`, the time of its record, tells it from a later program with its number.
+export function groupGone(pid, since) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (process.platform === 'win32') return !alive(pid);
+  if (process.platform === 'win32') return ended({ pid }, since);
   try { process.kill(-pid, 0); } catch (e) { return e.code === 'ESRCH'; }
   return process.platform === 'linux' && allEnded(pid);
 }
@@ -167,12 +167,14 @@ function allEnded(group) {
   return false;
 }
 
-// A release of this process's own slot may confirm the end by liveness alone when the platform gave no start time; a
-// slot that another contender reclaims must prove the full recorded identity is gone (identityGone above).
-const ended = (identity) => {
+// Whether a recorded process has ended, also when the platform gave no start time: then its number is free, or on Windows a
+// program has it that started after `since`, the time of the record (DH-3205).
+const ended = (identity, since) => {
   if (!identity || !Number.isInteger(identity.pid) || identity.pid <= 0) return false;
-  return Number.isFinite(identity.start) ? identityGone(identity) : !alive(identity.pid);
+  return Number.isFinite(identity.start) ? identityGone(identity) : !alive(identity.pid) || laterProgram(identity.pid, since);
 };
+// A slot file holds the time its holder came; its supervisor was written into it later, so the file's own time counts for it.
+const writtenAt = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return null; } };
 
 const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.isArray(meta) && (meta.version === 1 || (meta.version === 2 && typeof meta.custody === 'string' && /^[a-f0-9]{32}$/.test(meta.custody))) && meta.slot === slot
   && Number.isInteger(meta.pid) && meta.pid > 0 && (meta.start === null || Number.isFinite(meta.start))
@@ -270,7 +272,7 @@ function stateOf(file, slot, env) {
   }
   if (!complete(meta, slot)) return { state: 'unverifiable', why: 'incomplete metadata' };
   if (!(meta.version === 2 && meta.released === true)) {
-    if (meta.start === null) return alive(meta.pid) ? { state: 'held', meta } : withoutStart(file, meta);
+    if (meta.start === null) return ended(identityOf(meta), meta.at) ? withoutStart(file, meta) : { state: 'held', meta };
     if (!identityGone({ pid: meta.pid, start: meta.start })) return { state: 'held', meta };
   }
   const supervisor = meta.supervisor;
@@ -293,7 +295,7 @@ function stateOf(file, slot, env) {
 // (DH-2867): what it may have left running is one test too many at most, and an agent's shell often ends such a command.
 function withoutStart(file, meta) {
   const { supervisor } = meta;
-  if (process.platform === 'win32' && meta.version === 1 && (supervisor == null || !alive(supervisor.pid))) {
+  if (process.platform === 'win32' && meta.version === 1 && (supervisor == null || ended({ pid: supervisor.pid }, writtenAt(file)))) {
     if (supervisor != null && meta.kind === 'test-command') return { state: 'reclaimable', meta };
     try { if (Date.now() - fs.statSync(file).mtimeMs >= WAIT_LIMIT_MS) return { state: 'reclaimable', meta }; }
     catch (e) { if (e.code === 'ENOENT') return { state: 'free' }; }
@@ -358,8 +360,8 @@ function withGuard(marker, action, depth = 0) {
           remove(marker);
           return take();
         }
-        // Windows records no start time, so there a guard whose process is gone was left behind.
-        if (!(process.platform === 'win32' ? ended : identityGone)(previous)) return false;
+        // A guard on Windows holds no start time, so there its own time tells that it was left behind.
+        if (!(process.platform === 'win32' ? ended(previous, previous.at) : identityGone(previous))) return false;
         remove(marker);
         return take();
       } catch {
@@ -400,7 +402,7 @@ export function giveBackStopped(run, env = process.env) {
         return complete(meta, slot) && meta.version === 1 && meta.start === null && meta.run === run ? meta : null;
       } catch { return null; }
     };
-    const over = (meta) => ended(identityOf(meta)) && (meta.supervisor == null || ended(meta.supervisor));
+    const over = (meta) => ended(identityOf(meta), meta.at) && (meta.supervisor == null || ended(meta.supervisor, writtenAt(file)));
     let meta = mine();
     while (meta && !over(meta) && performance.now() < deadline) { sleepSync(POLL_MS); meta = mine(); }
     if (!meta || !over(meta)) continue;
@@ -459,7 +461,7 @@ function aheadOf(dir, mine, env, landing) {
     let record;
     try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
     if (!Number.isInteger(record?.pid) || record.pid <= 0) continue;
-    if (ended({ pid: record.pid, start: record.start })) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
+    if (ended(record, record.at)) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
     if (!landing && Number.isInteger(record.cap) && record.cap > 0 && (landings ??= landingsHeld(dir, env)).size >= record.cap) continue;
     ahead++;
     above = Math.max(above, Number.isInteger(record.limit) && record.limit > 0 ? record.limit : (machine ??= heavyCheckSettings({ ...env, HB_HEAVY_CHECKS: '' }).limit));
@@ -511,7 +513,7 @@ export function waitOf(run, env = process.env) {
     for (const name of names.filter((n) => ARRIVAL.test(n))) {
       let record;
       try { record = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { continue; }
-      if (record?.run === run && Number.isInteger(record.pid) && !ended(record) && !(first?.at <= record.at)) first = record;
+      if (record?.run === run && Number.isInteger(record.pid) && !ended(record, record.at) && !(first?.at <= record.at)) first = record;
     }
     if (!first) return null;
     const holders = [];
@@ -721,8 +723,8 @@ function idleHolder(waitedMs, fallback, log, heldBy) {
 
 // True once this run's supervisor and its process group are both confirmed gone. The wait is bounded: an unconfirmed
 // tree keeps the slot rather than freeing it while a check may still run.
-function treeStopped(supervisor, current, env) {
-  if (supervisor && (!ended(supervisor) || !groupGone(supervisor.pid))) return false;
+function treeStopped(supervisor, current, { file, env }) {
+  if (supervisor && (!ended(supervisor, writtenAt(file)) || !groupGone(supervisor.pid, writtenAt(file)))) return false;
   return current.version !== 2 || custodyState(current.custody, env).settled;
 }
 
@@ -738,10 +740,10 @@ function release(h, stillMine) {
   const supervisor = current.supervisor ?? null;
   if (supervisor || current.version === 2) {
     const deadline = performance.now() + h.stopWaitMs;
-    let stopped = treeStopped(supervisor, current, h.env);
+    let stopped = treeStopped(supervisor, current, h);
     while (!stopped && performance.now() < deadline) {
       sleepSync(Math.min(POLL_MS, Math.max(deadline - performance.now(), 1)));
-      stopped = treeStopped(supervisor, current, h.env);
+      stopped = treeStopped(supervisor, current, h);
     }
     if (!stopped) {
       let live = [], why = '';

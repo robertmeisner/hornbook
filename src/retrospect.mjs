@@ -7,10 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
+import { windowsStart } from '../components/backlog/lib/process-tree.mjs';
 import { creditsOf } from '../components/backlog/lib/provider-credits.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 import { statePath, currentWorkflow } from './names.mjs';
+
+export { windowsCreation, windowsStart } from '../components/backlog/lib/process-tree.mjs';
 
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'split', suggestions: 'keep' };
 export const MODES = ['off', 'blocked-only', 'always'];
@@ -320,32 +323,6 @@ export function groups(events) {
 const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-
-// Keep all seven fractional digits from .NET. Date only validates the calendar portion.
-export function windowsCreation(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(value) || value <= '1601-01-01T00:00:00.0000000Z') return false;
-  const ms = value.slice(0, 23) + 'Z';
-  return Number.isFinite(Date.parse(ms)) && new Date(ms).toISOString() === ms;
-}
-
-const runWindowsProbe = (shell, args, options) => spawnSync(shell, args, { ...options, windowsHide: true });
-const selfCreation = new WeakMap();
-export function windowsStart(pid, { systemRoot = process.env.SystemRoot, probe = runWindowsProbe, timeout = 30000 } = {}) {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || !/^[A-Za-z]:[\\/]/.test(systemRoot)) return null;
-  if (pid === process.pid && selfCreation.has(probe)) return selfCreation.get(probe);
-  if (!(timeout >= 1)) return null;
-  const cwd = path.win32.join(systemRoot, 'System32');
-  const shell = path.win32.join(cwd, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const script = `$ErrorActionPreference='Stop'; $p=[System.Diagnostics.Process]::GetProcessById(${pid}); [Console]::WriteLine(('{0} {1}' -f $p.Id,$p.StartTime.ToUniversalTime().ToString('o')))`;
-  const r = probe(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    cwd, encoding: 'utf8', windowsHide: true, timeout: Math.min(30000, Math.floor(timeout)),
-  });
-  if (r.error || r.signal || r.status !== 0 || r.stderr || typeof r.stdout !== 'string') return null;
-  const [, id, identity] = /^(\d+) (\S+)\r?\n?$/.exec(r.stdout) ?? [];
-  if (id !== String(pid) || !windowsCreation(identity)) return null;
-  if (pid === process.pid) selfCreation.set(probe, identity);
-  return identity;
-}
 
 // A process identity, or null when it cannot be read. Linux uses boot ID and kernel start ticks; other platforms retain
 // the previous start-time representation. A changed identity lets a reused PID be distinguished from its former holder.

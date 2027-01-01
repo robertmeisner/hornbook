@@ -55,6 +55,54 @@ export function readProcesses() {
   return table.size ? table : null;
 }
 
+// Keep all seven fractional digits from .NET. Date only validates the calendar portion.
+export function windowsCreation(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z$/.test(value) || value <= '1601-01-01T00:00:00.0000000Z') return false;
+  const ms = value.slice(0, 23) + 'Z';
+  return Number.isFinite(Date.parse(ms)) && new Date(ms).toISOString() === ms;
+}
+
+const runWindowsProbe = (shell, args, options) => spawnSync(shell, args, { ...options, windowsHide: true });
+const selfCreation = new WeakMap();
+export function windowsStart(pid, { systemRoot = process.env.SystemRoot, probe = runWindowsProbe, timeout = 30000 } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || !/^[A-Za-z]:[\\/]/.test(systemRoot)) return null;
+  if (pid === process.pid && selfCreation.has(probe)) return selfCreation.get(probe);
+  if (!(timeout >= 1)) return null;
+  const cwd = path.win32.join(systemRoot, 'System32');
+  const shell = path.win32.join(cwd, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `$ErrorActionPreference='Stop'; $p=[System.Diagnostics.Process]::GetProcessById(${pid}); [Console]::WriteLine(('{0} {1}' -f $p.Id,$p.StartTime.ToUniversalTime().ToString('o')))`;
+  const r = probe(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    cwd, encoding: 'utf8', windowsHide: true, timeout: Math.min(30000, Math.floor(timeout)),
+  });
+  if (r.error || r.signal || r.status !== 0 || r.stderr || typeof r.stdout !== 'string') return null;
+  const [, id, identity] = /^(\d+) (\S+)\r?\n?$/.exec(r.stdout) ?? [];
+  if (id !== String(pid) || !windowsCreation(identity)) return null;
+  if (pid === process.pid) selfCreation.set(probe, identity);
+  return identity;
+}
+
+// Windows gives the number of an ended program to a new one within seconds, and a process that answers a signal is then not
+// the one a record names. This module's reader of start times; a test puts its own in place.
+export const startTimes = { system: () => process.platform, read: (pid) => windowsStart(pid, { timeout: 10_000 }), now: () => performance.now(), kept: new Map() };
+// A record's time and a start come from the same clock but are not written at the same moment.
+const START_MARGIN_MS = 2000;
+// A start is a start of PowerShell away, so waiting asks for it once a minute and not at every look.
+const START_KEPT_MS = 60_000;
+
+// Whether `pid` now belongs to a program that started after `since`, the time (milliseconds or text) its record was written
+// (DH-3205). Only a yes proves something: a free number, a start or time that cannot be read and every other system answer no.
+// What is kept is the start, never the answer, because a newer record may name the same number.
+export function laterProgram(pid, since) {
+  const at = typeof since === 'string' ? Date.parse(since) : since;
+  if (startTimes.system() !== 'win32' || !Number.isFinite(at) || !Number.isInteger(pid) || pid <= 0) return false;
+  const { kept, now } = startTimes;
+  try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') { kept.delete(pid); return false; } }
+  const later = () => kept.get(pid)?.start > at + START_MARGIN_MS;
+  if (later()) return true;
+  if (!(now() - kept.get(pid)?.read < START_KEPT_MS)) kept.set(pid, { start: Date.parse(startTimes.read(pid)?.replace(/(\.\d{3})\d*Z$/, '$1Z')), read: now() });
+  return later();
+}
+
 // What `root` and the process group it leads have started outside that group, such as a test server started detached.
 // A process is signalled only while its number and start time are the ones an earlier read gave, so a freed number is
 // never taken for it; without a list nothing is signalled. send(signal) reads the list twice and signals at once: call it

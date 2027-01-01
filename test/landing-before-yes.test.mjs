@@ -124,8 +124,9 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
       // As the landing step: an ordinary landing of the pump that holds a yes taken back pushes nothing.
       const back = w.rows.filter((r) => ids.includes(r.id) && r.landYesTakenBack?.commit === r.reviewedHead);
       if (back.length && w.lane.preparedBy === 'pump' && !w.lane.beforeYes) {
+        const why = new Error(`the yes was taken back for ${back.map((r) => `${r.id} (${r.landYesTakenBack.reason})`).join(', ')}; nothing is pushed`);
         w.refused?.();
-        throw new Error(`the yes was taken back for ${back.map((r) => `${r.id} (${r.landYesTakenBack.reason})`).join(', ')}; nothing is pushed`);
+        throw why;
       }
       w.landed.push(ids);
       w.rows = w.rows.filter((r) => !ids.includes(r.id));
@@ -142,7 +143,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     start: (workflow, id) => { w.started.push(`${workflow} ${id}`); return { run: `run-${w.started.length}` }; },
     laneAsync: async (sub) => { w.started.push(`lane ${sub}`); return { ok: true, results: [], lines: [] }; },
     verifying: () => w.rows.filter((r) => r.stage === 'VERIFY'),
-    landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY'), unfinished: [...w.rows, ...w.open] }),
+    // Each read gives rows of its own, as the real one.
+    landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY').map((r) => ({ ...r })), unfinished: [...w.rows, ...w.open] }),
     // As closedLaneConflicts and openLaneConflicts read them: a dropped lane that held a task gives none.
     conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
     landings: () => w.closed, landAfterYes: () => true, activeRelease: () => w.release,
@@ -764,23 +766,22 @@ test('a yes taken back stops the push of an ordinary pump landing until it is gi
   assert.equal(checksRun(p), spent);
 
   // DH-3170: the same with a pump, without pump.landAfterYes: the second task lands, then the first after its new yes.
-  const q = fixture();
-  process.env.FAKE_CHECK_PASS = '1';
-  try {
-    const w = onReal(projectIo(q.project, COORD), { landAfterYes: false });
-    yes(q, 'DH-1', 'DH-2');
-    assert.equal(lanePrep(q.project, ['DH-1', 'DH-2'], { byPump: true }).ok, true);
-    const said = [takeBack(q.project, 'DH-1').trim()];
-    assert.equal(laneCheck(q.project).ok, true);
-    said.push(laneStatus(q.project).lines.at(-1));
-    const holds = (id) => git(q.remote, 'ls-tree', '-r', '--name-only', 'main').split('\n').includes(`src/${id.toLowerCase()}/${id}.txt`);
-    await w.cycle(0);
-    assert.deepEqual([holds('DH-1'), holds('DH-2'), laneStatus(q.project).lane], [false, true, null], text(w));
-    yes(q, 'DH-1');
-    await w.cycle(1);
-    assert.deepEqual([holds('DH-1'), laneStatus(q.project).lane], [true, null], text(w));
-    for (const line of [...said, ...w.lines]) t.diagnostic(line);
-  } finally { delete process.env.FAKE_CHECK_PASS; }
+  const q = oneTask({ second: true, hostCheck: 'node -e 0' });
+  useArchon(q);
+  const w = onReal(projectIo(q.project, COORD), { landAfterYes: false });
+  yes(q, 'DH-1', 'DH-2');
+  const heads = ['DH-1', 'DH-2'].map((id) => headOf(q, id));
+  const landed = () => heads.map((sha) => git(q.remote, 'branch', '--list', 'main', '--contains', sha) !== '');
+  assert.equal(lanePrep(q.project, ['DH-1', 'DH-2'], { byPump: true }).ok, true);
+  const said = [takeBack(q.project, 'DH-1').trim()];
+  assert.equal(laneCheck(q.project).ok, true);
+  said.push(laneStatus(q.project).lines.at(-1));
+  await w.cycle(0);
+  assert.deepEqual([landed(), laneStatus(q.project).lane], [[false, true], null], text(w));
+  yes(q, 'DH-1');
+  await w.cycle(1);
+  assert.deepEqual([landed(), laneStatus(q.project).lane], [[true, true], null], text(w));
+  for (const line of [...said, ...w.lines]) t.diagnostic(line);
 });
 
 test('a lane prepared by hand lands although a yes was taken back, and the answer says so', () => {

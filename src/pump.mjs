@@ -10,6 +10,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
+import { ordinaryPumpLane } from '../components/backlog/lib/pump-landing.mjs';
 import { LANE, closeTasks, earlyStep, earlyTasks, gatherWait, landingTasks, stopReason, unreadTasks, waitLine, yesCommand, yesMissing } from './pump-gather.mjs';
 import { runStep } from './run-step.mjs';
 import { groomUnwanted } from './groom-wanted.mjs';
@@ -1819,9 +1820,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
           continue;
         }
         agreed.set(id, row.reviewedHead);
+      } else if (row.reviewedHead && row.landYesTakenBack?.commit === row.reviewedHead) {
+        // DH-3170: without the setting a task needs no yes, but one that was taken back says that it is not to land now.
+        needOnce([id], `land:back:${id}:${row.reviewedHead}:${row.landYesTakenBack.at}`, `the yes to landing ${id} was taken back (${row.landYesTakenBack.reason}); this pump leaves it out and lands the other tasks, until you give the yes again: ${yesCommand([row])}`, { kind: 'land-yes' });
+        continue;
       }
       set.push(id);
-      requests.settle(['land:tool:', 'land:carries:', 'land:left:', 'land:failed:'], { task: id });
+      requests.settle(['land:tool:', 'land:carries:', 'land:left:', 'land:failed:', 'land:back:'], { task: id });
       ready.push({ id, at: needsYes ? row.landYes.at : row.stageSince });
     }
     // DH-2970: the wait that lets a task about to be ready share this landing, or null to land now. Landing records that
@@ -1896,14 +1901,28 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       lane = await io.lane('status');
       ({ verifying, unfinished } = landingTasksNow());
     } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
-    const drop = async (what) => {
-      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop')); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; ${early ? 'this pump tries again in its next cycles' : 'this pump leaves the lane to you'}`); return false; }
+    const drop = async (what, retried = early) => {
+      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop')); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; ${retried ? 'this pump tries again in its next cycles' : 'this pump leaves the lane to you'}`); return false; }
+      return true;
+    };
+    // DH-3170: the rows of the tasks of `l` whose yes to the commit it holds was taken back, and the end of an ordinary lane of
+    // the pump that holds one: it cannot land, so it is dropped, again each cycle until that works, and the others go on.
+    const takenBackIn = (l, rows) => stepsOf(l).map((s) => rows.find((r) => r.id === s.task && r.landYesTakenBack?.commit === s.reviewedHead)).filter(Boolean);
+    const dropTakenBack = async (l, back) => {
+      const what = `the landing of ${laneTasks(l).join(' ')} cannot go on, because the yes was taken back for ${back.map((r) => `${r.id} (${r.landYesTakenBack.reason})`).join(', ')}`;
+      if (!(await drop(what, true))) return false;
+      say(`${what}; this pump dropped it before anything was pushed and prepares the other tasks again`);
       return true;
     };
     // DH-1973: a lane this pump prepared whose check died with its process (a restart) before anything was pushed is
     // dropped, once, and the tasks at VERIFY are prepared again; every other open lane is left as it is. An early one, whose
     // check the pump may have stopped itself, is dropped again each cycle until that works (DH-2999).
     let early = !!lane?.lane && !!lane.beforeYes && !lane.pushed && !lane.partial && !lane.recorded;
+    const back = lane?.lane && ordinaryPumpLane(lane) && ['passed', 'failed', 'interrupted'].includes(lane.checks) ? takenBackIn(lane, verifying) : [];
+    if (back.length) {
+      if (!(await dropTakenBack(lane, back))) return;
+      lane = null;
+    }
     if (lane?.lane && lane.preparedBy === 'pump' && !lane.pushed && lane.checks === 'interrupted' && memo.stoppedCheck !== lane.lane) {
       const what = `the check of lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) was interrupted before anything was pushed`;
       if ((!early && !once(`land:interrupted:${lane.lane}`)) || !(await drop(what))) return;
@@ -2146,8 +2165,20 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     if (!early && !(await checked(prep))) return;
     const refused = (e) => needOnce([...ids], `land:land:${e.message}`, `hb lane land of ${ids.join(' ')} was refused after the checks passed: ${quote(e)}; hb lane status prints the next step`);
+    // DH-3170: why an ordinary landing was refused is read from the tasks as they are now, never from the words of the refusal.
+    const rowsNow = () => { try { return landingTasksNow().verifying; } catch { return verifying; } };
+    const yeses = (rows) => ids.map((id) => rows.find((r) => r.id === id)?.landYes?.at).join(' ');
+    const land = async () => {
+      try { return await io.lane('land'); } catch (e) {
+        const rows = rowsNow();
+        if (early || takenBackIn(rebuilt ?? prep, rows).length || yeses(rows) === yeses(verifying)) throw e;
+        return io.lane('land'); // a yes was given again just as the landing was refused: the checked lane lands
+      }
+    };
     let landed, rebuilt;
-    try { landed = await io.lane('land'); } catch (e) {
+    try { landed = await land(); } catch (e) {
+      const back = early ? [] : takenBackIn(prep, rowsNow());
+      if (back.length) return dropTakenBack(prep, back);
       if (!MOVED_ORIGIN.test(e.message)) { refused(e); return; }
       // A refresh that has just rebuilt nothing would do so again; the next cycle looks afresh.
       if (early && same) { refused(e); return; }
@@ -2156,7 +2187,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       try { rebuilt = await io.lane('refresh'); } catch (r) { needOnce([...ids], `land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${quote(e)}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
       say(`the integration branch moved after the lane of ${ids.join(' ')} started; hb lane refresh rebuilt the lane on it and the checks run again`);
       if (!(await stillAgreed(rebuilt)) || !(await checked(rebuilt))) return;
-      try { landed = await io.lane('land'); } catch (again) { refused(again); return; }
+      try { landed = await land(); } catch (again) {
+        const back = takenBackIn(rebuilt, rowsNow());
+        if (back.length) return dropTakenBack(rebuilt, back);
+        refused(again);
+        return;
+      }
     }
     if (landed.ok === false) { needOnce([...ids], `land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);

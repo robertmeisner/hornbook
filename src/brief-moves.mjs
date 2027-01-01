@@ -6,6 +6,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { currentWorkflow } from './names.mjs';
 import { signInCommand } from './sign-in.mjs';
+import { yesCommand } from './pump-gather.mjs';
 import { pluginListTimedOut, refusalCheckout } from './workflow-plugins.mjs';
 
 const MAX = 3;
@@ -48,10 +49,11 @@ function landingStop(size, manifest, requests) {
 // before the landing by hand, or that a running pump lands it. The facts beside `read` and `as` are pumpFacts' (brief.mjs).
 // `yes` is the manifest's pump.landAfterYes; with a value the pump refuses it lands nothing. A task named by an open request
 // of the pump is held, unless it only waits for the yes or for a dependency; one whose landing the pump leaves to its own
-// coordinator keeps the landing by hand. With no pump, a lane that already holds a task goes on with its own next step
-// (DH-3147). Every other step, state and a private route keep their lines.
+// coordinator keeps the landing by hand. Without that setting the pump still leaves out a task whose yes was taken back
+// (DH-3170): `verifying` reads the rows of the tasks at VERIFY. With no pump, a lane that already holds a task goes on with
+// its own next step (DH-3147). Every other step, state and a private route keep their lines.
 export const LAND_NOW = 'for a task that has to land now:';
-export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, privateRoute, as }) {
+export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, verifying = () => [], privateRoute, as }) {
   const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(lines[0])?.[1].trim().split(' ');
   if (!ids || privateRoute) return lines;
   const state = read?.pump?.state;
@@ -67,11 +69,14 @@ export function pumpFirst(lines, { read, yes = false, size, manifest, requests =
   if (stop) return [`the pump lands nothing now: ${stop}`];
   const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
   const asked = new Set(requests.filter((r) => !/^(?:land:yes|ready-wait):/.test(r.key)).flatMap((r) => r.tasks));
-  const held = ids.filter((id) => asked.has(id)), free = ids.filter((id) => !asked.has(id));
+  const held = ids.filter((id) => asked.has(id)), unasked = ids.filter((id) => !asked.has(id));
+  const back = yes || !unasked.length ? [] : verifying().filter((t) => unasked.includes(t.id) && t.reviewedHead && t.landYesTakenBack?.commit === t.reviewedHead);
+  const free = unasked.filter((id) => !back.some((t) => t.id === id));
   return [[
     ...(held.length ? [`the pump waits for a repair or a decision before it lands ${named(held)}; ${SHOWN}`] : []),
+    ...(back.length ? [`the yes to landing ${named(back.map((t) => t.id))} was taken back, so the pump leaves ${back.length > 1 ? 'them' : 'it'} out until that is given again: ${yesCommand(back)}`] : []),
     ...(free.length ? [`the pump lands ${named(free)}${yes ? " after the coordinator's yes; hb brief lists each reviewed commit that still waits for one" : ''}`] : []),
-    ...(held.length || yes ? [] : ['nothing to do by hand']),
+    ...(held.length || back.length || yes ? [] : ['nothing to do by hand']),
   ].join('; ')];
 }
 

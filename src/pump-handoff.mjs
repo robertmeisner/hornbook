@@ -1,12 +1,19 @@
-// DH-1606: a continuous pump's hand-over. On a release or hb change the pump keeps its lock and waits until its
-// successor would pass the CLI's own gates, then writes its last status, releases the lock and starts one successor
-// that refuses a mismatched release, hb or session before it takes the lock. It only reads orientation; it never marks.
+// DH-1606: the hand-over of every pump, with a cycle limit or without (DH-3195). On a release or hb change the pump
+// keeps its lock and waits until its successor would pass the CLI's own gates, then writes its last status, releases the
+// lock and starts one successor that refuses a mismatched release, hb or session before it takes the lock. It only reads
+// orientation; it never marks.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { hbId, releaseOrder, thisHb } from './changes.mjs';
-import { readActive } from './project.mjs';
+import { printedArg, readActive } from './project.mjs';
+import { pumpLimitArgs } from './pump.mjs';
 import { probePump } from './pump-monitor.mjs';
-import { readPumpStatus } from './pump-status.mjs';
+import { observePump, readPumpStatus } from './pump-status.mjs';
 import { activatedAt, actorOriented, integrationBranch, orientation, pendingIntegrationRelease } from './session.mjs';
 import { ownCheckout } from './source-release.mjs';
+
+// A pump's line on its terminal or in its log.
+export const sayTimed = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`);
 
 export const CHECK_MS = 15000;
 export const DEADLINE_MS = 60 * 60000;
@@ -74,24 +81,48 @@ export function fenceSuccessor(project, { expectRelease, expectHb, carried, acto
   if (refused) throw new Error(`${refused}; no pump started`);
 }
 
+// The options a pump goes on with: its own, and the cycles left, or --continuous for a pump with no limit.
+const goOnArgs = (project, { actor, builds, grooms, total, economy, profile, cycles, land, lane }) => ['pump', '--as', actor, ...pumpLimitArgs({ builds, grooms, economy }),
+  ...(Number.isFinite(cycles) ? ['--cycles', String(cycles)] : ['--continuous']),
+  ...(total === undefined ? [] : ['--total', String(total)]), ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project];
+
+// The command with which a person starts this pump again.
+const restartCommand = (project, args, platform) => ['hb', ...goOnArgs(project, args), '--detach'].map((arg) => printedArg(arg, platform)).join(' ');
+
+// Starts `hb pump` on the hb now on disk, with what it must find there, and answers the child once it runs; a start that
+// fails is thrown. Its words go where this pump's go. On Windows a child ends with its parent unless it is detached; on
+// other systems it stays in this process group, so that one Ctrl+C still ends it.
+export async function startSuccessor(project, { expectRelease, expectHb, carried, ...args }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true }), platform = process.platform) {
+  const child = start(process.execPath, [process.argv[1], ...goOnArgs(project, args),
+    ...(expectRelease === undefined ? [] : ['--expect-release', expectRelease]), ...(expectHb === undefined ? [] : ['--expect-hb', expectHb]),
+    ...(sessionArg(carried) ? ['--carry-session', sessionArg(carried)] : [])], { stdio: 'inherit', ...(platform === 'win32' && { detached: true }) });
+  await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
+  child.unref();
+  return child;
+}
+
 // DH-1607: after the release and the one spawn, whether the spawned child took over: one line, printed and never written,
 // since the status file now belongs to whoever holds the lock. Proof (DH-2204) is the lock answering with the child's pid
 // or the status naming the child's pid, whatever its release or phase: only the lock holder writes the status, and the
-// child's fence refused a wrong release before its lock, so a child too busy to answer the probe still counts. The
-// child's exit, another pid answering the lock or TAKEOVER_MS end it.
-async function takeover(project, child, { say, clock, sleep, probe, readStatus }) {
+// child's fence refused a wrong release before its lock, so a child too busy to answer the probe still counts, and so
+// does one that took over and has already ended well, as a pump with one cycle left may. The child's exit, another pid
+// answering the lock or TAKEOVER_MS end it.
+async function takeover(project, child, { say, needs, clock, sleep, probe, readStatus }) {
   const deadline = clock() + TAKEOVER_MS;
   const pid = child.pid;
   let exited = child.exitCode ?? child.signalCode ?? null;
   child.once?.('exit', (code, signal) => { exited = code ?? signal; });
-  const needs = (why) => say(`NEEDS COORDINATOR: ${why}; this pump does not try again, so check hb monitor and start hb pump --continuous if no pump runs`);
   for (;;) {
-    if (exited !== null) return needs(`the successor pump ${pid} exited (exit code ${exited}) before it took over`);
+    // Read first: what the lock and the status say below is then no older than the exit.
+    const ended = exited;
+    const how = ended !== null && `exited (${typeof ended === 'number' ? 'exit code' : 'signal'} ${ended})`;
     const holder = await probe(project);
+    const took = holder?.pid === pid || readStatus(project)?.pid === pid;
     if (holder && !(holder instanceof Error) && holder.pid !== null && holder.pid !== pid) {
-      return needs(`pump ${holder.pid} holds the project's pump lock, not the successor pump ${pid} this pump started`);
+      return needs(`pump ${holder.pid} holds the project's pump lock, not the successor pump ${pid} this pump started${how ? `, which ${how}` : ''}`);
     }
-    if (holder?.pid === pid || readStatus(project)?.pid === pid) return say(`handed over to pump ${pid}`);
+    if (took && !ended) return say(`handed over to pump ${pid}`);
+    if (how) return needs(`the successor pump ${pid} ${how} ${took ? 'right after' : 'before'} it took over`);
     if (clock() >= deadline) return needs(`the successor pump ${pid} did not take over within ${TAKEOVER_MS / 60000} minutes`);
     await sleep(TAKEOVER_CHECK_MS);
   }
@@ -99,13 +130,14 @@ async function takeover(project, child, { say, clock, sleep, probe, readStatus }
 
 // The hand-over. held: { write, end } from observePump, with the lock still held; spawn(args) starts the successor and
 // answers its child process. Waits, rechecking every CHECK_MS, until the successor is safe or DEADLINE_MS has passed, and
-// ends the status either way before the lock's release: `handoff` and one successor, or `handoff-refused`, one NEEDS
-// COORDINATOR line and none. After a spawn it checks the takeover (probe and readStatus replace the lock probe and status
-// reader for tests).
-export async function handOver(project, args, held, {
-  carried = null, say, spawn, clock = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), probe = probePump, readStatus = readPumpStatus, ...readers
+// ends the status either way before the lock's release: `handoff` and one successor, or `handoff-refused` and none. After
+// a spawn it checks the takeover (probe and readStatus replace the lock probe and status reader for tests). Each way to
+// end without a successor says one NEEDS COORDINATOR line with the reason and the command that starts this pump again.
+async function handOver(project, args, held, {
+  carried = null, say, spawn, platform, clock = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), probe = probePump, readStatus = readPumpStatus, ...readers
 } = {}) {
   const deadline = clock() + DEADLINE_MS;
+  const needs = (why) => say(`NEEDS COORDINATOR: ${why}. This pump does not try again. If hb monitor status shows no running pump, start it with: ${restartCommand(project, args, platform)}`);
   let ended = false, said = null;
   try {
     for (;;) {
@@ -114,15 +146,14 @@ export async function handOver(project, args, held, {
         const expect = { expectRelease: safe.active.release, expectHb: safe.me.fingerprint };
         ended = true;
         await held.end({ phase: 'handoff', endedReason: 'handoff', unmet: null, ...expect });
-        const child = await spawn({ ...args, ...expect, carried });
-        await takeover(project, child, { say, clock, sleep, probe, readStatus });
-        return;
+        let child;
+        try { child = await spawn({ ...args, ...expect, carried }); } catch (e) { return needs(`the successor pump could not be started (${e.message})`); }
+        return await takeover(project, child, { say, needs, clock, sleep, probe, readStatus });
       }
       if (clock() >= deadline) {
         ended = true;
         await held.end({ phase: 'ended', endedReason: 'handoff-refused', unmet: safe.unmet });
-        say(`NEEDS COORDINATOR: the continuous pump ended without a successor after ${DEADLINE_MS / 60000} minutes: ${safe.unmet}; start hb pump --continuous again once that is resolved`);
-        return;
+        return needs(`the pump ended without a successor after ${DEADLINE_MS / 60000} minutes: ${safe.unmet}`);
       }
       if (safe.unmet !== said) {
         said = safe.unmet;
@@ -134,4 +165,17 @@ export async function handOver(project, args, held, {
   } finally {
     if (!ended) await held.end({ phase: 'ended', endedReason: 'error' });
   }
+}
+
+// Runs observePump with this hand-over. Same options as observePump, less handOver; start and platform: the successor's
+// spawn and system; handoff: the hand-over's clock, sleep and readers, for tests.
+export const observeHandingOver = (project, actor, { start, platform, carried = null, handoff, ...options }, say) => observePump(project, actor, {
+  ...options, handOver: (args, held) => handOver(project, args, held, { ...handoff, carried, say, platform, spawn: (a) => startSuccessor(project, a, start, platform) }),
+});
+
+// hb pump with a cycle limit. Same arguments and result as observePump; expectRelease and expectHb: what a successor
+// must find before it takes the lock. It carries no agent session, so it waits for no hb start (DH-3195).
+export async function limitedPump(project, actor, { say = sayTimed, expectRelease, expectHb, ...options } = {}) {
+  fenceSuccessor(project, { expectRelease, expectHb, actor }, options.handoff);
+  return observeHandingOver(project, actor, { ...options, say }, say);
 }

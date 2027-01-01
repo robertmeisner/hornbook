@@ -1,5 +1,6 @@
-// DH-1606: on a release or hb change a continuous pump keeps its lock until its successor is safe, writes its last
-// status before the release, and starts one successor that refuses a mismatched release or hb before its lock. The pump
+// DH-1606: on a release or hb change a pump keeps its lock until its successor is safe, writes its last status before
+// the release, and starts one successor that refuses a mismatched release or hb before its lock; DH-3195: a pump with a
+// cycle limit too. The pump
 // runs with fake io, lock, drift, clock, sleep and spawn; the active release, pending release and hb on disk are fixtures.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { continuousPump } from '../src/pump-continuous.mjs';
-import { CHECK_MS, DEADLINE_MS } from '../src/pump-handoff.mjs';
+import { CHECK_MS, DEADLINE_MS, limitedPump } from '../src/pump-handoff.mjs';
+import { printedArg } from '../src/project.mjs';
 import { projectKey } from '../src/session.mjs';
 import { hbId } from '../src/changes.mjs';
 import { git, storeDir } from '../src/util.mjs';
@@ -48,7 +50,7 @@ const fakeIo = () => ({
 // A pump whose hb code changes on its third drift read (and whose active release then becomes `moved`), with a fake
 // lock, spawn and clock. `each` runs on every
 // hand-over check's wait, after the injected clock has moved 15 seconds.
-function fixture(dir, { active, moved, pending = () => null, own = () => true, env = {}, carried, each = () => {}, expect = {} } = {}) {
+function fixture(dir, { active, moved, pending = () => null, own = () => true, env = {}, carried, each = () => {}, expect = {}, limited = false } = {}) {
   const f = { lines: [], started: [], sleeps: 0, released: 0, lockCalls: 0, statusAtRelease: null, active, t: 0 };
   let drifts = 0;
   const start = (cmd, argv, opts) => {
@@ -65,8 +67,8 @@ function fixture(dir, { active, moved, pending = () => null, own = () => true, e
     f.lockCalls += 1;
     return async () => { f.released += 1; f.statusAtRelease = read(dir); };
   };
-  f.run = () => continuousPump(dir, ACTOR, {
-    io: fakeIo(), builds: 1, grooms: 0, env: {}, lock, start, say: (l) => f.lines.push(l), sleep: async () => {},
+  f.run = () => (limited ? limitedPump : continuousPump)(dir, ACTOR, {
+    ...(limited && { cycles: 5 }), io: fakeIo(), builds: 1, grooms: 0, env: {}, lock, start, say: (l) => f.lines.push(l), sleep: async () => {},
     drift: () => {
       if (drifts++ === 2 && moved) f.active = moved;
       return { release: 'hornbook-0.12.395', fingerprint: drifts <= 2 ? OLD.fingerprint : NEW.fingerprint };
@@ -84,15 +86,18 @@ function fixture(dir, { active, moved, pending = () => null, own = () => true, e
 }
 
 const tail = (f) => f.started[0].argv.slice(1);
-const base = (dir) => ['pump', '--as', ACTOR, '--builds', '1', '--grooms', '0', '--continuous', '--project', dir];
+// The kinds of pump, and the options each goes on with: the limited one runs 5 cycles and is in its third.
+const KINDS = [['a continuous pump', false, ['--continuous']], ['a limited pump', true, ['--cycles', '3']]];
+const base = (dir, left = ['--continuous']) => ['pump', '--as', ACTOR, '--builds', '1', '--grooms', '0', ...left, '--project', dir];
 
-test('in hb\'s own checkout the pump keeps its lock while the release is not the hb on disk, then hands over once', async () => {
+for (const [kind, limited, left] of KINDS) test(`in hb's own checkout ${kind} keeps its lock while the release is not the hb on disk, says why, then hands over once`, async () => {
   const dir = repo();
   let waiting;
   const f = fixture(dir, {
+    limited,
     active: { release: 'hornbook-0.12.395', builder: OLD, activatedBy: OLD },
     each: (x) => {
-      if (x.sleeps === 2) waiting = { status: read(dir), released: x.released, started: x.started.length };
+      if (x.sleeps === 2) waiting = { status: read(dir), released: x.released, started: x.started.length, lines: x.lines.filter((l) => l.startsWith('the pump waits to hand over until ')) };
       if (x.sleeps === 3) x.active = { release: 'hornbook-0.12.396', builder: NEW, activatedBy: NEW };
     },
   });
@@ -101,10 +106,12 @@ test('in hb\'s own checkout the pump keeps its lock while the release is not the
   assert.equal(waiting.started, 0);
   assert.equal(waiting.status.phase, 'handoff-waiting');
   assert.match(waiting.status.unmet, /0\.12\.395/);
+  assert.equal(waiting.lines.length, 1);
+  assert.match(waiting.lines[0], /the active release hornbook-0\.12\.395 was neither built nor activated by the hb on disk/);
   assert.equal(waiting.status.deadline, new Date(60 * 60000).toISOString());
   assert.equal(f.sleeps, 3);
   assert.equal(f.started.length, 1);
-  assert.deepEqual(tail(f), [...base(dir), '--expect-release', 'hornbook-0.12.396', '--expect-hb', NEW.fingerprint]);
+  assert.deepEqual(tail(f), [...base(dir, left), '--expect-release', 'hornbook-0.12.396', '--expect-hb', NEW.fingerprint]);
   assert.equal(f.released, 1);
   assert.equal(f.statusAtRelease.phase, 'handoff');
   assert.equal(f.statusAtRelease.expectRelease, 'hornbook-0.12.396');
@@ -153,9 +160,10 @@ test('the carried agent session must be oriented on the new release, and the pum
   assert.deepEqual(fs.readFileSync(file), bytes[2]);
 });
 
-test('a release left pending until the 60-minute deadline ends the pump with handoff-refused before the release', async () => {
+for (const [kind, limited, left] of KINDS) test(`a release left pending until the 60-minute deadline ends ${kind} with handoff-refused before the release`, async () => {
   const dir = repo();
   const f = fixture(dir, {
+    limited,
     active: { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW },
     pending: () => ({ release: 'hornbook-0.12.397', name: 'origin/main' }),
   });
@@ -171,6 +179,7 @@ test('a release left pending until the 60-minute deadline ends the pump with han
   const needs = f.lines.filter((l) => l.startsWith('NEEDS COORDINATOR:'));
   assert.equal(needs.length, 1, f.lines.join('\n'));
   assert.match(needs[0], /hornbook-0\.12\.397/);
+  assert.ok(needs[0].endsWith(`start it with: hb ${[...base(dir, left), '--detach'].map((a) => printedArg(a)).join(' ')}`), needs[0]);
   assert.deepEqual(f.started, []);
 });
 

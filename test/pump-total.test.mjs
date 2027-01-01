@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchingTasks, pumpCycle, reexecPump } from '../src/pump.mjs';
-import { reexecContinuous } from '../src/pump-continuous.mjs';
+import { launchingTasks, pumpCycle } from '../src/pump.mjs';
+import { startSuccessor } from '../src/pump-handoff.mjs';
 import { statePath } from '../src/names.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -154,7 +154,7 @@ test('the total option', async () => {
   } finally { removeFolder(project); }
   const argv = [];
   const spawn = (cmd, a) => { argv.push(a); return child(); };
-  await reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, total: 1, cycles: 2 }, spawn);
-  await reexecContinuous('/p', { actor: ACTOR, builds: 1, grooms: 1, total: 1 }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 1, grooms: 1, total: 1, cycles: 2 }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 1, grooms: 1, total: 1 }, spawn);
   for (const a of argv) assert.deepEqual(a.slice(a.indexOf('--total'), a.indexOf('--total') + 2), ['--total', '1']);
 });

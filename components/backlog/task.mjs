@@ -1170,9 +1170,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        with the task, stage, ledger commit and matching held paths. Neither form reserves files or authorizes edits.
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
-  evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
+  evidence <id>... --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
                                        keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
-                                       1 MiB a call; no credential, absolute path or e-mail address) and print each reference
+                                       1 MiB a call; no credential, absolute path or e-mail address) and print each reference;
+                                       with several tasks named, each keeps the same files in one write, or none does:
                                        evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
                                        evidence is text only: hb deliverables protect keeps a picture
   groom [<id>] | who | history [<id> | --task <id>] [--actor A] | verify
@@ -1395,7 +1396,7 @@ const EXAMPLES = {
   lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
   'path-ownership': 'hb task path-ownership APP-3 art/a.csv book/p.txt --prospective --json',
   findings: 'hb task findings APP-3 --subject task --json',
-  evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel)',
+  evidence: 'hb task evidence APP-3 --file rerun.log --as claude:coordinator (then cite evidence/APP-3/<sha256> in --channel); for several tasks: hb task evidence APP-3 APP-4 --file rerun.log --as claude:coordinator',
 };
 
 // The usage lines of one command (its line and the indented lines under it) with its example; null when HELP has none.

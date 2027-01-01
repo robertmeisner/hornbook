@@ -7,7 +7,7 @@ description: This project uses Hornbook (hb), and work goes through hb and the i
 
 ## Working in this project
 
-Load this skill before you start work and after a refusal or blocked run. After an update or lost context, `hb start --as <you>` shows your role and next step.
+Load this skill before you start work. After an update or lost context, `hb start --as <you>` shows your role and next step.
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
@@ -38,32 +38,32 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 - Never edit generated paths: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/hornbook`, or the project state folder and lock (normally `.hornbook/` and `hornbook.lock.json`).
 - Work by hand only in an emergency the harness cannot handle (a refusal the task must fix, a missing workflow, an outage), after `hb task lesson <text> --task <id> --as <you>` records the block.
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give the person theirs.
-- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants, selected on fresh `hb run`/`deliver`/`pump` by `--profile`. See `guide.md`. After editing: `hb build --bump patch`, `hb apply`.
+- Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants, selected on fresh `hb run`/`deliver`/`pump` by `--profile`. See `hb guide models`. After editing: `hb build --bump patch`, `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes one the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (`hb task reopen` brings it back).
-- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for stages and backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
+- Skills: load the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for stages and backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
 - `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
 ## Improving the harness
 
 **Local route.** Change components, workflows, skills or `hornbook.json` policy through a task. Run `hb upgrade --bump patch`. If a locked upgrade reports upToDate for a builder-only change, run `hb build --bump patch`, then `hb validate` and `hb install` on the path it prints. If staged, `hb activate <release-id>`; then `hb doctor` and a short workflow run.
 
-**Extending.** Through a task, add your own skill, plugin, check or token-saving component (`hb component add <id> <kind> --local <path>`, `hb component enable <id>`, `checks`), or build on a domain harness with `extends`, then `hb upgrade`. Never change shipped workflows: add your own and propose changes upstream. A base moves only on purpose: `hb outdated` shows a newer tag, `hb update` re-pins bases, range and unpinned git components, `hb upgrade --locked` takes exactly those reviewed pins; plain `hb upgrade` resolves again and may take a newer tag. `hb rollback` reactivates the previous release; the new pin stays for the next upgrade. See "Making it yours" and "Building a domain harness" in `guide.md`.
+**Extending.** Through a task, add your own skill, plugin, check or token-saving component (`hb component add <id> <kind> --local <path>`, `hb component enable <id>`, `checks`), or build on a domain harness with `extends`, then `hb upgrade`. Never change shipped workflows: add your own and propose changes upstream. A base moves only on purpose: `hb outdated` shows a newer tag, `hb update` re-pins bases, range and unpinned git components, `hb upgrade --locked` takes exactly those reviewed pins; plain `hb upgrade` resolves again and may take a newer tag. `hb rollback` reactivates the previous release; the new pin stays for the next upgrade. See `hb guide customising`.
 
-**Upstream route.** Report what happened, builder version, `release.json` fingerprint and revision, release and run id, receipts, root cause and minimal reproduction. If you cannot open the public repository (e.g. not published yet), stop at the report. Otherwise file a small issue or pull request following its `CONTRIBUTING` file. Omit project workarounds. Show the project's owner the exact text and patch before anything is published, and get approval first. Log temporary workarounds; remove them once fixed.
+**Upstream route.** Report what happened, builder version, `release.json` fingerprint and revision, release and run id, receipts, root cause and minimal reproduction. If you cannot open the public repository (not published yet), stop at the report. Otherwise file a small issue or pull request following its `CONTRIBUTING` file. Omit project workarounds. Show the project's owner the exact text and patch before anything is published, and get approval. Log temporary workarounds; remove them once fixed.
 
 ## When something refuses or blocks
 
 These steps follow this release’s claim baseline. A fresh claim without its own commit moves to the integration head; merging it keeps the baseline. A parent's stage is its earliest child's. For a later release, this text says which change it follows.
 
 - **A refused gate.** It names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
-- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect an [operator stop](guide/runs.md#operator-stops) before resuming or abandoning that run. Otherwise fix the cause and run the workflow again. Actor: the run's owner.
+- **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect an operator stop (`hb guide runs#operator-stops`) before resuming or abandoning it. Otherwise fix the cause and run the workflow again. Actor: the run's owner.
 - **A failing check your task did not cause.** Record the command, its output and why the cause lies outside your task, report it to the coordinator and stop: do not repair it in this task, weaken the test or relaunch unchanged. The coordinator repairs it through a task of its own; then bring the task branch up to date and resume. Actor: the implementer, then the coordinator.
 - **An untrusted folder.** Accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Sign: `not loaded` in `hb doctor --all` or `hb validate`. Actor: the person at the machine; an agent cannot accept these.
-- **A task branch built on an older release.** A damaged journal or pending run ID [blocks refresh](guide/run-records.md#when-the-journal-blocks-work). `hb run` and `hb deliver` use `hb task refresh` before launch. A conflict names the files and stops the build. For stale branches, (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push, and for a merge that conflicts, `hb run hornbook-conflict --task <id> --as <you>`, which takes a branch on any older release (a stale task at VERIFY included) and checks it against the merged integration head; (c) activate the active release on integration first. `hb pump` can retry refresh after a failed start. Actor: the claimant, and the PO for the second approval.
+- **A task branch built on an older release.** A damaged journal or pending run ID blocks refresh (`hb guide run-records#when-the-journal-blocks-work`). `hb run` and `hb deliver` use `hb task refresh` before launch. A conflict names the files and stops the build. For stale branches, (a) with no commit of its own, `hb task release <id> --reason "stale harness branch" --as <you>`, `hb task ready <id> --as <po>`, then claim it again with `hb task claim <id> --as <you>`; (b) with commits, `hb task refresh` or merge the integration head and push, and for a merge that conflicts, `hb run hornbook-conflict --task <id> --as <you>`, which takes a branch on any older release (a stale task at VERIFY included) and checks it against the merged integration head; (c) activate the active release on integration first. `hb pump` can retry refresh after a failed start. Actor: the claimant, and the PO for the second approval.
 - **An integration conflict.** Run `hb run hornbook-conflict --task <id> --as <you>`, which merges the integration branch's head into the task branch. If that run cannot do it, merge by hand. Resolve only the files that conflict and run the checks. Either way, ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report it to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
 - **Stopping a run.** `hb run` prints the ID. `hb run --wait <run-id> --as <actor>` records the result. Interrupting the launcher or wait does not cancel it. `hb run --cancel <run-id>` stops your own run; check the result. After a forced kill, hb saves work and prints the abandon command unless Archon still stops it. Actor: the operator.
-- **Abandoning a run left without an owner.** Resume a `hornbook-task` build instead with `hb run --resume <run-id> --as <claimant>`, before another release is activated. Otherwise: `hb run` says the run is marked running but its owner process has gone, with the `workflow abandon <run-id>` command; hb itself abandons only a run it just cancelled, a stale one the pump releases or a paused old-version build it clears, and only when [no file in its folder would be lost](guide/cut-off-files.md). It first delivers a build's commits the task branch lacks, naming any undelivered, then commits its claim files; abandon deletes the rest, ignored files too (listed): copy them out. Check it is yours and run it. Actor: the run's owner.
-- **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Do not wait for them; wait only for a landing run (`hornbook-integrate`) or a run started with `--no-worktree`, because activation refuses while one runs or is paused. Actor: the coordinator.
+- **Abandoning a run left without an owner.** Resume a `hornbook-task` build instead with `hb run --resume <run-id> --as <claimant>`, before another release is activated. Otherwise: `hb run` says the run is marked running but its owner process has gone, with the `workflow abandon <run-id>` command; hb itself abandons only a run it just cancelled, a stale one the pump releases or a paused old-version build it clears, and only when no file in its folder would be lost (`hb guide cut-off-files`). It first delivers a build's commits the task branch lacks, naming any undelivered, then commits its claim files; abandon deletes the rest, ignored files too (listed): copy them out. Check it is yours and run it. Actor: the run's owner.
+- **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Wait only for a landing run (`hornbook-integrate`) or a run started with `--no-worktree`, because activation refuses while one runs or is paused. Actor: the coordinator.
 - **A task split into children.** A settled groom's drafts (`rounds/<last>/split/`) become tasks with `hb task split <parent> --run <exact run id> --as <you>`: one ledger write, next ids, `parent_task_id: <parent id>`, placeholders mapped to the `real id`, and the round's `draft` and both `grill` receipts, each REFINING pending `hb task ready`. It refuses, writing nothing, for a run not completed, passed, problem-free, artifacts unlike `run-record.json.outputs`, a run that names another task or whose last round holds no drafts, a parent off `rounds/<last>/round.json.version` or already has children, or an actor not its PO, coordinator or a delegate. Until they exist, `hb task ready <parent>` refuses while its last groom left drafts at its current version and names this command. Never claim the parent; it waits on its children's dependencies, and its own `dependencies` do not move it, so put each dependency on each child that needs it. Actor: the parent's PO or coordinator.
 - **A criterion quotes text that later changed.** The PO or recorded PO delegate changes scope with `hb task scope-change <id> --reason "<why>" --as <actor>`, adding `--regrill` to send it back for grilling. Run `hb run hornbook-groom --task <id> --as <you>` again. Actor: the PO or recorded PO delegate, then the grooming run.
 - **Reading a failed run when the shell log is gone.** If the selected state folder lacks `last-run-<pid>.log`, open `hb ui`. In its artifacts read `run-record.json`, `provenance.json`, and the node logs the nodes wrote there: `checks.json` and each `check-<name>.log`. Archon's run log is `logs/<run-id>.jsonl` in the project's Archon workspace, and `<archon> workflow get <run-id> --json` with the pinned Archon binary shows its status. Actor: whoever diagnoses the run.
@@ -71,13 +71,13 @@ These steps follow this release’s claim baseline. A fresh claim without its ow
 
 ## Updates
 
-At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes, the update delta and changelog; use a tracked normal task and checks; activate right after it lands, with runs in flight. Record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates. The update instructions are in `guide.md`.
+At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes, the update delta and changelog; use a tracked normal task and checks; activate right after it lands, with runs in flight. Record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates; update instructions: `hb guide updating`.
 
 ## This release
 
-- Release: `hornbook-0.12.891`.
-- Lock fingerprint: `337f343dd5d5cf6c6b351a494e0c4ec22fb7d113542ab48ddf464ca89ad5732e`.
-- Builder version: `0.12.891`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.892`.
+- Lock fingerprint: `e25291f672d31a875b508b2f44e58373dd9e5e878a104c6a12519e74679039c4`.
+- Builder version: `0.12.892`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,11 +90,11 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `fun-worlds`: worlds, version local-be1e3560955f, enabled.
-- `policy`: policy, version local-9d0d383582a0, enabled.
+- `policy`: policy, version local-d774f20c1c03, enabled.
 - `backlog`: backlog, version local-3558f3f2966d, enabled.
-- `delivery`: plugin, version local-80dfa9f0d853, enabled.
+- `delivery`: plugin, version local-0c98af8c4a13, enabled.
 - `workflows`: workflows, version local-25505788befc, enabled.
-- `authoring`: skills, version local-4d70f563e226, enabled.
+- `authoring`: skills, version local-5a6bc95f1dfd, enabled.
 
 ### Workflows
 
@@ -140,6 +140,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## Where to read more
 
-- `hb guide` prints this skill (use it after activation), `hb guide <page>` one page of the user guide and `hb guide <page>#<section>` one section of it (`hb guide guide` is the index), `hb task help` the backlog commands and `hb` the top-level ones.
-- `guide.md`: the full user guide, an index with topic files under `guide/` (source document `docs/guide.md`); links resolve in the harness source repository.
+- `hb guide` prints this skill (use it after activation).
+- `guide.md` beside this file: the index of the full user guide (source document: `docs/guide.md`, harness source repository). `hb guide <page>`, also with `#<section>`, prints a page of the hb you call, and says when another hb built this release. If a skill names `guide/<page>.md`, `hb guide <page>` prints it.
+- No hb to call (a cloud session): in the project run `git clone https://github.com/robertmeisner/hornbook ../hornbook`, then `node ../hornbook/bin/hb.mjs guide <page>`.
 - For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

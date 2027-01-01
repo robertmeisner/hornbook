@@ -75,11 +75,11 @@ export class Story {
     if (whale.broke) { this.#splash(whale.tip, whale.broke > 0, fast); whale.broke = 0; }
     this.#stamps();
   }
-  /** Water flies up where the whale comes out, and less of it where it falls back in. */
+  /** A fan of spray on the way out and a broader wake when the whale lands. */
   #splash(at, out, fast) {
-    const { kit, paint, spots, spray } = this.world, { ink, random } = kit, y = spots.surface, n = Math.round((fast ? 14 : out ? 190 : 50) * kit.quality);
-    paint.breach(at.x, at.z, out ? 1 : 0.55, fast); A.set(at.x, y - 0.2, at.z); if (out) spray.flash(A, 4.2, ink.pale, fast ? 0.5 : 0.9);
-    if (out && !fast) paint.ring(A, ink.mint); const s = (out ? 1 : 0.7) * spots.whale.size / 2.5;
+    const { kit, paint, spots, spray } = this.world, { ink, random } = kit, y = spots.surface, n = Math.round((fast ? 14 : out ? 150 : 190) * kit.quality);
+    paint.breach(at.x, at.z, out ? 0.85 : 1, fast); A.set(at.x, y - 0.2, at.z); if (out) spray.flash(A, 4.2, ink.pale, fast ? 0.5 : 0.9);
+    if (!fast) paint.ring(A, ink.mint); const s = (out ? 1 : 1.3) * spots.whale.size / 2.5;
     for (let i = 0; i < n; i++) {
       const a = random() * Math.PI * 2, r = (1.6 + random() * 3.6) * s; A.set(at.x + Math.cos(a) * 1.4 * s, y, at.z + Math.sin(a) * 1.4 * s);
       B.set(at.x + Math.cos(a) * r, y - 0.3, at.z + Math.sin(a) * r);

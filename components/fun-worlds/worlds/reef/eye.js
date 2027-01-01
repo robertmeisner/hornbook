@@ -1,4 +1,5 @@
 // eye.js: from where each thing is looked at, what the eye cannot see, and where it may not go.
+import { mix, smooth } from '../../stage/kit/ease.js';
 import { floor } from './places.js';
 import { behindHill, blocked, clearest } from './sight.js';
 
@@ -48,13 +49,21 @@ export class Eye {
   }
   /** The first sight holds the whole way: from the ideas on the floor to the surface, the whale, and the reef in the middle. */
   #first() {
-    const { spots, tall, state, whale } = this.world, c = spots.centres;
+    const view = this.#overview(), { whale, spots, tall } = this.world, k = whale.wide;
+    if (!k) return view;
+    // Rise to the waterline alongside the whale, then follow it down. Keep the whole arc in view.
+    const t = whale.time, lift = smooth(t, 1.3, 2.7) * (1 - smooth(t, 4, 5.6));
+    const x = tall ? 0 : 4, y = spots.surface - spots.whale.size * (4 - lift * 4.7), z = -9;
+    const radius = spots.whale.size * (tall ? 6.1 : 7.3);
+    const holds = view.holds.map(([a, b, c, r = 0]) => [mix(a, x, k), mix(b, y, k), mix(c, z, k), mix(r, radius, k)]);
+    return { az: mix(view.az, (smooth(t, 1, 5) - 0.5) * 0.46, k), el: mix(view.el, -0.08, k), holds };
+  }
+  #overview() {
+    const { spots, tall, state } = this.world, c = spots.centres;
     if (state && !state.done.count && state.tasks.length <= 2) return { az: 0.05, el: 0.04,
       holds: [[...c.idea, 3], [...c.build, tall ? 3 : 1], [...c.refine, 3], [...c.ready, 1.5], [...spots.first, 1.6]] };
     const n = Math.min(3, state?.project.needsYou ?? 0), waits = Array.from({ length: n }, (_, i) => [...this.world.bottle(i), 1.6]), s = spots.whale.size,
       [x, y, z] = spots.whale.awake;
-    // the picture opens upwards while the whale stands out of the water
-    if (whale.wide) waits.push([c.version[0] - 4, spots.surface - 0.6 + (tall ? 9 : 4.4) * whale.wide, -9]);
     // the messages of a bad hour stand at the upper left of a wide page: then the whole way moves to the right of them
     const aside = tall ? 0 : this.world.messages * 4.2; if (aside) waits.push([c.idea[0] - 2 - aside, c.ready[1], c.ready[2]]);
     return { az: 0.03, el: tall ? 0.06 : 0.03, holds: [[...c.idea, 3.6], [...c.refine, tall ? 2.6 : 4.4], [...c.ready, 3.6],

@@ -48,7 +48,7 @@ export class Stage {
     this.#pointer = new Pointer(canvas, {
       move: (x, y) => this.#hover(x, y), leave: () => this.#hover(null), tap: (x, y, touch, time) => this.#tap(x, y, touch, time),
       turn: (dx, dy) => this.#rig.turn(dx, dy), slide: (dx, dy) => this.#rig.slide(dx / this.#w, dy / this.#h, this.#view()),
-      zoom: (by, x, y) => this.#rig.zoom(by, ...this.#spotOf(x, y), this.#view()), wake: () => this.#pace.wake() });
+      zoom: (by, x, y) => this.#rig.zoom(by, ...this.#spotOf(x, y), this.#view()), wake: () => { this.#rig.attend(); this.#pace.wake(); } });
     canvas.style.transition = `opacity ${still ? 0 : FADE}ms`; canvas.addEventListener('webglcontextlost', this.#lost); this.#size();
     this.#sizes = new ResizeObserver(() => this.#safe(() => this.#size())); this.#sizes.observe(canvas); this.#raf = requestAnimationFrame(this.#loop);
   }
@@ -134,6 +134,9 @@ export class Stage {
   }
   #tell(told) {
     this.#act.tell(told); if (told.moments.length || told.instant) this.#pace.wake(4);
+    // Let an unattended viewer see a landing succeed, even in the middle of a visit elsewhere.
+    if (!told.fast && !told.instant && !this.#rig.calm && !this.#pointer.busy && !this.#act.kit.chosen && !this.#lamps
+      && ['home', 'visit'].includes(this.#rig.mode) && told.moments.some((m) => m.kind === 'landed')) this.#rig.goHome(1.6);
     if (told.instant && this.#lamps) this.#act.live.finished?.(this.#lamps);
   }
   setLook(look) {
@@ -265,6 +268,7 @@ export class Stage {
   };
   #draw(dt) {
     const r = this.#renderer, act = this.#act, told = this.#told, w = this.#w, h = this.#h; r.info.reset();
+    if (this.#pointer.busy || act.kit.chosen || this.#lamps) this.#rig.attend();
     this.#rig.frame(dt, act.camera, { w, h, free: this.#free });
     act.frame(dt, { px: h * this.#ratio / 2 / Math.tan(act.camera.fov * Math.PI / 360), work: told.state.work, pace: told.fast ? 2.6 : 1 });
     if (r.info.render.calls) this.#drawn++;

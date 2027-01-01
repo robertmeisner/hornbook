@@ -75,8 +75,10 @@ export function freeArea(walls, w, h) {
 }
 
 /** A pose kept within the limits of a world: { el: [low, high], dist: [low, high], box: [[x, y, z], [x, y, z]] }. */
-export function within(p, { el = [-1.45, 1.45], dist = [2, 500], box = null } = {}) {
-  p.el = clamp(p.el, ...el); p.dist = clamp(p.dist, ...dist);
-  if (box) p.at = p.at.map((x, i) => clamp(x, box[0][i], box[1][i]));
+export function within(p, { el = [-1.45, 1.45], dist = [2, 500], box = null } = {}, from = null) {
+  // A fitted view may start outside the hand's limits. Let it return, never jump back or move farther out.
+  const bound = (x, old, lo, hi) => clamp(x, Math.min(old ?? lo, lo), Math.max(old ?? hi, hi));
+  p.el = bound(p.el, from?.el, ...el); p.dist = bound(p.dist, from?.dist, ...dist);
+  if (box) p.at = p.at.map((x, i) => bound(x, from?.at[i], box[0][i], box[1][i]));
   return p;
 }

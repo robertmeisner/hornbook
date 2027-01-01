@@ -344,9 +344,44 @@ test('the whale stands out of the water in the leap, beside the door, and ends w
     const nose = (t) => { leapAt(keys, t, p); const c = Math.cos(p.yaw * Math.PI / 180), a = p.pitch * Math.PI / 180;
       return [p.x + Math.cos(a) * c * 5 * whale.size, p.y + Math.sin(a) * c * 5 * whale.size]; };
     for (let t = 0; t <= OVER; t += 0.05) top = Math.max(top, nose(t)[1]);
-    assert.ok(nose(BREAKS - 0.4)[1] < surface && nose(BREAKS + 0.4)[1] > surface); assert.ok(top > surface + 2 && top < surface + 5, `${top}`);
+    assert.ok(nose(BREAKS - 0.4)[1] < surface && nose(BREAKS + 0.4)[1] > surface); assert.ok(top > surface + 5 * whale.size && top < surface + 7 * whale.size, `${top}`);
+    const crest = leapAt(keys, 3.4, {});
+    assert.ok(crest.y > surface + 2 * whale.size, 'the body clears the water');
+    assert.ok(crest.y > leapAt(keys, 2.8, {}).y && crest.y > leapAt(keys, 4.2, {}).y);
+    assert.ok(nose(5)[1] < surface && p.y < surface, 'back in the water');
     const beside = Math.abs(nose(2.8)[0] - centres.version[0]); assert.ok(beside > 1.5 && beside < 6, `${beside}`);
     leapAt(keys, OVER, p); assert.deepEqual([p.x, p.y, p.z], whale.asleep); leapAt(keys, 0, p); assert.deepEqual([p.x, p.y, p.z], whale.awake);
+  }
+});
+test('the first view holds the breaching whale from the rise to the splash, even on a phone', async () => {
+  const { Rig } = await of('stage/camera.js');
+  for (const page of PAGES) {
+    const play = new Play(await world(), moments.usual.finished, { ...page, still: false });
+    const { w, h } = pageOf(page.tall), { whale } = play.live, { camera } = play.act, area = { w, h, free: [0, 0, w, h] };
+    const ty = Math.tan(camera.fov * Math.PI / 360), rig = new Rig(), v = new THREE.Vector3();
+    play.tell(moments.usual).run();
+    const home = () => { const view = play.live.view(null); return fit(view, view.holds, { tx: ty * w / h, ty }); };
+    rig.use({ home, guard: (p) => play.live.guard(p), limits: play.live.limits });
+    rig.frame(0.05, camera, area);
+    whale.leap([[2, 15, 0]], false); rig.goHome(1.6);
+    for (let i = 1; i <= 105; i++) {
+      rig.frame(0.05, camera, area); play.run(0.05);
+      if (i === 80) {
+        const hand = new Rig(), before = rig.seen, copy = camera.clone();
+        hand.use({ home: () => before, limits: play.live.limits });
+        hand.frame(0.05, copy, area);
+        hand.slide(1 / w, 0, { tx: ty * w / h, ty });
+        hand.frame(0.05, copy, area);
+        assert.ok(Math.abs(before.at[1] - hand.now.at[1]) < 1e-6, 'a horizontal drag must not pull the view down');
+      }
+      for (const [x, y, z, r] of whale.body) {
+        v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+        const scale = h / 2 / ty / -v.z;
+        assert.ok(scale > 0 && (Math.abs(v.x) + r) * scale < w / 2 && (Math.abs(v.y) + r) * scale < h / 2,
+          `${w} at ${i / 20} s: ${v.toArray()}, radius ${r}`);
+      }
+    }
+    play.end();
   }
 });
 test('a pearl begins and ends exactly where it belongs, and goes down', async () => {

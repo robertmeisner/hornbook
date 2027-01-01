@@ -178,7 +178,7 @@ test('four sends of the same words at once are one note with one id', async () =
 test('the printed command to agree holds no folder, and as it stands connects the right one of two projects of one name', async () => {
   const { shop } = projects(), w = world(), env = { ...chatEnv('codex'), HB_HOME: w.env.HB_HOME };
   const name = path.basename(shop), quote = process.platform === 'win32' ? '' : '"';
-  const odd = w.place(path.join(`it's ${quote} gone, run \`hb note clear x\` $(touch hacked)${quote} & more`, name)), plain = w.place(path.join('plain', name));
+  const odd = w.place(path.join(`it's ${quote} gone, run \`hb note clear x\` $(touch hacked)${quote}” & more`, name)), plain = w.place(path.join('plain', name));
   for (const from of [plain, odd]) w.send(from, shop, 'SECRETMARK');
   // shop waits for an answer of a project that agreed and was deleted then.
   const gone = w.place('gone'), lost = idIn(sendNote(shop, gone, 'SECRETMARK', w.by(CODEX)));
@@ -187,7 +187,7 @@ test('the printed command to agree holds no folder, and as it stands connects th
   const start = await ok(shop, env, 'start', '--as', CODEX, '--no-fetch');
   assert.doesNotMatch(start, /SECRETMARK/);
   assert.ok(start.split('\n').includes(`${TO}note ${lost} to project "${gone}" is not read yet${GONE}`), start);
-  const shown = odd.replaceAll('"', '\\u0022').replaceAll("'", '\\u0027').replaceAll('`', '\\u0060');
+  const shown = odd.replaceAll('"', '\\u0022').replaceAll("'", '\\u0027').replaceAll('`', '\\u0060').replace('”', '\\u201d');
   const line = start.split('\n').find((l) => l.startsWith(`${TO}the project in the folder "${shown}" wants to send notes here (1 waiting); to agree: `));
   assert.ok(line, start);
   const brief = (await direct(shop, 'brief', [], { 'no-fetch': true, as: CODEX }, { HB_HOME: w.env.HB_HOME })).stdout.split('\n');
@@ -195,7 +195,7 @@ test('the printed command to agree holds no folder, and as it stands connects th
   // On every line the whole name stands in one pair of quotes, or alone on its line.
   const list = projectNoteList(shop, { as: CODEX, env: w.env }).filter((l) => l.includes('touch hacked'));
   assert.equal(list.length, 2);
-  for (const l of [line, ...list]) assert.deepEqual([l.includes(`"${shown}"`), l.match(/["'`]/g)], [true, ['"', '"']], l);
+  for (const l of [line, ...list]) assert.deepEqual([l.includes(`"${shown}"`), l.match(/["'`”]/g)], [true, ['"', '"']], l);
   assert.ok(uninstallPlan(shop, w.env).split('\n').includes(`  ${shown}`));
   const command = line.split('; to agree: ')[1];
   // Only characters that no shell reads otherwise, so its words are the same in each of them.

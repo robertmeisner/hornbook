@@ -1382,21 +1382,17 @@ async function savedRelease(project, active, copy, state) {
     return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
   };
   try {
+    // The project's own history first: it holds the saved files to the last byte, the cost estimate that a rebuild cannot know among
+    // them, and it gives a rolled back release at once (DH-2853).
+    const history = restoreActiveRelease(project, active, copy);
+    if (history.restored) return 'history';
     // The current layout first; then the one without the policy plan, for a release built from DH-777 until DH-1011; then the one without
     // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
     // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
     // such as docs/model-guidance.json are hashed too.
-    // The project's own history comes before the older layouts: it gives a rolled back release at once (DH-2853).
     let result = null, failed = null;
-    try { result = await rebuild({}); } catch (e) { failed = e; }
-    if (!result) {
-      const history = restoreActiveRelease(project, active, copy);
-      if (history.restored) return 'history';
-      if (!failed) {
-        try { result = (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
-      }
-      if (!result) throw new Error(recoveryFailure(project, active, failed?.message ?? 'rebuilt release content or lock mismatch', history, state), { cause: failed ?? undefined });
-    }
+    try { result = (await rebuild({})) ?? (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
+    if (!result) throw new Error(recoveryFailure(project, active, failed?.message ?? 'rebuilt release content or lock mismatch', history, state), { cause: failed ?? undefined });
     copyFolder(result.dir, copy);
     // Recovery cannot establish the original release's cost evidence.
     const metadata = readJson(path.join(copy, 'release.json'));

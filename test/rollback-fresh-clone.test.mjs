@@ -107,6 +107,14 @@ test('a half folder is completed from the history, and one with an altered file 
   assert.deepEqual(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith('.')), [], 'no copy is left beside the folder');
 });
 
+// DH-3189: a rebuild has no cost estimate, so a copy from it differs from the saved one and hb doctor called it damaged.
+test('a release that a rebuild could give too comes back as it was saved', async () => {
+  const dir = cloneOf(savedRemote, 'as-saved');
+  fs.rmSync(path.join(dir, folder(R2), 'release.json'));
+  assert.equal(await recoverRelease(dir), 'history');
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+});
+
 test('a linked worktree takes the folder from the same history', async () => {
   const main = cloneOf(stuckRemote, 'main-checkout');
   const linked = fresh('linked');

@@ -69,7 +69,7 @@ A file that keeps drawing lane conflicts, or keeps READY tasks from being built 
 
 ## Where the detail lives
 
-`hb guide` opens the pages named here.
+`hb guide <page>` prints a page named here.
 
 ### Goals
 
@@ -186,4 +186,4 @@ One line of at most 600 characters: the goal, the last verified outcome, any blo
 
 ### Updates
 
-For questions use `hb guide`, `hb changes` and the role paths in `hb start`. An older-project refusal names a local guide copy to read before the update; it replaces neither the update and start order nor the full reading.
+For questions use `hb guide`, `hb guide <page>`, `hb changes` and the role paths in `hb start`. An older-project refusal names a local guide copy to read before the update; it replaces neither the update and start order nor the full reading.

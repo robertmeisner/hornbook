@@ -3,9 +3,10 @@ import path from 'node:path';
 import { exists, treeHash } from './util.mjs';
 import { nearest } from '../components/backlog/lib/nearest.mjs';
 import { builderRoot } from './identity.mjs';
-import { guideSection } from './guide-index.mjs';
+import { guideSection, linksAsCommands } from './guide-index.mjs';
 
-// The agent guide ships as one built-in skill in every release. Its files sit under this folder, which the
+// The agent guide ships as one built-in skill in every release: SKILL.md and the user guide's index, guide.md. The guide's topic
+// pages stay with hb, and `hb guide <page>` prints them (DH-3173). The skill's files sit under this folder, which the
 // release content hash leaves out, so a rebuilt guide does not change what a release is. That also means the
 // content hash does not authenticate the guide: `hb guide` prints the copy in the release folder unchecked.
 export const GUIDE_DIR = 'skills/hb-guide/';
@@ -117,7 +118,7 @@ function renderMap(facts) {
   return out.join('\n');
 }
 
-// Replaces {{map}} once; any other token is an error, so a typo in the source cannot ship as text.
+// SKILL.md and guide.md as a release holds them. Replaces {{map}} once; any other token is an error, so a typo in the source cannot ship as text.
 export function renderGuide(facts, sources = {}) {
   const have = (k) => typeof sources[k] === 'string';
   const { agent, guide, topics = {} } = have('agent') && have('guide') ? sources : { ...readGuideSources(), ...sources };
@@ -126,7 +127,8 @@ export function renderGuide(facts, sources = {}) {
     if (key !== 'map') throw new Error(`${SOURCES.agent}: unknown token ${all}`);
     return renderMap(facts);
   });
-  return { skill, guide, topics };
+  const installed = (text) => linksAsCommands(text, 'guide.md', Object.keys(topics));
+  return { skill: installed(skill), guide: installed(guide) };
 }
 
 // The body of SKILL.md: everything after the front matter's closing ---.
@@ -149,22 +151,22 @@ export function readGuide(releaseDir) {
   }
 }
 
-// The user guide's page that `name` names (`models`, `docs/guide/models.md`, `models#spend-limits`; `guide` is the index),
-// from the release folder or, where that has no such page, from hb's own copy. A section the page lacks gives the whole page.
-export function readGuidePage(name, releaseDir) {
+// The user guide's page that `name` names (`models`, `docs/guide/models.md`, `models#spend-limits`; `guide` is the index), from this
+// hb's own documents whatever release the project has. A section the page lacks gives the whole page.
+export function readGuidePage(name) {
   const [file, ...rest] = name.split('#');
   const page = file.split(/[\\/]/).at(-1).replace(/\.md$/, '');
-  const pages = new Map();
-  for (const root of [path.join(builderRoot, 'docs'), releaseDir && path.join(releaseDir, GUIDE_DIR)]) {
-    if (!root) continue;
-    for (const rel of ['guide.md', ...pageFiles(path.join(root, 'guide')).map((f) => `guide/${f}`)]) {
-      if (fs.existsSync(path.join(root, rel))) pages.set(path.basename(rel, '.md'), path.join(root, rel));
-    }
+  const docs = path.join(builderRoot, 'docs');
+  // A copy of hb kept for runs may lack the guide (src/host.mjs): that is no wrong page name.
+  if (!exists(path.join(docs, 'guide.md'))) {
+    throw Object.assign(new Error(`this copy of hb (${builderRoot}) came without the user guide; a complete one prints the page: git clone https://github.com/robertmeisner/hornbook ../hornbook, then node ../hornbook/bin/hb.mjs guide ${name}`), { oneLine: true });
   }
+  const topics = pageFiles(path.join(docs, 'guide'));
+  const pages = new Map(['guide.md', ...topics.map((f) => `guide/${f}`)].map((rel) => [path.basename(rel, '.md'), rel]));
   if (!pages.has(page)) {
     const near = nearest(page, [...pages.keys()]);
     throw Object.assign(new Error(`the guide has no page '${page}'; ${near ? `run hb guide ${near}` : `its pages: ${[...pages.keys()].sort().join(', ')}`}`), { oneLine: true });
   }
-  const text = fs.readFileSync(pages.get(page), 'utf8');
-  return guideSection(text, rest.join('#')) ?? text;
+  const text = fs.readFileSync(path.join(docs, pages.get(page)), 'utf8');
+  return linksAsCommands(guideSection(text, rest.join('#')) ?? text, pages.get(page), topics);
 }

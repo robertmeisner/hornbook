@@ -154,9 +154,11 @@ export function fixture(t, n, { mode, privateRoute = false, engineMs = ENGINE_MS
       fs.cpSync(host, source, { recursive: true });
       fs.chmodSync(path.join(source, 'bin/hb.mjs'), 0o600);
       fs.appendFileSync(path.join(source, 'bin/hb.mjs'), '\n// second verified fixture host\n');
-      const sourceContent = treeHash(source);
+      // The files a host's fingerprint covers: the guide that came along with the copy is none of them (src/host.mjs).
+      const files = walk(source).filter(name => !name.startsWith('docs/'));
+      const sourceContent = treeHash(source, files);
       builder = { ...builder, revision: null, source: 'files:' + sourceContent, sourceContent, hostFingerprint: sourceContent,
-        fingerprint: treeHash(source, walk(source).filter(name => !name.startsWith('components/'))) };
+        fingerprint: treeHash(source, files.filter(name => !name.startsWith('components/'))) };
       host = importHost(source, builder, { HB_HOME: home });
     }
     writeJsonFile(to, 'release.json', { id, content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools });

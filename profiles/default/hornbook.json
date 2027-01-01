@@ -72,8 +72,8 @@
     },
     "egm": {
       "description": "Elephant-Goldfish is a plugin of reviewer personas, each a checklist for reading a change or a task from one angle.",
-      "rationale": "The harness uses its persona files in the review steps of its workflows, so tasks and changes get structured, independent reviews.",
-      "effect": "Without it the review steps have no persona files to apply, so reviews are less structured and more defects reach acceptance.",
+      "rationale": "The review steps of the harness's workflows use its persona files, so tasks and changes get structured, independent reviews. They keep them whether the plugin is switched on or off.",
+      "effect": "Switched on, it also adds the plugin's own commands and skills to your Claude Code sessions, for reviews you ask for yourself; a new project starts with it switched off; hb component enable egm and then hb upgrade add it.",
       "kind": "plugin",
       "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.2.0" },
       "include": [".claude-plugin/plugin.json", ".claude-plugin/agents", "LICENSE", "agents", "docs/claude.md", "docs/harnesses.md", "resources", "skills"]

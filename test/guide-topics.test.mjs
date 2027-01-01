@@ -1,4 +1,5 @@
-// DH-990: guide topic files (docs/guide/*.md) travel beside guide.md: into a release, onto both skill surfaces and into the ledger check.
+// DH-990, DH-3173: guide topic files (docs/guide/*.md) stay with hb. A release, both skill surfaces and the ledger check hold the index,
+// which names each topic by the command that prints it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,10 +12,11 @@ import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const policy = path.resolve(import.meta.dirname, '../components/policy');
 const AGENT = '---\nname: hb-guide\ndescription: seam\n---\n# Seam\n\n{{map}}\n';
-// Non-ASCII text and CRLF: the release and both surfaces hold each topic with every CRLF replaced by LF (DH-1123) and its
-// non-ASCII bytes unchanged, so byte for byte is not the same as "looks alike".
 const TOPICS = { 'b-topic.md': '# B é — ✓\r\nline two\r\n', 'a-topic.md': '# A\n\nbody\n' };
-const lf = (text) => text.replace(/\r\n/g, '\n');
+// Non-ASCII text and CRLF: the index reaches the release and both surfaces with every CRLF replaced by LF (DH-1123). A link in a code
+// example, to a place of the same page, to a picture or to a page that does not exist stays as it is written.
+const GUIDE = '# Index é ✓\r\n- [`guide/a-topic.md`](guide/a-topic.md): all of A\r\n- [Part `x` of B](guide/b-topic.md#part) and [here](#here), ![p](guide/a-topic.png), [none](guide/none.md), `[t](guide/a-topic.md)`\n```\n[t](guide/a-topic.md)\n```\n';
+const INSTALLED = '# Index é ✓\n- `hb guide a-topic`: all of A\n- Part `x` of B (`hb guide b-topic#part`) and [here](#here), ![p](guide/a-topic.png), [none](guide/none.md), `[t](guide/a-topic.md)`\n```\n[t](guide/a-topic.md)\n```\n';
 let project;
 let withTopics;
 
@@ -22,7 +24,7 @@ before(async () => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home');
   project = path.join(TEST_TMP, 'project');
   writeJson(path.join(project, 'harness.json'), { name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'], components: { policy: { kind: 'policy', source: { type: 'local', path: policy } } } });
-  withTopics = await buildRelease(project, { guideSources: { agent: AGENT, guide: 'seam guide\n', topics: TOPICS } });
+  withTopics = await buildRelease(project, { guideSources: { agent: AGENT, guide: GUIDE, topics: TOPICS } });
 });
 
 test('readGuideSources reads only the .md files directly inside docs/guide/, sorted by name, and an empty map without the folder', () => {
@@ -35,28 +37,19 @@ test('readGuideSources reads only the .md files directly inside docs/guide/, sor
   assert.deepEqual(readGuideSources(root).topics, {});
 });
 
-test('AC1: a release holds each topic byte for byte at skills/hb-guide/guide/<name>; with none, the folder holds what it did', async () => {
-  for (const [name, text] of Object.entries(TOPICS)) {
-    assert.equal(Buffer.compare(fs.readFileSync(path.join(withTopics.dir, GUIDE_DIR, 'guide', name)), Buffer.from(lf(text))), 0, name);
-  }
-  assert.deepEqual(walk(path.join(withTopics.dir, GUIDE_DIR)), ['SKILL.md', 'guide.md', 'guide/a-topic.md', 'guide/b-topic.md']);
+test('AC1: a release holds the index with each topic named by its command, and no topic file; the guide stays outside the content hash', async () => {
+  assert.deepEqual(walk(path.join(withTopics.dir, GUIDE_DIR)), ['SKILL.md', 'guide.md']);
+  assert.equal(fs.readFileSync(path.join(withTopics.dir, GUIDE_DIR, 'guide.md'), 'utf8'), INSTALLED);
   const none = await buildRelease(project, { outDir: path.join(TEST_TMP, 'none'), guideSources: { agent: AGENT, guide: 'seam guide\n' } });
-  assert.deepEqual(walk(path.join(none.dir, GUIDE_DIR)), ['SKILL.md', 'guide.md']);
-  // The guide stays outside the content hash, topics included.
   assert.equal(readJson(path.join(none.dir, 'release.json')).content, readJson(path.join(withTopics.dir, 'release.json')).content);
 });
 
-test('AC2 and AC3: hb apply puts each topic on both surfaces, and the ledger check names one the ledger leaves out', () => {
+test('AC2 and AC3: hb apply puts the index on both surfaces, and the ledger check names one the ledger leaves out', () => {
   install(project, withTopics.dir);
   assert.deepEqual(verify(project), []);
-  const keys = [];
-  for (const surface of ['.claude', '.agents']) {
-    for (const [name, text] of Object.entries(TOPICS)) {
-      const key = `${surface}/skills/hb-guide/guide/${name}`;
-      assert.equal(Buffer.compare(fs.readFileSync(path.join(project, key)), Buffer.from(lf(text))), 0, key);
-      keys.push(key);
-    }
-  }
+  const keys = ['.claude', '.agents'].map((surface) => `${surface}/skills/hb-guide/guide.md`);
+  for (const key of keys) assert.equal(fs.readFileSync(path.join(project, key), 'utf8'), INSTALLED, key);
+  assert.equal(fs.existsSync(path.join(project, '.claude/skills/hb-guide/guide')), false);
   const ledger = readLedger(project);
   const found = readRelease(project, withTopics.id);
   assert.deepEqual(ledgerProblems(found.release, found.dir, ledger), []);

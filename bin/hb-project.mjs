@@ -47,7 +47,7 @@ function checkOrientation(projectDir, name, rest, flags, session, active, metric
     if (listError) console.error(`hb: ${listError}; the command goes on`);
   }
   let gateIdentity = me;
-  if (['run', 'deliver', 'lane'].includes(name)) {
+  if (['run', 'deliver', 'lane', 'guide'].includes(name)) {
     try {
       const bound = hostRelease(projectDir);
       const snapshot = hostPath(bound.builder);
@@ -71,7 +71,7 @@ function checkOrientation(projectDir, name, rest, flags, session, active, metric
   const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
-  return { state: gate.state, identity: gateIdentity, active: JSON.stringify(active) };
+  return { state: gate.state, told: gate.lines.length > 0, identity: gateIdentity, active: JSON.stringify(active) };
 }
 
 // A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.

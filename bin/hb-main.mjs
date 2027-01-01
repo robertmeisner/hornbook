@@ -413,12 +413,6 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     } };
   }
 
-  function hostSnapshot(builder) {
-    const snapshot = hostPath(builder);
-    if (!exists(snapshot)) return importHost(builderRoot, builder);
-    return verifyHost(snapshot, builder);
-  }
-
   // The parser of the host recorded for the release, so an older release is read the way its own builder wrote it. The
   // snapshot is verified before its code is loaded, so what parses is the code the release names.
   async function hostParser(snapshot, release) {
@@ -433,7 +427,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   }
 
   async function verifiedHost(bound) {
-    const snapshot = hostSnapshot(bound.builder);
+    const snapshot = importHost(builderRoot, bound.builder);
     releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
     return snapshot;
   }
@@ -1590,12 +1584,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
       }
     },
-    // Prints the agent guide the active release carries. The text is the release's copy, not the builder's. With a page it
-    // prints that page of the user guide, and rebuilds nothing.
+    // Prints the agent guide the active release carries: the release's copy, not the builder's. With a page it prints that page of
+    // this hb's own user guide, rebuilds nothing, and says so when another hb built the release and the gate did not say it.
     async guide() {
       if (args.length) {
-        const active = readActive(project).release;
-        process.stdout.write(readGuidePage(args[0], active && releasePath(project, active)));
+        const page = readGuidePage(args[0]);
+        const v = invocationGate?.told ? null : versionsOf(project, invocationGate?.identity);
+        if (v?.differs) console.error(`hb: this page describes the hb you called, ${v.hb}; this project's release ${v.release} ${readActive(project).builder ? `was built by hb ${v.built}` : 'does not record which hb built it'}, so the page can differ from what the project has`);
+        process.stdout.write(page);
         return;
       }
       await recoverRelease(project);

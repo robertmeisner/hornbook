@@ -151,19 +151,21 @@ export function coordinatorOf(project) {
   } catch { return null; }
 }
 
-// A blocked command cannot use hb guide. Read the active installation's copy directly, without updating it.
+// A refused session cannot use hb guide for the release's short guide: it reads the installed copy directly, without updating it. The
+// pages come from the hb that is called, so hb guide <page> prints them here too.
 function localGuideAdvice(project, release) {
+  const pages = 'hb guide <page> prints a page of the user guide of the hb you called';
   const candidates = ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'];
   if (/^[\w+-][\w.+-]*$/.test(release)) candidates.unshift(stateRel(project, `releases/${release}/${GUIDE_DIR}SKILL.md`));
   for (const rel of candidates) {
     try {
       const file = path.join(project, rel);
       if (fs.statSync(file).isFile() && guideBody(fs.readFileSync(file, 'utf8')).trim()) {
-        return `local guide for active ${release}: ${rel}; read this installed copy in full and follow applicable references; it is not authenticated historical change evidence`;
+        return `local guide for active ${release}: ${rel}; read this installed copy in full and follow applicable references; it is not authenticated historical change evidence; ${pages}`;
       }
     } catch { /* try the other installed surface, without changing or rebuilding anything */ }
   }
-  return `local guide for active ${release} is missing, empty or unreadable; keep the supported update and start sequence above`;
+  return `local guide for active ${release} is missing, empty or unreadable; keep the supported update and start sequence above; ${pages}`;
 }
 
 // Exclusive creation lets only one concurrent command claim the notice.
@@ -200,7 +202,8 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   }
   // A bounded step runs on the release its run started on.
   if (step) return { state: 'exempt', lines: [] };
-  const out = wayOut(cmd, args, opts) ? { state: 'way-out', lines: [] } : null;
+  // A guide page is this hb's own text, so it passes; hb guide without one prints the release's.
+  const out = wayOut(cmd, args, opts) || (cmd === 'guide' && args.length > 0) ? { state: 'way-out', lines: [] } : null;
   // Let agents orient before consuming the notice on their next command.
   if (out && cmd === 'start' && agent()) return out;
   const order = releaseOrder(me, active);

@@ -45,8 +45,8 @@ test('documentation duty remains project-neutral in the release', async () => {
   // DH-1536: the rule is narrowed; the README changes only with its value summary, pictures or Quickstart.
   // DH-1783: a change updates its own topic page, never the generated topic list.
   assert.ok(read(path.join(root, 'AGENTS.md')).includes('A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.'));
-  for (const file of ['docs/readme-reference.md', 'docs/guide.md', path.join(release.dir, 'skills/hb-guide/guide.md')]) {
-    const text = path.basename(file) === 'guide.md' ? guideText(path.dirname(path.resolve(root, file))) : read(path.resolve(root, file));
+  for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
+    const text = file === 'docs/guide.md' ? guideText() : read(path.join(root, file));
     assert.match(text, /shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs\/guide\.md` and the README is in its `AGENTS\.md`/);
     if (file !== 'docs/readme-reference.md') {
       assert.ok(text.includes('In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates its own topic page of this guide (and [the features page](features.md) where it lists the feature) in the same change, never the topic list in [the guide\'s index](../guide.md#topics), which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.'));

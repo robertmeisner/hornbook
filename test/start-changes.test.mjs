@@ -316,9 +316,20 @@ test('the guide\'s index and topic pages stay out of the list: one line above it
   const printed = startScreen(startChanges(split, { since: R1 }), { required: [], pathOf: () => undefined, cap: 100000 }).lines;
   assert.ok(printed.includes('--- .claude/skills/hb-guide/guide/runs.md'));
   assert.equal(printed.some((l) => l.startsWith('guide pages')), false);
-  // An older release has the whole guide in one file.
-  const one = { since: null, addedSkills: [], units: [{ kind: 'skill', skill: 'hb-guide', path: '.agents/skills/hb-guide/guide.md', lines: ['Guide.'], isNew: true }] };
-  assert.deepEqual(startScreen(one, { required: [], pathOf: () => undefined, cap: 0 }).lines[0], 'the guide is one file, not in the list below; open it when you need it: .agents/skills/hb-guide/guide.md');
+  // DH-3173: a release without page files. The update that takes them out names none of them.
+  const index = Object.fromEntries(Object.entries(pages('')).filter(([rel]) => rel.endsWith('/guide.md')).map(([rel]) => [rel, long('Index with commands')]));
+  const dropped = twoReleases({ ...FIRST, ...pages('Runs') }, { ...SECOND, ...index });
+  for (const since of [R1, null]) {
+    const env = envOf(agentTree);
+    marked(env, dropped, since);
+    const res = hbIn(dropped, env)('start', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.stdout.split('\n').filter((l) => /guide\/runs|removed: hb-guide/.test(l)), [], `since ${since}`);
+    const about = res.stdout.split(`\n${READ}\n`)[0].split('\n').filter((l) => l.includes('hb guide <page>'));
+    assert.equal(about.length, 1, `since ${since}`);
+    assert.match(about[0], /index.* \.claude\/skills\/hb-guide\/guide\.md/);
+  }
+  assert.doesNotMatch(hbIn(dropped, envOf(agentTree))('changes').stdout, /guide\/runs/);
 });
 
 test('hb changes and the text after an activation end with the instruction to run hb start and read each listed file', () => {

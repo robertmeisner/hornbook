@@ -29,12 +29,17 @@ function findLicence(...dirs) {
 
 const pin = (e) => (e.version === e.commit.slice(0, 12) ? e.commit : `${e.version} (${e.commit})`);
 
-// The licence of each enabled component copied from a git source, read from its snapshot at the lock's commit. A missing
+// The components whose files an enabled workflows component copies (`shared`: sub folder to `<component id>:<path>`). A build copies
+// them whether that component is switched on or not, as with egm's reviewer texts.
+const copiedByWorkflows = (components) => new Set(Object.values(components)
+  .filter((c) => c.kind === 'workflows' && c.enabled !== false).flatMap((c) => Object.values(c.shared ?? {}).map((from) => from.split(':')[0])));
+
+// The licence of each component from a git source whose files the release holds, read from its snapshot at the lock's commit. A missing
 // licence file or an id outside the allow-list refuses, naming the component, unless the manifest records a licenseDecision.
 export function collectLicences(manifest, lock) {
-  const found = [];
+  const found = [], copied = copiedByWorkflows(manifest.components);
   for (const [id, c] of Object.entries(manifest.components)) {
-    if (c.kind === 'tool' || c.source.type !== 'git' || c.enabled === false) continue;
+    if (c.kind === 'tool' || c.source.type !== 'git' || (c.enabled === false && !copied.has(id))) continue;
     const entry = lock.components[id];
     const snapshot = snapshotGit(c.source, entry.commit);
     const text = findLicence(...new Set([path.join(snapshot, c.source.path ?? ''), snapshot]));
@@ -61,7 +66,7 @@ export const readOwnLicence = () => fs.readFileSync(path.join(builderRoot, 'LICE
 
 const SECTIONS = [
   ['Tools downloaded at install', 'Not copied into a release: `hb tools` downloads each from its upstream release and verifies its checksum.'],
-  ['Components copied into a release', 'Their files are copied into every release that enables them, each with its upstream licence text under `licenses/` and in `LICENSES.md`.'],
+  ['Components copied into a release', 'Their files are copied into every release that enables them or whose workflows use them, each with its upstream licence text under `licenses/` and in `LICENSES.md`.'],
   ['Components in the profile but not enabled', 'Not copied into any release unless a project enables them.'],
 ];
 

@@ -1221,7 +1221,6 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
   const lf = (text) => text.replace(/\r\n/g, '\n');
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), lf(guide.skill));
   writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), lf(guide.guide));
-  for (const [name, text] of Object.entries(guide.topics)) writeFile(path.join(tmp, GUIDE_DIR, 'guide', name), lf(text));
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
   writeFile(path.join(tmp, 'model-guidance.json'), lf(fs.readFileSync(path.join(builderRoot, 'docs/model-guidance.json'), 'utf8')));

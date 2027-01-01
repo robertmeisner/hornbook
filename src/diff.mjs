@@ -54,7 +54,10 @@ export function guidanceHistory(a, b, history = []) {
     if (!identified(current) || !identified(next)) return unavailable(changes, 'Release metadata is missing or mismatched; history incomplete.');
     // The topic files of either release follow the three documents, so documents[0..2] keep their positions.
     const topicDir = 'skills/hb-guide/guide';
-    const topics = [...new Set([current, next].flatMap((id) => walk(path.join(root, id, topicDir)).filter((f) => f.endsWith('.md'))))].sort().map((f) => `${topicDir}/${f}`);
+    const [removed, added] = [current, next].map((id) => walk(path.join(root, id, topicDir)).filter((f) => f.endsWith('.md')));
+    // Pages that one release holds and the other lacks altogether moved out of or into the release: their number says it.
+    const moved = !removed.length !== !added.length;
+    const topics = moved ? [] : [...new Set([...removed, ...added])].sort().map((f) => `${topicDir}/${f}`);
     const files = ['skills/hb-guide/SKILL.md', 'skills/hb-guide/guide.md', 'skills/hb-delivery/coordinator-playbook.md', ...topics];
     const lines = (f) => (f ? fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n').filter(Boolean) : []);
     const documents = files.map((file) => {
@@ -67,7 +70,7 @@ export function guidanceHistory(a, b, history = []) {
       const delta = changedLines(lines(oldFile), lines(newFile));
       return delta ? { file, available: true, verified: false, ...delta } : { file, available: false, reason: 'guidance too large for a bounded comparison' };
     });
-    changes.push({ from: current, to: next, documents });
+    changes.push({ from: current, to: next, documents, ...(moved && { guidePages: { removed: removed.length, added: added.length } }) });
     current = next;
     if (current === last) {
       return { complete: false, changes, note: 'History is incomplete: stored guidance copies are unverified and may have been rebuilt after their release. Differences are observations of current copies, not proven release-time changes. Read the current guide and available release evidence.' };
@@ -201,6 +204,10 @@ export function printDiff(diff) {
         for (const line of doc.removed) console.log('      - ' + line);
         for (const line of doc.added) console.log('      + ' + line);
       }
+    }
+    if (change.guidePages) {
+      const { removed, added } = change.guidePages;
+      console.log(`    guide pages: ${removed ? `${removed} removed, ${change.to}` : `${added} added, ${change.from}`} holds none; hb guide <page> prints each`);
     }
   }
   console.log(otherLines(diff).join('\n'));

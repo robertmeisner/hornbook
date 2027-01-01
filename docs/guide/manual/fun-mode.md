@@ -46,7 +46,7 @@ When the holder of such a task has written no record on it for more than six hou
 
 Point at a card to read which step comes next, and click it to open the run's page. The card of a build on another computer opens the task, and so does each task in the line below the cards. When nothing was heard for long, ask who took the task whether the work goes on.
 
-## The way of a task
+## From idea to done
 
 ### What it shows
 

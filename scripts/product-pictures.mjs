@@ -21,7 +21,7 @@ const stageTab = (stage) => `document.querySelector('.stage-tabs [data-stage=${s
 export const PICTURES = [
   { name: 'live', view: 'live', address: '', wide: { height: 880 }, phone: { height: 820 } },
   { name: 'board', view: 'tasks', address: '?layout=board', wide: { height: 720, first: stageLast('IMPLEMENTING') }, phone: { height: 844, first: stageTab('IMPLEMENTING') } },
-  { name: 'steps', view: 'workflows', address: '/def/hornbook-task', wide: { height: 890, first: stepFirst('verify') }, phone: { height: 684, first: stepFirst('verify') } },
+  { name: 'steps', view: 'workflows', address: '/def/hornbook-task', wide: { height: 911, first: stepFirst('verify') }, phone: { height: 904, first: stepFirst('verify') } },
   { name: 'decision', view: 'decisions', address: '', wide: { height: 640, first: OPEN }, phone: { height: 900, first: OPEN } },
 ];
 
@@ -61,7 +61,12 @@ async function postcard() {
   const tasks = TASKS.map((task) => row(...task));
   const p = project('postcard', time, {
     tasks, needsYou: [{ id: 'POST-1', outcome: 'Acceptance', waitsOn: 'you', person: true }],
-    history: ['POST-9', 'POST-1', 'POST-8'].flatMap((task, i) => [{ task, type: 'claim', at: time.iso(180 - 90 * i) }, { task, type: 'verify', at: time.iso(120 - 90 * i) }]),
+    history: [
+      ...['POST-9', 'POST-1', 'POST-8'].flatMap((task, i) => [{ task, type: 'claim', at: time.iso(180 - 90 * i) }, { task, type: 'verify', at: time.iso(120 - 90 * i) }]),
+      // Six more tasks on each of the two days before, two hours each, for a forecast that fits a project at work.
+      ...[1, 2].flatMap((day) => Array.from({ length: 6 }, (_, i) => ({ task: `EARLIER-${day}-${i}`, ago: 60 * (24 * day + i) })))
+        .flatMap(({ task, ago }) => [{ task, type: 'claim', at: time.iso(ago + 120) }, { task, type: 'verify', at: time.iso(ago) }]),
+    ],
   });
   // The day so far: three builds, one task landed and accepted, another one landed.
   p.ran(1, 'POST-9', { from: 180, ago: 125 });

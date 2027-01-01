@@ -83,7 +83,7 @@ test('the brief and the watch show a build whose process is gone as stopped, wit
 test('the report lists a run whose process is gone under Needs you and counts it there, not as running', async () => {
   const project = reportProject();
   const data = await panel(project, [row(UUID, DEAD, checkoutOf(project))]);
-  assert.equal(data.status, '0 running · 1 need you · 0 ready');
+  assert.equal(data.status, '0 running · 1 needs you · 0 ready');
   const item = data.needsYou.find((i) => i.id === 'abcdef01');
   assert.ok(item, JSON.stringify(data.needsYou));
   assert.match(item.result, GONE);

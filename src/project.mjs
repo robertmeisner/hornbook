@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardActivation } from './activation.mjs';
-import { differingSettings, engineHome, providerReceipts } from './archon-home.mjs';
+import { differingSettings, engineHome, providerReceipts, setUpHere } from './archon-home.mjs';
 import { takeActivationLock } from './task-launch.mjs';
 import { claudeConfig, namedFolder } from './claude-config.mjs';
 import { GUIDE_DIR } from './guide.mjs';
@@ -50,9 +50,9 @@ function engineReader(project, active) {
 }
 
 // The engine of the active release (`current`), and the last one other than `version` that the project used on this computer
-// (`before`): the current one or, going back through the history, the first whose folder is here. One without a folder never
-// ran here, as after a pull that brings two updates at once. null when there is none, and also when a release whose engine
-// nobody can tell comes first: an older known one is then no proof (DH-3172).
+// (`before`): the current one or, going back through the history, the first that was set up here. A pull can bring two updates
+// at once, and a folder may be there only because an engine read something in it (DH-3177). null when there is none, and also
+// when a release whose engine nobody can tell comes first: an older known one is then no proof (DH-3172).
 export function projectEngines(project, version) {
   const active = readActive(project);
   const engineOf = engineReader(project, active);
@@ -61,7 +61,7 @@ export function projectEngines(project, version) {
   for (const id of ids) {
     const engine = engineOf(id);
     if (engine === undefined) break;
-    if (engine && engine !== version && exists(engineHome(engine))) { before = engine; break; }
+    if (engine && engine !== version && setUpHere(engine)) { before = engine; break; }
   }
   return { before, current: engineOf(active.release) };
 }
@@ -791,9 +791,9 @@ export function activate(project, id, { force = false, action = 'activate', igno
   writeJson(ledgerFile(project), nextLedger(ledger, id, owned, { preexisting, reused }));
   const { before } = projectEngines(project);
   writeJsonAtomic(activeFile(project), nextActive(project, active, release, { by, action, unreadRuns }));
+  noteOtherSettings(before, pinnedArchon(release)?.version); // first, because a repeat after a failure below has nothing to compare
   onSwitch(id);
   fs.rmSync(pendingFile(project));
-  noteOtherSettings(before, pinnedArchon(release)?.version);
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
   } finally { releaseLaunch(); }

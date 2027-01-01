@@ -62,7 +62,7 @@ test('need you is not known without the backlog, and partial beside a project wh
   assert.equal(needs([{ ...lost, backlog: 'one' }], false), dark, 'also where hb knows which backlog it is');
   assert.equal(needs([{ ...lost, backlog: 'one' }, { ...project, backlog: 'one' }]), '<span class="counter">0 need you</span>', 'another checkout of the same backlog tells it');
   assert.equal(needs([lost]), dark, 'all projects, and none can be read');
-  const partial = (n) => `<span class="counter${n ? ' amber' : ''}">${n} need you <span class="dash" title="${why}">partial</span></span>`;
+  const partial = (n) => `<span class="counter${n ? ' amber' : ''}">${n} need${n === 1 ? 's' : ''} you <span class="dash" title="${why}">partial</span></span>`;
   assert.equal(needs([lost, project]), partial(0));
   assert.equal(needs([lost, { ...project, needsYou: [{ id: 'DH-1' }] }]), partial(1));
   assert.equal(needs([project]), '<span class="counter">0 need you</span>');
@@ -216,10 +216,12 @@ test('DH-2966: a figure of the top line that changes moves no word', { skip: loo
   // The browser lays out in 1/64 px, so half a pixel is the same place.
   const same = (a, b, message) => { const split = (list) => list.map((w) => w.split(' ')); const [now, then] = [split(a), split(b)];
     assert.deepEqual(now.map(([word, x], i) => Math.abs(x - then[i]?.[1]) < 0.5 ? [word, then[i][1]] : [word, x]), then, message); };
+  // One thing "needs" and twelve "need": only this word changes with the number.
+  const others = (list) => list.filter((w) => !/^needs? /.test(w));
   for (const width of [1440, 390]) {
     const first = await seen(width, few);
-    for (const word of width === 1440 ? ['Updated', 'CPU', 'GB', 'runs', 'paused', 'Backlog', 'need'] : ['runs', 'paused', 'Backlog', 'need']) assert.ok(first.some((w) => w.startsWith(`${word} `)), `${width}: ${word} shows: ${first}`);
-    same(await seen(width, many, 12), first, `${width}: small and large figures`);
+    for (const word of width === 1440 ? ['Updated', 'CPU', 'GB', 'runs', 'paused', 'Backlog', 'needs'] : ['runs', 'paused', 'Backlog', 'needs']) assert.ok(first.some((w) => w.startsWith(`${word} `)), `${width}: ${word} shows: ${first}`);
+    same(others(await seen(width, many, 12)), others(first), `${width}: small and large figures`);
     same(await seen(width, old(12, 50 * 60000)), await seen(width, old(2, 3 * 60000)), `${width}: the age of an old run list`);
   }
   // Without the counter of an old backlog, which lets the row wrap by itself.

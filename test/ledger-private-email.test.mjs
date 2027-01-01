@@ -125,6 +125,20 @@ const told = (p, args, as) => { const res = run(p.project, args, { as }); assert
 // Every new commit of the ledger: its message, the names of its files and what it adds to them.
 const written = (p, tip) => git(p.remote, 'log', '-p', '--format=%B', `${tip}..refs/heads/hb/backlog`);
 
+test('new and save report a channel as saved only when it records the choice of an agent owner', () => {
+  const p = fixtures.tasks(1), file = taskPath(p.project, 'DH-1');
+  fs.writeFileSync(file, withDescription(fs.readFileSync(file, 'utf8'), 'A changed description.'));
+  const batch = writeJsonFile(tmp(), 'new.json', [{ title: 'A batch task' }]);
+  for (const args of [['save', 'DH-1', '--dry-run'], ['save', 'DH-1'], ['new', 'A task'], ['new', '--batch', batch, '--json']]) {
+    const r = run(p.project, [...args, '--channel', PUBLIC], { as: CO });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /(?:saved|would save) --channel/);
+    assert.match(r.stderr, /--channel .*not recorded/);
+    assert.ok(!r.stderr.includes(PUBLIC));
+  }
+  assert.deepEqual(told(p, ['new', 'Another task', '--owner', CO, '--channel', PUBLIC], CO), ['note: hb saved --channel as: <email>']);
+});
+
 const closed = () => { const p = fixtures.tasks(1); passed(p, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'not needed'], PO); return p; };
 const paused = () => { const p = fixtures.tasks(1); passed(p, ['pause', 'DH-1', '--reason', 'owner hold'], CO); return p; };
 const quoteless = () => { const p = fixtures.tasks(1); passed(p, ['set', 'keepQuotes', 'false', '--channel', 'privacy'], PO); return p; };

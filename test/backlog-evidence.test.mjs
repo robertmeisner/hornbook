@@ -219,11 +219,22 @@ test('a secret in a variable or in JSON is hidden; a count, a reference and an e
     ['tokens: 12ab34', 'tokens: <secret>'],
     ['secrets: nonesuch', 'secrets: <secret>'],
     ['token=$value', 'token=<secret>'],
+    ['token:\nnext', 'token:\n<secret>'],
+    ['credentials: 123456', 'credentials: <secret>'],
+    ['api_keys: 12345678', 'api_keys: <secret>'],
+    ['tokens: 1234567890123', 'tokens: <secret>'],
+    ['?access_token=<token>&refresh_token=value1', '?access_token=<token>&refresh_token=<secret>'],
+    ...['a,b', 'a[b]'].map((part) => ['"token": ' + ['', 'home', part, 'file'].join('/'), '"token": <path>']),
   ]) {
     assert.equal(scrub(text), clean);
     assert.equal(scrub(clean), clean, 'a cleaned text is not cleaned again');
   }
   for (const kept of [
+    'GITHUB_TOKEN=\nNEXT=on', 'GITHUB_TOKEN=  \r\nNEXT=on', 'github_token:\n  required: true',
+    'GITHUB_TOKEN: ***', 'token: ***', 'password: [REDACTED]', 'GITHUB_TOKEN=""', 'GITHUB_TOKEN="', 'GITHUB_TOKEN=`',
+    ...['true', 'false', 'yes', 'null'].map((v) => 'GITHUB_TOKEN=' + v),
+    'cost_per_token: 0.000015', '{"cost_per_token":0.000015}', 'cost_per_token: 1.5e-5', 'time_to_first_token=412',
+    'next_token == expected', 'next_token === expected', 'secrets: 123456789012',
     'input tokens: 1.2M', 'set `max_tokens=500` here', '`secrets: none`', 'input_tokens=1,200, output_tokens=40k.', 'secrets: none found', 'token: no', 'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
     'GITHUB_TOKEN=<your token>', 'GITHUB_TOKEN="$OTHER"', 'GITHUB_TOKEN=?', '{"input_tokens":1200,"token":null,"secret": true, "password": false}',
     '{"token": {"id": 7}, "tokens": ["a"], "secret": "", "GITHUB_TOKEN": "${GITHUB_TOKEN}"}',

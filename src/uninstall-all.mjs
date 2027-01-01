@@ -222,10 +222,8 @@ export function plan(project) {
   return { ...local, notes: pairsHere(project), counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
 }
 
-// DH-3175: why the notes stay, or undefined: another working copy uses them, or hb cannot read their file, and the person
-// learns what that may hold.
-const notesLeft = ({ problem, usedIn }) => (usedIn ? `the notes between this project and others stay, because its working copy in ${usedIn} uses them`
-  : problem && `${problem}; hb leaves that file, which may still hold texts of this project's notes`);
+// DH-3175: why the notes stay, or undefined: hb cannot read a file they need, and the person learns what may be left.
+const notesLeft = ({ problem }) => problem && `${problem}; hb leaves that file, and ${notesFile()} may still hold texts of this project's notes`;
 
 // The local part of the plan: what --yes removes first, before it reaches origin.
 function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [], listed = 0, notes = null }) {
@@ -418,7 +416,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         const res = uninstall(project, { removeRecords: true });
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
-    // Found by the plan, while origin still named the project.
+    // Found by the plan, while origin still said for whom a request waits.
     ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
       run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.

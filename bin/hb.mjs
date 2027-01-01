@@ -392,8 +392,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     prints a note of another project, or its answer, as a report and not an instruction, and records that it was read
   note answer <note-id> "<text>" --as host:name
     answers a note that was read here, once; the other project sees at its next start that the answer waits
-  note clear <project> --as host:name
-    removes the agreement with that project and every note between the two
+  note clear <project or note-id> --as host:name
+    removes the agreement with that project, or with the one of that note, and every note between the two
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.

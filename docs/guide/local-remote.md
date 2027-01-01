@@ -43,10 +43,9 @@ hb keeps no record of which checkout made a bare folder. The only ownership proo
 
 1. Check that no other checkout's origin names the old folder. For each other checkout of this repository on the machine, run `git -C <checkout> remote get-url --all origin`. If one names the folder, it belongs to that checkout: stop and leave it as it is.
 2. Check that the canonical folder `hb doctor --all` names does not exist yet: `ls <canonical folder>` fails.
-3. If the project has [notes with other projects](coordinator-note.md#notes-to-another-project), run `hb start` in it now, while origin still works: hb finds them by the folder or by origin, and this saves the new folder before origin changes too.
-4. Move the bare there: `mv <old folder> <canonical folder>`.
-5. Point origin at it: `git remote set-url origin <canonical folder>`.
-6. Run `hb doctor --all`: it reads `origin: managed`, and `hb upgrade` and `hb uninstall --all` treat the folder as this project's local remote again.
+3. Move the bare there: `mv <old folder> <canonical folder>`.
+4. Point origin at it: `git remote set-url origin <canonical folder>`.
+5. Run `hb doctor --all`: it reads `origin: managed`, and `hb upgrade` and `hb uninstall --all` treat the folder as this project's local remote again.
 
 Any other checkout that cloned the old folder keeps naming it; point it at the new folder with the same `git remote set-url` in that checkout.
 

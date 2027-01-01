@@ -34,7 +34,7 @@ function checkText(text) {
 const checkAuthor = (id) => checkLine("the author's name", id, MAX_AUTHOR);
 
 // Whether <common dir>/hb is there; a link or a file in its place is refused, so nothing outside is read or written.
-function folderExists(dir) {
+export function folderExists(dir) {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) throw new Error("hb's folder in the Git common directory is not a plain folder; nothing was written");
   return Boolean(stat);
@@ -47,7 +47,7 @@ function notePaths(project) {
 }
 
 // The text of a plain file of at most `max` bytes, or null when there is none; throws on anything else.
-function readText(file, max) {
+export function readText(file, max) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
   folderExists(path.dirname(file));
   // A link is refused before the open too, for systems without O_NOFOLLOW.

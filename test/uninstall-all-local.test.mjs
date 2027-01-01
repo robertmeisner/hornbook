@@ -368,12 +368,13 @@ let full;
 function allYes() {
   if (full) return full;
   const f = fixture();
-  // DH-3175: the project has notes with other, and other has some with a third project that knows nothing of this one.
+  // DH-3175: a request from other waits for the project, which has no id yet, so only its folder and origin tell; other also
+  // has notes with a third project, which stay.
   const third = path.join(f.root, 'third');
   repo(third);
   for (const dir of [f.other, third]) writeJson(statePath(dir, 'active.json'), { release: 'test' });
   const by = { as: 'claude:coord', roles: () => ({ coordinator: 1 }) };
-  sendNote(f.p, f.other, 'GOESTEXT', by);
+  sendNote(f.other, f.p, 'GOESTEXT', by);
   sendNote(f.other, third, 'STAYSTEXT', by);
   const before = { other: snap(f.ows), otherRepo: snap(f.other, new Set(['.git'])), otherRefs: refs(f.other), otherTrees: trees(f.other), outside: branches(f.p).filter((b) => !b.startsWith('hb/')), source: snap(f.p, new Set(['.git', '.harness'])) };
   assert.ok(heads(f.bare).some((b) => b.startsWith('hb/')));
@@ -399,7 +400,7 @@ test('--yes removes the run worktrees, the local hb/ branches except hb/backlog,
   assert.deepEqual(branches(f.p).filter((b) => !b.startsWith('hb/')), before.outside);
   const list = JSON.parse(fs.readFileSync(projectsFile(), 'utf8')).projects;
   assert.deepEqual(list.map((p) => p.path), [f.other], "the project's entry went, though its identity was not its origin URL");
-  assert.match(out, new RegExp(`^notes between this project and others in ${esc(notesFile())}; --yes removes .*:\\n  ${esc(f.other)}$`, 'm'), 'the list names the pair');
+  assert.match(out, new RegExp(`^notes between this project and others in ${esc(notesFile())}; --yes removes .*:\\n  ${esc(fs.realpathSync.native(f.other))}$`, 'm'), 'the list names the pair');
   const notes = fs.readFileSync(notesFile(), 'utf8');
   assert.ok(notes.includes('STAYSTEXT') && !notes.includes('GOESTEXT'), notes);
   assert.match(out, new RegExp(`^dropped \\d entr(y|ies) for ${esc(f.p)} from ${esc(projectsFile())}$`, 'm'));

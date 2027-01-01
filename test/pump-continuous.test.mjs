@@ -56,6 +56,14 @@ test('hb pump refuses --continuous with --cycles or --once', () => {
   assert.match(hb('pump', '--help').stdout, /\[--land \[--lane N\]\] \[--continuous\]/);
 });
 
+// A hand-over starts either kind with what it must find; only a continuous pump carries an agent session (DH-3195).
+test('hb pump with a cycle limit takes the release and hb to find, and no carried session', () => {
+  const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+  const hb = (...args) => spawnSync(process.execPath, [cli, 'pump', '--as', 'claude:x', '--cycles', '2', ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true }).stderr;
+  assert.doesNotMatch(hb('--expect-release', 'r', '--expect-hb', 'x'), /unknown option/);
+  assert.match(hb('--carry-session', 'pseudo'), /unknown option '--carry-session'/);
+});
+
 test('a continuous pump runs 400 cycles with no signal listener, records no limit, and an error end starts no successor', async () => {
   const continuousPump = await continuous();
   const dir = repo();

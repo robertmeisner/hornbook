@@ -234,7 +234,7 @@ function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [],
     ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
     ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes skips workspace removal: ${w.stays}; the records sweep can still delete it if nested inside the project state folder` : '--yes removes it with its artifacts, logs and state'}`)
       : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
-    ...(notes && notesLeft(notes) ? [notesLeft(notes)] : notes ? [`notes between this project and others in ${notesFile()}; --yes removes the agreement and every note with each:`, ...notes.others.map((dir) => `  ${dir}`)] : []),
+    ...(notes && notesLeft(notes) ? [notesLeft(notes)] : notes && !notes.others.length ? [`the folder and the id of this project in ${notesFile()}; --yes removes them`] : notes ? [`notes between this project and others in ${notesFile()}; --yes removes the agreement and every note with each:`, ...notes.others.map((dir) => `  ${dir}`)] : []),
     ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
     '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
   ];
@@ -405,6 +405,9 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         if (exists(p.folder)) throw new Error('still present after removal');
         return [`deleted ${p.folder}`];
       } },
+    // Before the origin setting goes: it says for whom a request waits, and a run after a stop has to find it again.
+    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
+      run() { const n = dropPairs(notes.own); return [`removed ${n ? `the agreement and every note with ${n} other project${n === 1 ? '' : 's'}` : 'the folder and the id of this project'} from ${notesFile()}`]; } }] : []),
     { name: "remove the project's origin setting", skip: origin ?? p.stay,
       run() {
         const r = git(project, 'remote', 'remove', 'origin');
@@ -416,9 +419,6 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         const res = uninstall(project, { removeRecords: true });
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
-    // Found by the plan, while origin still said for whom a request waits.
-    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
-      run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.
     ...(listed ? [{ name: "drop the project from hb's list of projects", skip: null,
       run() { const n = forgetProject(project); return [`dropped ${n} entr${n === 1 ? 'y' : 'ies'} for ${path.resolve(project)} from ${projectsFile()}`]; } }] : []),

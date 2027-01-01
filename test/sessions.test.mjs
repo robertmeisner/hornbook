@@ -70,7 +70,7 @@ const prior = ({ runs = [], records = [], diagnostics = {}, contexts = {}, malfo
   };
 };
 const decide = (world, opts = {}) => resumeDecision({
-  task: TASK, version: VERSION, branch: 'hb/task/DH-9', provider: 'claude', model: 'opus',
+  task: TASK, version: VERSION, branch: 'hb/task/DH-9',
   lines: world.lines, malformed: world.malformed,
   readRecord: world.readRecord, readDiagnostic: world.readDiagnostic, readContext: world.readContext,
   mechanism: SUPPORTED, ...opts,
@@ -116,8 +116,6 @@ test('resumeDecision: completed, paused, live, missing and unorderable evidence 
     ['prior-paused', { status: 'paused' }],
     ['prior-active', { status: 'running' }],
     ['evidence-unavailable', { status: 'weird' }],
-    ['session-unavailable', { steps: { implement: { provider: 'claude', state: 'completed', sessionIds: [], origin: 'fresh' } } }],
-    ['binding-unavailable', { bindings: undefined, provenance: { criteriaSnapshot: { id: TASK, version: VERSION.slice(0, 12) }, requestedModel: null } }],
   ];
   for (const [code, over] of cases) {
     assert.equal(decide(prior({ runs: both(), records: [rec('r1', over)] })).code, code, code);
@@ -138,11 +136,9 @@ test('resumeDecision: completed, paused, live, missing and unorderable evidence 
   assert.equal(decide(prior({ runs: both(), records: [rec('r1', { provenance: { criteriaSnapshot: { id: 'DH-10', version: VERSION.slice(0, 12) } } })] })).code, 'evidence-unavailable');
 });
 
-test('resumeDecision: a changed provider, model or task version starts fresh; so does another task branch', () => {
+test('resumeDecision: a changed task version starts fresh; so does another task branch', () => {
   const both = (deliveryLaunch) => [launch('r1', '2026-01-01T00:00:00.000Z', deliveryLaunch), line('r1', '2026-01-01T00:00:10.000Z')];
   const recOf = (over) => [rec('r1', over)];
-  assert.equal(decide(prior({ runs: both(), records: recOf({ bindings: { implement: { provider: 'codex', requestedModel: 'opus' } } }) })).code, 'provider-changed');
-  assert.equal(decide(prior({ runs: both(), records: recOf({ bindings: { implement: { provider: 'claude', requestedModel: 'sonnet' } }, provenance: { criteriaSnapshot: { id: TASK, version: VERSION.slice(0, 12) }, requestedModel: 'sonnet' } }) })).code, 'model-changed');
   assert.equal(decide(prior({ runs: both(), records: recOf({ provenance: { criteriaSnapshot: { id: TASK, version: 'b'.repeat(12) }, requestedModel: 'opus' } }) })).code, 'task-version-changed');
   assert.equal(decide(prior({ runs: both({ task: TASK, branch: 'hb/hornbook-task-1', taskBranch: 'hb/task/DH-8' }), records: recOf({}) })).code, 'branch-changed');
   // A run with no managed launch line (an explicit branch or --no-worktree run) proves no task branch.

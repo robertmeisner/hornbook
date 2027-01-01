@@ -19,7 +19,7 @@ import { branchName } from '../src/run-prepare.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { endRecordedPid, startTimeOf, stillRuns } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile, walk } from '../src/util.mjs';
@@ -1036,7 +1036,7 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     flag('spend.after-ready');
     const line = await stopLine(r);
     assert.equal(line, `hb: spend stop requested for run ${UUID}; Archon reports it cancelled; process cleanup confirmed: no process hb can read has ${dir} as its working folder`);
-    assert.ok(!alive(grandchild.pid));
+    assert.ok(!stillRuns(grandchild.pid, grandchild.startTime));
   });
 
   test('a spend stop names the process that survives in the worktree, and hb ends nothing', async (t) => {

@@ -24,7 +24,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid } from './started-pid.mjs';
+import { endRecordedPid, stillRuns } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -204,7 +204,7 @@ beforeEach(() => {
     test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records no verdict`, async (t) => {
       if (mode === 'split') flag('print.split');
       const s = start(t);
-      const { pid, sock } = await s.peer('run');
+      const { pid, startTime, sock } = await s.peer('run');
       if (mode === 'split') {
         // hb has handled the first part of the log path before the stand-in writes the rest.
         await s.logged(/\[stand-in\] Started/);
@@ -220,7 +220,7 @@ beforeEach(() => {
       assert.equal(calls('cancel').length, 1);
       assert.equal(calls('abandon').length, 0);
       assert.equal(calls('get').filter((a) => a.includes('--verbose')).length, 0);
-      assert.ok(!alive(pid), 'the stand-in run has exited');
+      assert.ok(!stillRuns(pid, startTime), 'the stand-in run has exited');
       // DH-1180: the launch line records the run's charge mode; a cancelled run still records no verdict.
       const journal = fs.existsSync(path.join(p, '.harness/runs.jsonl'))
         ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
@@ -252,12 +252,12 @@ beforeEach(() => {
     state([]);
     flag('abandon.keep');
     s = start(t);
-    const { pid } = await s.peer('run');
+    const { pid, startTime } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
     assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: ${engineCommand(bin, engineHome('test'))} workflow abandon ${UUID}; ${unconfirmedCleanup()}. ${EFFECT}`);
     assert.equal(r.exitCode, 130);
-    assert.ok(!alive(pid), 'hb stops its Archon process itself');
+    assert.ok(!stillRuns(pid, startTime), 'hb stops its Archon process itself');
   });
 
   // DH-934: a build run still active after the cancel, with a file left in its worktree, is not abandoned; the stop result names it.
@@ -284,13 +284,13 @@ beforeEach(() => {
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
     const s = start(t, 2000);
-    const { pid } = await s.peer('run');
+    const { pid, startTime } = await s.peer('run');
     // The run's id is known before the signal, so the cancel reads the status alone; the ownership read is not the one under test.
     await s.line(/started/);
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(calls('abandon').length, 0);
-    assert.ok(!alive(pid));
+    assert.ok(!stillRuns(pid, startTime));
     assert.equal(r.status, null);
     assert.equal(r.exitCode, 130);
     assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: ${engineCommand(bin, engineHome('test'))} workflow get ${UUID}; ${unconfirmedCleanup()}`);
@@ -299,10 +299,10 @@ beforeEach(() => {
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
     flag('ignore-term', 'cancel.keep', 'abandon.keep');
     const s = start(t);
-    const { pid } = await s.peer('run');
+    const { pid, startTime } = await s.peer('run');
     s.signals.emit('SIGINT');
     await s.done();
-    assert.ok(!alive(pid));
+    assert.ok(!stillRuns(pid, startTime));
   });
 
   test('a signal after Archon exits but while a descendant holds its output still cancels and returns', async (t) => {
@@ -328,7 +328,7 @@ beforeEach(() => {
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
-    assert.ok(!alive(run.pid), 'the stand-in Archon has ended');
+    assert.ok(!stillRuns(run.pid, run.startTime), 'the stand-in Archon has ended');
     await gone(grandchild.pid);
   });
 }
@@ -350,11 +350,11 @@ describe('a signal before Archon names the run', () => {
       flag('print.none', ...flags);
       fs.writeFileSync(path.join(STATE, 'owner.pid'), String(process.pid));
       const s = start(t);
-      const { pid } = await s.peer('run');
+      const { pid, startTime } = await s.peer('run');
       s.signals.emit('SIGINT');
       const r = await s.done();
       assert.equal(calls('cancel').length + calls('abandon').length, 0);
-      assert.ok(!alive(pid));
+      assert.ok(!stillRuns(pid, startTime));
       assert.equal(r.run, null);
       assert.equal(r.exitCode, 130);
       assert.ok(r.message.startsWith('hb: SIGINT received before Archon named the run; nothing cancelled'), r.message);
@@ -378,7 +378,7 @@ describe('the naming bound', () => {
     flag('print.none', 'run.unlisted');
     const b = bound();
     const s = start(t, 30000, b.options);
-    const { pid } = await s.peer('run');
+    const { pid, startTime } = await s.peer('run');
     registered(b);
     b.timers[0].fn();
     const r = await s.done();
@@ -386,7 +386,7 @@ describe('the naming bound', () => {
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.run, null);
     assert.equal(r.exitCode, 143);
-    assert.ok(!alive(pid), 'the Archon process has ended');
+    assert.ok(!stillRuns(pid, startTime), 'the Archon process has ended');
     assert.equal(calls('cancel').length + calls('abandon').length, 0);
     assert.deepEqual(b.named, []);
     assert.equal(s.lines(/no run was named within 300 s/).length, 1);
@@ -646,7 +646,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
   await gone(run.pid);
   await within(grandchild.closed, 'the descendant to end');
-  assert.ok(!alive(run.pid));
+  assert.ok(!stillRuns(run.pid, run.startTime));
   assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'))).runs[0].status, 'cancelled');
 });

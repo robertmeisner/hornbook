@@ -11,9 +11,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { briefMonitor, pumpLine } from '../src/brief.mjs';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
-import { askMonitor, classifyPump, monitorAddress, monitorLock, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
+import { askMonitor, classifyPump, monitorStatus, monitorStatusText, monitorAddress, monitorLock, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -100,6 +101,35 @@ test('classifier: one state each, the first that applies, from the status file, 
   assert.match(held.reason, /2026-12-06T18:00:00\.000Z/);
   assert.deepEqual(held.holds, [HOLD]);
   assert.equal(classifyPump(pumpStatus(), null, null, LIMITS, T0).reason, 'gone without ending in phase sleeping');
+});
+
+test('a handoff stalls only after more than ten awake minutes beyond a readable deadline', () => {
+  const check = (deadline, pauses = []) => classifyPump(pumpStatus({ phase: 'handoff-waiting', deadline, unmet: 'still fetching' }),
+    { pid: 4242 }, { runs: [] }, { pauses }, T0);
+  for (const deadline of ['bad', null, ago(5 * MIN), ago(10 * MIN)]) assert.equal(check(deadline).state, 'idle');
+  const late = check(ago(30 * MIN));
+  assert.equal(late.state, 'stalled');
+  assert.ok(late.reason.includes(ago(30 * MIN)) && late.reason.includes('still fetching'));
+  assert.equal(check(ago(30 * MIN), [{ from: ago(40 * MIN), to: ago(9 * MIN), pausedMs: 31 * MIN }]).state, 'idle');
+});
+
+test('monitor status keeps runs from homes that answered, and reports incomplete and missing answers', async () => {
+  const dir = project();
+  const text = async (runs, answered, stopped = false) => {
+    const io = { readStatus: () => pumpStatus(), probe: async () => stopped ? null : ({ pid: 4242 }),
+      readInFlight: () => ({ runs, answered, unread: ['other'], unavailable: { runs: 'one home failed' } }) };
+    return monitorStatusText(await monitorStatus(dir, { io, limits: LIMITS, now: T0 }));
+  };
+  assert.match(await text([run('running', 'build-47')], 1), /working: .*build-47.*some .*could not be read/);
+  assert.match(await text([], 1), /no run in flight.*some .*could not be read/);
+  assert.match(await text([], 0), /could not read the runs in flight.*hb brief/);
+  assert.match(await text([run('running', 'build-47')], 1, true), /stopped: .*build-47.*some .*could not be read/);
+  assert.match(await text([], 0, true), /stopped: .*could not read the runs in flight.*hb brief/);
+  const io = { readStatus: () => pumpStatus({}, Date.now()), probe: async () => ({ pid: 4242 }),
+    readInFlight: () => ({ runs: [], unavailable: { runs: 'unreadable' } }) };
+  const brief = pumpLine(await briefMonitor(dir, { io }));
+  assert.match(brief, /could not read the runs in flight/);
+  assert.doesNotMatch(brief, /hb brief/);
 });
 
 test('classifier extras: ended, unreadable, handoff age, a first cycle, a landing past its limit and a new holder', () => {

@@ -51,7 +51,7 @@ import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
 import { RETRO, retroOverdue, waitingLines, waitingReports } from './retro-due.mjs';
-import { pumpRequests } from './pump-requests.mjs';
+import { pumpQueue, pumpRequests } from './pump-requests.mjs';
 export { noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT };
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -91,14 +91,15 @@ function taskJson(project, args, env) {
 
 // The task-script reads of one brief, made together in one process when the first is needed (DH-1369): a reader that
 // answers each as taskJson does. A read not in the list is its own process.
-function batchReader(project, reads, env) {
+function batchReader(project, reads, env, batchOnly = []) {
+  const together = [...reads, ...batchOnly];
   let results = null;
   return (args) => {
-    const i = reads.findIndex((r) => r.join('\0') === args.join('\0'));
+    const i = together.findIndex((r) => r.join('\0') === args.join('\0'));
     if (i < 0) return taskJson(project, args, env);
     backlogScript(project);
-    results ??= taskReads(project, reads, { ...(env && { env }) });
-    return taskAnswer(args, results[i]);
+    results ??= taskReads(project, reads, { env, batchOnly });
+    return results[i] ? taskAnswer(args, results[i]) : null;
   };
 }
 
@@ -690,7 +691,7 @@ export async function briefMonitor(project, { archon, io } = {}) {
   try {
     // Loaded here: pump-monitor.mjs imports this module, and a static import back makes a cycle that breaks bin/hb.mjs.
     const { monitorStatus, probePump, readStatusFile } = await import('./pump-monitor.mjs');
-    return await monitorStatus(project, { io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
+    return await monitorStatus(project, { inBrief: true, io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
   } catch (e) { return { unavailable: firstLine(e.message) }; }
 }
 
@@ -771,8 +772,9 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const ask = fetch && !noAnswer(fetchErr ?? '');
   // The same inventory hb doctor's today's-spend read uses, so the brief and the doctor never count different runs.
   const client = archon ?? defaultArchon(project, 1000);
+  const queue = pumpQueue(project);
   const read = batchReader(project, [briefRead(ask, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
-    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY], { ...process.env, HB_ACTOR: '' });
+    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY], { ...process.env, HB_ACTOR: '' }, queue.reads);
   const backlog = part(() => backlogOf(project, { fetch: ask, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
@@ -838,8 +840,13 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const landYes = landYesOf(pumpSettings?.landAfterYes, tasks);
   // DH-2980: what the pump asks for, without what this brief lists as a decision, a yes, a paused run's
   // decision or a run whose process is gone already.
+  const current = (args) => {
+    if (backlog.unavailable) return null;
+    const row = read(args);
+    return row?.ledger === backlog.ledger ? row : null;
+  };
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
-    ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
+    ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])], current, queue);
   const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
   if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, privateRoute, as,
     ...pumpFacts(project, { settings: pumpSettings, verifying: () => (Array.isArray(tasks) ? tasks : []), next: (dir) => (dir === project ? lane.lane?.next : laneWaiting(dir, [], Array.isArray(tasks) ? tasks : null).lane?.next) }) });

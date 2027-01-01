@@ -58,7 +58,7 @@ export function readStatusFile(project) {
 }
 
 // The pump's one state, the first that applies. status: readStatusFile's answer; holder: probePump's (null for none,
-// { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs } from the last good runs read,
+// { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs, warning? } from the run list,
 // or null; limits.checkSeconds: the release's check limit; limits.pauses: the monitor's recorded pauses (DH-2258); now:
 // milliseconds. Holds come from the status's held list (holdsOf), or from `verified`, the holds the monitor loop keeps
 // until a read proves them clear.
@@ -66,8 +66,16 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   const known = status && !(status instanceof Error) ? status : null;
   const { unknown, ...seen } = holdsOf(known);
   const holds = verified ?? seen.holds;
+  const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
+  const activity = running.length ? `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`
+    : inFlight?.runs ? 'no run in flight' : 'could not read the runs in flight';
   let note = '';
-  const out = (state, reason) => ({ state, reason: `${reason}${note}`, holds, unknown });
+  // An incomplete list matters even when the pump stopped or a deadline decides the state.
+  const out = (state, reason) => {
+    const warning = inFlight?.warning;
+    if (warning && reason) reason += `; ${activity}`;
+    return { state, reason: `${reason ?? activity}${note}${warning ?? ''}`, holds, unknown };
+  };
   if (holder instanceof Error) return out('unavailable', holder.message);
   if (status instanceof Error) return out('unavailable', status.message);
   if (known && known.schema !== 1) return out('unavailable', `the pump status file has an unknown schema (${JSON.stringify(known.schema ?? null)})`);
@@ -83,10 +91,13 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   if ((holder.pid !== null && known.pid !== holder.pid) || ['ended', 'handoff'].includes(known.phase)) {
     return out('unavailable', `${who} holds the lock but has not written its status yet (the file is pump ${known.pid}'s)`);
   }
-  // DH-3197: a pump waiting to hand over (pump-handoff.mjs) completes no cycle on purpose, so its cycle's age says nothing.
+  // DH-3197: a pump waiting to hand over completes no cycle on purpose. Count awake time past its own deadline.
   // DH-3199: the deadline and the unmet condition are also fields, for a reader that says them in words of its own.
   if (known.phase === 'handoff-waiting') {
-    return { ...out('idle', `waiting until ${known.deadline} to hand over to the new version: ${known.unmet}`), handoff: { deadline: known.deadline, unmet: known.unmet } };
+    const { deadline, unmet } = known, start = typeof deadline === 'string' ? Date.parse(deadline) : NaN;
+    const late = now - start - pausedSince(pauses, start).pausedMs > STALL_FLOOR_MS;
+    const reason = late ? `handoff overdue since ${deadline}: ${unmet}` : `waiting until ${deadline} to hand over to the new version: ${unmet}`;
+    return { ...out(late ? 'stalled' : 'idle', reason), handoff: { deadline, unmet } };
   }
   const interval = Number.isFinite(known.intervalMs) && known.intervalMs > 0 ? known.intervalMs : MINUTE;
   const since = known.lastCycleAt ?? known.startedAt;
@@ -100,13 +111,12 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   if (awake > limit && !landingOk) {
     return out('stalled', named ? `no completed cycle for ${minutes(awake)} minutes awake, not counting the ${named}` : `no completed cycle for ${minutes(cycleAge)} minutes`);
   }
-  if (named && cycleAge > limit && !landingOk) note = `; ${named}`;
-  const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
-  if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
+  if (named && cycleAge > limit && !landingOk) note += `; ${named}`;
+  if (running.length) return out('working');
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
   if (known.landingWait) return out('working', 'waiting to land');
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
-  return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
+  return out('idle');
 }
 
 // The recorded pauses' time after `start` (ms): each counts by its paused length, at most its span's part after start.
@@ -251,13 +261,14 @@ export function pumpLimits(project) {
 // homes that did not, and unavailable.runs names those by engine.
 export function readRunsAndLane(project) {
   const unavailable = {};
-  let runs = [], lane = [], unread;
+  let runs = [], lane = [], unread, answered = 0;
   try {
     const failed = [];
     for (const entry of engineListings(project, { save: false })) {
       try {
         runs.push(...runList({ runs: () => mergeListings([entry]) })
           .map((r) => ({ id: String(r.id), workflow: r.workflow_name ?? null, task: taskOf(r), state: r.status, home: entry.home })));
+        answered++;
       } catch (e) { failed.push({ home: entry.home, reason: `engine ${entry.version ?? 'unknown'}: ${firstLine(e.message)}` }); }
     }
     if (failed.length) {
@@ -269,7 +280,7 @@ export function readRunsAndLane(project) {
     const { lane: item } = laneWaiting(project);
     if (item) lane = [{ kind: 'lane', id: item.id, stage: item.stage }];
   } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; }
-  return { runs, lane, unavailable, ...(unread && { unread }) };
+  return { runs, lane, unavailable, ...(unread && { unread, answered }) };
 }
 // DH-2233: the hb code this process would load now, as the pump's hbDrift compares it: its version and code fingerprint,
 // read without writing hb's identity cache (the monitor writes only under monitor/); null when it cannot be read.
@@ -625,7 +636,7 @@ export async function stopMonitor(project, { waitMs = 15000, answerMs = 60000 } 
 
 // hb monitor status: whether a monitor answers, and the pump's state classified here, with the last completed cycle and
 // the last delivery output.
-export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = pumpLimits(project) } = {}) {
+export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = pumpLimits(project), inBrief = false } = {}) {
   const answer = await askMonitor(project);
   let monitor = { state: 'not running' };
   // DH-2258: the pauses a running monitor recorded, read also while it is busy in the read that follows a wake.
@@ -652,7 +663,14 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const status = io.readStatus(project);
   const holder = await io.probe(project);
   const read = io.readInFlight(project);
-  const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, { ...limits, pauses: json.pauses }, now);
+  const flight = { runs: read.runs };
+  // A fresh Git project has no pump and no engine to ask. A failed home, even the first one, still counts.
+  const unconfigured = !status && !holder && !read.unread && read.unavailable.runs === 'Archon runs: no active harness in this project';
+  if (!unconfigured && 'runs' in read.unavailable && read.unavailable.runs !== 'not read') {
+    if (read.answered || read.runs?.length) flight.warning = '; some Archon homes could not be read';
+    else { flight.runs = null; flight.warning = inBrief ? '. See the runs section' : '. Check hb brief'; }
+  }
+  const pump = classifyPump(status, holder, flight, { ...limits, pauses: json.pauses }, now);
   const known = status && !(status instanceof Error) ? status : null;
   // DH-1758: how the pump was started, for the brief's pump line; null without a status file that records it.
   // DH-2148: an Economy pump's pool caps, with builds its build role's places (capped, or else the pool total).

@@ -24,7 +24,8 @@ export const taskFacts = (status, history) => ({
   stage: status.stage ?? null, version: status.version ?? null, claim: status.claim?.receipt ?? null, branch: status.inputs?.taskBranch ?? null,
   decided: history.findLast((r) => DECISIONS.has(r.type))?.receipt ?? null,
 });
-const moved = (was, is) => ['stage', 'version', 'claim', 'branch', 'decided'].some((k) => was[k] !== is[k])
+const FIELDS = ['stage', 'version', 'claim', 'branch', 'decided'];
+const moved = (was, is) => FIELDS.some((k) => was[k] !== is[k])
   || (is.run !== null && is.run !== was.run && is.started > was.started);
 
 const entriesOf = (list) => (Array.isArray(list?.open) ? list.open : [])
@@ -109,27 +110,68 @@ function statusFile(project) {
   return files.get(project);
 }
 
-// The open requests as rows for an agent, oldest first, without the ones the place shows as a decision already (`shown`:
-// { task, kind }). Those of a pump that stopped begin with the time they were last seen. No status file, or one of an
-// older pump without a list, gives none.
-export function pumpRequests(project, shown = []) {
-  if (!project) return [];
+// Read the file once so that the ledger reads, the first selected task and the rows use the same requests.
+// A panel read is pinned to the page's ledger and its reader supplies --json. A CLI read joins the command's batch.
+export function pumpQueue(project, ref) {
   let status;
-  try { status = JSON.parse(fs.readFileSync(statusFile(project), 'utf8')); } catch { return []; }
-  const { requests } = status ?? {};
-  const stopped = status?.phase === 'ended' || gone(status?.pid);
-  // One raised after the last full cycle, as the line a stopping pump says, was seen then.
-  const seen = (e) => String([requests.at, e.at].filter(Boolean).sort().at(-1)).slice(0, 16).replace('T', ' ');
-  return entriesOf(requests)
-    .filter((e) => !(e.kind && e.tasks.every((t) => shown.some((s) => s.task === t && s.kind === e.kind))))
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
-    .map((e) => ({ id: e.tasks[0], tasks: e.tasks, key: e.key, outcome: 'Pump request',
-      result: `${stopped ? `the pump has stopped, last seen ${seen(e)} UTC: ` : ''}${e.part ? `still open for ${e.tasks.join(', ')}: ` : ''}${e.text}`.replace(/\s+/g, ' '),
-      waitsOn: status.actor ?? null, person: false, since: e.at }));
+  try { if (project) status = JSON.parse(fs.readFileSync(statusFile(project), 'utf8')); } catch { /* no list */ }
+  const entries = entriesOf(status?.requests);
+  const stopped = entries.length && (status.phase === 'ended' || gone(status.pid));
+  const options = ref ? ['--ref', ref, '--no-fetch'] : ['--no-fetch', '--json'];
+  const tasks = new Map();
+  if (stopped) for (const e of entries) for (const id of e.tasks) {
+    if (!/^[a-z][a-z0-9]*-\d+(\.\d+)*$/i.test(id)) continue;
+    if (!tasks.has(id)) tasks.set(id, [['status', id, ...options]]);
+    if (e.once && e.facts?.[id]) tasks.get(id)[1] = ['history', id, ...options];
+  }
+  return { status, stopped, entries, tasks, reads: [...tasks.values()].flat() };
 }
 
-// The panel's With agents items: those of the ledger's report, then the pump's requests as they stand now, because the
-// panel keeps its report until the ledger moves. DH-2984: a request to accept a task whose check still waits for its time
-// is left out, as `hb report` leaves it out: nobody can act on it yet.
-export const agentItems = (project) => [...(project.agentQueue ?? []),
-  ...pumpRequests(project.dir, shownInReport([...(project.needsYou ?? []), ...(project.agentQueue ?? []), ...(project.waiting ?? [])]))];
+// No inference from a missing task, an older script or an unreadable history. A stopped pump has no fresh run list.
+function present(queue, read) {
+  const now = new Map();
+  for (const [id, [status, history]] of queue.tasks) {
+    try {
+      const row = read(status);
+      if (!row?.stage) continue;
+      if (['DONE', 'CLOSED'].includes(row.stage)) { now.set(id, { ended: true }); continue; }
+      if (!history) { now.set(id, {}); continue; }
+      const log = read(history);
+      if (row.ledger !== log?.ledger || !Array.isArray(log.history) || !row.version || !('taskBranch' in (row.inputs ?? {}))) continue;
+      const decision = log.history.findLast((r) => DECISIONS.has(r.type));
+      if ((row.claim !== null && !row.claim?.receipt) || (decision && !decision.receipt)) continue;
+      now.set(id, { ...taskFacts(row, log.history), run: null });
+    } catch { /* the request stays visible */ }
+  }
+  return now;
+}
+
+function remaining(entry, now) {
+  if (!now) return entry;
+  let unknown = false;
+  const tasks = entry.tasks.filter((id) => {
+    const current = now.get(id), saved = entry.once && entry.facts?.[id];
+    if (current?.ended) return false;
+    if (!current || (saved && !FIELDS.every((k) => Object.hasOwn(saved, k)))) { unknown = true; return true; }
+    return !saved || !moved(saved, current);
+  });
+  return { ...entry, tasks, part: entry.part || tasks.length < entry.tasks.length, unknown };
+}
+
+// The running pump and its own readers keep the saved rows. With a ledger reader, leave out settled tasks of a
+// stopped pump before removing duplicate decisions and counting the oldest wait. Never rewrite its status file.
+export function pumpRequests(project, shown = [], read, queue = pumpQueue(project)) {
+  const { status, stopped, entries } = queue;
+  const now = stopped && read ? present(queue, read) : null;
+  const seen = (e) => String([status.requests.at, e.at].filter(Boolean).sort().at(-1)).slice(0, 16).replace('T', ' ');
+  return entries.map((e) => remaining(e, now))
+    .filter((e) => e.tasks.length && !(e.kind && e.tasks.every((t) => shown.some((s) => s.task === t && s.kind === e.kind))))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    .map((e) => ({ id: e.tasks[0], tasks: e.tasks, key: e.key, outcome: 'Pump request',
+      result: `${e.unknown ? 'present state unknown: ' : ''}${stopped ? `the pump has stopped, last seen ${seen(e)} UTC: ` : ''}${e.part ? `still open for ${e.tasks.join(', ')}: ` : ''}${e.text}`.replace(/\s+/g, ' '),
+      waitsOn: status.actor ?? null, person: false, since: e.at, ...(e.unknown && { stateUnknown: true }) }));
+}
+
+// The ledger's own report is cached until the ledger moves, but the pump can ask a new question at any time.
+export const agentItems = (project, read, queue = pumpQueue(project.dir, project.ledger)) => [...(project.agentQueue ?? []),
+  ...pumpRequests(project.dir, shownInReport([...(project.needsYou ?? []), ...(project.agentQueue ?? []), ...(project.waiting ?? [])]), read, queue)];

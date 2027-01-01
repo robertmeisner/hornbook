@@ -411,9 +411,12 @@ export function identityOf(project) {
   const dir = commonDir(project);
   if (!dir) return path.resolve(project);
   try {
-    const url = fs.readFileSync(path.join(dir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=\s*(\S.*?)\s*$/m)?.[1];
-    // Git reads a relative address from the folder that holds .git, so its words alone name another repository per project.
-    if (url) return /^\.\.?[\\/]/.test(url) ? path.resolve(path.basename(dir) === '.git' ? path.dirname(dir) : project, url) : url;
+    const value = fs.readFileSync(path.join(dir, 'config'), 'utf8').match(/\[remote "origin"\][^[]*?\burl\s*=[ \t]*(\S.*)$/m)?.[1];
+    // Git puts an address with # or ; in quotes, escapes quotes and backslashes, and takes an unquoted # or ; for a comment.
+    const url = value?.replace(/(\\.)|"((?:\\.|[^"\\])*)"|\s*[#;].*/g, (_, escaped, quoted) => escaped ?? quoted ?? '').trim().replace(/\\(.)/g, '$1');
+    // Git reads an address without a scheme, a host or a leading slash from the folder that holds .git, so its words alone
+    // name another repository per project.
+    if (url) return /^[^\\/]*:|^[\\/]/.test(url) ? url : path.resolve(path.basename(dir) === '.git' ? path.dirname(dir) : project, url);
   } catch { /* no config file: the folder names the project */ }
   return path.resolve(dir);
 }

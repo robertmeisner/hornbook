@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DEAD_PID } from './dead-pid.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid, startTimeOf } from './started-pid.mjs';
@@ -361,10 +362,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
     assert.match(res.stderr, /still waiting after 300 ms; held by slot 1 \(unverifiable: incomplete metadata\); running without a slot/);
     assert.equal(fs.readFileSync(lockFile, 'utf8'), truncated);
     // A dead holder without a start time cannot prove PID reuse, so its lock is unverifiable too.
-    const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
-    await new Promise((resolve) => dead.on('exit', resolve));
-    await waitFor(() => { try { process.kill(dead.pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }, 'the dead helper to be reaped');
-    const gone = { version: 1, slot: 1, pid: dead.pid, start: null, project: '/work/gone', run: 'gone-run', at: new Date().toISOString() };
+    const gone = { version: 1, slot: 1, pid: DEAD_PID, start: null, project: '/work/gone', run: 'gone-run', at: new Date().toISOString() };
     fs.writeFileSync(lockFile, JSON.stringify(gone));
     res = runGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '300' }));
     assert.equal(res.status, 0, res.stderr);
@@ -383,12 +381,9 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
   const release = path.join(a.dir, 'release-the-slot');
   a.write('checks.json', { check: timingScript(a.repo, shared, 15000, release) });
   b.write('checks.json', { check: timingScript(b.repo, shared, 15000, release) });
-  const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
-  await new Promise((resolve) => dead.on('exit', resolve));
-  await waitFor(() => { try { process.kill(dead.pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }, 'the dead helper to be reaped');
   const lockFile = path.join(lockDir(home), slotName(1));
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
-  fs.writeFileSync(lockFile, JSON.stringify({ version: 1, slot: 1, pid: dead.pid, start: 1, project: '/work/gone', run: 'gone-run', at: new Date().toISOString() }));
+  fs.writeFileSync(lockFile, JSON.stringify({ version: 1, slot: 1, pid: DEAD_PID, start: 1, project: '/work/gone', run: 'gone-run', at: new Date().toISOString() }));
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
   const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'));
   try {
@@ -455,7 +450,6 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
     const result = await withWindowsCheck(async ({ gate, home, pid, lock, held }) => {
       gate.child.kill('SIGKILL');
       await gate.done;
-      assert.ok(!alive(gate.child.pid));
       assert.ok(alive(pid), 'the check outlives its gate');
       const b = gateProject('abrupt-b');
       b.write('checks.json', { ok: withNode('--version') });

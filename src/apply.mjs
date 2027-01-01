@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { routeIntegration } from './app-worktrees.mjs';
 import { targetBranch } from './release-target.mjs';
-import { gone, installTools as installPinnedTools } from './archon.mjs';
+import { installTools as installPinnedTools, recordedGone } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles } from './source-release.mjs';
@@ -264,7 +264,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const state = statePath(project, 'providers.json');
   const uiFile = statePath(project, 'ui.json');
   let ui = readJson(uiFile, null);
-  if (ui && gone(ui.pid)) { fs.rmSync(uiFile); ui = null; }
+  if (ui && recordedGone(ui.pid, ui.startedAt)) { fs.rmSync(uiFile); ui = null; }
   const record = readJson(state, { registered: [] });
   // Provider restart advice names the affected engine home (DH-1152): a console for the other home keeps its own list.
   const home = engineHome(release.tools?.archon?.version);

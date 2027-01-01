@@ -19,7 +19,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { STATUS_READ_MS, archonJson, forgottenRun, gone, recordedHome } from './archon.mjs';
+import { STATUS_READ_MS, archonJson, forgottenRun, recordedGone, recordedHome } from './archon.mjs';
 import { actorOf } from './run-proposal.mjs';
 import { NEVER_STARTED_MS } from './run-cancel.mjs';
 import { integrationFix } from './run-preflight.mjs';
@@ -151,7 +151,7 @@ export function withLock(file, fn) {
     try { make(recover, String(process.pid)); } catch (e) { throw new Refusal('lock-held', e.code === 'EEXIST' ? `${file} is being recovered by another process` : `${file} is there already, and hb cannot check whether its process still runs: ${e.message}`); }
     try {
       try { owner = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* being written or gone */ }
-      if (owner?.host === os.hostname() && gone(owner.pid)) fs.rmSync(file, { force: true });
+      if (owner?.host === os.hostname() && recordedGone(owner.pid, owner.at)) fs.rmSync(file, { force: true });
     } finally { fs.rmSync(recover, { force: true }); }
     if (!take()) throw new Refusal('lock-held', `${file} is held by process ${owner?.pid ?? 'unknown'} on ${owner?.host ?? 'unknown'} since ${owner?.at ?? 'unknown'}`);
   }

@@ -27,7 +27,7 @@ import { TRYOUT } from './tryout.mjs';
 import { confirmTryout } from './tryout-confirm.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { GRILLS, ROUND, hash32, jsonOrNull, readReview, roundGrills, roundProblems, runArtifacts, verifyRun } from './run-verify.mjs';
-import { STATUS_READ_MS, archonJson, forgottenRun, gone, goneAnswer, ownerGone, recordedHome } from './archon.mjs';
+import { STATUS_READ_MS, archonJson, forgottenRun, gone, goneAnswer, ownerGone, recordedGone, recordedHome } from './archon.mjs';
 import { ADJUDICATE, CONFLICT, RECHECK, actorOf, confirmAdjudication, confirmRecheck, inspectProposal, inspectedReceipt, nodeActor, readDir } from './run-proposal.mjs';
 import { recoverSourceIntent } from './run-resume.mjs';
 import { leadingTaskId, managedBuildBranch, protectedSelection } from './run-prepare.mjs';
@@ -289,6 +289,7 @@ function clearStaleLockFiles(project, runId, by, say) {
   if (removed.length) say(`hb: removed the stale git lock file ${removed.join(' and ')} left by ${by} on run ${runId}'s record lock`);
   return { inWay, removed: removed.length > 0 };
 }
+const endedHolder = (holder) => holder?.host === os.hostname() && recordedGone(holder.pid, holder.at);
 // The blobs of locks whose release git refused: this process is done with them, so its next call takes them over.
 const unreleased = new Set();
 // Who holds a run's record lock, read only (DH-2232): { host, pid }, both null when the holder is unreadable, or null when
@@ -297,7 +298,7 @@ export function recordLockHolder(project, runId, { unknown = null } = {}) {
   const held = git(project, 'rev-parse', '-q', '--verify', recordRef(runId));
   if (!held.ok) return held.status === 1 ? null : unknown;
   const holder = holderOf(project, held.stdout.trim());
-  if (holder?.host === os.hostname() && gone(holder.pid)) return null;
+  if (endedHolder(holder)) return null;
   return { host: holder?.host ?? null, pid: holder?.pid ?? null };
 }
 // The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
@@ -320,7 +321,7 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     const holder = held ? holderOf(project, held) : null;
     const own = unreleased.has(held);
     if (own && git(project, 'update-ref', ref, mine, held).ok) { unreleased.delete(held); break; }
-    const ended = holder?.host === os.hostname() && gone(holder.pid);
+    const ended = endedHolder(holder);
     if (ended && git(project, 'update-ref', '-d', ref, held).ok) continue;
     // Without a ref nobody holds the lock. Git also exits 1 for a broken ref, but warns: that lock is unreadable, not free.
     const free = read.status === 1 && !read.stderr.trim();
@@ -332,7 +333,7 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, patie
     }
     const who = `${holder ? `process ${holder.pid} on ${holder.host}` : 'another process'}${inWay.length ? `, git lock file ${inWay.join(' and ')} in the way` : ''}`;
     // Only a live holder on this machine that the caller names is waited for past waitMs.
-    const longer = holder?.host === os.hostname() && !gone(holder.pid) && Boolean(patient?.(holder));
+    const longer = holder?.host === os.hostname() && !ended && Boolean(patient?.(holder));
     if (longer) from = Date.now();
     if (longer ? from - start >= patientMs : Date.now() - from >= waitMs) throw new Error(`run ${runId} is being recorded by ${who}; waited ${longer ? '30 minutes for the run\'s own supervisor' : '60 seconds'}; nothing recorded`);
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }

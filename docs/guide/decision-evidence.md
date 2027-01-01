@@ -34,6 +34,19 @@ A file is at most 256 KiB, and one call at most 1 MiB. Every file is checked bef
 - a file over 256 KiB, or a call whose files come to more than 1 MiB;
 - content that the evidence scrub would change: a credential, an absolute path or an e-mail address. The refusal names the file, the line where the first such text starts and its kind, and never prints the text itself. Remove it from the file and add the file again.
 
+These count as a credential:
+
+- a token that starts as the known services write theirs, the text behind `Bearer`, and a name or password in front of the `@` of a link;
+- the value behind `password`, `passwd`, `pwd`, `secret`, `token`, `api key` or `credential`, also in the plural, and `:` or `=`, up to the next space. The word may also end the name of a variable, as in `GITHUB_TOKEN`;
+- the value behind such a name in double quotes, as in JSON. A quoted value counts up to its closing quote, with its spaces.
+
+These do not, and stay:
+
+- `none` and `no`, and a number behind a plural, such as `tokens: 1200` or `max_tokens=500`. Behind a password word a number counts as a credential;
+- a reference or a placeholder behind a variable such as `GITHUB_TOKEN`: a value that starts with `$`, `<` or `?`;
+- in JSON an empty text, `null`, `true`, `false`, a list and an object;
+- a value hb cannot tell from ordinary text: behind a name that goes on after the word, such as `AWS_SECRET_ACCESS_KEY`, behind a name in one piece, such as `githubToken`, or behind no such word at all. Take such a value out yourself.
+
 These count as an absolute path:
 
 - a home folder (Linux, macOS or root) or a mounted drive, wherever it stands: also behind an import alias, a template or shell variable, a bracket, a colon in a `PATH` list, `file://` or an escaped line break;
@@ -42,6 +55,8 @@ These count as an absolute path:
 
 A path ends at the first space or quote. Your home folder, the temporary folder and the current project folder are the exception: hb knows their names, so a space in one of them does not end the path. With a user name of two words, `<path>` replaces both words and the rest of the path, and the text after the path stays. That holds with either kind of slash, with doubled backslashes, with `\/` and with a backslash before the space. In any other folder, also a home folder of another computer, only the part before the space counts as the path.
 
+hb finds your home folder in these other spellings too: directly behind a dash or an underscore, and, when it is on a Windows drive, as `C:\Users\...`, `/c/Users/...` and `/mnt/c/Users/...`, with a small or a capital drive letter. It knows only the home folders this computer reports. Your user name by itself, or a home folder written directly behind a letter or a digit, stays in the text.
+
 This ordinary code does not, and the file is kept:
 
 - an import alias (`@/lib/catalog`), and the rest of a path behind a variable or a bracket (`${root}/_shared/file.ts`, `$(pwd)/a/b`, `@/app/[id]/edit/page`);
@@ -49,7 +64,7 @@ This ordinary code does not, and the file is kept:
 - a route under `/api`, or with a placeholder as its second part (`/orders/:id/items`);
 - a program in a `bin` folder, as in the first line of a script (`#!/usr/bin/env bash`), and `/dev/null`.
 
-An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a path: they show `<path>` in its place. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
+An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a path or a credential: they are saved with `<path>` or `<secret>` in its place, and the command shows you the text as saved. Only `hb task interpret` refuses an answer it would have to change. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
 
 Evidence is UTF-8 text only. For a picture, the task's coordinator or PO runs `hb deliverables protect <file> --task <id> --as <you>` while the task is open. That keeps a copy in the main checkout on this computer, not on the ledger, so other people do not get it with the backlog; see [protected references](runs.md#protected-references).
 

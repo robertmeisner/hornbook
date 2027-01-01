@@ -1344,6 +1344,8 @@ const HELP = `usage: task.mjs <command> [args]
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>
+                                       refuses, with nothing written, an --answer or --done that hb would change: a path, an
+                                       address or a secret in it would be replaced; write that part another way
   pause <id> --reason R
     a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's decision from the chat with hb task resume <id> --person human:<name> --words "..." (keepQuotes false: --summary "...") --source "..."
     a doubt about a landing needs no pause: its coordinator runs hb task land-yes <id> --take-back --reason "<why>" and gives the yes again without a person

@@ -18,7 +18,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
-import { stillRuns } from './started-pid.mjs';
+import { moment, stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -537,7 +537,7 @@ const startedPid = (r) => {
 // The monitors the cases started, by pid, each with a moment at which it ran. One whose end was seen is taken out, because
 // another program can have its pid by then.
 const monitors = new Map();
-const answered = (pid) => { monitors.set(pid, Date.now()); return pid; };
+const answered = (pid) => { monitors.set(pid, moment()); return pid; };
 const runs = (pid) => monitors.has(pid) && stillRuns(pid, monitors.get(pid));
 async function ended(pid, what = 'the monitor to end') {
   await until(what, () => !runs(pid), 30000);

@@ -29,7 +29,9 @@ const SIX = adds(['a', 'b', 'c'], ['d', 'e', 'f']), FOUR = adds(['a', 'b'], ['c'
 const FAKE = (p, modes, socket) => `const fs = require('fs'), path = require('path');
 const log = ${JSON.stringify(path.join(p.root, 'own.jsonl'))}, id = process.argv[2];
 const entries = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').slice(0, -1).map((l) => JSON.parse(l)) : [];
-const say = (at, more) => fs.appendFileSync(log, JSON.stringify({ id, at, ms: Date.now(), ...more }) + '\\n');
+// moment() of started-pid.mjs, for a file that runs without imports.
+const now = () => process.platform === 'linux' ? require('os').uptime() * 1000 : Date.now();
+const say = (at, more) => fs.appendFileSync(log, JSON.stringify({ id, at, ms: now(), ...more }) + '\\n');
 const earlier = entries().some((e) => e.id === id);
 const mode = (${JSON.stringify(modes)})[path.basename(id, '.test.mjs')] ?? 'pass';
 // whole: the checkout holds every task's files, so this run is not one of the bisect's.

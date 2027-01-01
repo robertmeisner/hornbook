@@ -33,21 +33,27 @@ export function startTimeOf(pid) {
   return stat && !stat.zombie ? stat.startTime : null;
 }
 
-// A start time of startTimeOf in milliseconds since 1970: a Windows file time counts from 1601, Linux ticks from boot.
+// A start time of startTimeOf in milliseconds on the clock of moment(): a Windows file time counts from 1601.
 function startedAt(time) {
   if (WINDOWS) return Number(time) / 1e4 - 11644473600000;
-  return LINUX ? Date.now() - os.uptime() * 1000 + Number(time) * 10 : Date.parse(time);
+  return LINUX ? Number(time) * 10 : Date.parse(time);
 }
 
-// A file's time and a start time come from clocks that differ by some milliseconds, and a clock can be set in between.
+// Now, in milliseconds on the clock the system gives start times in: since boot on Linux, elsewhere since 1970. Linux
+// start times are never turned into wall time, because each time the wall clock is set the two move further apart, on
+// WSL2 by seconds within a minute, and a live process would pass for a later one.
+export const moment = () => (LINUX ? os.uptime() * 1000 : Date.now());
+
+// A file's time and a start time come from clocks that differ by some milliseconds.
 const CLOCK_SLACK_MS = 1000;
 
 // Whether the process a test recorded still runs: a system may give its number to another program within seconds.
 // `recorded` is the start time the process wrote about itself, or, for a record without one, a moment at which it was
-// surely running, as a number in milliseconds since 1970: a program that started after that moment is another one. The
-// time is read only when the number answers, because on Windows each read starts PowerShell. A number this user may not
-// signal is not a process the test started. Without both times the number alone decides, so a failed read never passes
-// for an ended process.
+// surely running, as a number: of moment(), or a wall time such as that of a file. A program that started after that
+// moment is another one. On Linux a wall time is later than every start time since boot, so there the number alone
+// decides; the quick reuse of numbers was measured on Windows. The time is read only when the number answers, because on
+// Windows each read starts PowerShell. A number this user may not signal is not a process the test started. Without both
+// times the number alone decides, so a failed read never passes for an ended process.
 export function stillRuns(pid, recorded) {
   const answers = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
   if (!answers()) return false;

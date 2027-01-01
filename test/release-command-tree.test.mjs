@@ -84,7 +84,7 @@ if (mode === 'success-after') {
   const command = `${base}${failedShell || success ? ' ' + stage : ''}`;
   fs.mkdirSync(path.dirname(active), { recursive: true });
   write(active, { release: 'tree-1.0.0' });
-  write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: failedShell ? 5 : 1,
+  write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: failedShell || success ? 5 : 1,
     integration: { allow: [{ target: 'main', actors: [actor] }] },
     release: after ? { after: [command, success ? base + ' probe' : 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
   git(p, 'init', '-q', '-b', 'main');

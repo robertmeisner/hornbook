@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
+import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
 import { archonJson } from './archon.mjs';
 import { TERMINAL_RUN } from './run-resume.mjs';
 import { otherEngineTaskRows } from './run-prepare.mjs';
@@ -14,7 +15,7 @@ import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lo
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
 import { currentWorkflow, STATE_DIRS, stateRel, statePath } from './names.mjs';
-import { ACTIVE, RUN_ID, lockProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, supervisorProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, sha256 } from './util.mjs';
 
 const checks = 'Independently reconcile original host launches, Archon history, run and stop records and ledger decisions. '
@@ -214,7 +215,7 @@ function reconcile(project, { review, rows }, held) {
       continue;
     }
     const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1]);
-    const dead = Number.isSafeInteger(pid) && pid > 0 && lockProcess(pid).state === 'dead';
+    const dead = Number.isSafeInteger(pid) && pid > 0 && (supervisorProcess(pid).state === 'dead' || laterProgram(pid, fs.statSync(log).mtimeMs));
     const run = logs.get(log);
     // A launch that started no run (DH-2178): its log names none, and its supervisor is dead or, with no pid line, it is over an hour old.
     if (!run && !RUN_ID.test(text) && (dead || (!/^supervisor-pid /m.test(text) && Date.now() - Number(fs.statSync(log).mtimeMs) > 3600e3))) continue;

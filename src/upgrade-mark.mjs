@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { gone } from './archon.mjs';
+import { recordedGone } from './archon.mjs';
 import { statePath } from './names.mjs';
 import { readJson } from './util.mjs';
 
@@ -22,10 +22,15 @@ export function markUpgrade(project) {
   };
 }
 
-// The pid of a running upgrade holding the mark, or null; a mark whose process has ended is ignored.
-// shortcut: a pid reused by a live process after a killed upgrade still counts, until the mark records the start time.
+// The pid of a running upgrade holding the mark, or null; a mark whose process has ended is ignored. The mark holds no time,
+// so the file's own tells a later program with its number.
+// shortcut: a pid reused after a killed upgrade still counts on Linux and macOS, until the mark records the start time.
 export function upgradeBuilding(project) {
-  let pid;
-  try { pid = readJson(statePath(project, MARK), null)?.pid; } catch { return null; }
-  return Number.isInteger(pid) && pid > 0 && !gone(pid) ? pid : null;
+  let pid, written;
+  try {
+    const file = statePath(project, MARK);
+    pid = readJson(file, null)?.pid;
+    written = fs.statSync(file).mtimeMs;
+  } catch { return null; }
+  return Number.isInteger(pid) && pid > 0 && !recordedGone(pid, written) ? pid : null;
 }

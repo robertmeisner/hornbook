@@ -7,8 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { laterProgram } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow } from './names.mjs';
 import { processStart, windowsCreation, windowsStart } from './retrospect.mjs';
+import { ownerKnownSince } from './run-owner-note.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
 
 export const ACTIVE = ['running', 'pending', 'queued'];
@@ -47,6 +49,14 @@ const macIdentity = value => typeof value === 'string' && /^darwin:[1-9]\d*$/.te
 const readPs = (command, args) => spawnSync(command, args, {
   encoding: 'utf8', timeout: 30_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, windowsHide: true,
 });
+// A supervisor log has no exact Windows identity to compare. Its reader asks laterProgram
+// for the cached start time after checking liveness. Locks still take the full identity path.
+export const supervisorProcess = (pid, options = {}) => {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32' || !Number.isSafeInteger(pid) || pid <= 0) return lockProcess(pid, options);
+  return { platform, state: liveness(pid, platform) };
+};
+
 export const lockProcess = (pid, { platform = process.platform, ps = readPs, details = false, ...options } = {}) => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { platform, state: 'unknown' };
   const info = { platform, state: liveness(pid, platform) };
@@ -381,7 +391,8 @@ export function taskLaunchInventory(project, id, read, { scopedOnly = false } = 
 
 function staleRun(row) {
   const owner = row.metadata?.execution_owner;
-  return row.status === 'running' && owner?.host === os.hostname() && validPid(owner.pid) && liveness(owner.pid) === 'dead';
+  return row.status === 'running' && owner?.host === os.hostname() && validPid(owner.pid)
+    && (liveness(owner.pid) === 'dead' || laterProgram(owner.pid, ownerKnownSince(row.id, owner.pid)));
 }
 
 export function matchingTaskRun(rows, id, actor) {

@@ -2,6 +2,7 @@
 // reads as stopped in hb brief, hb watch --all and hb report, and hb run --check, --cancel and --resume each answer with
 // the way on: for a build first hb run --resume, which goes on with it (DH-2801), and then hb run --wait, which saves its
 // work so that it can be given up. Any other workflow gets hb run --wait alone. A live owner, or an owner on another machine, still reads as running.
+// On Windows a later program soon has the number of that process; hb's own note on the owner tells it apart (DH-3205).
 // The display cases feed fixture Archon rows to the readers in-process; the command cases run bin/hb.mjs against the
 // stand-in Archon. The dead owner is DEAD_PID, which installDeadPid() (and the OS) answer as gone.
 import { after, test } from 'node:test';
@@ -10,17 +11,21 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { hbHere } from './hb-here.mjs';
+import { noteOwner, playLaterProgram, playWindows, withOriginalHolder } from './later-program.mjs';
+import { ownerGone } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { readInFlight, watchAll } from '../src/waiting.mjs';
 import { checkoutOf, report, render } from '../src/report.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { importHost } from '../src/host.mjs';
+import { hostPath, importHost } from '../src/host.mjs';
 
 after(installDeadPid());
 
@@ -124,6 +129,34 @@ for (const [name, owner] of [['a live owner on this machine', LIVE], ['an owner 
   });
 }
 
+// DH-3205: each case has a run id of its own, because the notes stand in one store.
+test('a run is cut off although a later program has its number, when hb noted that number before the program started', (t) => {
+  const cutOff = (id, owner = LIVE) => ownerGone({ id, metadata: { execution_owner: owner } });
+  noteOwner('noted', process.pid);
+  assert.equal(withOriginalHolder(() => cutOff('noted')), false, 'the owner itself still runs');
+  playLaterProgram(t);
+  assert.equal(cutOff('noted'), true);
+  assert.equal(cutOff('noted', { ...LIVE, host: REMOTE.host }), false, 'the note says nothing about another computer');
+  assert.equal(cutOff('without-a-note'), false);
+  noteOwner('other-number', process.pid + 1);
+  assert.equal(cutOff('other-number'), false, 'a note counts only for its own number');
+  noteOwner('just-noted', process.pid, new Date());
+  assert.equal(cutOff('just-noted'), false);
+  assert.equal(cutOff('../noted'), false, 'an id that is no file name has no note');
+});
+
+test('the brief shows a build as cut off although a later program has its number', (t) => {
+  const project = briefProject();
+  const textOf = (id) => briefText(brief(project, { fetch: false, now: NOW, archon: client([row(id, LIVE)]) }), NOW);
+  const noted = 'abcdef01-0000-4000-8000-000000000001';
+  noteOwner(noted, process.pid);
+  playLaterProgram(t);
+  const line = textOf(noted).split('\n').find((l) => l.startsWith('  abcdef01 '));
+  assert.match(line, GONE);
+  assert.match(line, waysOn(noted));
+  assert.match(textOf('abcdef01-0000-4000-8000-000000000002'), /abcdef01 hornbook-task DH-7 running step review-r1/);
+});
+
 // --- the commands, against the stand-in Archon (the same fixture as test/run-wait.test.mjs) ---
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'owner-gone-'));
@@ -177,4 +210,21 @@ test('hb run --check --json on such a run keeps one JSON result whose next actio
   assert.equal(result.verdict, 'running');
   assert.equal(result.actionable.next_action, `go on with it: hb run --resume ${UUID} --as <claimant>; or give the run up: hb run --wait ${UUID} --as claude:coord`);
   assert.match(cli.stderr, GONE);
+});
+
+test('hb run --check says the same of a run whose number a later program has', async (t) => {
+  publishStandInState(fs, STATE, { runs: [{ ...row(UUID, LIVE, p), transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline } }] });
+  // The check belongs to the hb copy the release is bound to, so that copy is loaded and plays Windows.
+  const host = hostPath(builder, { HB_HOME: home });
+  const { startTimes } = await import(pathToFileURL(path.join(host, 'components/backlog/lib/process-tree.mjs')).href);
+  const check = () => hbHere(host, { opts: { check: UUID, as: 'claude:coord' }, project: p, env });
+  t.after(playWindows(new Date(), {}, startTimes));
+  assert.doesNotMatch((await check()).stderr, GONE, 'without a note the run reads as running');
+  const before = process.env.HB_HOME;
+  process.env.HB_HOME = home;
+  try { noteOwner(UUID, process.pid); } finally { if (before === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = before; }
+  const gone = await check();
+  assert.equal(gone.status, 1, gone.stdout);
+  assert.match(gone.stderr, GONE);
+  assert.match(gone.stderr, waysOn(UUID));
 });

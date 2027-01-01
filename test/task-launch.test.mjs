@@ -8,11 +8,13 @@ import { admitBuild } from '../src/launch-reservations.mjs';
 import { resolveTaskLaunch } from '../src/run-start.mjs';
 import { checkBuildCapacity } from '../src/run-prepare.mjs';
 import { appendRunsLine } from '../src/verdict-recording.mjs';
+import os from 'node:os';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, supervisorProcess, beginTaskAttempt, handoffTaskAttempt, matchingTaskRun, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
+import { noteOwner, playLaterProgram, withOriginalHolder } from './later-program.mjs';
 
 test('launch cleanup retries handle locks only and surfaces persistent errors', async t => {
   let waits = 0;
@@ -213,6 +215,17 @@ test('last place stays available when a build is named and confirmed during inve
   })();
 });
 
+// DH-3205
+test('a cut-off build does not hold up the launch of its task although a later program has its number', t => {
+  const match = id => matchingTaskRun([{ id, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1)',
+    metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } }], 'DH-1', 'codex:w1')?.run;
+  noteOwner('launch-noted', process.pid);
+  assert.equal(withOriginalHolder(() => match('launch-noted')), 'launch-noted', 'the owner itself still runs');
+  playLaterProgram(t);
+  assert.equal(match('launch-noted'), undefined);
+  assert.equal(match('launch-without-a-note'), 'launch-without-a-note');
+});
+
 test('macOS waits for a live launch and takes its lock after exit without procfs', t => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-ps-'));
   t.after(() => removeFolder(root));
@@ -281,6 +294,9 @@ test('Windows checks PID and full UTC precision, caching successful self reads o
   }
   reply = null;
   calls.length = 0;
+  // The log reader leaves Windows start times to laterProgram. Locks still need full identities.
+  for (let i = 0; i < 2; i++) assert.equal(supervisorProcess(process.ppid, { ...winOptions, probe }).state, 'live');
+  assert.deepEqual(calls, []);
   for (const pid of [process.pid, process.pid, process.ppid, process.ppid]) assert.equal(read(pid).identity, creation);
   assert.deepEqual(calls, [process.pid, process.ppid, process.ppid]);
 });

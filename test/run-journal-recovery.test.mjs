@@ -10,6 +10,7 @@ import { appendRunsLine } from '../src/verdict-recording.mjs';
 import { recoverRunJournal } from '../src/run-journal-recovery.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { advance, git, task, writeJsonFile } from './backlog-helpers.mjs';
+import { hourAgo, playLaterProgram } from './later-program.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 
 const coordinator = 'claude:coord', actor = 'codex:w1', id = 'DH-1', workflow = 'hornbook-task';
@@ -489,6 +490,16 @@ test('a journal log under the former .harness folder is the same log in the rena
   hostLog(p, 3, dead + 'archon exited 0\n', '.hornbook');
   settles(p, path.join(p, '.hornbook/runs.jsonl'), prefix, recover,
     [{ run: ids.merge, workflow: merge, log: path.join(p, '.harness', 'last-run-3-2-abcdef03.log') }, passedLine]);
+});
+
+// DH-3205
+test('a host launch log whose supervisor number a later program has on Windows passes when its run passed', t => {
+  const { p, file, prefix, review, recover } = fixture(t);
+  const log = hostLog(p, 3, `supervisor-pid ${process.pid}\n`), lines = [{ run: ids.merge, workflow: merge, log }, passedLine];
+  playLaterProgram(t);
+  refuses(p, file, prefix, review, lines, unresolved);
+  fs.utimesSync(log, hourAgo(), hourAgo());
+  settles(p, file, prefix, recover, lines);
 });
 
 test('a host launch log that started no run is left out; one that cannot be shown finished still blocks', t => {

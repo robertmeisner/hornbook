@@ -28,6 +28,7 @@ import { endRecordedPid, stillRuns } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
+import { noteOwner, playLaterProgram } from './later-program.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -680,6 +681,21 @@ test('cancelling a paused run started on another computer names check, its workt
   });
   assert.equal(calls('abandon').length, 0);
   assert.equal(calls('cancel').length, 0);
+});
+
+// DH-3205
+test('cancelling a run whose number a later program has names the ways on, and without a note it is left as running', async (t) => {
+  const { cancelDetached } = await import('../src/detach.mjs');
+  playLaterProgram(t);
+  for (const [id, noted] of [['abcdef01-0000-4000-8000-000000000003', true], ['abcdef01-0000-4000-8000-000000000004', false]]) {
+    if (noted) noteOwner(id, process.pid);
+    state([{ id, workflow_name: 'hornbook-task', status: 'running', metadata: owner(process.pid) }]);
+    await assert.rejects(cancelDetached(p, id, { actor: 'claude:coord' }), (e) => {
+      assert.equal(/its process is gone.*hb run --resume .*hb run --wait /.test(e.message), noted, e.message);
+      return true;
+    });
+  }
+  assert.equal(calls('cancel').length + calls('abandon').length, 0);
 });
 
 test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (t) => {

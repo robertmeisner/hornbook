@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { pushWorkflowRefs, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, archonBin, archonEnv, archonTry, engineOf, gone, runHomeFor } from './archon.mjs';
+import { activeRelease, archonBin, archonEnv, archonTry, engineOf, ownerGone, runHomeFor } from './archon.mjs';
 import { fetchBranch, runRoute } from './task-branch.mjs';
 import { isOperatorStop, operatorStops } from './run-stops.mjs';
 import { appendRunsLine, journalLines, settledRunLine } from './verdict-recording.mjs';
@@ -249,7 +249,7 @@ function ownerProblem(run) {
   }
   if (owner.pid !== undefined && owner.pid !== null) {
     if (!Number.isInteger(owner.pid) || owner.pid <= 0) return bad;
-    if (!gone(owner.pid)) return `run ${run.id} still has an active owner process (pid ${owner.pid})`;
+    if (!ownerGone(run)) return `run ${run.id} still has an active owner process (pid ${owner.pid})`;
   }
   return null;
 }

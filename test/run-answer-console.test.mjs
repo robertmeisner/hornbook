@@ -11,6 +11,7 @@ import { answerRun } from '../src/run-answer.mjs';
 import { withArchonHome } from '../src/archon-home.mjs';
 import { treeHash } from '../src/util.mjs';
 import { setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { hourAgo, noteOf, noteOwner, playLaterProgram } from './later-program.mjs';
 
 // The ledger is changed and read at once, so no read may reuse a fetch (DH-1251).
 process.env.HB_FETCH_WINDOW = '0';
@@ -63,6 +64,8 @@ const server = (run, pid) => fs.writeFileSync(path.join(run.home, 'server.json')
 test("a live console in the run's Archon home holds the answer", async () => {
   const run = pausedRun();
   server(run, process.pid);
+  noteOwner(RUN, process.pid);
+  const note = noteOf(RUN);
   const inputFile = path.join(run.art, 'run-input.json');
   const before = fs.readFileSync(inputFile);
   const calls = [];
@@ -77,6 +80,7 @@ test("a live console in the run's Archon home holds the answer", async () => {
   });
   assert.equal(calls.length, 0);
   assert.deepEqual(fs.readFileSync(inputFile), before);
+  assert.deepEqual(noteOf(RUN), note, "hb's note on the run's owner stays while nothing was answered");
 });
 
 test('no live console does not hold the answer', async () => {
@@ -87,4 +91,17 @@ test('no live console does not hold the answer', async () => {
   assert.equal(child.status, 0);
   server(finished, child.pid);
   assert.equal((await answer(finished)).length, 1);
+});
+
+// DH-3205: server.json holds no time, so the file's own counts. The process that goes on with the answered run is one no hb
+// program watches, so the note on the run's former owner goes.
+test('a later program with the number of an ended console on Windows does not hold the answer', async (t) => {
+  const run = pausedRun();
+  server(run, process.pid);
+  const file = path.join(run.home, 'server.json');
+  fs.utimesSync(file, hourAgo(), hourAgo());
+  noteOwner(RUN, process.pid);
+  playLaterProgram(t);
+  assert.equal((await answer(run)).length, 1);
+  assert.equal(noteOf(RUN), null);
 });

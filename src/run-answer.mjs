@@ -18,6 +18,7 @@ import { refuseWhileConsoleLive } from './answer-console.mjs';
 import { withRunHome } from './run-listings.mjs';
 import { decisionItems, decisionWaitOf, runArtifactsOf } from './run-verify.mjs';
 import { appendRunsLine, claudeConfigOf, profileOf } from './verdict-recording.mjs';
+import { dropOwnerNote } from './run-owner-note.mjs';
 import { quotaCustodyRefusal } from './run-stops.mjs';
 import { runRoute, taskScript } from './task-branch.mjs';
 import { messagePointer, recordedFullMessage, releaseFileRoute, restoreMessageFile } from './run-preflight.mjs';
@@ -189,6 +190,8 @@ async function answerRunInHome(project, runId, actor, {
   if (after.status === 'paused' && decisionWaitOf(after)) {
     throw new Error(`Archon did not take the answer for run ${runId} within ${Math.round(answerMs / 1000)} s; the answers are pinned in run-input.json, so hb run --answer can be run again`);
   }
+  // No hb program watches the process that goes on with the run, so the run has no note from here on.
+  dropOwnerNote(runId);
   // Times and duration come from Archon's own events; when they cannot be read, the times come from the wait record and
   // the duration is unknown, never invented.
   let events = null;

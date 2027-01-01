@@ -1,20 +1,25 @@
-// DH-2695: Windows gives no start time of a process, so the slot of a killed check is taken back half an hour after it was
-// taken. The cases play Windows in process; no check is started.
+// DH-2695: a slot on Windows records no start time of its holder, so the slot of a killed check is taken back half an hour
+// after it was taken; DH-3205: also when a later program has the number of the holder, its supervisor or a waiter. The
+// cases play Windows in process; no check is started.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import * as heavy from '../components/backlog/lib/heavy-checks.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { playWindows } from './later-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const { acquireHeavyCheckSync, lockDirectory, slotName } = heavy;
 const minutesAgo = (n) => new Date(Date.now() - n * 60_000);
 const GONE = { pid: DEAD_PID, start: null };
+// This process's number: with the default start of nextCheck a later program has it, with BEFORE the recorded one.
+const LIVE = { pid: process.pid, start: null };
+const BEFORE = minutesAgo(50);
 
 // What the next check gets beside a slot file that is `age` minutes old. A wait that does not end gives up after five reports.
-// `stopped`: the run whose check a pump has ended itself just before.
-function nextCheck(record, { age = 31, platform = 'win32', prepare = () => {}, stopped } = {}) {
+// `stopped`: the run whose check a pump has ended itself just before. `started`: when the program of a live number started.
+function nextCheck(record, { age = 31, platform = 'win32', prepare = () => {}, stopped, started = new Date() } = {}) {
   const env = { HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-killed-')), HB_HEAVY_CHECKS: '1', HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '0' };
   const file = path.join(lockDirectory(env), slotName(1));
   const text = JSON.stringify({ version: 1, slot: 1, project: 'p', run: 'old', at: minutesAgo(40).toISOString(), ...GONE, ...record });
@@ -28,6 +33,7 @@ function nextCheck(record, { age = 31, platform = 'win32', prepare = () => {}, s
   };
   const real = Object.getOwnPropertyDescriptor(process, 'platform');
   const restore = prepare(file);
+  const realReader = playWindows(started, { system: () => platform });
   Object.defineProperty(process, 'platform', { ...real, value: platform });
   try {
     if (stopped) heavy.giveBackStopped?.(stopped, env);
@@ -35,6 +41,7 @@ function nextCheck(record, { age = 31, platform = 'win32', prepare = () => {}, s
     return { slot, log: lines.join('\n'), kept: fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text };
   } finally {
     Object.defineProperty(process, 'platform', real);
+    realReader();
     restore?.();
   }
 }
@@ -47,9 +54,45 @@ test('the slot of a killed check is taken back half an hour after it was taken',
   }
 });
 
-test('a taking back that was itself killed does not block the slot', () => {
-  const next = nextCheck({}, { prepare: (file) => { fs.writeFileSync(`${file}.reclaim`, JSON.stringify({ ...GONE, at: minutesAgo(31).toISOString() })); } });
+// DH-3205
+for (const [name, record, options] of [
+  ['its holder', LIVE, {}],
+  ['its supervisor', { supervisor: LIVE }, {}],
+  ['the supervisor of a check that its pump stopped', { kind: 'lane', supervisor: LIVE }, { age: 1, stopped: 'old' }],
+  ['the command of a killed test command', { kind: 'test-command', supervisor: LIVE }, { age: 1 }],
+]) {
+  test(`a slot is taken back although a later program has the number of ${name}`, () => {
+    const next = nextCheck(record, options);
+    assert.equal(next.slot, 1, next.log);
+  });
+}
+
+// A waiter that came half an hour ago, in the line before the next check.
+const waiter = (file) => {
+  const at = minutesAgo(30).getTime();
+  fs.writeFileSync(path.join(path.dirname(file), `wait-${at}-${process.pid}-ab.json`), JSON.stringify({ ...LIVE, project: 'p', run: 'waiting', at, limit: 1 }));
+};
+
+test('a waiter whose number a later program has leaves the line, and a live one keeps its turn', () => {
+  const next = nextCheck({}, { prepare: (file) => waiter(file) });
   assert.equal(next.slot, 1, next.log);
+  assert.throws(() => nextCheck({}, { prepare: (file) => waiter(file), started: BEFORE }), /still waiting .*1 waiter ahead in line/);
+});
+
+test('hb names no place a run waits for when a later program has the number of its waiter', () => {
+  const env = { HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'hb-killed-')) };
+  fs.mkdirSync(lockDirectory(env), { recursive: true });
+  waiter(path.join(lockDirectory(env), slotName(1)));
+  const waits = (started) => { const realReader = playWindows(started); try { return heavy.waitOf('waiting', env) !== null; } finally { realReader(); } };
+  assert.equal(waits(BEFORE), true);
+  assert.equal(waits(new Date()), false);
+});
+
+test('a taking back that was itself killed does not block the slot', () => {
+  for (const left of [GONE, LIVE]) {
+    const next = nextCheck({}, { prepare: (file) => { fs.writeFileSync(`${file}.reclaim`, JSON.stringify({ ...left, at: minutesAgo(31).toISOString() })); } });
+    assert.equal(next.slot, 1, next.log);
+  }
 });
 
 test('a slot that another waiter takes back between two looks is looked at again', () => {
@@ -81,13 +124,13 @@ test('the place of a check that its pump stopped is given back at once', () => {
 });
 
 for (const [name, record, options] of [
-  ['belongs to a check that its pump stopped and whose supervisor still runs', { kind: 'lane', supervisor: { pid: process.pid, start: null } }, { age: 0, stopped: 'old' }],
+  ['belongs to a check that its pump stopped and whose supervisor still runs', { kind: 'lane', supervisor: LIVE }, { age: 0, stopped: 'old', started: BEFORE }],
   ['belongs to another killed check than the one a pump stopped', { kind: 'lane', supervisor: GONE }, { age: 0, stopped: 'another' }],
   ['belongs to a killed test command that recorded no command', { kind: 'test-command' }, { age: 5 }],
-  ['belongs to a killed test command whose command still runs', { kind: 'test-command', supervisor: { pid: process.pid, start: null } }],
+  ['belongs to a killed test command whose command still runs', { kind: 'test-command', supervisor: LIVE }, { started: BEFORE }],
   ['belongs to a killed build check that ended five minutes ago', { kind: 'build', supervisor: GONE }, { age: 5 }],
   ['was taken five minutes ago', {}, { age: 5 }],
-  ['has a supervisor that runs', { supervisor: { pid: process.pid, start: null } }],
+  ['has a supervisor that runs', { supervisor: LIVE }, { started: BEFORE }],
   ['is read on another system than Windows', {}, { platform: 'linux' }],
 ]) {
   test(`a slot that ${name} is kept`, () => {

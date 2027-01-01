@@ -14,6 +14,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { noteFile, noteOf, noteOwner, playLaterProgram } from './later-program.mjs';
+import { ownerGone } from '../src/archon.mjs';
 import { prepareRecovery } from '../src/run-resume.mjs';
 import { runRoute } from '../src/task-branch.mjs';
 import { checkRun, journalLines, lastAttemptOf } from '../src/verdict-recording.mjs';
@@ -169,7 +171,7 @@ const QUOTA_WAIT = { kind: 'quota', pauseId: 'pause-1', nodeId: 'implement', wai
 const DECISION_WAIT = { kind: 'attention', pauseId: 'pause-1', nodeId: 'implement-decision-wait', form: 'message' };
 const pausedSource = (wait) => ({ status: 'paused', detailOver: { metadata: { wait } } });
 // A build cut off by a restart: Archon still shows it running, a step was going, and its owner process is gone.
-const cutOff = () => ({ status: 'running', detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } },
+const cutOff = (pid = DEAD_PID) => ({ status: 'running', detailOver: { metadata: { execution_owner: { host: os.hostname(), pid } },
   nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'implement', state: 'running' }] } });
 const giveUp = (run) => new RegExp(`hb run --wait ${run} --as codex:w1`);
 const recover = (mode, run, { actor = 'codex:w1', timing = FAST } = {}) => recoverRun(p, { mode, runId: run, actor, timing });
@@ -354,8 +356,11 @@ describe('continuing a build whose process is gone', () => {
     const r = sourceRun(cutOff());
     const before = { ...uncommitted(r.wt), branch: git(r.wt, 'branch', '--show-current') };
     const source = state().runs[0];
+    noteOwner(r.run, DEAD_PID);
+    const startedAt = Date.now();
     await onArchon020(async () => {
       const result = await recover('resume', r.run);
+      assert.notEqual(noteOf(r.run)?.pid, DEAD_PID, "hb's note on the old owner is gone once Archon took the resume");
       assert.deepEqual([result.started?.run, result.started?.mode, result.started?.status], [r.run, 'resume', 'running'], result.error);
       assert.deepEqual(calls('resume'), [['resume', '--run', r.run, '--json']]);
       assert.deepEqual(calls('abandon'), []);
@@ -363,6 +368,9 @@ describe('continuing a build whose process is gone', () => {
     });
     assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.deepEqual({ ...uncommitted(r.wt), branch: git(r.wt, 'branch', '--show-current') }, before);
+    await within(() => noteOf(r.run), 'the supervisor to note the new owner');
+    assert.equal(noteOf(r.run).pid, state().runs[0].metadata.execution_owner.pid);
+    assert.ok(Date.parse(noteOf(r.run).at) >= startedAt);
   });
 
   test('of two resumes of a cut-off run started together one starts and the other is refused', async () => {
@@ -419,6 +427,21 @@ describe('continuing a build whose process is gone', () => {
       assert.deepEqual(attempts(r.run).map((x) => x.state), ['starting', 'failed']);
     });
   }
+
+  // DH-3205: a later program has the old owner's number on Windows; the refused resume must leave the note that says so.
+  test('a refused resume leaves the note on the old owner, so the run stays cut off', async (t) => {
+    await fresh();
+    fs.writeFileSync(path.join(STATE, 'resume.live-owner'), '');
+    const r = sourceRun(cutOff(process.pid));
+    playLaterProgram(t);
+    await assert.rejects(recover('resume', r.run), /still has a live owner process/, 'without a note');
+    noteOwner(r.run, process.pid);
+    const note = fs.readFileSync(noteFile(r.run), 'utf8');
+    const result = await onArchon020(() => recover('resume', r.run));
+    assert.match(result.error, /Archon did not accept the resume/);
+    assert.equal(fs.readFileSync(noteFile(r.run), 'utf8'), note);
+    assert.equal(ownerGone(state().runs[0]), true);
+  });
 
   // The step that applies the answer was itself cut off, so the resume runs it again.
   test('a cut-off run goes on although its question was answered by a criterion interpretation', async () => {

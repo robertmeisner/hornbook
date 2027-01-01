@@ -5,9 +5,12 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
+import { noteOf, playLaterProgram } from './later-program.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
+import { ownerGone } from '../src/archon.mjs';
 import { checkSpend, todaySpend } from '../src/run-costs.mjs';
 import { runWorkflow } from '../src/run-start.mjs';
 import { renderedSteps } from '../src/run-effort.mjs';
@@ -1036,11 +1039,16 @@ nodes:
         let ticks = 0;
         let timer;
         let asked;
+        // DH-3205: hb's note on the run's owner says since when hb knows it, so a later look does not touch it.
+        let noted;
+        const metadata = { execution_owner: { host: os.hostname(), pid: process.pid } };
+        const startedAt = Date.now();
         t.after(() => { clearInterval(timer); fs.rmSync(transcript, { force: true }); });
         // This timer runs in the poll's own event loop at the poll's own interval, so its ticks count the looks.
         const onNamed = () => {
           timer = setInterval(() => {
             if (++ticks === 20) {
+              noted = noteOf(RUN);
               const dir = path.join(p, '.harness/releases/test3');
               writeJson(path.join(dir, LIMITS_FILE), { ...DEFAULT_LIMITS, runUsd: 1000, dayUsd: 300 });
               writeJson(path.join(dir, 'release.json'), { ...readJson(path.join(REL, 'release.json')), id: 'test3' });
@@ -1053,12 +1061,20 @@ nodes:
           }, 50);
         };
         // The run ends above the limit it was launched under, so it passes only when the raise was recorded in time.
-        const { r, stopped } = await go(t, { polls: [{ nodes: [agent('first', 50, 10)], transcript_path: transcript }],
+        const { r, stopped } = await go(t, { polls: [{ nodes: [agent('first', 50, 10)], transcript_path: transcript, metadata }],
           final: detail('completed', [agent('first', 70, 10), gate]), until: 'go.on', onNamed });
         assert.ok(asked <= 6, `${asked} questions in ${ticks} looks at an unchanged log`);
         assert.deepEqual(stopped, []);
         assert.equal(r.verdict, 'passed', r.problems.join('; '));
         assert.ok(raised(), 'runs.jsonl holds the raised limit');
+        assert.equal(noted?.pid, process.pid);
+        assert.ok(Date.parse(noted.at) >= startedAt);
+        assert.deepEqual(noteOf(RUN), noted, 'the note stays as it is, also after the end of the run');
+        // A linked worktree has no run records of its own and reads the same note.
+        playLaterProgram(t, new Date(Date.now() + 10_000));
+        const from = process.cwd();
+        process.chdir(runTree());
+        try { assert.equal(ownerGone({ id: RUN, metadata }), true); } finally { process.chdir(from); }
       });
 
       test('a step stopped at its cap is reported from Archon\'s node error alone', async (t) => {

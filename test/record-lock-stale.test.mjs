@@ -3,6 +3,7 @@
 // test helper clearRecordLocks fails at its deadline naming the ref and the lock file instead of looping. DH-1815: the
 // helper too removes such a lock file older than 60 seconds, so one killed fixture process no longer fails later cases.
 // DH-3096: withRecordLock removes one also when no ref is left to name a holder, and takes over its own unreleased lock.
+// DH-3205: on Windows a holder whose number a later program has is gone too, at each place that asks.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -13,7 +14,8 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { clearRecordLocks, gitStarts, untilGone } from './run-detach-helpers.mjs';
-import { withRecordLock } from '../src/verdict-recording.mjs';
+import { hourAgo, playLaterProgram, withOriginalHolder } from './later-program.mjs';
+import { recordLockHolder, withRecordLock } from '../src/verdict-recording.mjs';
 
 const restoreKill = installDeadPid();
 after(restoreKill);
@@ -23,11 +25,11 @@ const REF = `refs/hb/record/${RUN}`;
 
 const PACKED = 'packed-refs.lock';
 // A repository with the named git lock files of the given age, whose record ref names an ended holder on this machine
-// unless ref is false.
-function staleRepo(lockAgeMs, { ref = true, files = [PACKED] } = {}) {
+// unless ref is false; holder: what the record lock says of its holder instead.
+function staleRepo(lockAgeMs, { ref = true, files = [PACKED], holder } = {}) {
   const repo = fs.mkdtempSync(path.join(TEST_TMP, 'record-lock-stale-'));
   git(repo, 'init', '-q');
-  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ host: os.hostname(), pid: DEAD_PID, token: 't', at: new Date().toISOString() })}\n` }).trim();
+  const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ host: os.hostname(), pid: DEAD_PID, token: 't', at: new Date().toISOString(), ...holder })}\n` }).trim();
   if (ref) git(repo, 'update-ref', REF, sha);
   const locks = files.map((f) => path.join(repo, '.git', f));
   const when = new Date(Date.now() - lockAgeMs);
@@ -121,6 +123,21 @@ test('withRecordLock refuses naming a lock file younger than 60 seconds and leav
     });
     assert.equal(ran, false);
     assert.ok(fs.existsSync(s.lock), 'a young lock file is left in place');
+  } finally { s.cleanup(); }
+});
+
+// DH-3205: the three questions about a holder agree: who holds the lock, whether it is taken over, and whether its holder is
+// one to wait longer for.
+test('a record lock whose number a later program has on Windows belongs to an ended holder everywhere', async (t) => {
+  const s = staleRepo(1000, { holder: { pid: process.pid, at: hourAgo().toISOString() } });
+  const take = (fn) => withRecordLock(s.repo, RUN, fn, { waitMs: 300, pollMs: 20, patient: () => true, patientMs: 1500, say: () => {} });
+  try {
+    assert.equal(withOriginalHolder(() => recordLockHolder(s.repo, RUN).pid), process.pid, 'the holder itself still runs');
+    playLaterProgram(t);
+    assert.equal(recordLockHolder(s.repo, RUN), null);
+    await assert.rejects(take(() => assert.fail('ran without the lock')), /git lock file .*waited 60 seconds/, 'a young lock file is in the way, and nobody waits longer for an ended holder');
+    fs.rmSync(s.lock);
+    assert.equal(await take(() => 'ran'), 'ran');
   } finally { s.cleanup(); }
 });
 

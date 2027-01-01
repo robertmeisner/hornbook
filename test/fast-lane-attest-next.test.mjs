@@ -6,6 +6,7 @@ import { fixtures, task, tmp, writeJsonFile, commitOnTaskBranch } from './backlo
 import { DEAD_PID } from './dead-pid.mjs';
 import { statePath } from '../components/backlog/lib/names.mjs';
 import { pumpLanding } from '../components/backlog/lib/pump-landing.mjs';
+import { hourAgo, playLaterProgram } from './later-program.mjs';
 
 // DH-2360: the attest's closing line names the step that really comes next: the landing pump, hb deliver, or both.
 const DELIVER = 'Diff attested for DH-1; continue with hb deliver DH-1 --as <coordinator>.\n';
@@ -89,6 +90,16 @@ test('the pump status reading answers pump, deliver or unknown for each kind of 
   ]) {
     pumpStatus(project, status);
     assert.equal(pumpLanding(project), want, JSON.stringify(status));
+  }
+});
+
+// DH-3205
+test('a status whose number a later program has on Windows names no running pump', (t) => {
+  const { project } = fixtures.tasks(1);
+  playLaterProgram(t);
+  for (const [startedAt, want] of [[hourAgo(), 'deliver'], [new Date(), 'pump'], [undefined, 'pump']]) {
+    pumpStatus(project, { ...live, startedAt });
+    assert.equal(pumpLanding(project), want, String(startedAt));
   }
 });
 

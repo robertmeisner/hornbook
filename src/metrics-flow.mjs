@@ -20,14 +20,14 @@ export const flowCatalogue = {
   }])),
   'flow.lead_time': {
     name: 'Lead time',
-    definition: 'Median milliseconds from reliable task creation time to first evidenced DONE transition in the window',
+    definition: 'Median milliseconds from reliable task creation time to the first evidenced move to Done in the window',
     unit: 'ms',
     source: 'pinned local ledger history',
     calculate(values) { return medianMs(values); },
   },
   'flow.cycle_time': {
     name: 'Cycle time',
-    definition: 'Median milliseconds from first counted PO approval making READY observable to first evidenced DONE transition in the window',
+    definition: 'Median milliseconds from the first counted PO approval that shows the task as Ready to the first evidenced move to Done in the window',
     unit: 'ms',
     source: 'pinned local ledger history',
     calculate(values) { return medianMs(values); },
@@ -55,7 +55,7 @@ export const flowCatalogue = {
   },
   'flow.throughput': {
     name: 'Throughput',
-    definition: 'First evidenced DONE transitions per task in the window or bucket',
+    definition: 'First evidenced moves to Done, one per task, in the window or bucket',
     unit: 'tasks',
     source: 'pinned local ledger history',
     calculate(count) { return count; },

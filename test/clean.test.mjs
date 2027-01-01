@@ -10,7 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
-import { noteOwner, playLaterProgram } from './later-program.mjs';
+import { noteFile, noteOwner, playLaterProgram } from './later-program.mjs';
 import { withAnswerLimit } from './git-answer-limit.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
 import { gitFailure } from '../src/receipt-parts.mjs';
@@ -402,8 +402,13 @@ describe('hb clean retires failed runs and finished integrations', () => {
     playLaterProgram(t);
     owner({ host: os.hostname(), pid: process.pid });
     assert.match(w8().reason, /still has an active owner process/, 'without a note');
-    inProcess(f, () => { noteOwner(runId(18), process.pid); return null; });
-    assert.ok(byPath(plan(f).remove, f, 'W8'));
+    // All these projects share the test store and run ids. Retire only this case's simulated owner.
+    try {
+      inProcess(f, () => { noteOwner(runId(18), process.pid); return null; });
+      assert.ok(byPath(plan(f).remove, f, 'W8'));
+    } finally {
+      inProcess(f, () => { fs.rmSync(noteFile(runId(18)), { force: true }); return null; });
+    }
     // The blocked verdict is required: a failed run without one keeps its worktree.
     writeRuns(f, [...base, ['W8', 18, 'failed']]);
     assert.match(w8().reason, /^run \S+ is failed and hb has not recorded a blocked verdict; run hb run --check \S+$/);
@@ -491,6 +496,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.deepEqual(calls(f), [['complete', 'hb/hornbook-task-2001']]);
 
     const g = worktreesFixture();
+    assert.equal(inProcess(g, () => fs.existsSync(noteFile(runId(18)))), false, 'no owner note from a previous fixture');
     const owned = JSON.parse(fs.readFileSync(path.join(g.root, 'runs.json'), 'utf8'));
     for (const o of owned.runs) if (o.id === runId(18)) o.metadata = { execution_owner: { host: os.hostname(), pid: process.pid } };
     const s = inProcess(g, () => cleanRemove(g.project, { beforeRemove: () => fs.writeFileSync(path.join(g.root, 'runs.json'), JSON.stringify(owned)) }));

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { continuousPump } from '../src/pump-continuous.mjs';
-import { CHECK_MS, DEADLINE_MS, limitedPump, successorSafety } from '../src/pump-handoff.mjs';
+import { CHECK_MS, DEADLINE_MS, limitedPump, successorSafety, TAKEOVER_CHECK_MS } from '../src/pump-handoff.mjs';
 import { printedArg } from '../src/project.mjs';
 import { projectKey, releaseGate } from '../src/session.mjs';
 import { hbId } from '../src/changes.mjs';
@@ -117,6 +117,8 @@ function fixture(dir, { active, moved, pending = () => null, own = () => true, m
 const tail = (f) => f.started[0].argv.slice(1);
 // The kinds of pump, and the options each goes on with: the limited one runs 5 cycles and is in its third.
 const KINDS = [['a continuous pump', false, ['--continuous']], ['a limited pump', true, ['--cycles', '3']]];
+// What a hand-over that waits for nothing takes: the one wait before the second look at the hb on disk.
+const AT_ONCE = [1, TAKEOVER_CHECK_MS];
 const base = (dir, left = ['--continuous']) => ['pump', '--as', ACTOR, '--builds', '1', '--grooms', '0', ...left, '--project', dir];
 
 for (const [kind, limited, left] of KINDS) test(`in hb's own checkout ${kind} keeps its lock while the release is not the hb on disk, says why, then hands over once`, async () => {
@@ -152,7 +154,7 @@ test('a rolled-back release that the hb on disk activated hands over without wai
   const dir = repo();
   const f = fixture(dir, { active: { release: 'hornbook-0.12.390', builder: OLD, activatedBy: NEW } });
   await f.run();
-  assert.equal(f.sleeps, 0);
+  assert.deepEqual([f.sleeps, f.t], AT_ONCE);
   assert.equal(f.started.length, 1);
   assert.deepEqual(tail(f), [...base(dir), '--expect-release', 'hornbook-0.12.390', '--expect-hb', NEW.fingerprint]);
 });
@@ -194,7 +196,7 @@ for (const [kind, limited, left] of KINDS) test(`${kind} hands over at once on a
   const dir = releasedElsewhere(active, { ...active, release: 'hornbook-0.12.390' });
   const f = fixture(dir, { limited, active, real: true });
   await f.run();
-  assert.equal(f.sleeps, 0, f.lines.join('\n'));
+  assert.deepEqual([f.sleeps, f.t], AT_ONCE, f.lines.join('\n'));
   assert.deepEqual(tail(f), [...base(dir, left), '--expect-release', active.release, '--expect-hb', NEW.fingerprint]);
 });
 
@@ -209,7 +211,7 @@ test('on a private route the hand-over and the release gate look for a pending r
   assert.equal(gate(), 'behind');
   const f = fixture(dir, { limited: true, active, own: () => false, real: true });
   await f.run();
-  assert.equal(f.sleeps, 0, f.lines.join('\n'));
+  assert.deepEqual([f.sleeps, f.t], AT_ONCE, f.lines.join('\n'));
   assert.equal(f.started.length, 1);
   assert.ok(git(dir, 'update-ref', route.ref('main'), 'refs/remotes/origin/main').ok);
   assert.equal(gate(), 'branch');
@@ -233,19 +235,65 @@ test('on a private route the pump waits until the activation is committed, as it
   assert.equal(f.started.length, 1);
 });
 
+test('on origin the pump does not wait for the activation to be committed, as its successor does not ask for it', async () => {
+  const before = { release: 'hornbook-0.12.394', builder: OLD, activatedBy: OLD };
+  const active = { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW };
+  const dir = releasedElsewhere(before, { ...before, release: 'hornbook-0.12.390' });
+  fs.writeFileSync(path.join(dir, '.hornbook', 'active.json'), JSON.stringify(active));
+  const f = fixture(dir, { limited: true, active, real: true });
+  await f.run();
+  assert.deepEqual([f.sleeps, f.t], AT_ONCE, f.lines.join('\n'));
+  assert.equal(f.started.length, 1);
+});
+
+test('with a private remote that has two push addresses a newer hb still answers, and the pump waits and shows no address', async () => {
+  const active = { release: 'hornbook-0.12.394', builder: OLD, activatedBy: OLD };
+  const dir = releasedElsewhere(active, { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW });
+  routed(dir);
+  for (const name of ['hb-private', 'origin']) assert.ok(git(dir, 'remote', 'set-url', '--add', '--push', 'hb-private', `${dir}-${name}.git`).ok);
+  const gate = releaseGate({ project: dir, active, me: NEW, cmd: 'brief', env: {} });
+  assert.deepEqual([gate.state, gate.refuse], ['behind', undefined], gate.lines.join('\n'));
+  assert.match(gate.lines.join('\n'), /a newer hb is available\. The project keeps working on its active release/);
+  let waiting;
+  const f = fixture(dir, { limited: true, active, own: () => false, real: true, each: (x) => {
+    if (x.sleeps === 2) { waiting = { started: x.started.length, unmet: read(dir).unmet }; assert.ok(git(dir, 'config', '--unset-all', 'remote.hb-private.pushurl').ok); }
+  } });
+  await f.run();
+  assert.deepEqual(waiting, { started: 0, unmet: 'the workflow route cannot be verified (hb-private must have one fetch and one push destination for the same repository)' });
+  assert.equal(f.started.length, 1, f.lines.join('\n'));
+  assert.ok(!f.lines.join('\n').includes(`${dir}-`), f.lines.join('\n'));
+});
+
 test('outside hb itself the pump waits while the hb on disk cannot be read or is older than the release', async () => {
   const dir = repo();
   const seen = [];
   const f = fixture(dir, {
     own: () => false, active: { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW },
-    me: (x) => [{ version: null, fingerprint: null, source: null }, OLD, NEW][x.sleeps],
+    me: (x) => [{ version: null, fingerprint: null, source: null }, OLD][x.sleeps] ?? NEW,
     each: () => seen.push(read(dir).unmet),
   });
   await f.run();
-  assert.equal(f.sleeps, 2, f.lines.join('\n'));
+  assert.equal(f.sleeps, 3, f.lines.join('\n'));
   assert.match(seen[0], /the hb on disk cannot be read/);
   assert.match(seen[1], /the hb on disk 0\.12\.394.* is older than the hb that built the active release hornbook-0\.12\.395/);
   assert.deepEqual(tail(f), [...base(dir), '--expect-release', 'hornbook-0.12.395', '--expect-hb', NEW.fingerprint]);
+});
+
+for (const [kind, limited, left] of KINDS) test(`${kind} hands over to an hb only when two looks in a row find it, not in the middle of its update`, async () => {
+  const dir = repo();
+  const waits = [];
+  const f = fixture(dir, {
+    limited, own: () => false, active: { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW },
+    me: (x) => [{ ...NEW, fingerprint: 'fp-half' }, { ...NEW, fingerprint: 'fp-more' }][x.sleeps] ?? NEW,
+    each: (x) => waits.push([x.t, x.started.length, x.released]),
+  });
+  await f.run();
+  assert.deepEqual(tail(f), [...base(dir, left), '--expect-release', 'hornbook-0.12.395', '--expect-hb', NEW.fingerprint]);
+  assert.deepEqual(waits, [[5000, 0, 0], [20000, 0, 0], [35000, 0, 0]]);
+  assert.equal(f.started.length, 1);
+  const said = f.lines.filter((l) => l.startsWith('the pump waits to hand over until '));
+  assert.equal(said.length, 1, f.lines.join('\n'));
+  assert.match(said[0], /the hb on disk changed between two looks/);
 });
 
 for (const [kind, limited, left] of KINDS) test(`a release left pending until the 60-minute deadline ends ${kind} with handoff-refused before the release`, async () => {

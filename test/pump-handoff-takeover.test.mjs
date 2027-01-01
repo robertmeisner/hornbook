@@ -52,7 +52,7 @@ const KINDS = [['a continuous pump', false, '--continuous'], ['a limited pump', 
 const restart = (dir, left) => `starts nothing if a pump runs by then: hb pump --as ${printedArg(ACTOR)} --builds 1 --grooms 0 ${left} --project ${printedArg(dir)} --detach`;
 
 // A pump whose hb code changes on its third drift read and whose successor is safe at once, so the takeover check
-// starts at t = 0. `each(f)` runs on every wait of the check, after the injected clock has moved; it sets f.holder (what
+// starts at t = 0: the wait before it, for the second look at the hb on disk, is not counted. `each(f)` runs on every wait of the check, after the injected clock has moved; it sets f.holder (what
 // the lock probe answers) and may write the status file or make the child exit. startError: the spawn fails with it.
 function fixture(dir, each = () => {}, { limited = false, startError } = {}) {
   const f = { lines: [], started: [], sleeps: 0, t: 0, holder: null, child: null, written: null };
@@ -77,7 +77,7 @@ function fixture(dir, each = () => {}, { limited = false, startError } = {}) {
     drift: () => ({ release: 'hornbook-0.12.395', fingerprint: drifts++ < 2 ? OLD.fingerprint : NEW.fingerprint }),
     handoff: {
       clock: () => f.t,
-      sleep: async (ms) => { f.t += ms; f.sleeps += 1; await each(f); },
+      sleep: async (ms) => { if (!f.child) return; f.t += ms; f.sleeps += 1; await each(f); },
       readActive: () => ({ release: RELEASE, builder: NEW, activatedBy: NEW }), pending: () => null, own: () => true, me: () => NEW, env: {},
       probe: async () => (typeof f.holder === 'function' ? f.holder() : f.holder),
     },

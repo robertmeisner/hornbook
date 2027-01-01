@@ -156,7 +156,7 @@ async function handedOver(pump, over = {}) {
       setImmediate(() => child.emit('spawn'));
       return child;
     },
-    handoff: { readActive: () => ({ release: 'r2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }), probe: async () => holder, readStatus: () => null },
+    handoff: { readActive: () => ({ release: 'r2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }), sleep: async () => {}, probe: async () => holder, readStatus: () => null },
     ...over,
   }));
   holder = { pid: 4100 };

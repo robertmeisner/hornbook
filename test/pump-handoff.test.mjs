@@ -55,6 +55,10 @@ function routed(dir) {
   fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ workflowRemote: 'hb-private' }));
   return runRoute(dir);
 }
+// Gives the private remote a second push address, so that hb cannot verify the route.
+function twoPushAddresses(dir) {
+  for (const name of ['hb-private', 'origin']) assert.ok(git(dir, 'remote', 'set-url', '--add', '--push', 'hb-private', `${dir}-${name}.git`).ok);
+}
 const statusFile = (dir) => path.join(dir, '.hornbook', 'monitor', 'pump-status.json');
 const read = (dir) => JSON.parse(fs.readFileSync(statusFile(dir), 'utf8'));
 
@@ -250,7 +254,7 @@ test('with a private remote that has two push addresses a newer hb still answers
   const active = { release: 'hornbook-0.12.394', builder: OLD, activatedBy: OLD };
   const dir = releasedElsewhere(active, { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW });
   routed(dir);
-  for (const name of ['hb-private', 'origin']) assert.ok(git(dir, 'remote', 'set-url', '--add', '--push', 'hb-private', `${dir}-${name}.git`).ok);
+  twoPushAddresses(dir);
   const gate = releaseGate({ project: dir, active, me: NEW, cmd: 'brief', env: {} });
   assert.deepEqual([gate.state, gate.refuse], ['behind', undefined], gate.lines.join('\n'));
   assert.match(gate.lines.join('\n'), /a newer hb is available\. The project keeps working on its active release/);
@@ -262,6 +266,21 @@ test('with a private remote that has two push addresses a newer hb still answers
   assert.deepEqual(waiting, { started: 0, unmet: 'the workflow route cannot be verified (hb-private must have one fetch and one push destination for the same repository)' });
   assert.equal(f.started.length, 1, f.lines.join('\n'));
   assert.ok(!f.lines.join('\n').includes(`${dir}-`), f.lines.join('\n'));
+});
+
+test('with a private remote that has two push addresses a copy is still stopped for a release on the local integration branch', () => {
+  const active = { release: 'hornbook-0.12.394', builder: OLD, activatedBy: OLD };
+  const dir = releasedElsewhere(active, { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW });
+  routed(dir);
+  twoPushAddresses(dir);
+  // The copy is a linked worktree: hb takes the branch of the main worktree as the integration branch.
+  const copy = `${dir}-copy`;
+  assert.ok(git(dir, 'worktree', 'add', '-q', '-b', 'topic', copy).ok);
+  assert.ok(git(dir, 'reset', '-q', '--hard', 'refs/remotes/origin/main').ok);
+  assert.throws(() => runRoute(copy), /hb-private must have one fetch and one push destination/);
+  const gate = releaseGate({ project: copy, active, me: NEW, cmd: 'task', args: ['list'], env: {} });
+  assert.deepEqual([gate.state, gate.refuse], ['branch', true], gate.lines.join('\n'));
+  assert.match(gate.lines[1], /this checkout needs hornbook-0\.12\.395 from main to pass that check.*git merge refs\/heads\/main/);
 });
 
 test('outside hb itself the pump waits while the hb on disk cannot be read or is older than the release', async () => {
@@ -296,6 +315,19 @@ for (const [kind, limited, left] of KINDS) test(`${kind} hands over to an hb onl
   assert.match(said[0], /the hb on disk changed between two looks/);
 });
 
+for (const [kind, limited, left] of KINDS) test(`${kind} does not hand over while an update still writes parts of hb outside its code`, async () => {
+  const dir = repo();
+  const waits = [];
+  const f = fixture(dir, {
+    limited, own: () => false, active: { release: 'hornbook-0.12.395', builder: NEW, activatedBy: NEW },
+    me: (x) => (x.sleeps === 0 ? { ...NEW, source: 'files:half-source' } : NEW),
+    each: (x) => waits.push([x.t, x.started.length, x.released]),
+  });
+  await f.run();
+  assert.deepEqual(waits, [[5000, 0, 0], [20000, 0, 0]], f.lines.join('\n'));
+  assert.deepEqual(tail(f), [...base(dir, left), '--expect-release', 'hornbook-0.12.395', '--expect-hb', NEW.fingerprint]);
+});
+
 for (const [kind, limited, left] of KINDS) test(`a release left pending until the 60-minute deadline ends ${kind} with handoff-refused before the release`, async () => {
   const dir = repo();
   const f = fixture(dir, {
@@ -319,17 +351,20 @@ for (const [kind, limited, left] of KINDS) test(`a release left pending until th
   assert.deepEqual(f.started, []);
 });
 
-test('a successor whose expected release or hb differs refuses before its lock with one line', async () => {
+for (const [kind, limited] of KINDS) test(`a successor whose expected release or hb differs refuses before its lock with one line: ${kind}`, async () => {
   const dir = repo();
   const active = { release: 'hornbook-0.12.396', builder: NEW, activatedBy: NEW };
   for (const [expect, pattern] of [
     [{ expectRelease: 'hornbook-0.12.399' }, /hornbook-0\.12\.399.*hornbook-0\.12\.396/],
     [{ expectHb: 'fp-other' }, /fp-other.*fp-new/],
   ]) {
-    const f = fixture(dir, { active, expect });
+    const f = fixture(dir, { active, expect, limited });
     await assert.rejects(f.run(), (e) => { assert.match(e.message, pattern); assert.doesNotMatch(e.message, /\n/); return true; });
     assert.equal(f.lockCalls, 0);
   }
+});
+
+test('hb pump --help does not show the options of a hand-over', () => {
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const help = spawnSync(process.execPath, [cli, 'pump', '--help'], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
   assert.doesNotMatch(help.stdout, /expect-release|expect-hb|carry-session/);

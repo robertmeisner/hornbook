@@ -653,6 +653,22 @@ test("the checkout check names the main worktree branch separately from the defa
   assert.doesNotMatch(doctor.stdout, /the project keeps working on its active release/i);
 });
 
+for (const [holds, builder, next] of [
+  ['holds the release', thisHb(), /^next: confirm the checkout update.*git merge refs\/heads\/develop/m],
+  ['lacks such a release', { version: '0.0.2', fingerprint: 'd'.repeat(64) }, /^next: workflowRemote routing refused: hb-private must have one fetch and one push destination/m],
+]) test(`with a private remote that has two push addresses, hb doctor says what a copy needs when the local integration branch ${holds}`, () => {
+  const { project, wt } = longLivedBranch(builder);
+  const remote = path.join(tmp('private'), 'p.git');
+  const git = gitIn(project);
+  git('init', '-q', '--bare', remote);
+  git('remote', 'add', 'hb-private', remote);
+  for (const url of [remote, git('remote', 'get-url', 'origin')]) git('remote', 'set-url', '--add', '--push', 'hb-private', url);
+  for (const dir of [project, wt]) fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
+  const { stdout, stderr } = hbIn(wt, noAgent())('doctor', '--all');
+  assert.match(stdout, /^remotes unavailable: .*hb-private must have one fetch and one push destination/m, stderr);
+  assert.match(stdout, next);
+});
+
 test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {
   const { project, wt } = longLivedBranch({ version: '0.0.2', fingerprint: 'd'.repeat(64) });
   fs.mkdirSync(path.join(wt, '.archon/workflows/harness'), { recursive: true });

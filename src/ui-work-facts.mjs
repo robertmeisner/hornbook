@@ -8,6 +8,7 @@ import { runRecordReader } from './runs.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 import { listArgs } from './ui-backlog.mjs';
 import { ALL_RUNS, ago } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { cut } from './ui-next.mjs';
 import { runLabel } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -16,7 +17,7 @@ import { SYSTEMS, reports } from './ui-run-sources.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal } from './ui-workflows.mjs';
 
 // The report's Needs you kinds as one short action line.
-const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': 'Approve READY' };
+const ACTIONS = { Acceptance: 'Accept result', Decision: 'Answer groom question', 'PO approval': `Approve as ${stageName('READY')}` };
 // What a waiting item asks for; DH-2984: a check after the landing that is not made yet names itself.
 export const actionOf = ({ outcome, check }) => (check ? cut(`Check after landing (${check.line}): ${check.text}`) : ACTIONS[outcome] ?? outcome);
 // DH-3176: the same in a word or two, for the small label in a 3D world.

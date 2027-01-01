@@ -14,9 +14,9 @@ export const nowOf = ({ history }) => Date.parse(history.at);
 
 // What it means that a task went a way, where the names of the two stations do not say it.
 const MEANS = {
-  'Idea:Refinement': 'Somebody began to work out their goal, limits and checks.', 'Refinement:Ready': 'They were approved.', 'Ready:Build': 'An agent began to build them.', 'Build:Waiting to land': 'Their build passed.',
+  'Idea:Refinement': 'Somebody began to work out their goal, limits and checks.', 'Refinement:Ready': 'They were approved.', 'Ready:Build and review': 'An agent began to build them.', 'Build and review:Waiting to land': 'Their build passed.',
   'Waiting to land:Landing': 'A landing took them in.', 'Landing:To accept': 'They are in the project.', 'To accept:Done': 'Their result was accepted.', 'Idea:Ready': 'Small repairs that needed no refinement.',
-  'Build:Ready': 'Their build ended without passing, so they wait for another one.', 'Build:Refinement': 'They were given back or their scope was changed, so they wait for a new approval.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
+  'Build and review:Ready': 'Their build ended without passing, so they wait for another one.', 'Build and review:Refinement': 'They were given back or their scope was changed, so they wait for a new approval.', 'Landing:Waiting to land': 'Their landing was given up or left them out.',
 };
 
 // The ways that pass stations by run as bridges, those forward above the stations and those back below, each in the
@@ -78,7 +78,7 @@ export function flow(state, view) {
       `${title ? `${title}. ` : ''}A task${several(state) ? ` of ${project.name}` : ''} at the station ${name}: ${what}.${priority ? ` Its priority is ${priority}.` : ''}${wait ? ` It ${wait.replace(/\.$/, '')}.` : holder ? ` ${holder} holds it.` : ''} Next, ${next}.`,
       escape(id), ` data-stage="${escape(stage ?? 'VERIFY')}"`)}</li>`;
     const ul = (items) => (items.length ? `<ul class="fun-tokens">${items.map(token).join('')}</ul>` : '');
-    const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${name === 'Done' && blind ? ` ${blind}` : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
+    const about = `A station in the life of a task: ${what}.${next ? ` Next, ${next}.` : ''}${stages.length ? ` In commands: ${stages.join(', ')}.` : ''}${count === null ? ' How many tasks stand here is not known.' : ''}${name === 'Done' && blind ? ` ${blind}` : ''}${more > 0 ? ` ${more} more than an hour ago.` : ''}`;
     const stop = thing('fun-stop', key, href, about, `<b>${count ?? '–'}</b> <span class="fun-name">${name}</span>${piles(stages) ? '<span class="fun-piles">piles up here</span>' : ''}${more > 1 ? `<span class="fun-more-here">+${more}<span> in the last hour</span></span>` : ''}`, ` style="--fill:${Math.min(100, Math.round(16 * Math.sqrt(count ?? 0)))}%"`);
     return `<li class="fun-station${count ? '' : ' empty'}" data-key="${key}" data-stage="${stages[0] ?? 'VERIFY'}" style="--i:${i}">${stop}${list.filter((w) => w.from === name).map((w) => wayLink(w, w.key === view.way)).join('')}<div class="fun-here">${folded(name, tasks, SHOWN, ul)}</div></li>`;
   };

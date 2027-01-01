@@ -262,6 +262,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .foot-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
 .address{padding:4px 10px;color:var(--muted);font:var(--text-xs) var(--font-mono)}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.stage-name{position:relative}
 .foot-link,.console-link{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--radius-sm);color:var(--muted);text-decoration:none;font-weight:var(--weight-text)}
 .foot-link:hover,.console-link:hover{background:var(--panel-2);color:var(--text)}
 .ext{font-size:var(--text-xs)}

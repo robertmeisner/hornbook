@@ -62,7 +62,7 @@ const part = (body, re, what) => { const found = re.exec(body); assert.ok(found,
 // DH-1687: the list's rows sit in its live part.
 const listOf = (body) => part(body, /<nav class="task-list"[^>]*><div data-live="rows">([\s\S]*?)<\/div><\/nav>/, 'a task list');
 const paneOf = (body) => part(body, /<article class="task-pane[^"]*">([\s\S]*?)<\/article>/, 'a detail pane');
-const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
+const groups = (list) => [...list.matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>(?:<span class="stage-name" title="\1">)?([^<]*)(?:<span class="sr-only"> \(\1\)<\/span><\/span>)? <span class="badge">(\d+)<\/span><\/summary><ul class="task-rows">([\s\S]*?)<\/ul><\/details>/g)]
   .map(([, stage, label, count, rows]) => ({ stage, label, count: Number(count), rows }));
 const rows = (list) => [...list.matchAll(/<li class="task-row( selected)?"[^>]*><a class="task-link" href="([^"]+)">([^<]+)<\/a><span class="row-title">([^<]*)<\/span>(?:<span class="cond-chip">([^<]+)<\/span>)?(?:<span class="row-reason">([^<]*)<\/span>)?<\/li>/g)]
   .map(([, selected, href, id, title, condition, reason]) => ({ selected: Boolean(selected), href, id, title, condition: condition ?? null, reason: reason === undefined ? null : decode(reason) }));
@@ -99,7 +99,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   const tasks = await at('/p/shop/tasks?layout=list');
   const list = listOf(tasks);
   const stages = groups(list);
-  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 2], ['REFINING', 'REFINING', 2], ['READY', 'READY', 1], ['IMPLEMENTING', 'IMPLEMENTING', 1]], 'Needs you leads, then the tasks in stage groups, in stage order (DH-1750)');
+  assert.deepEqual(stages.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 2], ['REFINING', 'Refinement', 2], ['READY', 'Ready', 1], ['IMPLEMENTING', 'Build', 1]], 'Needs you leads, then the tasks in stage groups, in stage order (DH-1750)');
   const all = stages.filter((g) => !WAITS.includes(g.stage)).flatMap((g) => rows(g.rows));
   assert.deepEqual(all.map((r) => r.id).sort(), ['DH-1', 'DH-2', 'DH-3', 'DH-4'], 'every task has one row in its stage group');
   for (const g of stages) assert.ok(!g.rows.includes('stage-chip'), `${g.stage}: no row repeats the group's stage chip (DH-1480)`);
@@ -200,7 +200,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
     const pane = paneOf(body);
     assert.match(pane, /<h2 class="pane-title" title="DH-4 Task 4">DH-4 Task 4<\/h2>/, `${address}: the pane is DH-4's`);
     assert.ok(pane.includes('Do DH-4.') && pane.includes('It works'), `${address}: the pane shows the description and criteria`);
-    assert.match(pane, /<section id="task-history"><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading">[A-Z]+<\/h3><ul class="tl-entries"><li class="tl-entry/, `${address}: the pane shows its History timeline with events`);
+    assert.match(pane, /<section id="task-history"><h2>History<\/h2><a class="how-link" href="\/p\/shop\/manual\/tasks#history" aria-label="How this works: history" title="How this works: history">\?<\/a><ol class="timeline"><li class="tl-stage" data-stage="[A-Z]+"><h3 class="tl-heading"><span class="stage-name" title="([A-Z]+)">[A-Z][a-z ]+<span class="sr-only"> \(\1\)<\/span><\/span><\/h3><ul class="tl-entries"><li class="tl-entry/, `${address}: the pane shows its History timeline with events`);
     assert.ok(!/<script\b/i.test(view), `${address}: the Tasks body holds no script element`);
     assert.deepEqual(switchOf(body), { Board: ['/p/shop/tasks?task=DH-4&layout=board', true], List: ['/p/shop/tasks?task=DH-4&layout=list', false], Links: ['/p/shop/tasks?task=DH-4', false] }, `${address}: the switch keeps the chosen task`);
   }
@@ -232,7 +232,7 @@ test('a list row drops the stage chip and shows a condition chip only for a task
   assert.equal(items.length, 3, 'one row per task');
   for (const item of items) assert.ok(!item.includes('stage-chip'), `no stage chip in ${item}`);
   assert.deepEqual(rows(list).map((r) => [r.id, r.condition, r.reason]), [['DH-1', 'blocked', 'waits to be started'], ['DH-2', null, 'waits to be started'], ['DH-3', null, 'paused']], 'the chip names a condition, the line a pause');
-  assert.deepEqual(groups(list).map((g) => [g.stage, g.label, g.count]), [['READY', 'READY', 3]], 'the group summary still names the stage');
+  assert.deepEqual(groups(list).map((g) => [g.stage, g.label, g.count]), [['READY', 'Ready', 3]], 'the group summary still names the stage');
 });
 
 // DH-2879 criterion 1: every open task's row says what comes next and who does it; a paused one since when and why.
@@ -279,7 +279,7 @@ test('the List leads with a Needs you group and a With agents group, and a row t
     { id: 'DH-3', outcome: 'PO approval', result: 'Verify three', waitsOn: 'claude:coord', person: false }];
   const list = listOf(tasksView({ key: 'shop', name: 'shop', ledger: 'abc', ...splitWaiting(waiting) }, { read: () => ({ tasks }), selected: null, ctx: {} }));
   const all = groups(list);
-  assert.deepEqual(all.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 1], ['with-agents', 'With agents', 1], ['IDEA', 'IDEA', 1], ['REFINING', 'REFINING', 1], ['VERIFY', 'VERIFY', 1]], 'the waiting groups come first');
+  assert.deepEqual(all.map((g) => [g.stage, g.label, g.count]), [['needs-you', 'Needs you', 1], ['with-agents', 'With agents', 1], ['IDEA', 'Idea', 1], ['REFINING', 'Refinement', 1], ['VERIFY', 'Waiting to land', 1]], 'the waiting groups come first');
   assert.deepEqual(rows(all[0].rows).map((r) => [r.id, r.href, r.title, r.reason]), [['DH-2', '/p/shop/tasks?task=DH-2&amp;layout=list', 'Refine two', 'waits on human:robert for a decision: Pick one']], 'a Needs you row links its task and names whom it waits on');
   assert.deepEqual(rows(all[1].rows).map((r) => [r.id, r.title, r.reason]), [['DH-3', 'Verify three', 'waits on claude:coord for PO approval']], 'a With agents row too');
   assert.deepEqual(rows(list).filter((r) => r.selected).map((r) => r.id), ['DH-2'], 'the selected task is marked in its stage group only');

@@ -301,7 +301,7 @@ test('step card', () => {
   assert.equal(stateOf(renderStepCard(states, 'merge-r1')), 'not yet', 'a pending step says not yet');
   const plain = text(renderStepCard(groom(), 'load'));
   assert.ok(plain.includes('load: no description'), 'a step with no description shows its id and no description');
-  assert.ok(plain.includes('script'), 'a script step runs as script');
+  assert.match(plain, /Runner ?automatic check/, 'a script step is an automatic check');
   assert.match(renderStepCard(groom(), 'nope'), /No step named nope/, 'an unknown step is named');
 });
 
@@ -495,7 +495,7 @@ test('plan cards', () => {
   // DH-3182: a script that starts an agent says so, on the plan and on the step's card of a run of the same workflow.
   const look = cardOf(html, 'first-look'), runnerOf = (id) => text(/<dt>Runner<\/dt><dd>([\s\S]*?)<\/dd>/.exec(renderStepCard(buildGraph({ record: null, definition }), id))?.[1] ?? '');
   assert.ok(look.body.includes('an AI agent, started by a script') && !look.body.includes('automatic check'), `the first look is an agent's work: ${look.body}`);
-  assert.deepEqual(['first-look', 'review-head'].map(runnerOf), ['an AI agent, started by a script', 'automatic check'], 'and a run says the same of both');
+  assert.deepEqual(['first-look-r1', 'review-head-r1'].map(runnerOf), ['an AI agent, started by a script', 'automatic check'], 'and a run says the same of both');
   const rule = (sel) => [...FLOW_STYLE.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].split(',').map((s) => s.trim()).includes(sel)).map((m) => m[2]).join(';');
   // DH-1767: a kind's face is one rule for a plan card and a run's bar and item.
   const kind = (k) => [...FLOW_STYLE.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].trim().endsWith(`.fl-step).${k}`)).map((m) => m[2]).join(';');

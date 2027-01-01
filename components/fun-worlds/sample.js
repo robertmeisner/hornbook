@@ -12,8 +12,8 @@ const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const PRIORITIES = ['medium', 'high', 'low', 'medium', null];
 
 const STATIONS = [
-  ['idea', 'Ideas', 'Written down, not yet refined', 'IDEA'], ['refine', 'Refining', 'An agent writes the task out, others question it', 'REFINING'],
-  ['ready', 'Ready', 'Approved, waiting for an agent', 'READY'], ['build', 'Building', 'An agent works on it', 'IMPLEMENTING'],
+  ['idea', 'Idea', 'Written down, not yet refined', 'IDEA'], ['refine', 'Refinement', 'An agent writes the task out, others question it', 'REFINING'],
+  ['ready', 'Ready', 'Approved, waiting for an agent', 'READY'], ['build', 'Build', 'An agent works on it', 'IMPLEMENTING'],
   ['review', 'Review', 'Another agent looks at the work', 'REVIEW'], ['waiting', 'Waiting to land', 'Finished, waiting for the next landing', 'VERIFY'],
   ['landing', 'Landing', 'Put together with other tasks and checked as a whole', 'VERIFY'], ['accept', 'To accept', 'Waiting for a last yes', 'ACCEPTANCE'],
   ['done', 'Done', 'Finished and accepted'], ['version', 'Versions', 'What is done goes out in a new version'],

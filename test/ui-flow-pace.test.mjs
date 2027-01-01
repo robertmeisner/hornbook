@@ -12,22 +12,22 @@ const said = (history, tasks = OPEN) => flowSentences(flowFacts(history, tasks, 
 
 test('the pace names what started and landed, a landing that is behind, the estimate or why there is none, and the bottleneck', () => {
   assert.deepEqual(said(busy()), [
-    'Last 3 days: 50 tasks started and 20 landed per day. Last 24 hours: 50 started and 20 landed, so landing is behind. At 20 a day, the tasks from READY to VERIFY take about 5 days.',
+    'Last 3 days: 50 tasks started and 20 landed per day. Last 24 hours: 50 started and 20 landed, so landing is behind. At 20 a day, the tasks from “Ready” to “Waiting to land” take about 5 days.',
     'Bottleneck: landing. Fewer tasks landed than started 2 days running. Land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds).',
   ]);
   const kept = said(even());
   assert.equal(kept.length, 1, 'work that keeps up has no bottleneck');
   assert.doesNotMatch(kept[0], /last 24 hours|landing is behind/i);
   assert.match(said(rows([100, 91, 91], [90, 133, 134]))[0], /^Last 3 days: 94 tasks started and 119 landed per day\. Last 24 hours: 100 started and 90 landed, so landing is behind\./, 'one bad day is told, also when three days lead');
-  assert.match(said(busy(), [])[0], /per day\. .*No task is between READY and VERIFY\.$/);
-  assert.match(said(rows([1, 1, 1], [0, 0, 0]))[0], /^Last 3 days: 1 task started and 0 landed per day\. .* No estimate for the tasks from READY to VERIFY: nothing landed in 3 days\.$/);
+  assert.match(said(busy(), [])[0], /per day\. .*No task is between “Ready” and “Waiting to land”\.$/);
+  assert.match(said(rows([1, 1, 1], [0, 0, 0]))[0], /^Last 3 days: 1 task started and 0 landed per day\. .* No estimate for the tasks from “Ready” to “Waiting to land”: nothing landed in 3 days\.$/);
 });
 
 test('the pace repeats no number that a station shows, nor their sum', () => {
   const counts = { IDEA: 31, REFINING: 32, READY: 33, IMPLEMENTING: 34, REVIEW: 35, VERIFY: 36, ACCEPTANCE: 38, DONE: 39 };
   for (const history of [busy(), even()]) {
     const words = said(history, stages(counts)).join(' ');
-    assert.match(words, /the tasks from READY to VERIFY take about 7 days/);
+    assert.match(words, /the tasks from “Ready” to “Waiting to land” take about 7 days/);
     assert.deepEqual(words.match(/\d+/g).filter((n) => [...Object.values(counts), 138].includes(Number(n))), [], words);
   }
 });

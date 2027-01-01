@@ -59,7 +59,7 @@ const answer = (content, running, hostLoad) => page(content, running, hostLoad);
 const keyed = (doc, key) => doc.querySelectorAll('[data-key]').find((e) => e.getAttribute('data-key') === key);
 
 test('criterion 1: 15 seconds after load the page asks for its current address, the one the pane pushed included, and shows the answer and its counters', async t => {
-  const p = live(NEEDS(card('DH-1', 'Accept result')), { answer: answer(NEEDS(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
+  const p = live(NEEDS(card('DH-1', 'Accept result')), { answer: answer(NEEDS(card('DH-1', 'Accept result') + card('DH-2', 'Approve as Ready')), 3) });
   assert.deepEqual(p.calls.fetched, [], 'nothing is asked at load');
   assert.deepEqual(p.timers.map((t) => t.ms).filter((ms) => ms > 1000), [15000], 'one update every 15 seconds');
   assert.match(p.counters(), /1 run/);
@@ -126,8 +126,8 @@ test('criterion 2: a focused link or summary in the live part does not hold the 
 
 test('criterion 3: a changed and a new item are highlighted, an unchanged one is not and does not pulse again', async () => {
   const clockA = (text) => ` <time class="ticking" datetime="2026-12-10T09:00:00.000Z">${text}</time>`;
-  const before = NEEDS(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve READY'));
-  const after = NEEDS(`${card('DH-1', 'Accept result', clockA('1h 01m'))}${card('DH-2', 'Answer groom question')}${card('DH-3', 'Approve READY')}<script>ran = true</script>`);
+  const before = NEEDS(card('DH-1', 'Accept result', clockA('1h 00m')) + card('DH-2', 'Approve as Ready'));
+  const after = NEEDS(`${card('DH-1', 'Accept result', clockA('1h 01m'))}${card('DH-2', 'Answer groom question')}${card('DH-3', 'Approve as Ready')}<script>ran = true</script>`);
   const p = live(before, { answer: answer(after) });
   await p.tick();
   const changed = (id) => keyed(p.doc, `need:shop:${id}`).classList.contains('live-changed');
@@ -148,7 +148,7 @@ test('criterion 3: a changed and a new item are highlighted, an unchanged one is
 // DH-1941: while the page rests its animations stand still, so a highlight lit during the rest must outlast the next
 // update in which the item does not change, and fade only once the page is awake.
 test('a highlight added while the page rests stays through a later unchanged update until the page wakes', async () => {
-  const p = live(NEEDS(card('DH-2', 'Approve READY')), { answer: answer(NEEDS(card('DH-2', 'Answer groom question'))) });
+  const p = live(NEEDS(card('DH-2', 'Approve as Ready')), { answer: answer(NEEDS(card('DH-2', 'Answer groom question'))) });
   const lit = () => keyed(p.doc, 'need:shop:DH-2').classList.contains('live-changed');
   p.doc.documentElement.setAttribute('data-rest', '');
   await p.tick();
@@ -337,16 +337,16 @@ const realBoard = (ideas, needsYou = []) => boardView({ key: 'shop', name: 'Shop
   read: () => ({ tasks: [...Array.from({ length: ideas }, (_, i) => ({ id: `DH-${i + 1}`, title: `Idea ${i + 1}`, stage: 'IDEA' })), { id: 'DH-90', title: 'Ready', stage: 'READY' }] }),
   now: Date.parse('2026-12-10T10:00:00.000Z'), dates: () => new Map(),
 });
-const WAITING = [{ id: 'DH-90', result: 'Approve READY', waitsOn: 'human:robert' }];
+const WAITING = [{ id: 'DH-90', result: 'Approve as Ready', waitsOn: 'human:robert' }];
 const stageTab = (p, stage) => p.doc.querySelector('.stage-tabs').querySelector(`[data-stage="${stage}"]`);
 const stageCol = (p, stage) => p.doc.querySelectorAll('.stage-col').find((c) => c.getAttribute('data-stage') === stage);
 
 test('the stage row above the board refreshes with its columns', async () => {
   const p = live(realBoard(3), { answer: answer(realBoard(4, WAITING)) });
-  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 3');
+  assert.equal(stageTab(p, 'IDEA').textContent, 'Idea 3');
   await p.tick();
-  assert.equal(stageCol(p, 'IDEA').querySelector('h2').textContent, 'IDEA 4', 'the column has the new number');
-  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 4', 'and the row above it the same');
+  assert.equal(stageCol(p, 'IDEA').querySelector('h2').textContent, 'Idea (IDEA) 4', 'the column has the new number');
+  assert.equal(stageTab(p, 'IDEA').textContent, 'Idea 4', 'and the row above it the same');
   assert.equal(stageTab(p, 'needs-you')?.textContent, 'Needs you 1', 'a column that appears brings its button');
   assert.equal(p.calls.reloads, 0, 'without a reload');
 });
@@ -359,7 +359,7 @@ test('a refresh keeps the picked stage and the focus of the stage row', async ()
   for (const c of p.doc.querySelectorAll('.stage-col')) c.classList.toggle('shown', c.getAttribute('data-stage') === 'READY');
   stageTab(p, 'READY').focus();
   await p.tick();
-  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 4', 'the row has the new numbers');
+  assert.equal(stageTab(p, 'IDEA').textContent, 'Idea 4', 'the row has the new numbers');
   assert.deepEqual(p.doc.querySelector('.stage-tabs').querySelectorAll('[aria-current]').map((a) => a.getAttribute('data-stage')), ['READY'], 'READY alone stays picked');
   assert.equal(p.doc.activeElement, stageTab(p, 'READY'), 'and its new button has the focus');
   assert.ok(stageCol(p, 'READY').classList.contains('shown'), 'the picked column stays shown');

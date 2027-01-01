@@ -8,7 +8,8 @@ import { mediaIcons } from './ui-media-icons.mjs';
 import { runStep } from './run-step.mjs';
 import { currentWorkflow } from './names.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs } from './ui-backlog.mjs';
-import { badge, byStage, dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
+import { badge, byStage, dateText, escapeHtml as esc, howLink, stageLabel, taskLink } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { duration } from './ui-flow.mjs';
 import { landingHref } from './ui-landing.mjs';
 import { laneConflicts } from './lane.mjs';
@@ -43,7 +44,7 @@ export const BOARD_STYLE = `
 .stage-col[data-stage=running-now],.stage-tabs [data-stage=running-now]{--dot:var(--accent)}
 .stage-col[data-stage=running-now] h2{color:var(--accent)}
 .stage-col{flex:0 0 250px;width:250px;margin:0;padding:10px;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
-.stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:-10px -10px 8px;padding:11px 12px;background:color-mix(in srgb,var(--dot) 9%,var(--panel));border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em}
+.stage-col h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:-10px -10px 8px;padding:11px 12px;background:color-mix(in srgb,var(--dot) 9%,var(--panel));border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:var(--text-xs)}
 .stage-col h2::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--dot);box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 22%,transparent),0 0 12px var(--dot)}
 .stage-col h2::after{content:"";position:absolute;left:12px;right:12px;bottom:0;height:2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--dot),color-mix(in srgb,var(--dot) 35%,transparent) 55%,transparent);pointer-events:none}
 .stage-col h2 .badge{margin-left:auto;background:var(--glass-2);color:var(--muted);border:1px solid var(--glass-line);font-variant-numeric:tabular-nums}
@@ -205,10 +206,10 @@ export function boardView(project, { read, now, allDone = false, selected = null
   const column = (stage, label, items, total = 0) => {
     const on = stage === start;
     const count = stageCount(stage, total || items.length);
-    tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(label)} ${count}</a>`);
+    tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(stageName(label))} ${count}</a>`);
     const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${label === stage ? stageLabel(stage) : esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on.
   // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage. DH-1840: it leads with

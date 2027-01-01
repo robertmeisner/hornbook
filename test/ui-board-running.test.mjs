@@ -35,7 +35,7 @@ const project = (over = {}) => ({ key: 'shop', name: 'shop', ledger: 'abc123', n
 const board = (over = {}, opts = {}) => boardView(project(over), { esc: escapeHtml, now: NOW, read: () => ({ tasks: TASKS }), dates: () => new Map(), ...opts });
 const list = (over = {}, opts = {}) => tasksView(project(over), { read: () => ({ tasks: TASKS }), selected: null, ctx: { now: NOW }, ...opts });
 
-const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)(?: tasks?)?<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>(?:<span class="stage-name" title="\2">)?([^<]*)(?:<span class="sr-only"> \(\2\)<\/span><\/span>)? <span class="badge">(\d+)(?: tasks?)?<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), shown: Boolean(shown), cards: cards.split('</li>').filter(Boolean) }));
 const chips = (body) => [.../<nav class="stage-tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(body)[1].matchAll(/data-stage="([^"]+)"( aria-current="true")?>([^<]*)<\/a>/g)].map(([, stage, on, text]) => ({ stage, on: Boolean(on), text }));
 const card = (cards, id) => cards.find((c) => c.includes(`>${id}</a>`)) ?? assert.fail(`a card for ${id}`);

@@ -91,7 +91,7 @@ test('a checkout whose task script is refused is still known as a second one of 
   const page = await serve(t, time, [shop, twin]);
   await whole(page);
   const now = await page.now(), history = JSON.parse((await page.get('/hb-ui/fun/history.json')).body), html = draw(now, { history });
-  assert.equal(number(thingIn(html, 'way:Build:Waiting to land')), '1');
+  assert.equal(number(thingIn(html, 'way:Build and review:Waiting to land')), '1');
   assert.ok(said(partOf(html, 'first')).includes('twin: its backlog cannot be read'));
 });
 
@@ -129,7 +129,7 @@ test('a list, a backlog and a report that cannot be read are named, and never a 
     if (at !== '/p/torn/live') assert.match(top(body), alone ? /^(?!.*\b0 (runs|need you)).*need you not known/ : /^(?!.*\b0 runs).*\b0 need you partial/, `${at}: of torn only the list is lost, and its report tells what waits`);
     // What moved and what is done is in the backlog too, so nothing says zero there. The page draws it once it has the history.
     const state = { ...now, projects: now.projects.filter((p) => !alone || at === `/p/${p.key}/live`) }, drawn = draw(state, { history: { ...history, projects: history.projects.filter((h) => state.projects.some((p) => p.key === h.key)) } });
-    for (const key of ['way:Ready:Build', 'way:To accept:Done', 'station:Done']) {
+    for (const key of ['way:Ready:Build and review', 'way:To accept:Done', 'station:Done']) {
       assert.match(thingIn(drawn, key).says ?? '0', /^\D*–\D*$/, `${at}: ${key} has no number`);
       assert.match(new RegExp(`data-key="${key}"[^>]*aria-description="([^"]*)"`).exec(drawn)?.[1] ?? '', alone ? /Not every move is known, as the backlog of (torn|lost) cannot be read\./ : /Not every move is known, as the backlogs of torn and lost cannot be read\./, `${at}: ${key}`);
     }

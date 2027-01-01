@@ -364,7 +364,7 @@ test('run summary: a settled build run opens with its noun, task and round, its 
   assert.ok(line.at < body.indexOf('<section class="panel graph-section">'), 'the summary line comes before the step graph');
   // DH-1424: a bar's title holds the kind sentence the step card's details held, after its duration and cost.
   const about = (node) => hover(barOf(body, node))?.split(' · ').slice(2).join(' · ') ?? null;
-  assert.match(about('verify'), /^script\b/, 'a script step says so');
+  assert.match(about('verify'), /^automatic check\b/, 'a script step says so');
   assert.match(about('verify'), /gate: the run stops if it fails/, 'and a gate says what it does');
   assert.match(about('review-r1'), /^AI step\b/);
   assert.match(about('implement'), /^repeats, up to 15 passes/);

@@ -2,6 +2,8 @@
 // must see first, at which station each open task stands, and which moments lie between two states. Pure and without a
 // page: the server, the page and the tests use the same answers. A later theme of the model is a file beside this one.
 
+import { BUILD_AND_REVIEW, stageName } from './stage-names.mjs';
+
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 const sum = (projects, of) => projects.reduce((n, p) => n + of(p), 0);
@@ -110,13 +112,13 @@ export function first({ projects }) {
 
 // The stations of a task's life in order: the stages that stand there, what a task does there and what comes next.
 export const STATIONS = [
-  { name: 'Idea', stages: ['IDEA'], what: 'somebody has written it down', next: 'it is refined into a task that can be built' },
-  { name: 'Refinement', stages: ['REFINING'], what: 'its goal, limits and checks are being worked out', next: 'a person or the product owner approves it' },
-  { name: 'Ready', stages: ['READY'], what: 'it is approved and nobody builds it yet', next: 'an agent takes it and builds it' },
-  { name: 'Build', stages: ['IMPLEMENTING', 'REVIEW'], what: 'it is being built and reviewed', next: 'it waits to land with others' },
-  { name: 'Waiting to land', stages: ['VERIFY'], what: 'it is built and reviewed', next: 'a landing brings it into the project' },
+  { name: stageName('IDEA'), stages: ['IDEA'], what: 'somebody has written it down', next: 'it is refined into a task that can be built' },
+  { name: stageName('REFINING'), stages: ['REFINING'], what: 'its goal, limits and checks are being worked out', next: 'a person or the product owner approves it' },
+  { name: stageName('READY'), stages: ['READY'], what: 'it is approved and nobody builds it yet', next: 'an agent takes it and builds it' },
+  { name: BUILD_AND_REVIEW, stages: ['IMPLEMENTING', 'REVIEW'], what: 'it is being built and reviewed', next: 'it waits to land with others' },
+  { name: stageName('VERIFY'), stages: ['VERIFY'], what: 'it is built and reviewed', next: 'a landing brings it into the project' },
   { name: 'Landing', stages: [], what: 'it is being brought into the project and checked with everything else', next: 'its result is looked at and accepted' },
-  { name: 'To accept', stages: ['ACCEPTANCE'], what: 'it is in the project', next: 'a person looks at the result and accepts it' },
+  { name: stageName('ACCEPTANCE'), stages: ['ACCEPTANCE'], what: 'it is in the project', next: 'a person looks at the result and accepts it' },
 ];
 
 // Each station with its open tasks; `tasks` is null where the backlog is not known, and at Landing in remote mode.

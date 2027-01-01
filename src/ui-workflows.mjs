@@ -383,7 +383,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       provider: binding?.provider ?? d.provider ?? f.provider ?? null,
       ...runner, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started, spans: f.spans ?? null,
-      about: def.about ?? null, lane: def.lane ?? null,
+      about: def.about ?? null, lane: def.lane ?? null, ...(def.startsAgent && { startsAgent: true }),
     };
   });
   return { nodes, live: !settled, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };

@@ -3,10 +3,11 @@
 // that does not say where its task went is decided by what follows it, then by the task's present stage; where these do
 // not tell either, no move is counted.
 import { STATIONS, UNREADABLE, homes, unread, worthTelling } from './now.mjs';
+import { stageName } from './stage-names.mjs';
 
 export const HOUR = 3600000, DAY = 24 * HOUR;
 const KEPT = 3 * DAY, LATELY = 600000, OWN_RUN = 300000;
-export const PLACES = [...STATIONS.map((s) => s.name), 'Done'];
+export const PLACES = [...STATIONS.map((s) => s.name), stageName('DONE')];
 const [IDEA, REFINEMENT, READY, BUILD, WAITING, LANDING, ACCEPT, DONE] = PLACES;
 const placeOf = (stage) => (stage === 'DONE' ? DONE : STATIONS.find((s) => s.stages.includes(stage))?.name ?? null);
 const stageOf = (place) => (place === DONE ? 'DONE' : STATIONS.find((s) => s.name === place).stages[0] ?? 'VERIFY');

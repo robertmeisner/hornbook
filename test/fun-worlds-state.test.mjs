@@ -46,7 +46,7 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
     assert.equal(state.sentence, sentence(one), name);
     const page = Object.fromEntries(stations(answer.projects[0]).map((s) => [s.name, s.tasks.length]));
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map((k) => page[k]), name);
-    assert.equal(count(state, 'build') + count(state, 'review'), page.Build, `${name}: Building and Review are the page's Build`);
+    assert.equal(count(state, 'build') + count(state, 'review'), page['Build and review'], `${name}: Build and Review are the page's Build and review`);
     const list = attention(one, { at: more ? state.time : null });
     assert.deepEqual(state.alarms.filter((a) => !list.includes(`<b>${escape(a.words)}</b>`)), [], `${name}: every alarm stands on the page`);
     assert.equal(state.agents.some((a) => a.stopped), name !== 'quiet', `${name}: an agent that stands still is told as one`);
@@ -179,7 +179,7 @@ test('DH-2949: all projects are one picture with the sums of the plain page, and
     assert.deepEqual([state.project.key, state.project.name, state.others], ['', 'All projects', []], name);
     assert.equal(state.sentence, sentence({ projects: answer.projects }), name);
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map(sum), name);
-    assert.equal(count(state, 'build') + count(state, 'review'), sum('Build'), name);
+    assert.equal(count(state, 'build') + count(state, 'review'), sum('Build and review'), name);
     assert.equal(new Set(state.tasks.map((t) => t.id)).size, state.tasks.length, `${name}: no two tasks are one`);
     assert.equal(state.agents.length, answer.projects.reduce((n, p) => n + p.runs.length, 0), name);
   }
@@ -189,7 +189,7 @@ test('DH-2949: all projects are one picture with the sums of the plain page, and
   assert.deepEqual(flows.map((f) => [f.id, f.count]), facts(now(busy)).flows.map((f) => [f.id, 2 * f.count]), 'both histories went the same ways');
   assert.deepEqual([state.project.release, all(three({ release: 'rel-2' })).state.project.release], ['rel-1', null], 'one version only where all use it');
   assert.deepEqual(state.alarms.map((a) => a.target), ['landing', 'agent:shop:b', 'needs']);
-  const { alarms } = all(three({}, { waits: [{ task: 'DH-3', what: 'Approve READY', action: 'Approve' }] })).state;
+  const { alarms } = all(three({}, { waits: [{ task: 'DH-3', what: 'Approve as Ready', action: 'Approve' }] })).state;
   assert.deepEqual(alarms.slice(2).map((a) => [a.task, a.title, a.action]), [['shop:DH-2', 'The task DH-2', 'Look at'], ['yard:DH-3', 'The task DH-3', 'Approve']], 'each begins with its project');
 });
 

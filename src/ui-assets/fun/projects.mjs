@@ -3,12 +3,12 @@
 // of its project that lists it. Of an earlier time none of it is on record.
 import { ABOUT_OPEN, escape, openFailures, page, part, past, several, thing } from './draw.mjs';
 import { elsewhere, landingNow, remoteWords, stopped, unread, working } from './now.mjs';
+import { stageName } from './stage-names.mjs';
 
 const ALL_RUNS = '<a data-key="all-systems" href="/combined-runs">Runs on all systems</a>';
 const UNUSABLE = '<p class="fun-quiet" data-key="reports">Connected reports unavailable. Check HB_UI_SOURCES.</p>';
 // A state without the facts, as one of an earlier version of the panel, tells none of them.
 const factsOf = (p) => ({ done: null, pile: null, others: [], open: null, ...p.facts });
-const name = (stage) => `${stage[0]}${stage.slice(1).toLowerCase()}`;
 
 // What a connected report says and how old it is.
 const report = ({ text, href, title, seconds }) => `<span class="fun-report">${thing('', `report:${href}`, href, title, escape(text))}${seconds === null ? '' : ` <span class="fun-quiet">${seconds} s ago</span>`}</span>`;
@@ -39,9 +39,9 @@ function stages(p) {
   const { pile } = factsOf(p);
   return `<ol class="stage-strip strip-compact" aria-label="Tasks per stage of ${escape(p.name)}">${Object.entries(p.stages).map(([stage, n]) => {
     const here = stage === pile?.stage;
-    return `<li data-stage="${stage}" data-key="stage:${stage}">${thing(`strip-tile${here ? ' strip-pile' : ''}${n ? '' : ' strip-zero'}`, `project:${p.key}:stage:${stage}`, page(p.key, `tasks?layout=board#stage-${stage}`), `The tasks of ${p.name} at the stage ${name(stage)}.${here ? ` Work piles up here: ${pile.note}.` : ''}`,
-      `<span class="strip-name">${name(stage)}</span> <span class="strip-count">${n}</span>${here ? ' <span class="strip-note">piles up here</span>' : ''}`)}</li>`;
-  }).join('')}</ol>${pile ? `<p class="fun-quiet">${name(pile.stage)}: ${escape(pile.note)}.</p>` : ''}`;
+    return `<li data-stage="${stage}" data-key="stage:${stage}">${thing(`strip-tile${here ? ' strip-pile' : ''}${n ? '' : ' strip-zero'}`, `project:${p.key}:stage:${stage}`, page(p.key, `tasks?layout=board#stage-${stage}`), `The tasks of ${p.name} at the stage ${stageName(stage)} (${stage}).${here ? ` Work piles up here: ${pile.note}.` : ''}`,
+      `<span class="strip-name">${stageName(stage)}</span> <span class="strip-count">${n}</span>${here ? ' <span class="strip-note">piles up here</span>' : ''}`)}</li>`;
+  }).join('')}</ol>${pile ? `<p class="fun-quiet">${stageName(pile.stage)}: ${escape(pile.note)}.</p>` : ''}`;
 }
 
 function row(p) {

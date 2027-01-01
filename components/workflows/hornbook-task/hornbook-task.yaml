@@ -255,6 +255,7 @@ nodes:
         - id: first-look
           # hb:about Shows a finished page, picture, video or output to an agent that knows nothing of the project, if the task asks. At most three minutes beside the review, five for a video; it never fails the run.
           # hb:lane Reviewer
+          # hb:agent
           depends_on: [review-head]
           mutates_checkout: false
           bash: |

@@ -66,7 +66,7 @@ test('with several projects the sentence names none of them, and what it leaves 
   // A project's name is whatever its hornbook.json says, so it reaches the page as text: under the agents and in the panel of a chosen way.
   const odd = { key: 'odd', name: 'Shop <img src=x onerror=alert(1)>', ...lost }, history = { at, projects: [{ key: 'odd', name: odd.name, events: [], tasks: {}, unknown: [] }] };
   for (const state of [now(project(odd)), now(project(odd), project())]) {
-    const drawn = draw(state, { history, way: 'Ready:Build' });
+    const drawn = draw(state, { history, way: 'Ready:Build and review' });
     assert.doesNotMatch(drawn, /<img/);
     assert.ok(/data-key="went"[\s\S]*?<\/div>/.exec(drawn)[0].includes('the backlog of Shop &lt;img src=x onerror=alert(1)&gt; cannot be read'), 'escaped once');
   }
@@ -133,7 +133,7 @@ test('every open task stands at one station, and a task of the open landing stan
   made(stations, 'where the tasks stand');
   const task = (id, stage) => ({ id, title: id, stage, priority: null, holder: null });
   const at = stations(project({ tasks: [task('DH-1', 'IDEA'), task('DH-2', 'VERIFY'), task('DH-3', 'VERIFY'), task('DH-4', 'REVIEW'), task('DH-5', 'ACCEPTANCE'), task('DH-6', 'READY'), task('DH-7', 'REFINING')], landing: landing() }));
-  assert.deepEqual(at.map((s) => [s.name, s.tasks.map((t) => t.id)]), [['Idea', ['DH-1']], ['Refinement', ['DH-7']], ['Ready', ['DH-6']], ['Build', ['DH-4']], ['Waiting to land', ['DH-3']], ['Landing', ['DH-2']], ['To accept', ['DH-5']]]);
+  assert.deepEqual(at.map((s) => [s.name, s.tasks.map((t) => t.id)]), [['Idea', ['DH-1']], ['Refinement', ['DH-7']], ['Ready', ['DH-6']], ['Build and review', ['DH-4']], ['Waiting to land', ['DH-3']], ['Landing', ['DH-2']], ['To accept', ['DH-5']]]);
   assert.equal(stations(project({ tasks: null }))[0].tasks, null, 'a backlog that is not known gives no zero');
 });
 
@@ -187,7 +187,7 @@ test('a number over a station opens the board of its project at that stage, or t
   const task = { id: 'DH-6', title: 'Six', stage: 'READY', priority: null, holder: null };
   const one = now(project({ tasks: [task] })), all = now(project({ tasks: [task], landing: landing() }), project({ key: 'shelf', name: 'shelf' }));
   assert.equal(stop(one, 'Ready'), '/p/shop/tasks?layout=board#stage-READY');
-  assert.equal(stop(one, 'Build'), '/p/shop/tasks?layout=board#stage-IMPLEMENTING');
+  assert.equal(stop(one, 'Build and review'), '/p/shop/tasks?layout=board#stage-IMPLEMENTING');
   assert.deepEqual([stop(one, 'Done'), stop(all, 'Done')], ['/p/shop/tasks?layout=board#stage-DONE', '#part-projects']);
   for (const { name } of stations(project())) assert.equal(stop(all, name), name === 'Landing' ? '/p/shop/workflows/landing/lane-1' : '#part-projects', name);
 });

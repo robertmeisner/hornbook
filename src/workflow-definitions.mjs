@@ -66,6 +66,8 @@ export function parseDefinition(text, name = 'workflow') {
         about: steps[node.id]?.about ?? null, lane: steps[node.id]?.lane ?? null, model: own('model'), effort: own('effort'),
         // DH-1839: a gate as src/build.mjs marks it, `# hb:gate` on the step's `- id:` line.
         gate: /# hb:gate/.test(lines[node.line]),
+        // DH-3182: a script that starts an agent carries `# hb:agent` beside its about text.
+        ...(steps[node.id]?.agent && { startsAgent: true }),
       };
     }),
   };

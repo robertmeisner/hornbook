@@ -78,7 +78,7 @@ async function heldThenFull(t, address) {
   assert.equal(gated.held.length, 2, 'both optional reads were asked for and are still held');
   const pane = paneOf(body);
   assert.ok(pane.includes('<h2 class="pane-title" title="DH-1 Task 1">DH-1 Task 1</h2>'), `the id and title: ${pane}`);
-  assert.match(pane, /<span class="stage-chip" data-stage="[A-Z]+">[A-Z]+<\/span>/, 'the stage chip');
+  assert.match(pane, /<span class="stage-chip" data-stage="([A-Z]+)"><span class="stage-name" title="\1">[A-Z][a-z ]+<span class="sr-only"> \(\1\)<\/span><\/span><\/span>/, 'the stage chip');
   assert.ok(pane.includes('Pane-One-Description'), 'the description');
   // DH-1686: the loading line sits in the waiting place, with its sliding bar, clock and countdown.
   assert.match(pane, /<section id="task-history"><h2>History<\/h2>[\s\S]*?<div class="waiting" role="status"><span class="waiting-bar" aria-hidden="true"><\/span><p class="muted pane-loading">Loading the history[\s\S]*?<\/p><\/div><\/section>/, 'the History heading with its loading line');

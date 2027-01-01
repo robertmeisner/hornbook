@@ -24,8 +24,11 @@ const isPerson = (n) => ['wait', 'approval'].includes(n.kind);
 const kindOf = (n) => (SCRIPT.has(n.kind) ? 'kind-script' : isAgent(n) ? 'kind-ai' : isPerson(n) ? 'kind-person' : 'kind-other');
 const modelOf = (n) => { const { model, effort } = n; return isAgent(n) ? n.label ?? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
 
+// DH-3182: what runs a script step: an agent when the workflow marks it `# hb:agent`, else a fixed check.
+const scriptWho = (n) => (n.startsAgent ? 'an AI agent, started by a script' : 'automatic check');
+
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
-const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
+const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? scriptWho(n)
   : n.kind === 'loop' ? `repeats${n.max ? `, up to ${n.max} passes` : ''}` : ['wait', 'approval'].includes(n.kind) ? "waits for a person's answer" : null);
 export const stepAbout = (n) => [KIND(n), n.gate ? 'gate: the run stops if it fails' : null, ['skipped', 'failed', 'stopped', 'waiting'].includes(n.state) ? n.reason : null].filter(Boolean).join(' · ');
 
@@ -422,7 +425,7 @@ d.addEventListener('scroll',more,true);d.addEventListener('change',more);window.
 // first round's facts. The round steps are framed under their cycle with its limit: the cycle whose round check no step of
 // its round waits for frames them all, any other cycle (such as `fix`) the steps named after it, as a frame inside.
 // Steps of one level sit side by side.
-const whoOf = (n) => (SCRIPT.has(n.kind) ? 'automatic check' : isPerson(n) ? "waits for a person's answer" : !isAgent(n) ? ''
+const whoOf = (n) => (SCRIPT.has(n.kind) ? scriptWho(n) : isPerson(n) ? "waits for a person's answer" : !isAgent(n) ? ''
   : [`AI step${modelOf(n) ? `: ${modelOf(n)}` : ''}`, n.kind === 'loop' && n.max && `repeats, up to ${n.max} passes`].filter(Boolean).join(' · '));
 
 export function renderPlan(graph) {
@@ -513,7 +516,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const pool = drawn.some((x) => x.id === id) ? drawn : all;
   const level = levels(pool);
   const list = (key, ids) => (ids.length ? `<ul class="card-steps" data-list="${key}">${ids.map((s) => `<li>${stepHref ? `<a href="${esc(stepHref(s))}">${esc(s)}</a>` : esc(s)}</li>`).join('')}</ul>` : '<span class="muted">none</span>');
-  const runner = SCRIPT.has(n.kind) ? 'script' : modelOf(n) || KIND(n);
+  const runner = modelOf(n) || KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
   const tokens = t ? `${tokenCount((t.input ?? 0) + (t.output ?? 0))} (${tokenCount(t.input ?? 0)} in, ${tokenCount(t.output ?? 0)} out)` : null;

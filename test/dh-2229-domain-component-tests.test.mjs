@@ -50,6 +50,8 @@ function issueRepo(body) {
 }
 
 const domainTests = (r) => r.results.find((x) => x.name === 'domain tests');
+const recordOf = async (dir) => domainTests(await validateDomain(dir, { checkRelease: check })).tests;
+const head = (dir) => git(dir, 'rev-parse', 'HEAD').trim();
 
 test('issue 262 layout with a failing component test', async () => {
   const r = await validateDomain(issueRepo("throw new Error('demo skill check broke');"), { checkRelease: check });
@@ -57,6 +59,7 @@ test('issue 262 layout with a failing component test', async () => {
   assert.equal(domainTests(r).ok, false, domainTests(r).detail);
   assert.match(domainTests(r).detail, /demo skill check broke/);
   assert.doesNotMatch(domainTests(r).detail, /disabled component ran/);
+  assert.equal(domainTests(r).tests?.exitCode, 1);
 });
 
 test('issue 262 layout with a passing component test', async () => {
@@ -94,4 +97,64 @@ test('component outside the work tree', async () => {
   assert.ok(step.detail.includes(outside), step.detail);
   assert.match(step.detail, /not run/);
   assert.doesNotMatch(step.detail, /outside component ran/);
+  // The whole record, so no absolute path can hide in it.
+  assert.deepEqual(step.tests, {
+    folder: '.', command: null, files: [], commit: head(dir), changed: false, node: process.version, exitCode: null, reason: 'no tracked *.test.mjs file', notRun: ['far'],
+  });
+});
+
+// DH-3207: what a passed check covered. The third test passes from the top and fails from the profile's folder.
+test('the records of the top and of a profile of one repository name their folder, files, commit and result', async () => {
+  const repo = path.join(TEST_TMP, `repo-${++n}`);
+  const profile = path.join(repo, 'profiles/demo');
+  write(path.join(repo, 'hornbook.json'), json({ name: 'top', version: '0.1.0', extends: BASE }));
+  write(path.join(profile, 'hornbook.json'), json({
+    name: 'demo', version: '0.1.0', extends: BASE, components: { skills: { kind: 'skills', source: { type: 'local', path: '../../harness/skills' } } },
+  }));
+  write(path.join(repo, 'harness/skills/demo-skill/SKILL.md'), '---\nname: demo-skill\ndescription: x\n---\ndemo-skill\n');
+  write(path.join(repo, 'harness/skills/demo-skill/check.test.mjs'), testFile("if (process.cwd().endsWith('demo')) throw new Error('ran in the profile');"));
+  write(path.join(repo, 'a.test.mjs'), testFile(''));
+  write(path.join(repo, 'tools/b.test.mjs'), testFile(''));
+  git(TEST_TMP, 'init', '-q', '-b', 'main', repo);
+  git(repo, 'add', '-A');
+  const top = {
+    folder: '.', command: ['node', '--test'], files: ['a.test.mjs', 'harness/skills/demo-skill/check.test.mjs', 'tools/b.test.mjs'],
+    commit: null, changed: null, node: process.version, exitCode: 0, notRun: [],
+  };
+  assert.deepEqual(await recordOf(repo), top, 'files added but not yet committed');
+
+  git(repo, 'commit', '-q', '-m', 'domain');
+  write(path.join(repo, 'untracked.txt'), 'not seen\n');
+  const committed = { ...top, commit: head(repo), changed: false };
+  const inProfile = { ...committed, folder: 'profiles/demo', files: ['../../harness/skills/demo-skill/check.test.mjs'], exitCode: 1 };
+  assert.deepEqual(await recordOf(repo), committed);
+  assert.deepEqual(await recordOf(profile), inProfile);
+
+  write(path.join(repo, 'tools/b.test.mjs'), testFile('/* edited */'));
+  assert.deepEqual(await recordOf(repo), { ...committed, changed: true });
+  assert.deepEqual(await recordOf(profile), { ...inProfile, changed: true }, 'a changed file outside the checked folder counts too');
+});
+
+test('tests cut off by the time limit or a signal, or never started, leave a record with the reason', async () => {
+  const cutOff = async (body, execPath = process.execPath) => {
+    const dir = path.join(TEST_TMP, `cut-${++n}`);
+    write(path.join(dir, 'hornbook.json'), json({ name: 'cut', version: '0.1.0', extends: BASE, checkLimitSeconds: 2 }));
+    write(path.join(dir, 'cut.test.mjs'), body);
+    commit(dir);
+    const node = process.execPath;
+    process.execPath = execPath;
+    try {
+      const r = await validateDomain(dir, { checkRelease: check });
+      assert.deepEqual([r.ok, domainTests(r).ok], [false, false]);
+      const { command, files, exitCode, reason } = domainTests(r).tests ?? {};
+      return { command, files, exitCode, reason };
+    } finally {
+      process.execPath = node;
+    }
+  };
+  const record = { command: ['node', '--test'], files: ['cut.test.mjs'], exitCode: null };
+  assert.deepEqual(await cutOff('setInterval(() => {}, 1000);\n'), { ...record, reason: 'time limit of 2 s reached' });
+  assert.deepEqual(await cutOff('', path.join(TEST_TMP, 'no-node')), { ...record, command: null, reason: 'could not start (ENOENT)' });
+  // Windows reports a killed process with an exit code.
+  if (process.platform !== 'win32') assert.deepEqual(await cutOff("process.kill(process.ppid, 'SIGKILL');\n"), { ...record, reason: 'ended by SIGKILL' });
 });

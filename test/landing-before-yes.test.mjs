@@ -67,6 +67,7 @@ const OLD = { id: 'lane-old', steps: [{ task: 'DH-90' }], landedSteps: 1, outcom
 // `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `inMain`: tasks whose
 // commit main already holds; `w.hold`: an early check runs until it is stopped; `w.refuseDrops`: how many drops are refused;
 // `w.during`: called while a check runs; `w.refused`: called once when a landing is refused over a yes taken back (DH-3170);
+// `w.refusals`: why the next landings are refused, one each; `w.unread`: how many reads of the task list fail (DH-3193);
 // `w.folder`: the branch checked out in the main folder, whose head on origin is not main's; a row's `integration`: its own
 // branch where that is not main; `w.ended`: the checks of another process that the pump had ended, which `w.endless` refuses.
 function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], inMain = [], runs = [], open = [] } = {}) {
@@ -120,14 +121,21 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     land() {
       const { integration } = w.lane;
       if (w.refusesPush || w.lane.base !== tip(integration)) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
-      const ids = [...w.lane.steps, ...w.lane.contained].map((s) => s.task);
-      // As the landing step: an ordinary landing of the pump that holds a yes taken back pushes nothing.
+      const held = [...w.lane.steps, ...w.lane.contained], ids = held.map((s) => s.task);
+      // As the landing step: each task is still at VERIFY at the commit the lane merged, and an ordinary landing of the pump that holds a yes
+      // taken back pushes nothing.
+      for (const { task: id, reviewedHead } of held) {
+        const r = w.rows.find((x) => x.id === id);
+        if (r?.stage !== 'VERIFY') throw new Error(`${id} is at ${r?.stage ?? 'ACCEPTANCE'}, not VERIFY`);
+        if (r.reviewedHead !== reviewedHead) throw new Error(`${id}: its reviewed head is now ${r.reviewedHead.slice(0, 12)}, the lane merged ${reviewedHead.slice(0, 12)}`);
+      }
       const back = w.rows.filter((r) => ids.includes(r.id) && r.landYesTakenBack?.commit === r.reviewedHead);
       if (back.length && w.lane.preparedBy === 'pump' && !w.lane.beforeYes) {
         const why = new Error(`the yes was taken back for ${back.map((r) => `${r.id} (${r.landYesTakenBack.reason})`).join(', ')}; nothing is pushed`);
         w.refused?.();
         throw why;
       }
+      if (w.refusals?.length) throw new Error(w.refusals.shift());
       w.landed.push(ids);
       w.rows = w.rows.filter((r) => !ids.includes(r.id));
       close({ outcome: 'landed', landedSteps: ids.length });
@@ -144,7 +152,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     laneAsync: async (sub) => { w.started.push(`lane ${sub}`); return { ok: true, results: [], lines: [] }; },
     verifying: () => w.rows.filter((r) => r.stage === 'VERIFY'),
     // Each read gives rows of its own, as the real one.
-    landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY').map((r) => ({ ...r })), unfinished: [...w.rows, ...w.open] }),
+    landingTasks: () => { if (w.unread && w.unread--) throw new Error('the ledger cannot be read'); return { verifying: w.rows.filter((r) => r.stage === 'VERIFY').map((r) => ({ ...r })), unfinished: [...w.rows, ...w.open] }; },
+    requests: (list) => { w.requests = list.open; },
     // As closedLaneConflicts and openLaneConflicts read them: a dropped lane that held a task gives none.
     conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
     landings: () => w.closed, landAfterYes: () => true, activeRelease: () => w.release,
@@ -156,7 +165,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
   // One cycle at `minutes`; its landing may still run when it answers.
   w.begin = async (minutes, over = {}) => { w.minute = minutes; return { landing: (await pumpCycle({ actor: COORD, builds: 0, grooms: 0, land: true, io: w.io, memo, now: NOW + minutes * MINUTE, say: (l) => w.lines.push(l), ...over })).landing }; };
   w.cycle = async (minutes, over) => (await w.begin(minutes, over)).landing;
-  w.yes = (id, minutes) => Object.assign(w.rows.find((r) => r.id === id), { landYesTakenBack: null, ...agreedAt(id, minutes) });
+  w.yes = (id, minutes) => Object.assign(w.rows.find((r) => r.id === id), { landYesTakenBack: null, landYes: { commit: w.row(id).reviewedHead, by: COORD, at: at(minutes) } });
+  w.row = (id) => w.rows.find((r) => r.id === id);
   w.back = (id, minutes, reason = DOUBT) => Object.assign(w.rows.find((r) => r.id === id), { landYes: null, landYesTakenBack: { commit: head(id), by: COORD, at: at(minutes), reason } });
   w.took = () => w.calls.splice(0);
   return w;
@@ -371,6 +381,82 @@ test('a yes taken back while its landing is checked has the pump drop that landi
       await v.cycle(30);
       assert.deepEqual([v.took(), v.landed], [calls, [['DH-1', 'DH-2']]], `${what}\n${text(v)}`);
     }
+
+    // DH-3193: a task that moved on holds the others up no more than a yes taken back: sent back to be repaired, or reviewed
+    // at a new commit, which lands at once or, with the setting, after its own yes.
+    const on = (w, change) => { w.during = () => { w.during = null; change(w); }; return w; };
+    const why = (w, words) => w.lines.filter((l) => l.includes('dropped') && l.includes(words)).length;
+    const sentBack = on(start(), (v) => { v.back('DH-1', 30); v.row('DH-1').stage = 'IMPLEMENTING'; });
+    await sentBack.cycle(30);
+    assert.deepEqual([sentBack.took(), sentBack.landed, why(sentBack, 'DH-1 is no longer at VERIFY')], [[...whole, ...other], [['DH-2']], 1], `${what}\n${text(sentBack)}`);
+    const anew = on(start(), (v) => Object.assign(v.row('DH-1'), { reviewedHead: head('DH-1', 1), landYes: null }));
+    await anew.cycle(30);
+    assert.deepEqual([anew.took(), anew.landed, why(anew, 'DH-1 has a new reviewed commit')], needsYes ? [[...whole, ...other], [['DH-2']], 1]
+      : [[...whole, 'drop', ...whole], [['DH-1', 'DH-2']], 1], `${what}\n${text(anew)}`);
+    if (needsYes) {
+      anew.yes('DH-1', 31);
+      await anew.cycle(31);
+      assert.deepEqual(anew.landed, [['DH-2'], ['DH-1']], text(anew));
+    }
+    assert.equal(anew.closed.at(-1).steps.find((s) => s.task === 'DH-1').reviewedHead, head('DH-1', 1), what);
+    // A task list older than the landing it is compared with ends no landing twice.
+    const older = start(), read = older.io.landingTasks;
+    older.io.landingTasks = () => { const facts = read(); Object.assign(facts.verifying[0], { reviewedHead: head('DH-1', 9), landYes: { ...facts.verifying[0].landYes, commit: head('DH-1', 9) } }); return facts; };
+    older.refusals = Array(9).fill('the privacy check refused the lane');
+    for (const minute of [30, 31]) await older.cycle(minute);
+    assert.ok(older.calls.filter((c) => c === 'check').length <= 2, `${what}\n${text(older)}`);
+
+    // A task left out for a task of the dropped landing is prepared with the next one, also after a failed check; one that
+    // conflicts with main itself stays out and gets its one repair.
+    const three = (over) => { const v = world({ rows: ['DH-1', 'DH-2', 'DH-3'].map((id) => row(id, agreedAt(id))), ...over }); v.io.landAfterYes = () => needsYes; return v; };
+    const leftOut = (v) => v.requests.filter((r) => r.key.startsWith('land:left:')).flatMap((r) => r.tasks);
+    const all = ['prep DH-1 DH-2 DH-3', 'check'];
+    const line = on(three({ clash: { 'DH-3': 'DH-1' } }), (v) => v.back('DH-1', 30));
+    await line.cycle(30);
+    assert.deepEqual([line.took(), line.landed, leftOut(line)], [[...all, 'land', 'drop', 'prep DH-2 DH-3', 'check', 'land'], [['DH-2', 'DH-3']], []], `${what}\n${text(line)}`);
+    const broken = three({ clash: { 'DH-3': 'DH-1' } });
+    broken.fails = true;
+    await broken.cycle(30);
+    broken.fails = false;
+    assert.deepEqual(leftOut(broken), [], what);
+    await broken.cycle(31);
+    assert.deepEqual([broken.took(), broken.landed], [[...all, 'drop', 'prep DH-3', 'check', 'land'], [['DH-3']]], `${what}\n${text(broken)}`);
+    const withMain = on(three({ stuck: ['DH-3'] }), (v) => v.back('DH-1', 30));
+    for (const minute of [30, 31, 32]) await withMain.cycle(minute);
+    assert.deepEqual([withMain.took().filter((c) => c.includes('DH-3')), withMain.landed, withMain.started], [all.slice(0, 1), [['DH-2']], ['hornbook-conflict DH-3']], `${what}\n${text(withMain)}`);
+    // No task joined: prepared once and repaired once, also once that repair has failed.
+    const alone = world({ rows: [row('DH-3', agreedAt('DH-3'))], stuck: ['DH-3'] });
+    alone.io.landAfterYes = () => needsYes;
+    await alone.cycle(30);
+    alone.runs = [{ id: 'run-1', workflow: 'hornbook-conflict', task: 'DH-3', status: 'failed', live: false, started: NOW + 30 * MINUTE, ended: NOW + 31 * MINUTE }];
+    for (const minute of [32, 33]) await alone.cycle(minute);
+    assert.deepEqual([alone.took(), alone.started], [['prep DH-3', 'drop'], ['hornbook-conflict DH-3']], `${what}\n${text(alone)}`);
+
+    // Given again after the refusal and before the drop, the checked landing lands in the next cycle: after a task list that
+    // could not be read, and after a refused drop. One refused for another reason, or
+    // with a paused task, stays for its coordinator.
+    const unread = start(), refusedDrop = start(), paused = start(), another = start();
+    for (const v of [unread, refusedDrop, paused]) v.during = () => v.back('DH-1', 30);
+    unread.refused = () => { unread.yes('DH-1', 30.5); unread.unread = 1; };
+    refusedDrop.refuseDrops = paused.refuseDrops = 1;
+    another.refusals = ['the privacy check refused the lane'];
+    another.during = () => { another.unread = 1; };
+    for (const v of [unread, refusedDrop, paused, another]) await v.cycle(30);
+    for (const v of [refusedDrop, paused]) v.yes('DH-1', 30.5);
+    paused.row('DH-2').condition = 'PAUSED';
+    for (const v of [unread, refusedDrop, paused, another]) await v.cycle(31);
+    assert.deepEqual([unread.took(), unread.landed], [[...whole, 'land'], [['DH-1', 'DH-2']]], `${what}\n${text(unread)}`);
+    assert.deepEqual([refusedDrop.took(), refusedDrop.landed], [[...whole, 'drop', 'land'], [['DH-1', 'DH-2']]], `${what}\n${text(refusedDrop)}`);
+    assert.deepEqual([paused.took(), paused.landed, paused.lane?.id], [[...whole, 'drop'], [], 'lane-1'], `${what}\n${text(paused)}`);
+    assert.deepEqual([another.took(), another.landed, another.lane?.id], [whole, [], 'lane-1'], `${what}\n${text(another)}`);
+
+    // Both attempts refused: the request names both reasons.
+    const twice = start();
+    twice.during = () => { twice.back('DH-1', 30); twice.yes('DH-1', 30.5); };
+    twice.refusals = ['the privacy check refused the lane', 'origin refused the push'];
+    await twice.cycle(30);
+    const { text: asked } = twice.requests.find((r) => r.key.startsWith('land:land:'));
+    for (const reason of ['the privacy check refused the lane', 'origin refused the push']) assert.ok(asked.includes(reason), `${what}: ${asked}`);
   }
 });
 
@@ -397,11 +483,29 @@ test('a pump started again drops its own landing that holds a yes taken back onc
     const w = await found(needsYes, { checks: 'checking' });
     await w.cycle(30);
     assert.deepEqual([w.took(), w.lane?.checks], [[], 'checking'], text(w));
+    // DH-3193: and the pump says so, for a task that moved on too. One whose check never began is dropped like the others.
+    assert.match(text(w), /landing of DH-1 DH-2 cannot go on, because the yes was taken back for DH-1 .*drops it once its check has ended/);
     w.lane.checks = 'passed';
     await w.cycle(31);
     assert.deepEqual([w.took(), w.landed], [own, [['DH-2']]], text(w));
+    assert.doesNotMatch(text(w), /never touches it/);
+    for (const [moved, back] of [[() => {}, true], [(r) => { r.stage = 'IMPLEMENTING'; }, false]]) {
+      const began = await found(needsYes, { checks: 'not run on this head' }, back);
+      moved(began.row('DH-1'));
+      await began.cycle(30);
+      assert.deepEqual([began.took(), began.landed], [own, [['DH-2']]], text(began));
+      assert.doesNotMatch(text(began), /never touches it/);
+    }
+    // Its task that conflicts with main gets the one repair and no second preparation; one reviewed since then joins the next.
+    for (const [reviewed, landed, started] of [[-5, [['DH-2']], ['hornbook-conflict DH-3']], [5, [['DH-2', 'DH-3']], []]]) {
+      const stuck = await found(needsYes, { conflicts: [{ task: 'DH-3', files: ['a.txt'], record: 'r.json', at: at(0), withIntegration: true }] });
+      stuck.io.openConflicts = () => []; // read before that review
+      stuck.rows.push(row('DH-3', { ...agreedAt('DH-3'), stageSince: at(reviewed) }));
+      for (const minute of [30, 31]) await stuck.cycle(minute);
+      assert.deepEqual([stuck.landed, stuck.started], [landed, started], text(stuck));
+    }
     // Left alone, as today.
-    for (const [name, marks, back] of [['prepared by hand', { preparedBy: null }, true], ['pushed already', { pushed: 'DH-2-merge' }, true], ['refused for another reason', {}, false]]) {
+    for (const [name, marks, back] of [['prepared by hand', { preparedBy: null }, true], ['pushed already', { pushed: 'DH-2-merge' }, true], ['refused for another reason', {}, false], ['whose check never began', { checks: 'not run on this head' }, false]]) {
       const other = await found(needsYes, marks, back);
       await other.cycle(30);
       assert.deepEqual([other.took(), other.landed, other.lane?.id], [[], [], 'lane-1'], `${name}\n${text(other)}`);
@@ -781,7 +885,26 @@ test('a yes taken back stops the push of an ordinary pump landing until it is gi
   yes(q, 'DH-1');
   await w.cycle(1);
   assert.deepEqual([landed(), laneStatus(q.project).lane], [[true, true], null], text(w));
-  for (const line of [...said, ...w.lines]) t.diagnostic(line);
+
+  // DH-3193: the same when the task is also sent back to be repaired while the check runs.
+  const r = oneTask({ second: true, hostCheck: 'node -e 0' });
+  useArchon(r);
+  yes(r, 'DH-1', 'DH-2');
+  const second = headOf(r, 'DH-2'), x = onReal(projectIo(r.project, COORD), { landAfterYes: false });
+  const { lane } = x.io;
+  let sent = false;
+  x.io.lane = async (sub, ...rest) => {
+    const answer = await lane(sub, ...rest);
+    if (sub === 'check' && !sent) {
+      sent = true;
+      takeBack(r.project, 'DH-1');
+      task(r.project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'one more change', '--channel', 'chat: send it back'], { as: 'human:robert' });
+    }
+    return answer;
+  };
+  await x.cycle(0);
+  assert.deepEqual([sent, git(r.remote, 'branch', '--list', 'main', '--contains', second) !== '', laneStatus(r.project).lane], [true, true, null], text(x));
+  for (const line of [...said, ...w.lines, ...x.lines]) t.diagnostic(line);
 });
 
 test('a lane prepared by hand lands although a yes was taken back, and the answer says so', () => {

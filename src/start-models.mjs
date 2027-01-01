@@ -100,7 +100,7 @@ export async function stoppedPumpLine(project, actor, named) {
 export async function startWithPump(project, text, actor) {
   const [block, head, steps] = /^(next, for \S+ at VERIFY:\n)((?: {2}.*\n)+)/m.exec(text) ?? [];
   const { route } = block ? routeOf(project) : {};
-  if (!route || route.key) return text;
-  const lines = pumpFirst(steps.trimEnd().split('\n').map((l) => l.slice(2)), { read: await pumpRead(project), as: actor, ...pumpFacts(project) });
+  if (!route) return text;
+  const lines = pumpFirst(steps.trimEnd().split('\n').map((l) => l.slice(2)), { read: route.key ? null : await pumpRead(project), privateRoute: Boolean(route.key), as: actor, ...pumpFacts(project) });
   return text.replace(block, () => `${head}${lines.map((l) => `  ${l}\n`).join('')}`);
 }

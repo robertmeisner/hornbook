@@ -57,7 +57,7 @@ function project({ stepBase, priorities = {}, verify = ['DH-1'], lane = null, ro
     status,
     splitDrafts: (id) => (approval?.id === id ? approval.drafts ?? null : null),
     ready(id, version) { calls.push(`ready ${id} ${version.slice(0, 4)}`); readied = true; },
-    verifying: () => verify.map((id) => ({ id, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
+    verifying: () => verify.map((id) => ({ id, reviewedHead: status(id).reviewedHead, condition: paused.includes(id) ? 'PAUSED' : null, ...(priorities[id] && { priority: priorities[id] }) })),
     ...(conflicts && { conflicts }),
     // DH-1529: with `releaseOn` set the fake has the release io; each release answers the next of `releases` (an Error is
     // its refusal, a Promise is awaited), and once they are used up one release that activates hornbook-0.0.2.

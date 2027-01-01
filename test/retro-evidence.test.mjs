@@ -93,6 +93,8 @@ const ledger = {
     { task: 'DH-6', type: 'checkpoint', outcome: null, at: '2026-11-05T09:00:00.000Z', reason: 'first hold' },
     { task: 'DH-6', type: 'resume', outcome: null, at: '2026-11-06T09:00:00.000Z' },
     { task: 'DH-2', type: 'owner-decision', outcome: 'reject', at: '2026-11-10T09:00:00.000Z', reason: 'missing docs', returnTo: 'IMPLEMENTING' },
+    // DH-3143: the same task sent back again is one rejected task and a second entry of the list.
+    { task: 'DH-2', type: 'owner-decision', outcome: 'reject', at: '2026-11-11T08:00:00.000Z', reason: 'docs still wrong', returnTo: 'IMPLEMENTING' },
     { task: 'DH-8', type: 'owner-decision', outcome: 'accept', at: '2026-11-11T09:00:00.000Z' },
     { task: 'DH-6', type: 'checkpoint', outcome: null, at: '2026-11-12T09:00:00.000Z', reason: 'waiting on the owner' },
   ] },
@@ -131,7 +133,8 @@ test('gather writes the counts of both periods from the journal and the ledger, 
   assert.deepEqual(cur.runs.byWorkflow.map((w) => [w.workflow, w.runs, w.passed, w.usd]).sort(),
     [['hornbook-conflict', 1, 1, 0.25], ['hornbook-groom', 1, 1, 0.5], ['hornbook-task', 2, 1, 3]]);
   assert.deepEqual(evidence.now, { pausedTasks: [{ task: 'DH-6', reason: 'waiting on the owner', since: '2026-11-12T09:00:00.000Z' }], stalledNow: ['DH-7'] }, 'the parent DH-10 is not stalled');
-  assert.deepEqual(cur.rejectedTasks, [{ task: 'DH-2', at: '2026-11-10T09:00:00.000Z', reason: 'missing docs', returnTo: 'IMPLEMENTING' }]);
+  assert.deepEqual(cur.rejectedTasks, [{ task: 'DH-2', at: '2026-11-10T09:00:00.000Z', reason: 'missing docs', returnTo: 'IMPLEMENTING' },
+    { task: 'DH-2', at: '2026-11-11T08:00:00.000Z', reason: 'docs still wrong', returnTo: 'IMPLEMENTING' }], 'every rejection is listed, while tasks.rejected counts the task once');
   assert.deepEqual(prev.rejectedTasks, [{ task: 'DH-4', at: '2026-11-03T09:00:00.000Z', reason: 'wrong outcome', returnTo: 'REFINING' }]);
   assert.ok(Object.values(evidence.sources).every((s) => s.read), JSON.stringify(evidence.sources));
 
@@ -363,4 +366,15 @@ test('the cost and the repeated runs say how many runs they cover and leave out,
   assert.deepEqual(of(null), [7, 4, null, 1, 3, null], 'an unread runs report');
   assert.deepEqual(of({ builds: 10 }, []), [8, 5, 12, null, null, null], 'without hb metrics the cost is the one of the runs report');
   assert.deepEqual(of({ builds: 10 }, priced, []), [7, 4, null, null, null, null], 'no run of the period is recorded here');
+
+  // DH-3143: two builds of one task on a subscription without prices repeat the work all the same; only the cost leaves them out.
+  const builds = (sampleSize, eligibleCount) => {
+    const value = sampleSize ? 2 : null, extra = { sampleSize, eligibleCount, sourceCoverage: sampleSize ? 'partial' : 'unavailable' };
+    const { cost, runs, coverage } = periodEvidence(CUR, [row('task.usd', value, {}, extra), row('task.usd', value, { task: 'DH-1' }, extra)],
+      { rows: [{ day: '2026-11-09', workflow: 'hornbook-task', runs: 2, passed: 2, usd: { value, count: sampleSize } }], receipts: { builds: 0 } });
+    return [cost.usd, cost.runsCovered, cost.runsLeftOut, runs.repeated, runs.repeatedRunsCovered, runs.repeatedRunsLeftOut, runs.mostRuns[0].runs, coverage.runs];
+  };
+  assert.deepEqual(builds(0, 2), [null, 0, 2, 1, 2, 0, 2, 'complete']);
+  assert.deepEqual(builds(1, 2), [2, 1, 1, 1, 2, 0, 2, 'complete'], 'one of the two has a price');
+  assert.deepEqual(builds(1, null), [2, 1, 1, 0, 1, 1, 1, 'partial'], 'where hb metrics does not know all runs, those with a price are a part');
 });

@@ -9,7 +9,7 @@ import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, CLOSE_KINDS, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, noOwner, ownerOf, ownerWide, quotesForm, quotesProblem, takenBack, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { CHANNEL_SUMMARY, wordsForm } from '../lib/next-step.mjs';
-import { call, chatForm, chatLimits, chatWords, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, saidLimits, task, write } from '../task.mjs';
+import { call, chatForm, chatLimits, chatWords, cleanText, commands, decides, EMPTY_PO, holderOf, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readJson, roleFor, roleReceipts, saidLimits, task, write } from '../task.mjs';
 
 // The refusal of a delegation that would count on no task (DH-2200): an agent appointing itself is sent to the handover,
 // anyone else to the holder's own delegation or the form that records it from the chat; never to acting as a person.
@@ -82,6 +82,8 @@ const shortOfDone = (d) => (d.stage === 'DONE' ? null : `${d.id} is at ${d.stage
 
 const ENTRY_BOUND = ['version', 'verify', 'integrated'];
 const ENTRY_SAID = ['person', 'words', 'summary', 'source'];
+// A person's own words stay exact; the other texts are cleaned as the options of the single form are.
+const ENTRY_TEXTS = ['channel', 'summary', 'source', 'scope', 'residuals'];
 const ENTRY_KEYS = ['task', ...ENTRY_BOUND, 'channel', ...ENTRY_SAID, 'scope', 'residuals'];
 // The options that decide for one task; beside --batch each entry carries its own.
 const ONE_TASK = ['expectVersion', 'expectVerify', 'expectIntegrated', 'channel', ...ENTRY_SAID, 'scope', 'residuals'];
@@ -111,6 +113,9 @@ function acceptBatch(opts) {
     return problem ? [`batch entry ${i + 1}${typeof entry?.task === 'string' ? ` (${entry.task})` : ''}: ${problem}`] : [];
   });
   if (faults.length) throw new Error(`${faults.join('; ')}; nothing recorded`);
+  entries.forEach((entry, i) => {
+    for (const key of ENTRY_TEXTS) if (entry[key] !== undefined) entry[key] = cleanText(entry[key], `batch entry ${i + 1} (${entry.task})`, key);
+  });
   const actor = makeActor(opts, call.env);
   let judged = null;
   const res = write(opts, actor, (model) => {

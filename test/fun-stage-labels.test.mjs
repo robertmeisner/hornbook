@@ -63,6 +63,13 @@ test('a label gives way when the chosen gem comes under it, and the own label of
   assert.equal(placeAll([label('task:X-1', 360, 270, { box, chosen: true })], around).get('task:X-1'), box);
 });
 
+test('the own label of the chosen gem goes over it also where the wide circle of the landing lies behind, and never onto the gem', () => {
+  const gem = [360, 313, 30, 'extra:chosen'], landing = [400, 240, 146, 'landing'], it = label('task:X-1', 360, 283, { r: 4, side: 'above', chosen: true }), free = { taken: [], frame };
+  const over = wishedPlace(it, { ...free, things: [gem] }); assert.ok(over && over[3] <= 283, `over the gem: ${over}`);
+  assert.deepEqual(wishedPlace(it, { ...free, things: [landing, gem] }), over); assert.equal(wishedPlace({ ...it, y: 313 }, { ...free, things: [gem] }), null);
+  assert.equal(wishedPlace({ ...it, chosen: false }, { ...free, things: [landing, gem] }), null, 'any other label keeps off the landing');
+});
+
 test('no more labels than asked for, and one that must be seen comes first', () => {
   const many = [1, 2, 3, 4].map((i) => label(`l${i}`, i * 250, 300, { rank: 100 - i })),
     got = placeAll([...many, label('must', 700, 700, { rank: 0, must: true })], { walls: [], frame, most: 2 });

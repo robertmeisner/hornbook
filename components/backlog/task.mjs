@@ -559,7 +559,14 @@ export function cleaned(name, typed, saved, changed = scrub(typed) !== typed) {
 export const WORDS = 'the typed words';
 export const shownText = (text) => text.replace(/\s*[\r\n]\s*/g, ' ');
 // After the command, so that a refused write, or one with nothing to save, never claims that a text was saved.
-const tellCleaned = (saved) => { if (call.saves) for (const c of call.cleaned) out('stderr', `note: hb ${saved} ${c.name} as: ${shownText(c.saved)}\n`); };
+const tellCleaned = (saved) => {
+  if (!call.saves) return;
+  if (call.unusedChannel) out('stderr', 'note: --channel was not recorded. This command keeps it only when an agent makes an agent the owner.\n');
+  for (const c of call.cleaned) {
+    if (call.unusedChannel && c.name === '--channel') continue;
+    out('stderr', `note: hb ${saved} ${c.name} as: ${shownText(c.saved)}\n`);
+  }
+};
 
 // The commands whose words are a text: how many words go before it, and what it is. They are joined first, as a folder's
 // name may have a space. A lesson cleans its own words and names the part of the card they go to.
@@ -925,6 +932,7 @@ export function printNext(opts, ids, actor, model, how) {
 // for the commit message, which keeps them. In a project that keeps no quotations the refusals ask for a summary (DH-2632).
 export function ownerWrite(model, actor, id, before, after, channel = '') {
   before ??= ''; after ??= ''; channel = String(channel ?? '').trim();
+  if (channel) call.unusedChannel = actor.kind === 'human' || before === after || !agentOwner(after);
   if (actor.kind === 'human' || before === after) return '';
   if (channel && agentOwner(after)) return ` (owner ${after}: ${channel})`;
   const kept = quotesKept(model);

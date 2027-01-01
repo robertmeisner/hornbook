@@ -629,14 +629,19 @@ export function improvementAnswers(decisions, questions) {
 // secrets, absolute paths and e-mail addresses are replaced by <secret>, <path> and <email> before anything is written.
 const KEY = '(?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?';
 // The value of a key ends where the next key with a value begins: `token: ` can stand at the end of a value without a space.
-const NEXT_KEY = `\uffff?\\b${KEY}\\s*[:=]\\s*\\S`;
-// The value behind a key goes, unless it is no secret (DH-3190): the words none and no; a count behind a plural key word, which a
-// password's is not; a reference or a placeholder behind a variable, as in GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}; and in
-// JSON an empty text, null, true and false.
-const NO_SECRET = /^["']?(?:none|no)["'`.,;:!?)\]}]*$/i, COUNTED = /^(?!p)[\w-]+s\W/i, COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'`.,;:!?)\]}]*$/i;
+const NEXT_KEY = `\uffff?(?:\\b|(?<=_))` + KEY + '\\s*[:=]\\s*\\S';
+const NO_SECRET = /^["']?(?:none|no|\*{3,}|\[REDACTED\])["'`.,;:!?)\]}]*$/i;
+const COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'`.,;:!?)\]}]*$/i;
+const METRIC = /^["']?-?\d+(?:\.\d+)?(?:e[+-]?\d+)?["'`,;]?$/i;
 const withoutValue = (all, key, value, at, text) => {
-  const json = key.includes('"');
-  if (NO_SECRET.test(value) || (COUNTED.test(key) && COUNT.test(value)) || (text[at - 1] === '_' && /^["']?[$<?]/.test(value)) || (json && /^(?:""|null|true|false)$/.test(value))) return all;
+  const json = key.includes('"'), variable = text[at - 1] === '_';
+  if (NO_SECRET.test(value)) return all;
+  if (/^(?:tokens|secrets)\b/i.test(key) && COUNT.test(value) && value.replace(/\D/g, '').length <= 12) return all;
+  if (variable) {
+    if (/^["']?[$<?]/.test(value) || /^(?:""|''|["'`]|true|false|yes|null)$/i.test(value)) return all;
+    if (/^token\b/i.test(key) && /(?:^|[^a-z0-9])(?:per|first)_$/i.test(text.slice(Math.max(0, at - 7), at)) && METRIC.test(value)) return all;
+  }
+  if (json && /^(?:""|null|true|false|<path>)$/.test(value)) return all;
   return key + (json && value.startsWith('"') ? '"<secret>"' : '<secret>');
 };
 const SECRETS = [
@@ -650,7 +655,10 @@ const SECRETS = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
   // A key is a word of its own or ends a variable's name, as in GITHUB_TOKEN. Quoted, as in JSON, its value goes up to the closing
   // quote; a list and an object behind it stay.
-  [new RegExp(`(?<![A-Za-z0-9])(${KEY}\\s*[:=]\\s*)((?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), withoutValue],
+  [new RegExp('((?<![A-Za-z0-9_])' + KEY + '\\s*[:=]\\s*|(?<=_)' + KEY + '[ \\t]*(?::|=(?!=))[ \\t]*)' +
+    '((?=' + NEXT_KEY + ')|(?:(?!' + NEXT_KEY + ')\\S)+)', 'gi'), withoutValue],
+  // An unquoted path after a quoted key can contain commas or brackets. Read it before splitting JSON values.
+  [new RegExp('(?<![A-Za-z0-9])(' + KEY + '"\\s*:\\s*)(?:[a-z]:[\\\\/]|\\\\\\\\|~?/)[^\\s"\\x27\\x60]*', 'gi'), '$1<path>'],
   [new RegExp(`(?<![A-Za-z0-9])(${KEY}"\\s*:\\s*)("[^"\\\\\\n]*(?:\\\\.[^"\\\\\\n]*)*"?|[^\\s",[\\]{}]+)`, 'gi'), withoutValue],
   // Read back from the ://, as a very long word would else be read again from each of its parts (DH-3155).
   [/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '<secret>@'],

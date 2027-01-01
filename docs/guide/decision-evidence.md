@@ -45,13 +45,16 @@ A file is at most 256 KiB, and one call at most 1 MiB. That limit counts each fi
 These count as a credential:
 
 - a token that starts as the known services write theirs, the text behind `Bearer`, and a name or password in front of the `@` of a link;
-- the value behind `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `api-key`, `apikey` or `credential`, also in the plural, and `:` or `=`, up to the next space. The word may also end the name of a variable, as in `GITHUB_TOKEN`;
-- the value behind such a name in double quotes, as in JSON. A quoted value counts up to its closing quote, with its spaces.
+- the value behind `password`, `passwd`, `pwd`, `secret`, `token`, `api_key`, `api-key`, `apikey` or `credential`, also in the plural, and `:` or `=`, up to the next space. The word may also end the name of a variable, as in `GITHUB_TOKEN`. For a variable the value must be on the same line, with only spaces or tabs around the separator. Comparisons with `==` or `===` stay. A word on its own can take a value on the next line;
+- the value behind such a name in double quotes, as in JSON. A quoted value counts up to its closing quote, with its spaces. An unquoted path is hidden in full, including a comma or bracket in it.
 
 These do not, and stay:
 
-- `none` and `no`, and a number behind a plural, such as `tokens: 1200` or `max_tokens=500`. Behind a password word a number counts as a credential;
-- a reference or a placeholder behind a variable such as `GITHUB_TOKEN`: a value that starts with `$`, `<` or `?`;
+- `none`, `no`, three or more stars and `[REDACTED]`;
+- a count of up to twelve digits after `tokens` or `secrets`, such as `input tokens: 1.2M` or `max_tokens=500`. Numbers after other plurals count as credentials;
+- a number after a name ending in `per_token` or `first_token`, including a quoted key in JSON. The number can be a decimal or use an exponent;
+- an empty quoted value, a closing quote or backtick, `true`, `false`, `yes` or `null` after a variable;
+- a reference or a placeholder behind a variable such as `GITHUB_TOKEN`: a value that starts with `$`, `<` or `?`. The next key starts a fresh check, even after an underscore;
 - in JSON an empty text, `null`, `true`, `false`, a list and an object;
 - a value hb cannot tell from ordinary text: behind a name that goes on after the word, such as `AWS_SECRET_ACCESS_KEY`, behind a name in one piece, such as `githubToken`, behind "api key" written with a space, or behind no such word at all. Take such a value out yourself.
 
@@ -72,7 +75,7 @@ This ordinary code does not, and the file is kept:
 - a route under `/api`, or with a placeholder as its second part (`/orders/:id/items`);
 - a program in a `bin` folder, as in the first line of a script (`#!/usr/bin/env bash`), and `/dev/null`.
 
-An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a credential or a path. They are saved with `<secret>` or `<path>` in its place, and the command shows you a text you typed as it was saved; the texts of a decision record that hb reads from files are cleaned without a message. Only `hb task interpret` refuses an answer it would have to change. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
+An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons, decision records and every other text you type into a backlog command, such as a reason or a channel, follow the same rules, but are not refused for a credential or a path. They are saved with `<secret>` or `<path>` in its place, and the command shows you a text you typed as it was saved; for a decision record it shows only the title and `--replaces` when changed. It cleans the texts it reads from files without a message. Only `hb task interpret` refuses an answer it would have to change. [What hb cleans out of a text you type](tasks.md#what-hb-cleans-out-of-a-text-you-type) lists the texts, and what stays as given.
 
 Evidence is UTF-8 text only. For a picture, the task's coordinator or PO runs `hb deliverables protect <file> --task <id> --as <you>` while the task is open. That keeps a copy in the main checkout on this computer, not on the ledger, so other people do not get it with the backlog; see [protected references](runs.md#protected-references).
 

@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeActor } from '../lib/state.mjs';
-import { scrub } from '../lib/jev.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from '../lib/decisions.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from '../lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from '../lib/optimisation.mjs';
@@ -161,7 +160,7 @@ const goalCommands = {
   review(opts) {
     const questions = goalQuestions();
     const { answers, addTo } = validateReview(questions, opts.answer, opts.addTo);
-    for (const a of answers) a.evidence = scrub(a.evidence).replace(/\s+/g, ' ').trim();
+    for (const a of answers) a.evidence = a.evidence.replace(/\s+/g, ' ').trim();
     const actor = makeActor(opts, call.env);
     const cycle = currentCycle();
     const res = write(opts, actor, (model, files) => {

@@ -676,7 +676,7 @@ export default {
   // the way a lesson is, so the version, the grill and the approval stay.
   'goal-fit'(opts) {
     const [id, verdict, ...words] = opts._;
-    const reason = scrub(words.join(' ')).replace(/\s+/g, ' ').trim();
+    const reason = words.join(' ').replace(/\s+/g, ' ').trim();
     if (!id || !['yes', 'partly', 'no'].includes(verdict) || !reason) throw new Error('usage: goal-fit <id> yes|partly|no "<reason>" --as <coordinator>');
     const actor = makeActor(opts, call.env);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
@@ -705,7 +705,7 @@ export default {
   // the repair task's Implementation Notes, written the way a lesson is, so its version, grill and approval stay.
   fixes(opts) {
     const [repair, repaired, ...words] = opts._;
-    const what = scrub(words.join(' ')).replace(/\s+/g, ' ').trim();
+    const what = words.join(' ').replace(/\s+/g, ' ').trim();
     if (!repair || !repaired || !what) throw new Error(`usage: fixes <repair id> <repaired id> "<what was found>" --as <coordinator>`);
     const actor = makeActor(opts, call.env);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { maskValue, privateEmails } from './lib/private-email.mjs';
+import { scrub } from './lib/jev.mjs';
 import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, shellArg, sizeWord, stamp, stringifyYaml, taskFileName, taskSize, BUILD_MODEL } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
@@ -21,7 +22,7 @@ import { noHarnessProject, NO_HARNESS_LINE } from './lib/no-harness.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile, within } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
-import { checkTaskArgs, checkTaskId, parseTaskArgs, retypeTask, taskWritesWorkflowRefs } from './lib/task-args.mjs';
+import { checkTaskArgs, checkTaskId, isTypedText, parseTaskArgs, retypeTask, taskWritesWorkflowRefs } from './lib/task-args.mjs';
 import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
@@ -537,6 +538,28 @@ function refusePrivateEmails(files, model, after, changes) {
 }
 
 export const emailRefusal = (kind, field) => `refused: ${kind}${field ? `, ${field},` : ''} holds a private e-mail address; remove it, or write a public one such as name@example.com, and try again; nothing written`;
+
+// A text somebody typed, as hb compares and saves it (DH-3178): absolute paths, public addresses and secrets replaced. A
+// private address is refused first, because the cleaning would hide it.
+export function cleanText(text, kind, field) {
+  if (privateEmails(text).size) throw refuse(emailRefusal(kind, `field ${field}`));
+  return scrub(text);
+}
+
+// The commands whose words are a text: how many words go before it, and what it is. They are joined first, as a folder's
+// name may have a space. A lesson cleans its own words and names the part of the card they go to.
+const TEXT_WORDS = { new: [0, 'title'], 'goal-fit': [2, 'reason'], fixes: [2, 'finding'] };
+
+// Cleans every typed text of a command before it runs, in place: the one way in for the options and the words. The texts
+// inside a file or a JSON value are cleaned where they are read (accept --batch, confirm-tryout --set-aside).
+function cleanTyped(cmd, opts) {
+  const clean = (text, field) => (typeof text === 'string' ? cleanText(text, `hb task ${cmd}`, field) : text);
+  for (const [key, value] of Object.entries(opts)) {
+    if (isTypedText(cmd, key)) opts[key] = Array.isArray(value) ? value.map((text) => clean(text, key)) : clean(value, key);
+  }
+  const [before, field] = TEXT_WORDS[cmd] ?? [Infinity];
+  if (opts._.length > before) opts._ = [...opts._.slice(0, before), clean(opts._.slice(before).join(' '), field)];
+}
 
 // Where in a backlog file the matching text sits: a card's front-matter key or section, or a JSON file's field path.
 function emailField(f, c, holds) {
@@ -1432,6 +1455,7 @@ function prepare(args, sync) {
   if (call.outside && noHarnessProject(call.project)) throw Object.assign(new Error(NO_HARNESS_LINE), { plain: true });
   // A word or an option the command does not read is refused before any path, remote or ledger is looked at (DH-2700).
   checkTaskArgs({ ...opts, _: [cmd, ...opts._] });
+  cleanTyped(cmd, opts);
   // Before anything is fetched; the other writers come to the same guard (DH-3071).
   if (recorded() && taskWritesWorkflowRefs(args)) guardReadOnly();
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');

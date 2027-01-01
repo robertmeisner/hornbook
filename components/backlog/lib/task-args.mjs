@@ -45,7 +45,7 @@ function parse(argv, lists, older = false) {
 // options, and a usage line where the command has one for a wrong word. A command that gets a new option names it here.
 const ANY = Infinity;
 const DECIDED = 'person words summary source';
-const READS = {
+export const READS = {
   // setup
   docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED}`],
   retarget: [ANY, 'from to expectLedger confirm reason'],
@@ -83,7 +83,38 @@ const READS = {
   'decision record': [0, 'title status task supersedes partlySupersedes replaces context decision consequences'], 'decision list': [0, ''], 'decision show': [1, ''],
   goals: [ANY, 'answer addTo'], 'goals show': [0, ''], 'goals review': [0, 'answer addTo'],
 };
+// The options every command reads.
 const EVERY = ['as', 'json', 'dryRun', 'noFetch', 'ref', 'now', 'out', 'session', 'model', 'host', 'kind', 'help'];
+
+const names = (...lists) => new Set(lists.flatMap((list) => list.split(', ').flatMap((entry) => {
+  const [cmd, keys] = entry.includes(': ') ? entry.split(': ') : ['', entry];
+  return keys.split(' ').map((key) => (cmd ? `${cmd} ${key}` : key));
+})));
+// Each option above is sorted by what it holds (DH-3178). A text somebody types is cleaned before hb compares or saves it
+// (cleanTyped in task.mjs); an exact value is kept as it was given: an id, a commit, a digest, a date, a file, a setting, a
+// person's own words. `<command>: <option>` sorts the option of one command and goes before the option's name alone. An
+// option whose name says little about what it holds is sorted for its command only, so that a new command sorts its own.
+const TEXTS = names('reason channel summary source description scope residuals',
+  'optimise: option effect evidence rule, decision: title replaces, answer: decision, interpret: answer done, goals: answer');
+const EXACT = names('commit prefix initialPrefix from to expectLedger confirm minRelease strings trustedSource trustedDestination integration manifest stage claim',
+  'po owner coordinator implementer delegate person words authorization role date batch sourceTask priority ordinal run events task file apply expectVersion',
+  'subject proposal digest artifacts image head covered node nodeHost nodeModel dependency on parallel economyPlaces range checks repo branch pr until base attempt',
+  'expectVerify expectIntegrated status counts since actor expectNext supersedes partlySupersedes addTo ref now out session model host kind as',
+  // Files that hold a text, the question an answer belongs to, and the number of one.
+  'improvement: body, decision: context decision consequences, interpret: question criterion widenScope, answer: question',
+  'record: example, jev-check: for, fast-lane: attest, fast-lane-diff: attest, confirm-recheck: target, evidence: show, close: of, lesson: answers',
+  // Cleaned by the command itself, which saves a private address as <email> (improvement) or reads JSON first (confirm-tryout).
+  'improvement: title cause, confirm-tryout: setAside');
+
+// Whether this option of the command holds a text somebody typed.
+export const isTypedText = (cmd, key) => TEXTS.has(`${cmd} ${key}`) || (TEXTS.has(key) && !EXACT.has(`${cmd} ${key}`));
+
+// The options no list sorts, as `<command> --<option>`: none, or the next text reaches the ledger uncleaned.
+export function unsortedOptions(reads = READS) {
+  const sorted = (cmd, key) => SWITCHES.has(key) || [TEXTS, EXACT].some((set) => set.has(key) || set.has(`${cmd} ${key}`));
+  return Object.entries(reads).flatMap(([name, [, own]]) => [...own.split(' ').filter(Boolean), ...EVERY]
+    .filter((key) => !sorted(name.split(' ')[0], key)).map((key) => `${name} ${flags([key])}`));
+}
 
 const flags = (keys) => keys.map((key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ');
 

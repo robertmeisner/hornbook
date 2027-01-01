@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { advance, fixtures, git, importCommits, ledgerTip, refine, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { maskPrivateEmails, privateEmails } from '../components/backlog/lib/private-email.mjs';
+import { READS, unsortedOptions } from '../components/backlog/lib/task-args.mjs';
 import { statePath } from '../src/names.mjs';
 import { scanText } from '../src/private-material.mjs';
 // Cases change the ledger on the remote and read it at once, so no read may reuse a fetch.
@@ -171,6 +172,12 @@ for (const [name, make, as, args] of SAID) {
   });
 }
 
+test('every option of every command is sorted as a typed text or as an exact value', () => {
+  assert.deepEqual(unsortedOptions(), [], 'name each of these options in TEXTS or EXACT of components/backlog/lib/task-args.mjs');
+  const [most, options] = READS.pause;
+  assert.deepEqual(unsortedOptions({ ...READS, pause: [most, `${options} remark`], 'a-new-command': [1, 'reason title'] }), ['pause --remark', 'a-new-command --title']);
+});
+
 test('a commit, a digest, a task id, an evidence reference and a person\'s exact words are saved as typed', () => {
   const exact = `see ${'3f9a'.repeat(10)}, ${'0c7e'.repeat(16)}, DH-2, evidence/DH-1/${'ab12'.repeat(16)} and receipts/DH-1/20261215T101500Z-grill-1a2b3c.json`;
   const p = fixtures.tasks(1);
@@ -209,7 +216,7 @@ test('a private address in a typed text is refused, also by a command that clean
   assertRefused(p, ['goal-fit', 'DH-1', 'yes', text], CO, 'field reason');
   assertRefused(p, ['decision', 'record', '--title', text], CO, 'field title');
   assertRefused(p, ['new', text], CO, 'field title');
-  assertRefused(p, ['accept', '--batch', writeJsonFile(tmp(), 'accept.json', [{ task: 'DH-1', version: 'v', verify: 'r', integrated: 'c', channel: text }])], PO, 'field channel');
+  assertRefused(p, ['accept', '--batch', writeJsonFile(tmp(), 'accept.json', [{ task: 'DH-1', version: 'a'.repeat(16), verify: 'receipts/DH-1/r.json', integrated: 'a'.repeat(40), channel: text }])], PO, 'field channel');
 });
 
 test('a task whose text opens with a word of a million characters is saved at once', () => {

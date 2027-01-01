@@ -12,11 +12,12 @@ import { brief, briefText } from '../src/brief.mjs';
 
 after(installDeadPid());
 
-const NOW = '2026-12-16T17:40:00.000Z';
+// The live holder is this process, so its lock must not predate the process on Windows.
+const NOW = new Date().toISOString();
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const row = {
   id: UUID, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-7 (version 1): x', current_step_name: 'review-r1',
-  started_at: '2026-12-16T17:00:00.000Z', metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } },
+  started_at: new Date(Date.parse(NOW) - 40 * 60_000).toISOString(), metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } },
 };
 const client = { runs: () => ({ runs: [row] }), get: () => ({}) };
 

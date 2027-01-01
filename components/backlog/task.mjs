@@ -1172,9 +1172,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
   evidence <id>... --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
                                        keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
-                                       1 MiB a call; no credential, absolute path or e-mail address) and print each reference;
-                                       with several tasks named, each keeps the same files in one write, or none does:
-                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
+                                       1 MiB a call; no credential, absolute path or e-mail address) and print each reference
+                                       evidence/<id>/<sha256> for a decision's --channel; with several tasks named, each keeps
+                                       the same files in one write, or none does; list one task's, or print one file's bytes;
                                        evidence is text only: hb deliverables protect keeps a picture
   groom [<id>] | who | history [<id> | --task <id>] [--actor A] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger

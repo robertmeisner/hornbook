@@ -579,6 +579,8 @@ describe('the outstanding rejection', () => {
 
     const build = leafVerify();
     reject(build, 'IMPLEMENTING', '--reason', 'The export still truncates names');
-    assert.deepEqual([row(build).stage, row(build).sentBack ?? null], ['IMPLEMENTING', null]);
+    assert.deepEqual([row(build).stage, row(build).sentBack ?? null], ['READY', null], 'it waits for a new claim');
+    task(build.project, ['scope-change', 'DH-1', '--reason', 'narrow the scope', '--channel', 'chat: yes'], { as: ROBERT });
+    assert.deepEqual([row(build).stage, row(build).sentBack ?? null], ['REFINING', null]);
   });
 });

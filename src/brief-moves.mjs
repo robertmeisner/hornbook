@@ -45,13 +45,17 @@ function landingStop(size, manifest, requests) {
     : `pump.lane in ${manifest} is ${JSON.stringify(size)}, not a whole number from 1 to ${LANE_MAX} (a pump started with --lane does not read it)`;
 }
 
+// What a pump that waits to hand over to a new version does instead of starting builds or landing (DH-3199).
+const waitsToHandOver = ({ deadline, unmet }) => `the pump waits until ${deadline} to hand over to a new version, and starts and lands nothing meanwhile: ${unmet}`;
+
 // What an actor's next step for a finished task (next-step.mjs, VERIFY) says first (DH-3136): the command of a stopped pump
 // before the landing by hand, or that a running pump lands it. The facts beside `read` and `as` are pumpFacts' (brief.mjs).
 // `yes` is the manifest's pump.landAfterYes; with a value the pump refuses it lands nothing. A task named by an open request
 // of the pump is held, unless it only waits for the yes or for a dependency; one whose landing the pump leaves to its own
 // coordinator keeps the landing by hand. Without that setting the pump still leaves out a task whose yes was taken back
 // (DH-3170): `verifying` reads the rows of the tasks at VERIFY. With no pump, a lane that already holds a task goes on with
-// its own next step (DH-3147). Every other state and a private route keep the landing by hand, without a task whose yes to its
+// its own next step (DH-3147). A pump that waits to hand over lands nothing and still holds its lock, so the line says what
+// it waits for and names no landing by hand (DH-3199). Every other state and a private route keep the landing by hand, without a task whose yes to its
 // reviewed commit was taken back: in place of it stands the command that gives the yes again (DH-3193).
 export const LAND_NOW = 'for a task that has to land now:';
 export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, verifying = () => [], privateRoute, as }) {
@@ -75,6 +79,7 @@ export function pumpFirst(lines, { read, yes = false, size, manifest, requests =
     return next ? [open === lanes.own ? next : `${next} (in the main checkout, where this lane is open)`] : byHand(landPump(as));
   }
   if (!['working', 'idle'].includes(state) || read.settings?.land !== true || typeof yes !== 'boolean') return byHand();
+  if (read.pump.handoff) return [waitsToHandOver(read.pump.handoff)];
   const laneStop = openLaneStop(lanes.main, requests);
   if (!laneStop && asksOf(requests, 'roles:').some((r) => r.tasks.some((t) => ids.includes(t)))) return byHand();
   const stop = laneStop ?? landingStop(size, manifest, requests);
@@ -154,14 +159,15 @@ const whyNoBuilds = (read) => {
 };
 
 // The build move while a task that can be built now has waited LONG_WAIT since its approval and no pump starts builds, else
-// null (DH-2944). A pump held only on other work still starts builds.
+// null (DH-2944). A pump held only on other work still starts builds. One that waits to hand over starts none whatever is
+// held, and the move at the end of the ranking says so (DH-3199).
 function waitingBuildMove({ parallel, tasks, flow, pump, quotaStop, who, age }) {
   const now = Date.parse(flow?.now);
   const [oldest] = (tasks ?? []).filter((t) => parallel.includes(t.id) && now - Date.parse(t.stageSince) >= LONG_WAIT)
     .sort((a, b) => Date.parse(a.stageSince) - Date.parse(b.stageSince));
   if (!oldest) return null;
   const hold = buildHold(pump, quotaStop, now);
-  if (pumpUp(pump) && !hold) return null;
+  if (pumpUp(pump) && (!hold || pump.pump.handoff)) return null;
   const waited = `${oldest.id} has waited ${age(oldest.stageSince) ?? `since ${oldest.stageSince}`} for a build and ${whyNoBuilds(pump)}`;
   const count = plural(parallel.length, 'build');
   if (hold) return { action: `leave ${count} waiting until the hold ends`, reason: `${waited}; ${hold.text}`, command: `hb guide ${hold.guide}` };
@@ -195,7 +201,7 @@ function startPumpMove({ waiting, ids, reason, parallel, hold, who }) {
 // while no pump starts them (waitingBuildMove), runs to record (oldest first),
 // groomed tasks waiting for hb task split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then
 // READY builds; while a pump starts builds (`pump`, briefMonitor's read), the build move says the pump starts them and
-// offers the watch (DH-1919).
+// offers the watch (DH-1919), or what the pump waits for while it hands over to a new version (DH-3199).
 // `quotaStop` is the usage limit that stops a build's launch, or null. `runs` are the live runs; `age(since)` says how
 // long a run or task waits, or null.
 export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, quotaStop = null, privateRoute = false, checksNone = false } = {}, { age = () => null } = {}) {
@@ -264,7 +270,11 @@ export function rankMoves({ flow, runs, toRecord, backlog, tasks, lane, laneSett
       command: approvalCommand(d.task, you, backlog?.settings?.keepQuotes?.value === false) });
   }
   if (waitingBuild || startsPump) return moves;
-  if (parallel.length && pumpStartsBuilds(pump)) {
+  if (parallel.length && pumpStartsBuilds(pump) && pump.pump.handoff) {
+    moves.push({ action: `leave ${plural(parallel.length, 'build')} waiting until the pump has handed over`,
+      reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); ${waitsToHandOver(pump.pump.handoff)}`,
+      command: 'hb monitor status' });
+  } else if (parallel.length && pumpStartsBuilds(pump)) {
     moves.push({ action: `let the pump start ${plural(parallel.length, 'build')}`,
       reason: `${plural(parallel.length, 'READY task')} can be built together now (${parallel.join(', ')}); the pump is ${pump.pump.state} with ${plural(pump.settings.builds, 'build place')} and claims and starts them itself`,
       command: `hb watch --all --as ${who}` });

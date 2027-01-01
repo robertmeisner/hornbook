@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { bunLauncher, placeStandIn, requireShim } from './stand-in-binary.mjs';
+import { aiPrograms } from './ai-programs.mjs';
 import { standInKey } from './test-root.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -62,6 +63,18 @@ test('DH-1726: where links from the source fail, stand-ins link to one keyed cop
   assert.notEqual(ino(c), ino(a));
   assert.equal(fs.readFileSync(c, 'utf8'), 'other');
   assert.equal(fs.statSync(a).mode & 0o777, 0o755);
+});
+
+// DH-3183: on Windows a program that ended a moment ago can still be held, so a second start in one folder must not replace it.
+test('aiPrograms called twice for one folder leaves the programs of the first call as they are', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ai-twice-'));
+  const program = aiPrograms(dir).CLAUDE_BIN_PATH;
+  // Removing or adding a file changes the time of its folder.
+  const long = new Date(2020, 0, 1);
+  fs.utimesSync(path.dirname(program), long, long);
+  assert.equal(aiPrograms(dir, { login: 'claude=in' }).CLAUDE_BIN_PATH, program);
+  assert.equal(fs.statSync(path.dirname(program)).mtimeMs, long.getTime(), 'the programs were replaced');
+  assert.equal(fs.readdirSync(path.dirname(program)).length, 2);
 });
 
 // DH-1911: under Bun the stand-in is a launcher. `bun` here names this runtime, so the cases run under Node and Bun alike.

@@ -147,11 +147,12 @@ const workTree = (project) => git(project, 'rev-parse', '--is-inside-work-tree')
 
 // Where a push of origin really goes: `get-url --push` names a configured pushurl, but not the url.*.insteadOf and
 // pushInsteadOf rules git also applies to a push (and to a URL given on the command line), so a matching rule refuses
-// it too. URLs and rules are compared against the project, since a relative remote URL is resolved there.
+// it too, and so does a remote helper, which takes a push wherever it likes (hasUnmanagedOriginPushTarget in edit.mjs has the
+// same rule). URLs and rules are compared against the project, since a relative remote URL is resolved there.
 function pushTarget(project) {
   const local = path.resolve(localRemotePath(project));
   const listed = git(project, 'remote', 'get-url', '--push', '--all', 'origin');
-  const urls = listed.ok ? listed.stdout.split('\n').map((url) => url.trim()).filter(Boolean) : [];
+  const urls = listed.ok ? listed.stdout.split('\n').filter(Boolean) : [];   // a space at the end belongs to the address
   if (!urls.length) return { ok: false, why: 'origin has no push URL' };
   const off = urls.find((url) => path.resolve(project, url) !== local);
   if (off) return { ok: false, why: `${off} is not the local bare repository hb init --local-remote makes` };
@@ -160,6 +161,7 @@ function pushTarget(project) {
   const settings = git(project, 'config', '-z', '--list');
   if (!settings.ok) return { ok: false, why: 'git cannot list its settings, so a rule that rewrites a push would go unseen' };
   for (const line of settings.stdout.split('\0')) {
+    if (line.split('\n', 1)[0] === 'remote.origin.vcs') return { ok: false, why: 'remote.origin.vcs hands a push to a remote helper, which may send it elsewhere' };
     const rule = /^(url\.[^\n]*\.(?:push)?insteadof)\n([^]*)$/i.exec(line);
     if (rule && urls.some((url) => url.startsWith(rule[2]))) return { ok: false, why: `${rule[1]} rewrites a push away from the local bare repository` };
   }

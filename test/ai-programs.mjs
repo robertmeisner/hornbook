@@ -3,6 +3,7 @@
 // a test of the sign-in stop never asks the machine's real programs and runs the same where they are absent. After
 // `claude auth login` or `codex login` the stand-in says signed in, whatever HB_TEST_LOGIN names,
 // and so does claude when it is given CLAUDE_CODE_USE_FOUNDRY, as the real one does.
+import fs from 'node:fs';
 import path from 'node:path';
 import { writeFile } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -30,7 +31,8 @@ export function aiPrograms(dir, { login = '', nodeOptions = '' } = {}) {
   const bin = path.join(dir, 'ai-bin');
   const shim = path.join(dir, 'ai-programs.cjs');
   writeFile(shim, SHIM);
-  for (const name of ['claude', 'codex']) placeStandIn(path.join(bin, name + EXT));
+  // One that is there stays: on Windows the system can still hold a program that just ended, and it cannot be replaced then (DH-3183).
+  for (const file of ['claude', 'codex'].map((name) => path.join(bin, name + EXT))) if (!fs.existsSync(file)) placeStandIn(file);
   return {
     // The other tests switch the check off and name Node as the Claude program (test/run-suite.mjs); here the stand-ins are asked.
     HB_SIGN_IN_CHECK: '', CLAUDE_BIN_PATH: path.join(bin, 'claude' + EXT), HB_TEST_LOGIN: login, HB_TEST_ASKED: path.join(dir, 'ai-asked'),

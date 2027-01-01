@@ -23,6 +23,8 @@ A run that an older hb version started is left alone. The pump names it once, wi
 
 **What stops it.** When the remote leads somewhere else, has a second push address, is no longer named by `workflowRemote`, or cannot be checked, the pump starts nothing new. It waits for the answers of starts already under way, exits with an error and prints one `NEEDS COORDINATOR:` line with the affected tasks, the cause and what to do. `hb brief` and `hb monitor status` show the same reason as the pump's end. Nothing is sent to the public repository or to the new address. Runs already going finish, but their results are recorded only once the route is back. The line, `hb brief` and `hb monitor status` name the tasks of these runs apart from the claimed builds that never started: `Runs of APP-1, APP-2 are still open: their results are held back until the route is back`. That includes a run that ended before its result was recorded.
 
+A pump that waits to hand over after an update of the release or of hb does not end at once. It waits for the remote as well, up to 60 minutes from the change, and hands over when the remote can be verified again and the other conditions hold. If that does not happen in time, it ends with the `NEEDS COORDINATOR:` line of the hand-over, which names the cause and gives the command that starts the pump again ([Hand-over](pump-continuous.md#hand-over)).
+
 **Recover.**
 
 1. Put the remote and `workflowRemote` back as they were. `git remote get-url --all hb-private` and `git remote get-url --push --all hb-private` show where it leads; keep credentials out of shared logs.

@@ -143,8 +143,9 @@ async function takeover(project, child, { say, needs, clock, sleep, probe, readS
 
 // The hand-over. held: { write, end } from observePump, with the lock still held; spawn(args) starts the successor and
 // answers its child process. Waits, rechecking every CHECK_MS, until the successor is safe or DEADLINE_MS has passed, and
-// hands over only to an hb that two looks in a row found, since one in the middle of its update can be read too. It
-// ends the status either way before the lock's release: `handoff` and one successor, or `handoff-refused` and none. After
+// hands over only to an hb that two looks in a row found, since one in the middle of its update can be read too. Both
+// looks must find the same code (fingerprint) and the same of everything else a release takes from hb (source). It ends
+// the status either way before the lock's release: `handoff` and one successor, or `handoff-refused` and none. After
 // a spawn it checks the takeover (probe and readStatus replace the lock probe and status reader for tests). Each way to
 // end without a successor says one NEEDS COORDINATOR line with the reason and the command that starts this pump again.
 async function handOver(project, args, held, {
@@ -157,7 +158,7 @@ async function handOver(project, args, held, {
     for (;;) {
       const safe = successorSafety(project, carried, readers, args.actor);
       const before = hb;
-      hb = safe.me?.fingerprint ?? null;
+      hb = safe.me?.fingerprint ? `${safe.me.fingerprint} ${safe.me.source}` : null;
       if (!safe.unmet && hb !== before) {
         if (!before) { await sleep(TAKEOVER_CHECK_MS); continue; }
         safe.unmet = 'the hb on disk changed between two looks; its update may not be finished';

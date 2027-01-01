@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.902`.
+- Release: `hornbook-0.12.903`.
 - Lock fingerprint: `cd08ede634bf1a498d03b7ea412249c873c61a4cf83d91d10f454f23ccdfaa29`.
-- Builder version: `0.12.902`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Builder version: `0.12.903`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 

@@ -9,9 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, fixtures, git, importCommits, ledgerTip, refine, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, importCommits, ledgerTip, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { maskPrivateEmails, privateEmails } from '../components/backlog/lib/private-email.mjs';
-import { READS, unsortedOptions } from '../components/backlog/lib/task-args.mjs';
+import { isTypedText, READS, unsortedOptions } from '../components/backlog/lib/task-args.mjs';
 import { statePath } from '../src/names.mjs';
 import { scanText } from '../src/private-material.mjs';
 // Cases change the ledger on the remote and read it at once, so no read may reuse a fetch.
@@ -128,8 +128,6 @@ const written = (p, tip) => git(p.remote, 'log', '-p', '--format=%B', `${tip}..r
 const closed = () => { const p = fixtures.tasks(1); passed(p, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'not needed'], PO); return p; };
 const paused = () => { const p = fixtures.tasks(1); passed(p, ['pause', 'DH-1', '--reason', 'owner hold'], CO); return p; };
 const quoteless = () => { const p = fixtures.tasks(1); passed(p, ['set', 'keepQuotes', 'false', '--channel', 'privacy'], PO); return p; };
-const dependent = () => { const p = fixtures.tasks(2); refine(p.project, 'DH-1', CO, { dependencies: '\n  - DH-2' }); return p; };
-const approved = () => { const p = fixtures.at('VERIFY'); passed(p, ['land-yes', `DH-1@${git(p.project, 'rev-parse', 'origin/hb/task/DH-1')}`], CO); return p; };
 // The list of a tryout that found one fault, set aside with `reason`.
 const aside = (p, reason) => {
   const list = { run: 'run-1', task: 'DH-1', head: task(p.project, ['status', 'DH-1', '--json']).reviewedHead,
@@ -140,16 +138,12 @@ const aside = (p, reason) => {
 };
 const decline = ['ready', 'DH-1', '--decline', '--person', PO];
 
-// What is typed, the project it is typed in, who types it, and the command.
+// What is typed, the project it is typed in, who types it, and the command. One command stands for all that take a --reason:
+// each is cleaned on the same way in, and the test of the sorted options below names a command whose reason is not.
 const SAID = [
   ['pause', () => fixtures.tasks(1), CO, ['pause', 'DH-1', '--reason', TYPED]],
   ['resume', paused, PO, ['resume', 'DH-1', '--channel', TYPED]],
-  ['release', fixtures.claimed, 'codex:w1', ['release', 'DH-1', '--reason', TYPED]],
-  ['close', () => fixtures.tasks(1), PO, ['close', 'DH-1', '--kind', 'obsolete', '--reason', TYPED]],
   ['reopen', closed, PO, ['reopen', 'DH-1', '--channel', TYPED]],
-  ['reject', () => fixtures.at('ACCEPTANCE'), PO, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', TYPED, '--channel', 'chat: no']],
-  ['override', dependent, CO, ['override', 'DH-1', '--dependency', 'DH-2', '--reason', TYPED]],
-  ['scope-change', () => fixtures.tasks(1), PO, ['scope-change', 'DH-1', '--reason', TYPED]],
   // A review record has a private address replaced, and its set-aside reasons go on doing so.
   ['confirm-tryout, a fault set aside', () => fixtures.at('VERIFY'), CO, (p) => aside(p, `${TYPED}, says ${PRIVATE}`)],
   ['set --channel', () => fixtures.tasks(1), PO, ['set', 'keepQuotes', 'true', '--channel', TYPED]],
@@ -158,10 +152,6 @@ const SAID = [
   ['new, title and description', () => fixtures.tasks(1), CO, ['new', TYPED, '--description', TYPED]],
   ['ready --decline --source', () => fixtures.tasks(1), CO, [...decline, '--words', 'not yet', '--source', TYPED]],
   ['ready --decline --summary', quoteless, CO, [...decline, '--summary', TYPED, '--source', 'chat 2026-12-15']],
-  ['groom-hold', () => fixtures.tasks(1), CO, ['groom-hold', 'DH-1', '--reason', TYPED]],
-  ['start-hold', () => fixtures.tasks(1), CO, ['start-hold', 'DH-1', '--reason', TYPED]],
-  ['still-waits', paused, CO, ['still-waits', 'DH-1', '--reason', TYPED]],
-  ['land-yes --take-back', approved, CO, ['land-yes', 'DH-1', '--take-back', '--reason', TYPED]],
 ];
 for (const [name, make, as, args] of SAID) {
   test(`typed text is saved without the home folder, a public address and a secret: ${name}`, () => {
@@ -195,6 +185,8 @@ test('every option of every command is sorted as a typed text or as an exact val
   assert.deepEqual(unsortedOptions(), [], 'name each of these options in TEXTS or EXACT of components/backlog/lib/task-args.mjs');
   const [most, options] = READS.pause;
   assert.deepEqual(unsortedOptions({ ...READS, pause: [most, `${options} remark`], 'a-new-command': [1, 'reason title'] }), ['pause --remark', 'a-new-command --title']);
+  const withReason = Object.entries(READS).filter(([, [, own]]) => own.split(' ').includes('reason')).map(([name]) => name.split(' ')[0]);
+  assert.deepEqual(withReason.filter((cmd) => !isTypedText(cmd, 'reason')), [], 'the --reason of each of these commands would be saved as it is typed');
 });
 
 test('a commit, a digest, a task id, an evidence reference and a person\'s exact words are saved as typed', () => {

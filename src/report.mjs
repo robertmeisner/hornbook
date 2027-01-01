@@ -182,9 +182,9 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   else {
     let res;
     if (batchRead) {
-      const batch = taskReads(project, [args, ...queue.reads], { env: { ...ledgerEnv, HB_TASK_CACHE: 'read' } });
+      const batch = taskReads(project, [args], { env: { ...ledgerEnv, HB_TASK_CACHE: 'read' }, batchOnly: queue.reads });
       [res] = batch;
-      queue.reads.forEach((key, i) => { if (!batch[i + 1].status) answers.set(key, batch[i + 1].stdout); });
+      queue.reads.forEach((key, i) => { if (batch[i + 1]?.status === 0) answers.set(key, batch[i + 1].stdout); });
     } else res = await ledgerRead;
     if (res.status !== 0) ledgerError = (res.stderr ?? '').trim() || `the task script exited ${res.status}`;
     else {
@@ -245,8 +245,9 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const current = (key) => {
     if (ledgerError) return null;
     if (!batchRead && key[0] === 'status' && data?.finished?.includes(key[1])) return { stage: 'DONE' };
-    const row = answers.has(key) && JSON.parse(answers.get(key));
-    return row.ledger === ledger ? row : null;
+    if (!answers.has(key)) return null;
+    const row = JSON.parse(answers.get(key));
+    return row?.ledger === ledger ? row : null;
   };
   needsYou.push(...pumpRequests(project, shownInReport([...needsYou, ...waiting]), current, queue));
   if (laneCheck) running.push(laneCheck);

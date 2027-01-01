@@ -58,7 +58,7 @@ export function readStatusFile(project) {
 }
 
 // The pump's one state, the first that applies. status: readStatusFile's answer; holder: probePump's (null for none,
-// { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs } from the last good runs read,
+// { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs, warning? } from the run list,
 // or null; limits.checkSeconds: the release's check limit; limits.pauses: the monitor's recorded pauses (DH-2258); now:
 // milliseconds. Holds come from the status's held list (holdsOf), or from `verified`, the holds the monitor loop keeps
 // until a read proves them clear.
@@ -66,8 +66,16 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
   const known = status && !(status instanceof Error) ? status : null;
   const { unknown, ...seen } = holdsOf(known);
   const holds = verified ?? seen.holds;
-  let note = inFlight?.partial ? '; some Archon homes could not be read' : '';
-  const out = (state, reason) => ({ state, reason: `${reason}${note}`, holds, unknown });
+  const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
+  const activity = running.length ? `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`
+    : inFlight?.runs ? 'no run in flight' : 'could not read the runs in flight';
+  let note = '';
+  // An incomplete list matters even when the pump stopped or a deadline decides the state.
+  const out = (state, reason) => {
+    const warning = inFlight?.warning;
+    if (warning && reason) reason += `; ${activity}`;
+    return { state, reason: `${reason ?? activity}${note}${warning ?? ''}`, holds, unknown };
+  };
   if (holder instanceof Error) return out('unavailable', holder.message);
   if (status instanceof Error) return out('unavailable', status.message);
   if (known && known.schema !== 1) return out('unavailable', `the pump status file has an unknown schema (${JSON.stringify(known.schema ?? null)})`);
@@ -104,12 +112,11 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pa
     return out('stalled', named ? `no completed cycle for ${minutes(awake)} minutes awake, not counting the ${named}` : `no completed cycle for ${minutes(cycleAge)} minutes`);
   }
   if (named && cycleAge > limit && !landingOk) note += `; ${named}`;
-  const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
-  if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
+  if (running.length) return out('working');
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
   if (known.landingWait) return out('working', 'waiting to land');
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
-  return out('idle', inFlight ? 'no run in flight' : 'could not read the runs in flight. Check hb brief');
+  return out('idle');
 }
 
 // The recorded pauses' time after `start` (ms): each counts by its paused length, at most its span's part after start.
@@ -629,7 +636,7 @@ export async function stopMonitor(project, { waitMs = 15000, answerMs = 60000 } 
 
 // hb monitor status: whether a monitor answers, and the pump's state classified here, with the last completed cycle and
 // the last delivery output.
-export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = pumpLimits(project) } = {}) {
+export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = pumpLimits(project), inBrief = false } = {}) {
   const answer = await askMonitor(project);
   let monitor = { state: 'not running' };
   // DH-2258: the pauses a running monitor recorded, read also while it is busy in the read that follows a wake.
@@ -656,8 +663,11 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const status = io.readStatus(project);
   const holder = await io.probe(project);
   const read = io.readInFlight(project);
-  const failed = 'runs' in read.unavailable;
-  const flight = failed && !read.answered && !read.runs?.length ? null : { runs: read.runs, partial: failed };
+  const flight = { runs: read.runs };
+  if ('runs' in read.unavailable && read.unavailable.runs !== 'not read') {
+    if (read.answered || read.runs?.length) flight.warning = '; some Archon homes could not be read';
+    else { flight.runs = null; flight.warning = inBrief ? '. See the runs section' : '. Check hb brief'; }
+  }
   const pump = classifyPump(status, holder, flight, { ...limits, pauses: json.pauses }, now);
   const known = status && !(status instanceof Error) ? status : null;
   // DH-1758: how the pump was started, for the brief's pump line; null without a status file that records it.

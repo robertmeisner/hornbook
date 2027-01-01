@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { briefMonitor, pumpLine } from '../src/brief.mjs';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
 import { askMonitor, classifyPump, monitorStatus, monitorStatusText, monitorAddress, monitorLock, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
@@ -114,14 +115,21 @@ test('a handoff stalls only after more than ten awake minutes beyond a readable 
 
 test('monitor status keeps runs from homes that answered, and reports incomplete and missing answers', async () => {
   const dir = project();
-  const text = async (runs, answered) => {
-    const io = { readStatus: () => pumpStatus(), probe: async () => ({ pid: 4242 }),
+  const text = async (runs, answered, stopped = false) => {
+    const io = { readStatus: () => pumpStatus(), probe: async () => stopped ? null : ({ pid: 4242 }),
       readInFlight: () => ({ runs, answered, unread: ['other'], unavailable: { runs: 'one home failed' } }) };
     return monitorStatusText(await monitorStatus(dir, { io, limits: LIMITS, now: T0 }));
   };
   assert.match(await text([run('running', 'build-47')], 1), /working: .*build-47.*some .*could not be read/);
   assert.match(await text([], 1), /no run in flight.*some .*could not be read/);
   assert.match(await text([], 0), /could not read the runs in flight.*hb brief/);
+  assert.match(await text([run('running', 'build-47')], 1, true), /stopped: .*build-47.*some .*could not be read/);
+  assert.match(await text([], 0, true), /stopped: .*could not read the runs in flight.*hb brief/);
+  const io = { readStatus: () => pumpStatus({}, Date.now()), probe: async () => ({ pid: 4242 }),
+    readInFlight: () => ({ runs: [], unavailable: { runs: 'unreadable' } }) };
+  const brief = pumpLine(await briefMonitor(dir, { io }));
+  assert.match(brief, /could not read the runs in flight/);
+  assert.doesNotMatch(brief, /hb brief/);
 });
 
 test('classifier extras: ended, unreadable, handoff age, a first cycle, a landing past its limit and a new holder', () => {

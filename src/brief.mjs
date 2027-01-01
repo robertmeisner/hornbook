@@ -91,14 +91,15 @@ function taskJson(project, args, env) {
 
 // The task-script reads of one brief, made together in one process when the first is needed (DH-1369): a reader that
 // answers each as taskJson does. A read not in the list is its own process.
-function batchReader(project, reads, env) {
+function batchReader(project, reads, env, batchOnly = []) {
+  const together = [...reads, ...batchOnly];
   let results = null;
   return (args) => {
-    const i = reads.findIndex((r) => r.join('\0') === args.join('\0'));
+    const i = together.findIndex((r) => r.join('\0') === args.join('\0'));
     if (i < 0) return taskJson(project, args, env);
     backlogScript(project);
-    results ??= taskReads(project, reads, { ...(env && { env }) });
-    return taskAnswer(args, results[i]);
+    results ??= taskReads(project, reads, { env, batchOnly });
+    return results[i] ? taskAnswer(args, results[i]) : null;
   };
 }
 
@@ -690,7 +691,7 @@ export async function briefMonitor(project, { archon, io } = {}) {
   try {
     // Loaded here: pump-monitor.mjs imports this module, and a static import back makes a cycle that breaks bin/hb.mjs.
     const { monitorStatus, probePump, readStatusFile } = await import('./pump-monitor.mjs');
-    return await monitorStatus(project, { io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
+    return await monitorStatus(project, { inBrief: true, io: io ?? { readStatus: readStatusFile, probe: (p) => probePump(p), readInFlight } });
   } catch (e) { return { unavailable: firstLine(e.message) }; }
 }
 
@@ -773,7 +774,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const client = archon ?? defaultArchon(project, 1000);
   const queue = pumpQueue(project);
   const read = batchReader(project, [briefRead(ask, now), LIST_ALL, LIST, ...(as === undefined ? [] : [startRead(as)]),
-    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY, ...queue.reads], { ...process.env, HB_ACTOR: '' });
+    ...(reviewsGoals(path.join(project, GOALS_FILE)) ? [GOALS_READ] : []), optimiseRead(now), HISTORY], { ...process.env, HB_ACTOR: '' }, queue.reads);
   const backlog = part(() => backlogOf(project, { fetch: ask, now, read }));
   const heldActions = new Map();
   for (const hold of operatorStops(project).values()) {
@@ -842,7 +843,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const current = (args) => {
     if (backlog.unavailable) return null;
     const row = read(args);
-    return row.ledger === backlog.ledger ? row : null;
+    return row?.ledger === backlog.ledger ? row : null;
   };
   const requests = pumpRequests(project, [...(backlog.decisions ?? []), ...landYes.map((t) => ({ task: t.id, kind: 'land-yes' })),
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])], current, queue);

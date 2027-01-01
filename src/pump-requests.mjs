@@ -120,7 +120,7 @@ export function pumpQueue(project, ref) {
   const options = ref ? ['--ref', ref, '--no-fetch'] : ['--no-fetch', '--json'];
   const tasks = new Map();
   if (stopped) for (const e of entries) for (const id of e.tasks) {
-    if (!/^[a-z][a-z0-9]*-\d+$/i.test(id)) continue;
+    if (!/^[a-z][a-z0-9]*-\d+(\.\d+)*$/i.test(id)) continue;
     if (!tasks.has(id)) tasks.set(id, [['status', id, ...options]]);
     if (e.once && e.facts?.[id]) tasks.get(id)[1] = ['history', id, ...options];
   }
@@ -137,7 +137,9 @@ function present(queue, read) {
       if (['DONE', 'CLOSED'].includes(row.stage)) { now.set(id, { ended: true }); continue; }
       if (!history) { now.set(id, {}); continue; }
       const log = read(history);
-      if (row.ledger !== log.ledger || !Array.isArray(log.history) || !row.version || !('claim' in row) || !('taskBranch' in (row.inputs ?? {}))) continue;
+      if (row.ledger !== log?.ledger || !Array.isArray(log.history) || !row.version || !('taskBranch' in (row.inputs ?? {}))) continue;
+      const decision = log.history.findLast((r) => DECISIONS.has(r.type));
+      if ((row.claim !== null && !row.claim?.receipt) || (decision && !decision.receipt)) continue;
       now.set(id, { ...taskFacts(row, log.history), run: null });
     } catch { /* the request stays visible */ }
   }

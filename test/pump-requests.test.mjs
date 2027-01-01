@@ -339,6 +339,9 @@ test('a stopped pump compares only saved facts and keeps a task it cannot read',
   const rows = agentItems({ dir, ledger: 'unreadable' }, missing);
   assert.equal(rows.length, 6);
   assert.ok(rows.every((r) => r.result.startsWith('present state unknown')));
+  stopped(dir, [{ tasks: ['DH-3.1', 'DH-2'], text: 'a dotted task' }]);
+  const dotted = agentItems({ dir, ledger: 'pinned' }, ([, id]) => ({ stage: id === 'DH-3.1' ? 'DONE' : 'READY' }));
+  assert.deepEqual(dotted[0].tasks, ['DH-2']);
 });
 
 test('a stopped pump adds no second ledger load, and a missing ledger never settles a request', async () => {
@@ -380,6 +383,32 @@ test('a stopped pump with an older report or a missing task stays visible withou
   const html = await TASKS_VIEW.route({ project, read, ctx: { now: Date.now() }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('layout=list') });
   assert.match(html, /present state unknown.*a missing task/);
   assert.doesNotMatch(html, /Nothing waits on anyone/);
+});
+
+test('a stopped pump never makes separate status or history calls for a brief on an older project', () => {
+  const { project: dir } = fixture(), tasks = ['DH-1'];
+  const script = path.join(dir, '.harness/bin/task.mjs'), log = path.join(dir, 'extra');
+  const facts = projectIo(dir, COORD).requestFacts(tasks);
+  stopped(dir, [{ tasks, once: true, facts, text: 'still waiting' }]);
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replaceAll("if (args[0] === 'reads')", `
+    if (args[0] === 'reads') return { status: 1, stderr: 'not supported', stdout: '' };
+    if (['history', 'status'].includes(args[0]) && args.includes('DH-1')) fs.appendFileSync(${JSON.stringify(log)}, 'x');
+    if (args[0] === 'reads')`));
+  const result = brief(dir, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: COORD });
+  assert.equal(fs.existsSync(log), false);
+  assert.match(result.pumpRequests[0].result, /^present state unknown/);
+});
+
+test('a stopped pump cannot infer a change from missing claim or decision receipts', () => {
+  const { project: dir } = fixture(), tasks = ['DH-1'];
+  const facts = projectIo(dir, COORD).requestFacts(tasks);
+  facts['DH-1'].decided = 'old';
+  stopped(dir, [{ tasks, once: true, facts, text: 'still waiting' }]);
+  const status = task(dir, ['status', 'DH-1', '--json']);
+  for (const [claim, receipt] of [[{}, 'old'], [status.claim, undefined]]) {
+    const read = ([cmd]) => cmd === 'status' ? { ...status, claim } : { ledger: status.ledger, history: [{ type: 'resume', receipt }] };
+    assert.match(agentItems({ dir, ledger: status.ledger }, read)[0]?.result ?? '', /^present state unknown/);
+  }
 });
 
 test('each fact of a task closes a said-once request, and an unreadable one closes nothing', () => {

@@ -366,6 +366,14 @@ test('the first view holds the breaching whale from the rise to the splash, even
     whale.leap([[2, 15, 0]], false); rig.goHome(1.6);
     for (let i = 1; i <= 105; i++) {
       rig.frame(0.05, camera, area); play.run(0.05);
+      if (i === 80) {
+        const hand = new Rig(), before = rig.seen, copy = camera.clone();
+        hand.use({ home: () => before, limits: play.live.limits });
+        hand.frame(0.05, copy, area);
+        hand.slide(1 / w, 0, { tx: ty * w / h, ty });
+        hand.frame(0.05, copy, area);
+        assert.ok(Math.abs(before.at[1] - hand.now.at[1]) < 1e-6, 'a horizontal drag must not pull the view down');
+      }
       for (const [x, y, z, r] of whale.body) {
         v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
         const scale = h / 2 / ty / -v.z;

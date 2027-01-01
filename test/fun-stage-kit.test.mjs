@@ -181,6 +181,14 @@ test('an idle eye swings round an empty scene and changes distance, until a hand
   const fitted = step(6);
   rig.turn(0, 0);
   close(fitted.distanceTo(step(1)), 0);
+  const view = { tx: 0.5, ty: 0.4 };
+  rig.zoom(1.2, 0, 0, view);
+  close(fitted.distanceTo(step(1)), 0);
+  rig.zoom(0.9, 0, 0, view);
+  assert.ok(Math.abs(step(1).length() - 27) < 0.001);
+  rig.zoom(0.5, 0, 0, view); step(1);
+  rig.zoom(3, 0, 0, view);
+  assert.ok(Math.abs(step(1).length() - 20) < 0.001);
   const calm = new Rig({ calm: true });
   calm.use({ home, stops: () => [{ goal: () => ({ ...home(), az: 1 }) }] });
   for (let i = 0; i < 900; i++) calm.frame(1 / 30, camera, area);

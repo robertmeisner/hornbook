@@ -1,5 +1,5 @@
 // camera.js: the eye. It flies home, to a thing or after an agent, visits what is going on when nobody touches it, and gives way to a hand at once.
-import { clamp, near, smooth } from './kit/ease.js';
+import { near, smooth } from './kit/ease.js';
 import { axes, between, eye, pose, turnTo, within } from './camera-pose.js';
 
 const REST = 40;                                                    // seconds after the last touch until the idle flight goes on
@@ -36,18 +36,22 @@ export class Rig {
     this.idle = 0;
   }
   turn(dx, dy) {
-    // Turning should not also zoom a fitted view on a narrow phone.
-    this.#take(); this.want.az -= dx * 0.0048;
-    this.want.el = clamp(this.want.el + dy * 0.0042, ...(this.limits.el ?? [-1.45, 1.45]));
+    this.#take(); const w = this.want;
+    this.want = within({ ...w, az: w.az - dx * 0.0048, el: w.el + dy * 0.0042 }, this.limits, w);
   }
   slide(dx, dy, { tx, ty }) {
-    this.#take(); const { right, up } = axes(this.want), x = -dx * 2 * tx * this.want.dist, y = dy * 2 * ty * this.want.dist;
-    this.want.at = this.want.at.map((v, i) => v + right[i] * x + up[i] * y); within(this.want, this.limits);
+    this.#take(); const w = this.want;
+    this.#shift(-dx * 2 * tx * w.dist, dy * 2 * ty * w.dist);
   }
   /** by < 1 comes closer; (x, y) from -1 to 1: the spot of the picture that stays where it is. */
   zoom(by, x, y, { tx, ty }) {
-    this.#take(); const w = this.want, old = w.dist; w.dist *= by; within(w, this.limits);
-    const { right, up } = axes(w), d = old - w.dist; w.at = w.at.map((v, i) => v + right[i] * x * tx * d + up[i] * y * ty * d); within(w, this.limits);
+    this.#take(); const w = this.want;
+    this.want = within({ ...w, dist: w.dist * by }, this.limits, w);
+    const d = w.dist - this.want.dist; this.#shift(x * tx * d, y * ty * d);
+  }
+  #shift(x, y) {
+    const w = this.want, { right, up } = axes(w), at = w.at.map((v, i) => v + right[i] * x + up[i] * y);
+    this.want = within({ ...w, at }, this.limits, w);
   }
 
   /** How fast the picture moves: 0 still, 1 and more in a flight. The labels are quiet while it is high. */
@@ -94,10 +98,9 @@ export class Rig {
     if (this.breath > 0) {
       const side = Math.sin(t * 0.19), swing = this.breath * 4;
       n.az += swing * side;
-      // A fitted view on a narrow phone can already lie beyond the limits for manual zoom.
-      const [low, high] = this.limits.el ?? [-1.45, 1.45], far = this.limits.dist?.[1] ?? 500;
-      n.el = clamp(n.el + swing * 0.32 * Math.sin(t * 0.13), Math.min(low, n.el), Math.max(high, n.el));
-      n.dist = Math.min(Math.max(far, n.dist), n.dist * (1 + swing * (0.08 + 0.36 * side * side)));
+      n.el += swing * 0.32 * Math.sin(t * 0.13);
+      n.dist *= 1 + swing * (0.08 + 0.36 * side * side);
+      within(n, this.limits, this.now);
     }
     this.guard?.(n); this.seen = n;
     const p = eye(n, this.out);

@@ -22,11 +22,28 @@ const VEIL = {
       gl_FragColor = vec4(0., 0., 0., uDark * ${DEEP} * (1. - open)); }`,
 };
 
+/** What waits for the person now: each task with what is asked, and the station the task stands at. The same asked twice of one task is two things. */
+function waiting({ alarms, tasks }) {
+  const at = new Map(tasks.map((t) => [t.key, t.station])), now = new Map();
+  for (const { kind, task, action } of alarms) {
+    if (kind !== 'needs' || !task) continue;
+    let id = `${task} ${action}`; while (now.has(id)) id += ' again';
+    now.set(id, { task, station: at.get(task) });
+  }
+  return now;
+}
+/** What was seen stays known while it is away, for a project can be unreadable for a while. Once its task stands at another station it is done with, and
+ * waits anew when it comes back. */
+function kept(seen, { tasks }) {
+  const at = new Map(tasks.map((t) => [t.key, t.station]));
+  return [...seen].filter(([, { task, station }]) => !station || !at.has(task) || at.get(task) === station);
+}
+
 export class Veil {
   /** A world made anew takes over what the one on show knows, so that a darkness under way goes on and none begins twice. */
   constructor(kit) {
-    const { project = null, asks = false, age = Infinity, amount = 0 } = shown ?? {};
-    Object.assign(this, { kit, project, asks, age, amount, dark: 0, calm: false, time: 0 });
+    const { project = null, seen = new Map(), asks = false, age = Infinity, amount = 0 } = shown ?? {};
+    Object.assign(this, { kit, project, seen, asks, age, amount, dark: 0, calm: false, time: 0 });
     this.uniforms = { uDark: { value: 0 }, uGem: { value: Array.from({ length: MOST }, () => new THREE.Vector4()) } };
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), kit.light(VEIL, this.uniforms, { depthTest: false }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 9; this.mesh.visible = false; kit.scene.add(this.mesh);
@@ -37,8 +54,11 @@ export class Veil {
     this.time = state.time; this.calm = Boolean(n) && !bad && !state.past;
     if (gems.length) this.uniforms.uGem.value.forEach((g, i) => { const at = gems[i]; if (at) g.set(at[0], at[1], at[2], ROOM); else g.w = 0; });
     if (state.past || n === null) return;                            // the past is no news, and neither is a number nobody knows
-    // The first number of a project asks for one. After that a number can grow because a project is read again, so only the moment tells what is new.
-    this.asks ||= key !== this.project || moments.some((m) => m.kind === 'needs'); this.project = key;
+    // The first number of a project asks for one. After that a number can grow because a project is read again, so what is new is a thing it never saw:
+    // after a long gap, the past or a new list of finished work the page tells no moments. The moment tells it where a thing has no name.
+    const first = key !== this.project, seen = first ? new Map() : this.seen, now = waiting(state);
+    this.asks ||= first || moments.some((m) => m.kind === 'needs') || [...now.keys()].some((id) => !seen.has(id));
+    this.project = key; this.seen = new Map([...kept(seen, state), ...now]);
   }
   /** busy: the person looks at one thing or at finished work. It counts as played from the first picture, for nobody saw a world that never drew one. */
   frame(dt, busy) {

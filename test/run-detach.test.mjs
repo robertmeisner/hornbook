@@ -21,6 +21,7 @@ import { takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf, stillRuns } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { noteOf } from './later-program.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 import { importHost } from '../src/host.mjs';
@@ -541,7 +542,11 @@ ${fs.readFileSync(log, 'utf8')}`);
     const pass = async (n) => { const from = checks(); await until(() => checks() >= from + n, `${n} more spend checks`); };
     await pass(5); // The answer under way, the one that names the log and the two at its size.
     const before = questions();
+    // DH-3205: hb's note on the run's owner says since when hb knows it, so a later look does not touch it.
+    const noted = noteOf(UUID);
+    assert.equal(noted?.pid, JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).runs.find((row) => row.id === UUID).metadata.execution_owner.pid);
     await pass(10);
+    assert.deepEqual(noteOf(UUID), noted);
     const asked = questions() - before;
     assert.ok(asked <= 1, `${asked} questions for ten spend checks of an unchanged log`);
     update({ nodes: [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] });

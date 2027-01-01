@@ -13,6 +13,7 @@ import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { statePath } from '../src/names.mjs';
+import { hourAgo, playWindows } from './later-program.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(TEST_TMP, 'shop');
@@ -105,7 +106,12 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   git(project, 'remote', 'set-head', 'origin', 'main');
   task(project, ['set', 'integration', 'hb/integration'], { as: 'human:test' });
   git(project, 'checkout', '-qb', 'work');
+  // DH-3205: a later program has the number of an ended hb ui on Windows.
+  const realReader = playWindows(new Date());
+  writeJson(statePath(project, 'ui.json'), { pid: process.pid, port: 3091, startedAt: hourAgo().toISOString() });
   const repeated = await applyProject(project, options);
+  realReader();
+  assert.equal(fs.existsSync(statePath(project, 'ui.json')), false);
   assert.equal(repeated.restartWarning, null);
   assert.equal(repeated.integration, null);
   const next = applyNext(repeated).join('\n');

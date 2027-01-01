@@ -8,11 +8,13 @@ import { admitBuild } from '../src/launch-reservations.mjs';
 import { resolveTaskLaunch } from '../src/run-start.mjs';
 import { checkBuildCapacity } from '../src/run-prepare.mjs';
 import { appendRunsLine } from '../src/verdict-recording.mjs';
+import os from 'node:os';
 import path from 'node:path';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, matchingTaskRun, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
+import { noteOwner, playLaterProgram } from './later-program.mjs';
 
 test('launch cleanup retries handle locks only and surfaces persistent errors', async t => {
   let waits = 0;
@@ -211,6 +213,17 @@ test('last place stays available when a build is named and confirmed during inve
     appendRunsLine(p, { launch: randomUUID(), log, run: run.id });
     checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
   })();
+});
+
+// DH-3205
+test('a cut-off build does not hold up the launch of its task although a later program has its number', t => {
+  const match = id => matchingTaskRun([{ id, workflow_name: 'hornbook-task', status: 'running', user_message: 'Backlog task DH-1 (version 1)',
+    metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } }], 'DH-1', 'codex:w1')?.run;
+  noteOwner('launch-noted', process.pid);
+  assert.equal(match('launch-noted'), 'launch-noted', 'the owner itself still runs');
+  playLaterProgram(t);
+  assert.equal(match('launch-noted'), undefined);
+  assert.equal(match('launch-without-a-note'), 'launch-without-a-note');
 });
 
 test('macOS waits for a live launch and takes its lock after exit without procfs', t => {

@@ -10,6 +10,7 @@ import { gitStandIn } from './git-stand-in.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkGateRules } from '../src/build.mjs';
 import { permission, withLock } from '../src/integrate.mjs';
+import { hourAgo, playLaterProgram } from './later-program.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const YAML = fs.readFileSync(path.join(ROOT, 'components/workflows/hornbook-integrate/hornbook-integrate.yaml'), 'utf8');
@@ -196,6 +197,13 @@ test('the lock is exclusive, released on a throw, and taken over only from a pro
   await new Promise((r) => child.on('exit', r));
   assert.equal(withLock(file, () => 3), 3);
   assert.equal(fs.existsSync(file), false);
+  // DH-3205: so is one whose number a later program has on Windows, told by the time in the lock.
+  playLaterProgram(t);
+  const held = (at) => fs.writeFileSync(file, JSON.stringify({ pid: process.pid, host: os.hostname(), at }));
+  held('x');
+  assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held', 'a time that cannot be read proves nothing');
+  held(hourAgo().toISOString());
+  assert.equal(withLock(file, () => 5), 5);
   // A full disk makes the file and then cannot write into it. Neither the lock nor the file that takes one over stays so,
   // and a lock that is there already is left alone.
   const gonePid = JSON.stringify({ pid: child.pid, host: os.hostname(), at: 'x' }), write = fs.writeFileSync;

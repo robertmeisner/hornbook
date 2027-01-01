@@ -6,6 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { laneDrop, lanePrep, laneStatus } from '../src/lane.mjs';
 import { fixture, message } from './lane-fixture.mjs';
+import { hourAgo, playLaterProgram } from './later-program.mjs';
+import { upgradeBuilding } from '../src/upgrade-mark.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
 
@@ -28,4 +31,15 @@ test('a mark whose process has ended does not stop prep', () => {
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   assert.deepEqual(prep.added, ['DH-1', 'DH-2']);
   assert.equal(laneDrop(p.project).ok, true);
+});
+
+// DH-3205
+test('a mark whose number a later program has on Windows counts no longer, told by the time it was written', (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'upgrade-mark-'));
+  fs.mkdirSync(path.join(project, '.harness'));
+  mark({ project }, process.pid);
+  playLaterProgram(t);
+  assert.equal(upgradeBuilding(project), process.pid);
+  fs.utimesSync(path.join(project, '.harness/upgrade-building.json'), hourAgo(), hourAgo());
+  assert.equal(upgradeBuilding(project), null);
 });

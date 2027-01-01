@@ -13,10 +13,12 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
 import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
-import { endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
+import * as tree from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid, startTimeOf, stillRuns } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { playWindows } from './later-program.mjs';
 
+const { endTree, runTimed } = tree;
 const WINDOWS = process.platform === 'win32';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'process-tree-'));
 const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
@@ -141,6 +143,54 @@ os.waitpid(pid, 0)`;
     assert.equal(typeof startTimeOf(process.pid), 'string');
     assert.equal(startTimeOf(process.pid), startTimeOf(process.pid));
     assert.equal(startTimeOf(DEAD_PID), null);
+  });
+});
+
+// DH-3205: Windows gives the number of an ended process to another program within seconds.
+describe('laterProgram', () => {
+  const RECORDED = Date.parse('2026-12-12T12:00:00.000Z');
+  const start = (after) => new Date(RECORDED + after);
+  const later = (...args) => tree.laterProgram?.(...args);
+
+  for (const [name, want, { started = start(3_600_000), since = RECORDED, system = 'win32' }] of [
+    ['a program that started an hour after the record is a later one', true, {}],
+    ['so is one that started just past the margin of two seconds', true, { started: start(2001) }],
+    ['a record may hold its time as text', true, { since: start(0).toISOString() }],
+    ['a program that started before the record is not', false, { started: start(-1000) }],
+    ['one that started within the margin is not', false, { started: start(2000) }],
+    ['one whose start cannot be read is not', false, { started: null }],
+    ['a record without a time names no later program', false, { since: null }],
+    ['nor does one whose time cannot be read', false, { since: 'x' }],
+    ['on Linux the answer is no', false, { system: 'linux' }],
+    ['on macOS the answer is no', false, { system: 'darwin' }],
+  ]) {
+    test(name, (t) => {
+      t.after(playWindows(started, { system: () => system }));
+      assert.equal(later(process.pid, since), want);
+    });
+  }
+
+  test('a number that was later than an old record is not later than the newer record its program wrote', (t) => {
+    t.after(playWindows(start(3_600_000)));
+    assert.equal(later(process.pid, RECORDED), true);
+    assert.equal(later(process.pid, RECORDED + 3_600_500), false);
+    assert.equal(later(process.pid, RECORDED), true);
+  });
+
+  test('waiting reads a start never for a free number, once a minute for a live holder and once in all for a later program', (t) => {
+    // Three minutes of looks, four in a second.
+    const reads = (pid, started, want) => {
+      let clock = 0, count = 0;
+      const restore = playWindows(started, { now: () => clock, read: () => { count += 1; return started?.toISOString() ?? null; } });
+      t.after(restore);
+      for (; clock < 180_000; clock += 250) assert.equal(later(pid, RECORDED), want);
+      restore();
+      return count;
+    };
+    assert.equal(reads(DEAD_PID, start(3_600_000), false), 0);
+    assert.equal(reads(process.pid, start(-1000), false), 3);
+    assert.equal(reads(process.pid, null, false), 3, 'a start that cannot be read is not asked for at every look either');
+    assert.equal(reads(process.pid, start(3_600_000), true), 1);
   });
 });
 

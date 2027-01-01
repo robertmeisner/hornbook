@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
+import { noteOwner, playLaterProgram } from './later-program.mjs';
 import { withAnswerLimit } from './git-answer-limit.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
 import { gitFailure } from '../src/receipt-parts.mjs';
@@ -382,7 +383,7 @@ describe('hb clean lists what is safe to remove', () => {
 });
 
 describe('hb clean retires failed runs and finished integrations', () => {
-  test('(v) a blocked failed run is retirable only while Archon reports it failed and no owner is active', () => {
+  test('(v) a blocked failed run is retirable only while Archon reports it failed and no owner is active', (t) => {
     const f = worktreesFixture();
     const base = RUNS.filter((r) => r[1] !== 18);
     const owner = (o) => writeRuns(f, [...base, ['W8', 18, 'failed', 'blocked', o]]);
@@ -397,6 +398,12 @@ describe('hb clean retires failed runs and finished integrations', () => {
     }
     owner({ host: os.hostname(), pid: DEAD_PID, ...(process.getuid ? { uid: process.getuid() } : {}) });
     assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/hornbook-task-2008');
+    // DH-3205: hb keeps its note after the run's end, so a later program with the owner's number does not keep the worktree.
+    playLaterProgram(t);
+    owner({ host: os.hostname(), pid: process.pid });
+    assert.match(w8().reason, /still has an active owner process/, 'without a note');
+    inProcess(f, () => { noteOwner(runId(18), process.pid); return null; });
+    assert.ok(byPath(plan(f).remove, f, 'W8'));
     // The blocked verdict is required: a failed run without one keeps its worktree.
     writeRuns(f, [...base, ['W8', 18, 'failed']]);
     assert.match(w8().reason, /^run \S+ is failed and hb has not recorded a blocked verdict; run hb run --check \S+$/);

@@ -31,7 +31,7 @@ function yesRefusal(model, id, actor) {
 // hb task land-yes <id> --take-back (DH-3133): ends the yes to the reviewed commit. The lane that may hold the task is in
 // the main checkout, also when the command runs in a linked worktree.
 function takeYesBack(opts) {
-  const [id] = opts._, reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+  const [id] = opts._, reason = typeof opts.reason === 'string' ? opts.reason.replace(/\s+/g, ' ').trim() : '';
   if (opts._.length !== 1 || id.includes('@') || !reason) throw new Error('usage: land-yes <id> --take-back --reason "<why>" --as <coordinator>');
   const actor = makeActor(opts, call.env);
   const readLane = (head) => { try { return { lane: laneHolding(mainCheckout(), id, head) }; } catch (e) { return { lane: null, unread: e.message }; } };
@@ -841,7 +841,7 @@ export default {
   // brief's claim plan) leave a held REFINING or READY task alone until --clear, or until the --until task is DONE or CLOSED.
   'start-hold'(opts) {
     const id = opts._[0];
-    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    const reason = typeof opts.reason === 'string' ? opts.reason.replace(/\s+/g, ' ').trim() : '';
     if (!id || !reason || opts.until === '') throw new Error('usage: start-hold <id> --reason "<why>" [--until <task>] [--clear] --as <coordinator or PO>');
     const cleared = !!opts.clear;
     const until = cleared || opts.until === undefined ? undefined : String(opts.until);
@@ -865,7 +865,7 @@ export default {
   // of its long waits for a week. It moves nothing: the pause or hold, its reason and its start stay as they are.
   'still-waits'(opts) {
     const id = opts._[0];
-    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    const reason = typeof opts.reason === 'string' ? opts.reason.replace(/\s+/g, ' ').trim() : '';
     if (!id || !reason) throw new Error('usage: still-waits <id> --reason "<one sentence>" --as <coordinator or PO>');
     const actor = makeActor(opts, call.env);
     write(opts, actor, (model) => {

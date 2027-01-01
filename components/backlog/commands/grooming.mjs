@@ -924,7 +924,8 @@ export default {
     if (sha256(bytes) !== digest) throw new Error(`the list's sha256 is ${sha256(bytes)}, not the inspected ${digest}; inspect it again; nothing recorded`);
     const list = JSON.parse(bytes);
     if (list.run !== run || list.task !== id) throw new Error(`the list is of run ${list.run} for ${list.task}, not of run ${run} for ${id}; nothing recorded`);
-    const given = JSON.parse(opts.setAside ?? '{}');
+    // Each reason is cleaned after it is read, as a path in the JSON text could take its closing quote along.
+    const given = Object.fromEntries(Object.entries(JSON.parse(opts.setAside ?? '{}')).map(([fault, reason]) => [fault, typeof reason === 'string' ? scrub(reason) : reason]));
     const { verdict, findings, dispositions } = tryoutDecision(list, given);
     const node = `${run}:refute`;
     const reviewer = { kind: 'workflow-node', id: `archon:${node}`, host: opts.nodeHost ?? 'unknown', model: opts.nodeModel ?? 'unknown', session: node };
@@ -1041,7 +1042,7 @@ export default {
 
   'groom-hold'(opts) {
     const id = opts._[0];
-    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    const reason = typeof opts.reason === 'string' ? opts.reason.replace(/\s+/g, ' ').trim() : '';
     if (!id || !reason) throw new Error('usage: groom-hold <id> --reason "<why>" [--clear] --as <coordinator or PO>');
     const cleared = !!opts.clear;
     const actor = makeActor(opts, call.env);

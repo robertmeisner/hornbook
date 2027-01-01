@@ -99,6 +99,13 @@ test('review records one event', () => {
   assert.equal(taskWritesWorkflowRefs(['goals', 'show']), false);
 });
 
+test('a path directly behind the answer stays out of the review', () => {
+  const p = fresh();
+  const r = review(p, answers({ ...ALL_YES, 'Q0.1': 'yes:/srv/anna-nowak/report.md shows it' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(lines(p)[0].answers[0].evidence, '<path> shows it');
+});
+
 test('weak answers are filed', () => {
   const p = fresh();
   const r = review(p, [...answers({ 'Q0.1': 'partly:two of five builds passed', 'Q1.1': 'no:lead time doubled', 'Q2.1': 'yes:ok' }), '--add-to', 'Q1.1=DH-1']);

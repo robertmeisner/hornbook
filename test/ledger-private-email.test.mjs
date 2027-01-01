@@ -1,13 +1,16 @@
 // DH-2187: a write that adds a private e-mail address to the backlog is refused, naming the field and never the address,
 // and nothing is written; the review records a workflow run writes have the address replaced by <email>. Public addresses
-// pass, and a task whose card already held an address can still be worked on.
+// pass in a card, and a task whose card already held an address can still be worked on.
+// DH-3178: the home folder, a public address and a secret in a text typed into a command are replaced before it is saved.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixtures, git, importCommits, ledgerTip, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, fixtures, git, importCommits, ledgerTip, refine, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { maskPrivateEmails, privateEmails } from '../components/backlog/lib/private-email.mjs';
+import { READS, unsortedOptions } from '../components/backlog/lib/task-args.mjs';
 import { statePath } from '../src/names.mjs';
 import { scanText } from '../src/private-material.mjs';
 // Cases change the ledger on the remote and read it at once, so no read may reuse a fetch.
@@ -17,6 +20,7 @@ process.env.HB_FETCH_WINDOW = '0';
 const PRIVATE = ['jan.nowak', 'mail-host.pl'].join('@');
 const PRIVATE2 = ['eva.kowal', 'post-host.pl'].join('@');
 const CO = 'claude:coord';
+const PO = 'human:robert';
 const history = (p) => task(p.project, ['history', '--task', 'DH-1', '--json']).history;
 const stored = (p, file) => JSON.parse(git(p.project, 'show', `origin/hb/backlog:${file}`));
 const cardFile = (p) => `tasks/${path.basename(taskPath(p.project, 'DH-1'))}`;
@@ -103,6 +107,116 @@ test('a run\'s review records store <email> for a private address, and a proposa
   const content = withDescription(fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8'), `Ask ${PRIVATE} first.`);
   const proposal = writeJsonFile(tmp(), 'proposal.json', { message: 'Record hornbook-groom run', receipts: [], snapshots: [], proposal: { task: 'DH-1', expectVersion: version, content, run: 'run-2' } });
   assertRefused(p, ['record-batch', '--file', proposal], CO, 'groomed proposal, section Description');
+});
+
+// The home folder of a person whose user name has two words. hb reads it from the environment at each call; this process
+// runs this file's cases only, one after another.
+const HOME = path.join(tmp(), 'Anna Nowak');
+process.env.HOME = process.env.USERPROFILE = HOME;
+const LIST = path.join(HOME, 'notes', 'list.md');
+const PUBLIC = 'noreply@example.com';
+const SECRET = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_');
+const TYPED = `waits for ${LIST} from ${PUBLIC} with ${SECRET} at hand`;
+const CLEAN = 'waits for <path> from <email> with <secret> at hand';
+const passed = (p, args, as) => { const res = run(p.project, args, { as }); assert.equal(res.status, 0, `${args[0]}: ${res.stderr}`); };
+// Every new commit of the ledger: its message, the names of its files and what it adds to them.
+const written = (p, tip) => git(p.remote, 'log', '-p', '--format=%B', `${tip}..refs/heads/hb/backlog`);
+
+const closed = () => { const p = fixtures.tasks(1); passed(p, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'not needed'], PO); return p; };
+const paused = () => { const p = fixtures.tasks(1); passed(p, ['pause', 'DH-1', '--reason', 'owner hold'], CO); return p; };
+const quoteless = () => { const p = fixtures.tasks(1); passed(p, ['set', 'keepQuotes', 'false', '--channel', 'privacy'], PO); return p; };
+const dependent = () => { const p = fixtures.tasks(2); refine(p.project, 'DH-1', CO, { dependencies: '\n  - DH-2' }); return p; };
+const approved = () => { const p = fixtures.at('VERIFY'); passed(p, ['land-yes', `DH-1@${git(p.project, 'rev-parse', 'origin/hb/task/DH-1')}`], CO); return p; };
+// The list of a tryout that found one fault, set aside with `reason`.
+const aside = (p, reason) => {
+  const list = { run: 'run-1', task: 'DH-1', head: task(p.project, ['status', 'DH-1', '--json']).reviewedHead,
+    faults: [{ id: '1-1', severity: 'should', title: 'The total is low', steps: ['open it'], expected: 'three', happened: 'two', inBase: 'no', repair: { none: 'needs a page' } }] };
+  const file = writeJsonFile(tmp(), 'list.json', list);
+  const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  return ['confirm-tryout', 'DH-1', '--run', 'run-1', '--proposal', file, '--digest', digest, '--set-aside', JSON.stringify({ '1-1': reason })];
+};
+const decline = ['ready', 'DH-1', '--decline', '--person', PO];
+
+// What is typed, the project it is typed in, who types it, and the command.
+const SAID = [
+  ['pause', () => fixtures.tasks(1), CO, ['pause', 'DH-1', '--reason', TYPED]],
+  ['resume', paused, PO, ['resume', 'DH-1', '--channel', TYPED]],
+  ['release', fixtures.claimed, 'codex:w1', ['release', 'DH-1', '--reason', TYPED]],
+  ['close', () => fixtures.tasks(1), PO, ['close', 'DH-1', '--kind', 'obsolete', '--reason', TYPED]],
+  ['reopen', closed, PO, ['reopen', 'DH-1', '--channel', TYPED]],
+  ['reject', () => fixtures.at('ACCEPTANCE'), PO, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', TYPED, '--channel', 'chat: no']],
+  ['override', dependent, CO, ['override', 'DH-1', '--dependency', 'DH-2', '--reason', TYPED]],
+  ['scope-change', () => fixtures.tasks(1), PO, ['scope-change', 'DH-1', '--reason', TYPED]],
+  // A review record has a private address replaced, and its set-aside reasons go on doing so.
+  ['confirm-tryout, a fault set aside', () => fixtures.at('VERIFY'), CO, (p) => aside(p, `${TYPED}, says ${PRIVATE}`)],
+  ['set --channel', () => fixtures.tasks(1), PO, ['set', 'keepQuotes', 'true', '--channel', TYPED]],
+  ['role-default --channel', () => fixtures.tasks(1), PO, ['role-default', 'owner=human:eva', '--channel', TYPED]],
+  ['optimise add', () => fixtures.tasks(1), CO, ['optimise', 'add', '--option', TYPED, '--effect', TYPED, '--evidence', TYPED, '--rule', TYPED, '--status', 'works']],
+  ['new, title and description', () => fixtures.tasks(1), CO, ['new', TYPED, '--description', TYPED]],
+  ['ready --decline --source', () => fixtures.tasks(1), CO, [...decline, '--words', 'not yet', '--source', TYPED]],
+  ['ready --decline --summary', quoteless, CO, [...decline, '--summary', TYPED, '--source', 'chat 2026-12-15']],
+  ['groom-hold', () => fixtures.tasks(1), CO, ['groom-hold', 'DH-1', '--reason', TYPED]],
+  ['start-hold', () => fixtures.tasks(1), CO, ['start-hold', 'DH-1', '--reason', TYPED]],
+  ['still-waits', paused, CO, ['still-waits', 'DH-1', '--reason', TYPED]],
+  ['land-yes --take-back', approved, CO, ['land-yes', 'DH-1', '--take-back', '--reason', TYPED]],
+];
+for (const [name, make, as, args] of SAID) {
+  test(`typed text is saved without the home folder, a public address and a secret: ${name}`, () => {
+    const p = make();
+    const command = typeof args === 'function' ? args(p) : args;
+    const tip = ledgerTip(p.remote);
+    passed(p, command, as);
+    const commits = written(p, tip);
+    for (const part of ['Anna', 'Nowak', 'list.md', PUBLIC, PRIVATE, SECRET]) assert.equal(commits.includes(part), false, `${part} is saved: ${commits}`);
+    assert.ok(commits.includes(CLEAN), commits);
+  });
+}
+
+test('every option of every command is sorted as a typed text or as an exact value', () => {
+  assert.deepEqual(unsortedOptions(), [], 'name each of these options in TEXTS or EXACT of components/backlog/lib/task-args.mjs');
+  const [most, options] = READS.pause;
+  assert.deepEqual(unsortedOptions({ ...READS, pause: [most, `${options} remark`], 'a-new-command': [1, 'reason title'] }), ['pause --remark', 'a-new-command --title']);
+});
+
+test('a commit, a digest, a task id, an evidence reference and a person\'s exact words are saved as typed', () => {
+  const exact = `see ${'3f9a'.repeat(10)}, ${'0c7e'.repeat(16)}, DH-2, evidence/DH-1/${'ab12'.repeat(16)} and receipts/DH-1/20261215T101500Z-grill-1a2b3c.json`;
+  const p = fixtures.tasks(1);
+  passed(p, ['pause', 'DH-1', '--reason', exact], CO);
+  assert.equal(stored(p, history(p).at(-1).receipt).reason, exact);
+  const q = fixtures.tasks(1);
+  passed(q, [...decline, '--words', `not before ${LIST} is read`, '--source', 'chat 2026-12-15'], CO);
+  assert.equal(stored(q, history(q).at(-1).receipt).said.words, `not before ${LIST} is read`);
+});
+
+test('an acceptance given as a command and in a batch file is saved once, without the home folder', () => {
+  for (const batchFirst of [false, true]) {
+    const p = fixtures.at('ACCEPTANCE');
+    const { receipt: verify } = history(p).findLast((r) => r.type === 'verify');
+    const { integrated } = stored(p, verify);
+    const { version } = task(p.project, ['show', 'DH-1', '--json']).derived;
+    const said = { channel: `chat: ${LIST}`, scope: `as in ${LIST}`, residuals: `see ${LIST}` };
+    const calls = [
+      ['accept', 'DH-1', '--expect-version', version, '--expect-verify', verify, '--expect-integrated', integrated, ...Object.entries(said).flatMap(([key, text]) => [`--${key}`, text])],
+      ['accept', '--batch', writeJsonFile(tmp(), 'accept.json', [{ task: 'DH-1', version, verify, integrated, ...said }])],
+    ];
+    if (batchFirst) calls.reverse();
+    passed(p, calls[0], PO);
+    const tip = ledgerTip(p.remote);
+    passed(p, calls[1], PO);
+    assert.equal(ledgerTip(p.remote), tip, 'the second call writes nothing');
+    const { channel, scope, residuals } = stored(p, history(p).findLast((r) => r.type === 'owner-decision').receipt);
+    assert.deepEqual({ channel, scope, residuals }, { channel: 'chat: <path>', scope: 'as in <path>', residuals: 'see <path>' });
+  }
+});
+
+test('a private address in a typed text is refused, also by a command that cleaned it before', () => {
+  const p = fixtures.tasks(1);
+  const text = `ask ${PRIVATE} first`;
+  assertRefused(p, ['groom-hold', 'DH-1', '--reason', text], CO, 'field reason');
+  assertRefused(p, ['goal-fit', 'DH-1', 'yes', text], CO, 'field reason');
+  assertRefused(p, ['decision', 'record', '--title', text], CO, 'field title');
+  assertRefused(p, ['new', text], CO, 'field title');
+  assertRefused(p, ['accept', '--batch', writeJsonFile(tmp(), 'accept.json', [{ task: 'DH-1', version: 'a'.repeat(16), verify: 'receipts/DH-1/r.json', integrated: 'a'.repeat(40), channel: text }])], PO, 'field channel');
 });
 
 test('a task whose text opens with a word of a million characters is saved at once', () => {

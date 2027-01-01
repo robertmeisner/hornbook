@@ -40,6 +40,7 @@ function example(change = () => {}) {
   return { base, work, file, object: objectPath(storeRoot(repo), hex), folder: `work=${work}` };
 }
 const report = (e, folders = [e.folder]) => resultSources(repo, e.file, folders);
+const PRIVATE = '/srv/kim';
 const NOBODY = 'rebuild: nobody tried to rebuild the result from these files';
 // The report of an example with the named lines in place of its good ones.
 const lines = ({ result = 'whole', script = 'unchanged', helper = 'unchanged', data = 'unchanged', rebuild = NOBODY } = {}) => [
@@ -101,9 +102,27 @@ test('a lost or damaged result is told apart from its unchanged files', () => {
 });
 
 test('the rebuild line says that nobody tried, or repeats the text of the list', () => {
-  const text = 'Kim rebuilt the film from these files; picture and sound were the same.';
   assert.equal(report(example()).lines.at(-1), NOBODY);
-  assert.equal(report(example((list) => { list.rebuilt = text; })).lines.at(-1), `rebuild: ${text}`);
+  for (const text of [
+    'Kim rebuilt the film from these files; picture and sound were the same.',
+    'Kim: "files": all, {"files": "files": [}, "rebuilt": yes, in C:\\film\\',
+  ]) assert.deepEqual(report(example((list) => { list.rebuilt = text; })), { ok: true, lines: lines({ rebuild: `rebuild: ${text}` }) });
+});
+
+test('a folder name may hold combining marks, and both Unicode forms of a folder or file name are one name', () => {
+  const office = 'B\u00fcro', marks = '\u0915\u093e\u092e', helper = 'lib/\u00dcbersicht.py', data = 'gr\u00f6\u00dfe/takes.csv';
+  const e = example((list) => {
+    const [script, second, third] = list.files;
+    script.folder = office;
+    Object.assign(second, { folder: office.normalize('NFD'), path: helper });
+    Object.assign(third, { folder: marks, path: data.normalize('NFD') });
+  });
+  fs.renameSync(path.join(e.work, 'lib/titles.py'), path.join(e.work, helper.normalize('NFD')));
+  fs.renameSync(path.join(e.work, 'data'), path.join(e.work, path.dirname(data)));
+  assert.deepEqual(report(e, [`${office.normalize('NFD')}=${e.work}`, `${marks}=${e.work}`]), {
+    ok: true,
+    lines: [lines()[0], `script ${office}/scripts/cut.py: unchanged`, `helper ${office}/${helper}: unchanged`, `data file ${marks}/${data.normalize('NFD')}: unchanged`, NOBODY],
+  });
 });
 
 test('a path, list or --folder that is refused names its entry, before any declared file is read', (t) => {
@@ -111,6 +130,9 @@ test('a path, list or --folder that is refused names its entry, before any decla
   const nothing = () => {};
   const linkOut = (e) => link(path.join(e.base, 'outside'), path.join(e.work, 'out'));
   const helper = (rel) => `file 2 (helper, work/${rel})`;
+  const inWork = (e, name) => path.join(e.work, name);
+  const written = (from, to) => (list) => { list.rebuilt = 'Kim did'; list.text = JSON.stringify(list).replace(from, to); };
+  const twice = (field) => ['intro-film.sources.json is not a valid list', `"${field}" is written twice`];
   const twin = ' is the same place as file 1 (script, work/scripts/cut.py)';
   for (const [name, change, prepare, folders, expected] of [
     ['..', at('../outside/secret.txt'), nothing, undefined, [helper('../outside/secret.txt'), 'has a ..']],
@@ -122,6 +144,9 @@ test('a path, list or --folder that is refused names its entry, before any decla
     ['link outside', at('out/secret.txt'), linkOut, undefined, [helper('out/secret.txt'), 'a link leads out']],
     ['link to a lost place outside', at('out/secret.txt'), (e) => link(path.join(e.base, 'gone'), path.join(e.work, 'out')), undefined, [helper('out/secret.txt'), 'a link leads out']],
     ['link through a file outside', at('out/secret.txt'), (e) => link(path.join(e.base, 'outside', 'secret.txt', 'x'), path.join(e.work, 'out')), undefined, [helper('out/secret.txt'), 'a link leads out']],
+    ['link to a link outside', at('out/secret.txt'), (e) => { link(path.join(e.base, 'outside'), inWork(e, 'hop')); link(inWork(e, 'hop'), inWork(e, 'out')); }, undefined, [helper('out/secret.txt'), 'a link leads out']],
+    ['link to a link through a file outside', at('out/secret.txt'), (e) => { link(path.join(e.base, 'outside', 'secret.txt', 'x'), inWork(e, 'hop')); link(inWork(e, 'hop'), inWork(e, 'out')); }, undefined, [helper('out/secret.txt'), 'a link leads out']],
+    ['link to a place behind such a link', at('out/secret.txt'), (e) => { link(path.join(e.base, 'outside', 'secret.txt', 'x'), inWork(e, 'hop')); link(inWork(e, 'hop/deep/er'), inWork(e, 'out')); }, undefined, [helper('out/secret.txt'), 'a link leads out']],
     ['one place, written differently', at('./scripts//cut.py'), nothing, undefined, [helper('./scripts//cut.py'), twin]],
     ['one place on Windows and macOS', at('Scripts/Cut.py'), nothing, undefined, [helper('Scripts/Cut.py'), twin]],
     ['one place through a link', at('again/cut.py'), (e) => link(path.join(e.work, 'scripts'), path.join(e.work, 'again')), undefined, [helper('again/cut.py'), twin]],
@@ -129,12 +154,20 @@ test('a path, list or --folder that is refused names its entry, before any decla
     ['a folder name the list does not use', undefined, nothing, (e) => [e.folder, `wrok=${e.work}`], ['--folder wrok', 'does not use']],
     ['a --folder that is a file', undefined, nothing, (e) => [`work=${e.file}`], ['--folder work', 'is not a folder']],
     ['a --folder that is not there', undefined, nothing, (e) => [`work=${e.work}-gone`], ['--folder work', 'is not a folder']],
+    ['a --folder whose ~ the shell left', undefined, nothing, () => ['work=~/no-such-place/work'], ['--folder work', 'the shell did not replace ~', 'the full or a relative path']],
     ['a --folder without a name', undefined, nothing, (e) => [e.work], ['--folder takes <name>=<path>']],
+    ['a --folder without a name, with = in its path', undefined, nothing, () => [`${PRIVATE}=old/work`], ['--folder takes <name>=<path>']],
     ['a --folder given twice', undefined, nothing, (e) => [e.folder, e.folder], ['--folder work is given twice']],
     ['no JSON', (list) => { list.text = '{'; }, nothing, undefined, ['intro-film.sources.json is not a valid list']],
+    ['a text that is no JSON', (list) => { list.text = `${PRIVATE}/film`; }, nothing, undefined, ['intro-film.sources.json is not a valid list', "Unexpected token '/'"]],
+    ['two "files" blocks', written(/"files":(\[.*?\}),.*\]/, '$&,"files" : $1]'), nothing, undefined, twice('files')],
+    ['two "files" blocks, one in escapes', written('"files":', '"fil\\u0065s":[],"files":'), nothing, undefined, twice('files')],
+    ['two entries run together', written('},{"role":"helper"', ',"role":"helper"'), nothing, undefined, twice('role')],
+    ['a second "rebuilt"', written('"rebuilt":', '"rebuilt":"nobody did",\n"rebuilt":'), nothing, undefined, [...twice('rebuilt'), 'line 2']],
     ['no files', (list) => { list.files = []; }, nothing, undefined, ['"files" must name at least one file']],
     ['a missing field', (list) => { delete list.files[1].role; }, nothing, undefined, ['file 2 has no "role"']],
     ['a mistyped field', (list) => { list.rebuild = 'Kim did'; }, nothing, undefined, ['the list has an unknown field "rebuild"']],
+    ['a place as a field', (list) => { list[PRIVATE] = 'work'; }, nothing, undefined, ['the list has an unknown field']],
     ['no hash', (list) => { list.files[1].sha256 = '12zz'; }, nothing, undefined, [helper('lib/titles.py'), 'or the word unknown']],
     ['an unknown result', (list) => { list.result.sha256 = 'unknown'; }, nothing, undefined, ['the result: "sha256" must be']],
     ['a text of two lines', (list) => { list.rebuilt = 'yes\nresult other: whole'; }, nothing, undefined, ['"rebuilt" must be one line']],
@@ -147,7 +180,7 @@ test('a path, list or --folder that is refused names its entry, before any decla
     const opened = t.mock.method(fs, 'openSync');
     assert.throws(() => report(e, folders?.(e)), (err) => {
       for (const part of expected) assert.ok(err.message.includes(part), `${name}: ${err.message}`);
-      assert.ok(!err.message.includes(TEST_TMP), `${name} prints a folder of the computer: ${err.message}`);
+      assert.ok(![TEST_TMP, PRIVATE].some((place) => err.message.includes(place)), `${name} prints a folder of the computer: ${err.message}`);
       return true;
     }, name);
     assert.equal(opened.mock.callCount(), 0, `${name}: a file was read`);

@@ -1,7 +1,8 @@
 // DH-2312: a build answered after a new release is activated and then stopped again is not left with a bare
 // "restore its release or explicitly start over": with every item answered it names the start-over command, which keeps
 // the task branch's commits and the recorded answers; a source that still needs a decision or was spend-stopped keeps its
-// own route; and a build paused for a decision can still be answered after the activation (DH-730).
+// own route; and a build paused for a decision can still be answered after the activation (DH-730), also when a git pull
+// brought it and removed the folder of the older release (DH-3179).
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs'
 import { answerRun } from '../src/run-answer.mjs';
 import { withArchonHome } from '../src/archon-home.mjs';
 import { treeHash } from '../src/util.mjs';
-import { git, setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { clone, git, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -95,24 +96,25 @@ test('a later stop of the start-over run continues by its own answers', () => {
   assert.deepEqual([resumed.action, resumed.run], ['resume', second], resumed.reason);
 });
 
+// Writes release `id` and makes it the active one of `project`.
+const builder = { fingerprint: 'builder' };
+function activate(project, id, lockFingerprint) {
+  const relDir = path.join(project, '.harness/releases', id);
+  const tools = { archon: { version: '0.16.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } };
+  fs.mkdirSync(relDir, { recursive: true });
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id, lockFingerprint, builder, content: treeHash(relDir), tools }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: id, lockFingerprint, builder }));
+}
+
 // As pausedRun in run-answer-console.test.mjs: a paused decision run of DH-1 on release `test`, its one item answered.
-test('a build paused for a decision can still be answered after a new release is activated', async () => {
+// Returns the function that answers it, with every call the stand-in engine got and the lines hb said on stderr.
+function pausedBuild(project) {
   const RUN = 'abcdef01-2345-4789-abcd-ef0123456789', ITEM = 'coordinator: choose the retry limit';
-  const { project } = setup(1);
   const show = ledgerTask(project, ['show', 'DH-1', '--json']);
   const dir = fs.mkdtempSync(path.join(root, 'answer-'));
   const art = path.join(dir, 'artifacts/runs', RUN), home = path.join(dir, 'archon-home');
   fs.mkdirSync(art, { recursive: true });
   fs.mkdirSync(home);
-  const builder = { fingerprint: 'builder' };
-  const tools = { archon: { version: '0.16.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } };
-  for (const [id, lockFingerprint] of [['test', 'lock'], ['new', 'new-lock']]) {
-    const relDir = path.join(project, '.harness/releases', id);
-    fs.mkdirSync(relDir, { recursive: true });
-    fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id, lockFingerprint, builder, content: treeHash(relDir), tools }));
-  }
-  // The run's release copy `test` stays installed while `new` is the active release.
-  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'new', lockFingerprint: 'new-lock', builder, history: [{ release: 'test' }] }));
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: RUN, workflow: 'hornbook-task', release: 'test', lockFingerprint: 'lock', builder, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
   fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version: show.version }));
   fs.writeFileSync(path.join(art, 'implement-stop.json'), JSON.stringify({ coordinatorItems: [ITEM], remaining: [ITEM] }));
@@ -123,10 +125,47 @@ test('a build paused for a decision can still be answered after a new release is
     id: RUN, workflow_name: 'hornbook-task', status: 'paused', transcript_path: path.join(dir, 'logs', `${RUN}.jsonl`),
     metadata: { wait: { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' } },
   };
-  let answered = false;
-  const calls = [];
-  const read = (_project, args) => (args.includes('--events') ? { events: [] } : answered ? { ...detail, status: 'running', metadata: {} } : detail);
-  const exec = (bin, args) => { calls.push([bin, ...args]); answered = true; return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} }; };
-  await withArchonHome({ home, bin: 'fake-archon' }, () => answerRun(project, RUN, 'claude:coord', { read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:01:00.000Z' }));
+  return async (t) => {
+    let answered = false;
+    const calls = [];
+    const read = (_project, args) => (args.includes('--events') ? { events: [] } : answered ? { ...detail, status: 'running', metadata: {} } : detail);
+    const exec = (bin, args) => { calls.push([bin, ...args]); answered = true; return { once: (event, cb) => { if (event === 'spawn') setImmediate(cb); }, unref: () => {} }; };
+    const said = t.mock.method(console, 'error', () => {});
+    await withArchonHome({ home, bin: 'fake-archon' }, () => answerRun(project, RUN, 'claude:coord', { read, exec, bin: 'fake-archon', sleep: async () => {}, now: () => '2026-01-01T00:01:00.000Z' }));
+    return { calls, lines: said.mock.calls.map((call) => call.arguments.join(' ')) };
+  };
+}
+
+test('a build paused for a decision can still be answered after a new release is activated', async (t) => {
+  const { project } = setup(1);
+  activate(project, 'test', 'lock');
+  // The run's release copy `test` stays installed while `new` is the active release.
+  activate(project, 'new', 'new-lock');
+  const { calls, lines } = await pausedBuild(project)(t);
   assert.equal(calls.length, 1);
+  assert.deepEqual(lines.filter((line) => /brought back/.test(line)), []);
+});
+
+test('a paused build can still be answered after a git pull removed the release it started on', async (t) => {
+  const { root: base, remote, project } = setup(1);
+  const publish = (dir, id, lockFingerprint) => {
+    activate(dir, id, lockFingerprint);
+    git(dir, 'add', '-f', '.harness/active.json', `.harness/releases/${id}`);
+    git(dir, 'commit', '-qm', `activate ${id}`);
+    git(dir, 'push', '-q', 'origin', 'HEAD:main');
+  };
+  publish(project, 'test', 'lock');
+  const answer = pausedBuild(project);
+  // Another computer upgrades the project: Git then holds only the folder of the newer release.
+  const desk = clone(base, remote, 'desk');
+  git(desk, 'rm', '-r', '-q', '--cached', '.harness/releases/test');
+  publish(desk, 'new', 'new-lock');
+  git(project, 'pull', '-q', '--ff-only', 'origin', 'main');
+  const folder = path.join(project, '.harness/releases/test');
+  assert.equal(fs.existsSync(folder), false, 'the pull removed the release of the run');
+  const { calls, lines } = await answer(t);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(1, 3), ['workflow', 'answer']);
+  assert.equal(lines.filter((line) => /release test\b.*brought back/.test(line)).length, 1, lines.join('\n'));
+  assert.ok(fs.existsSync(path.join(folder, 'release.json')));
 });

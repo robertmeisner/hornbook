@@ -21,12 +21,10 @@ import { stillWorking } from './progress.mjs';
 import { homeCommand } from './engine-command.mjs';
 import { releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
-import { restoreRelease } from './release-restore.mjs';
-import { integrationBranch } from './session.mjs';
+import { runReleaseCopy } from './release-restore.mjs';
 import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
 import { effectiveLaunches, journalLines } from './verdict-recording.mjs';
-import { runRoute } from './task-branch.mjs';
 import { pauseMs } from './run-costs.mjs';
 
 export function activeRelease(project) {
@@ -559,12 +557,9 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   const blocked = (problems) => ({ id, release: null, ledger: null, problems });
   // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
-  let found = readRelease(project, id);
-  // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits
-  // (DH-1957); the copy is then checked as any other. Read again whatever the outcome: a concurrent check may have restored it.
-  const restored = found.missing ? restoreRelease(project, id, () => { const branch = integrationBranch(project); return branch && runRoute(project).ref(branch); }) : null;
-  if (restored) found = readRelease(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(restored?.reason ? [restored.reason] : [])]);
+  // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits (DH-1957).
+  const found = runReleaseCopy(project, id);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(found.reason ? [found.reason] : [])]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);

@@ -16,6 +16,7 @@ import { copyFile, git, hashFile, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
 import { committedState } from './committed-state.mjs';
 import { builderIdentity, builderRoot } from './identity.mjs';
+import { runReleaseCopy } from './release-restore.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -338,7 +339,8 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
     if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
   }
   let found;
-  try { found = readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
+  // A run's release is brought back when its folder is gone (DH-3179); the active release has a recovery of its own.
+  try { found = provenance ? runReleaseCopy(project, active.release, console.error) : readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
   if (found.missing) {
     const { entries } = found;
     const held = entries && (entries.length ? `it holds ${entries.slice(0, 10).join(', ')}${entries.length > 10 ? ` and ${entries.length - 10} more` : ''}` : 'it is empty');

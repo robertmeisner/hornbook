@@ -8,6 +8,7 @@ import { hostCheckEnv } from '../src/host-check-env.mjs';
 import { landingExecution, keptPass } from '../src/integrate.mjs';
 import { lanePrep } from '../src/lane.mjs';
 import { loadManifest } from '../src/manifest.mjs';
+import { forgetWhole } from '../src/release-whole.mjs';
 import { fixture, hb, ROOT, useArchon } from './integrate-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -91,6 +92,12 @@ test('offline landing omits only the selected check’s inherited key and retain
   const kept = () => keptPass(p.project, run, records, { checks: hostCheck, candidate: head, release, execution: landingExecution(p.project, release) });
   assert.ok(kept());
   const installed = path.join(p.project, '.harness/releases/test', file);
+  write(installed, { offline: ['OTHER'] });
+  assert.equal(kept(), false);
+  write(installed, { offline: ['hB_payload'] });
+  assert.throws(kept, /hostCheckOmitEnv.*protected/);
+  fs.writeFileSync(installed, 'payload');
+  assert.throws(kept, /^Error: (?!.*payload).*hostCheckOmitEnv/);
   // DH-3189: a folder that lost the list hides nothing, so the check must not start on it.
   fs.rmSync(installed);
   const half = hb(p, ['lane', 'check', '--json'], { HB_HEAVY_CHECKS: '0', DEMO_SERVICE: dummy });
@@ -100,10 +107,4 @@ test('offline landing omits only the selected check’s inherited key and retain
   assert.match(half.stderr, /active release test.*not whole/);
   forgetWhole();
   assert.throws(() => landingExecution(p.project, release), /release test .*host-check-omit-env\.json/);
-  write(installed, { offline: ['OTHER'] });
-  assert.equal(kept(), false);
-  write(installed, { offline: ['hB_payload'] });
-  assert.throws(kept, /hostCheckOmitEnv.*protected/);
-  fs.writeFileSync(installed, 'payload');
-  assert.throws(kept, /^Error: (?!.*payload).*hostCheckOmitEnv/);
 });

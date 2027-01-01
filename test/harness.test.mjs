@@ -532,14 +532,15 @@ test('a whole release folder costs a command one proof at most, and hb brief and
   const { project, root } = setup(1);
   recordScript(project);
   const folder = statePath(project, 'releases/fx-1.0.0');
-  const { content } = writeRelease(folder, { 'archon/hornbook/.shared/limits.json': {}, ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`skills/x/${i}.md`, 'x'])) }, { skills: {}, gates: {}, tools: {} });
+  // limits.json and check-limit.json are in every release with workflows.
+  const { content } = writeRelease(folder, { 'archon/hornbook/.shared/limits.json': {}, 'archon/hornbook/.shared/check-limit.json': { seconds: 300 }, ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`skills/x/${i}.md`, 'x'])) }, { skills: {}, gates: {}, tools: {} });
   writeJson(statePath(project, 'active.json'), { release: 'fx-1.0.0', content });
   const count = path.join(root, 'opened.txt'), shim = path.join(root, 'count.cjs');
   fs.writeFileSync(shim, `const fs = require('fs'), read = fs.readFileSync;
 fs.readFileSync = (file, ...rest) => { if (String(file).startsWith(${JSON.stringify(folder)})) fs.appendFileSync(${JSON.stringify(count)}, file + '\\n'); return read(file, ...rest); };
 require('module').syncBuiltinESMExports();\n`);
   // What each opened before DH-3189.
-  for (const [args, most, proofs] of [[['brief'], 58, 1], [['task', 'show', 'DH-1'], 4, 0]]) {
+  for (const [args, most, proofs] of [[['brief'], 59, 1], [['task', 'show', 'DH-1'], 4, 0]]) {
     fs.writeFileSync(count, '');
     const r = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), ...args, '--project', project], { cwd: project, encoding: 'utf8', windowsHide: true, env: { ...process.env, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` } });
     assert.equal(r.status, 0, r.stderr);

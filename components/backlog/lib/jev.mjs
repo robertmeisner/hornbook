@@ -630,6 +630,15 @@ export function improvementAnswers(decisions, questions) {
 const KEY = '(?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?';
 // The value of a key ends where the next key with a value begins: `token: ` can stand at the end of a value without a space.
 const NEXT_KEY = `\uffff?\\b${KEY}\\s*[:=]\\s*\\S`;
+// The value behind a key goes, unless it is no secret (DH-3190): the words none and no; a count behind a plural key word, which a
+// password's is not; a reference or a placeholder behind a variable, as in GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}; and in
+// JSON an empty text, null, true and false.
+const NO_SECRET = /^["']?(?:none|no)["'.,;:!?)\]}]*$/i, COUNTED = /^(?!p)[\w-]+s\W/i, COUNT = /^["']?\d+(?:[.,_]\d+)*[kmb%]?["'.,;:!?)\]}]*$/i;
+const withoutValue = (all, key, value, at, text) => {
+  const json = key.includes('"');
+  if (NO_SECRET.test(value) || (COUNTED.test(key) && COUNT.test(value)) || (text[at - 1] === '_' && /^["']?[$<?]/.test(value)) || (json && /^(?:""|null|true|false)$/.test(value))) return all;
+  return key + (json && value.startsWith('"') ? '"<secret>"' : '<secret>');
+};
 const SECRETS = [
   [/\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}/g, '<secret>'],
   [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g, '<secret>'],
@@ -639,7 +648,10 @@ const SECRETS = [
   // The parts behind the first are optional, so a very long word that is no token is passed over whole (DH-3160).
   [/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})?/g, (word, rest) => (rest ? '<secret>' : word)],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
-  [new RegExp(`\\b(${KEY}\\s*[:=]\\s*)(?:(?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), '$1<secret>'],
+  // A key is a word of its own or ends a variable's name, as in GITHUB_TOKEN. Quoted, as in JSON, its value goes up to the closing
+  // quote; a list and an object behind it stay.
+  [new RegExp(`(?<![A-Za-z0-9])(${KEY}\\s*[:=]\\s*)((?=${NEXT_KEY})|(?:(?!${NEXT_KEY})\\S)+)`, 'gi'), withoutValue],
+  [new RegExp(`(?<![A-Za-z0-9])(${KEY}"\\s*:\\s*)("[^"\\\\\\n]*(?:\\\\.[^"\\\\\\n]*)*"?|[^\\s",[\\]{}]+)`, 'gi'), withoutValue],
   // Read back from the ://, as a very long word would else be read again from each of its parts (DH-3155).
   [/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '<secret>@'],
 ];
@@ -661,15 +673,22 @@ const EMAIL = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,
 const LAST_KEY = new RegExp(`\\b(?:${KEY}|Bearer)$`, 'i');
 const masked = (folder) => folder.replace(/[\s'"`]/g, '\uffff').replace(LAST_KEY, '\uffff$&');
 
-// Finds the folders hb knows that have a space, and the home folder also without one where its slashes are written \/; `left`
-// finds what the rules leave of them. The folders are read at each call, and the patterns are made again only when they
-// changed: a check of the documents cleans each line many times.
+// A folder on a Windows drive in each of its spellings, C:\Users, /c/Users and /mnt/c/Users, as a text can come from a shell or
+// a WSL window that writes it another way than this one.
+function spellings(folder) {
+  const [, windows, mounted, rest] = folder.match(/^(?:([a-z]):|(?:\/mnt)?\/([a-z]))([\\/].*)$/i) ?? [], drive = windows ?? mounted;
+  return drive ? [drive.toLowerCase(), drive.toUpperCase()].flatMap((l) => [`${l}:${rest}`, `/${l}${rest}`, `/mnt/${l}${rest}`]) : [folder];
+}
+
+// Finds the folders hb knows that have a space, and the home folder also without one where its slashes are written \/ or where it
+// stands directly behind a dash or an underscore; `left` finds what the rules leave of them. The folders are read at each call,
+// and the patterns are made again only when they changed: a check of the documents cleans each line many times.
 let made = {};
 function patterns() {
-  const folders = knownFolders().filter(spaced), homes = homeFolders().filter((folder) => folder.split(/[\\/]+/).length > 2);
+  const folders = knownFolders().filter(spaced).flatMap(spellings), homes = homeFolders().filter((folder) => folder.split(/[\\/]+/).length > 2).flatMap(spellings);
   const key = [...folders, '', ...homes].join('\n');
   if (made.key !== key) {
-    const found = (as) => `${folderPattern(folders.map(as))}|${folderPattern(homes.map(as), '\\\\{1,2}/')}`;
+    const found = (as) => `${folderPattern(folders.map(as))}|${folderPattern(homes.map(as), '\\\\{1,2}/')}|(?<=[-_])${folderPattern(homes.map(as))}`;
     made = { key, known: new RegExp(found((folder) => folder), FOLDER_FLAGS), left: new RegExp(`(?:${found(masked)}|\uffff)[^\\s'"\`]*`, FOLDER_FLAGS) };
   }
   return made;

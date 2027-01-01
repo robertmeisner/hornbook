@@ -1418,12 +1418,13 @@ function helpOf(sub) {
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // outside: nothing names the project; it is only the folder the script was started in.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch, outside } = {}) {
+// answers: what hb just asked Git about this checkout and its remotes (remoteAnswers in lib/remotes.mjs), in-process only too.
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, answers, keepModel, batch, outside } = {}) {
   call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch, outside };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
-  openRemoteMemo();
+  openRemoteMemo(answers);
 }
 
 // Parses the arguments and returns the command to run, or null when the help already answered the call.

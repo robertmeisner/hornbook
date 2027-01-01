@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tty from 'node:tty';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { remembered, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { parseTaskArgs } from '../components/backlog/lib/task-args.mjs';
-import { git, sha256 } from './util.mjs';
+import { sha256 } from './util.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
 export const testRun = (env) => !!env.NODE_TEST_CONTEXT;
@@ -18,8 +18,8 @@ export function workflowStep(project, env = process.env) {
   if (env.HB_READONLY.startsWith('hb-workflow:')) {
     try { return env.HB_READONLY === `hb-workflow:${resolveWorkflowRoute(project, workflowConfig(project, routeGit), routeGit).key}`; } catch { return false; }
   }
-  const origin = git(project, 'remote', 'get-url', 'origin');
-  const url = origin.ok ? origin.stdout.trim() : '';
+  const origin = remembered(routeGit)(project, ['remote', 'get-url', 'origin'], { allowFail: true });
+  const url = origin.ok ? origin.out : '';
   return url ? env.HB_READONLY === url || path.resolve(project, env.HB_READONLY) === path.resolve(project, url) : env.HB_READONLY === '1';
 }
 

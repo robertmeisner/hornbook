@@ -7,10 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { bashQuote } from '../components/backlog/lib/git-objects.mjs';
 import { runSync } from '../components/backlog/task.mjs';
-import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
+import { buildRelease, builderRoot, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { advance, importCommits, link, makeReady, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { preloadArgs } from './runtime-fakes.cjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { statePath } from '../src/names.mjs';
 
@@ -74,6 +76,85 @@ test('the backlog component installs as owned .hornbook/bin and rules, and recor
   assert.ok(res.kept.includes('.hornbook/bin/task.mjs'));
   assert.ok(fs.existsSync(statePath(p, 'bin/task.mjs')), 'an edited owned file is kept');
   assert.ok(!fs.existsSync(statePath(p, 'ledger.json')));
+});
+
+// DH-3186: a project with one task and a release of skills, workflows and rules, and the hb the release was built by; both tests
+// below use it, the second one last, since it changes the files.
+let typed;
+const typedProject = () => (typed ??= (async () => {
+  const b = builder((dir) => {
+    for (const name of ['changed', 'missing']) writeFile(path.join(dir, 'rules', `${name}.mjs`), `export default { id: 'needs-${name}', check: () => [] };\n`);
+    return {
+      'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: path.join(dir, 'rules') } },
+      skills: skillsComponent(path.join(dir, 'skills')),
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'hornbook-selftest'] },
+    };
+  });
+  const built = await buildRelease(b, { outDir: path.join(b, 'out') });
+  const p = gitProject();
+  install(p, built.dir);
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'release');
+  git(p, 'push', '-q', 'origin', 'main');
+  run(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  run(p, ['new', 'Read once'], { as: 'claude:coord' });
+  // The commands that run a release's own copy of hb go on in the copy that built it.
+  const home = tmp();
+  const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', HB_SESSION: '', HB_READONLY: '', NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: tmp() };
+  importHost(builderRoot, JSON.parse(fs.readFileSync(statePath(p, 'active.json'), 'utf8')).builder, env);
+  const hb = (args, { preload = [], log } = {}) => spawnSync(process.execPath, [...preload, path.join(builderRoot, 'bin/hb.mjs'), ...args, '--project', p], { cwd: p, encoding: 'utf8', env: { ...env, HB_TEST_READ_LOG: log ?? '' }, windowsHide: true });
+  return { p, hb };
+})());
+
+test('hb task reads no installed skill or workflow file before it runs the task script', async () => {
+  const { p, hb } = await typedProject();
+  const counter = path.join(tmp(), 'reads.cjs');
+  writeFile(counter, `const fs = require('node:fs');
+const { syncBuiltins } = require(${JSON.stringify(path.join(import.meta.dirname, 'runtime-fakes.cjs'))});
+const real = fs.appendFileSync;
+for (const name of ['readFileSync', 'openSync']) {
+  const own = fs[name];
+  fs[name] = function (file, ...rest) { if (typeof file === 'string') real(process.env.HB_TEST_READ_LOG, file + '\\n'); return own.call(this, file, ...rest); };
+}
+syncBuiltins();
+`);
+  const log = path.join(tmp(), 'reads.log');
+  const read = hb(['task', 'status', 'DH-1'], { preload: preloadArgs(counter), log });
+  assert.equal(read.status, 0, read.stderr);
+  const files = fs.readFileSync(log, 'utf8').split('\n').map((f) => path.relative(p, f).split(path.sep).join('/'));
+  assert.ok(files.includes('.hornbook/bin/task.mjs'), 'the counter saw the check of the task script');
+  assert.deepEqual([...new Set(files.filter((f) => /^(?:\.claude|\.agents|\.archon)\//.test(f)))], []);
+});
+
+test('a changed, missing or added script or rule is refused by every command that runs the task script, a changed skill by none', async () => {
+  const { p, hb } = await typedProject();
+  const callers = [
+    ['task', 'status', 'DH-1'], ['deliver', 'DH-1', '--as', 'claude:coord'], ['lane', 'prep', 'DH-1', '--as', 'claude:coord'], ['pump', '--once', '--builds', '0', '--grooms', '0', '--as', 'claude:coord'],
+  ];
+  const skill = path.join(p, '.claude/skills/hb-testing/SKILL.md');
+  fs.appendFileSync(skill, '\nedited\n');
+  const differs = /the task script differs from the active release/;
+  for (const args of callers) {
+    const res = hb(args);
+    assert.doesNotMatch(res.stdout + res.stderr, differs, `hb ${args[0]}: a changed skill file is no reason to refuse`);
+  }
+  const doctor = hb(['doctor']);
+  assert.match(doctor.stdout, /^drift modified: \.claude\/skills\/hb-testing\/SKILL\.md$/m, doctor.stderr);
+
+  fs.appendFileSync(statePath(p, 'bin/task.mjs'), '\n// edited\n');
+  fs.rmSync(statePath(p, 'bin/lib/nearest.mjs'));
+  writeFile(statePath(p, 'bin/lib/added.mjs'), '// added\n');
+  fs.appendFileSync(statePath(p, 'rules/my-rules/changed.mjs'), '// edited\n');
+  fs.rmSync(statePath(p, 'rules/my-rules/missing.mjs'));
+  writeFile(statePath(p, 'rules/my-rules/added.mjs'), '// added\n');
+  const drift = ['missing: .hornbook/bin/lib/nearest.mjs', 'modified: .hornbook/bin/task.mjs', 'modified: .hornbook/rules/my-rules/changed.mjs', 'missing: .hornbook/rules/my-rules/missing.mjs',
+    'unowned: .hornbook/bin/lib/added.mjs', 'unowned: .hornbook/rules/my-rules/added.mjs'];
+  assert.equal(hb(callers[0]).stderr, `hb: the task script differs from the active release:\n  ${drift.join('\n  ')}\n`);
+  for (const args of callers.slice(1)) {
+    const res = hb(args);
+    assert.equal(res.status, 1, `hb ${args[0]}: ${res.stdout}${res.stderr}`);
+    assert.ok((res.stdout + res.stderr).includes(`the task script differs from the active release: ${drift.join(', ')}`), `hb ${args[0]}: ${res.stdout}${res.stderr}`);
+  }
 });
 
 test('builds refuse duplicate grooming rule ids and a second component writing the same workflow', async () => {

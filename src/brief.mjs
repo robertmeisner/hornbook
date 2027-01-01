@@ -36,6 +36,7 @@ import { launchStop } from './quota-admission.mjs';
 import { pacingOf, quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
+import { REGISTER_FIX } from './task-launch.mjs';
 import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
@@ -318,9 +319,6 @@ function hasProposal(project, row, client) {
     return false;
   }
 }
-
-// The run that makes a new engine know the project. Any first run does; the self-test fits every task and runs no model.
-export const REGISTER_FIX = 'Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>';
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);

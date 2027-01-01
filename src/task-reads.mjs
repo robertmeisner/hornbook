@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import v8 from 'node:v8';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { parseTaskArgs } from '../components/backlog/lib/task-args.mjs';
 import { statePath } from './names.mjs';
 import { startEnv } from './identity.mjs';
 import { run } from './util.mjs';
@@ -30,6 +32,20 @@ const folderMark = (dir) => fs.readdirSync(dir, { withFileTypes: true }).map((e)
   return `${e.name} ${size} ${mtimeMs} ${ctimeMs}`;
 }).join('\n');
 
+// Whether the installed script says that it can be loaded and answer in hb's own process.
+const marked = (file) => /^export const IN_PROCESS_READS = 1;\r?$/m.test(fs.readFileSync(file, 'utf8'));
+
+// The questions a person types as hb task and hb answers itself, with the script it has just checked (DH-3186).
+export function typedRead(args) {
+  try {
+    const opts = parseTaskArgs(args);
+    return ['list', 'show', 'status'].includes(opts._[0]) || (opts._[0] === 'next' && opts.parallel !== undefined);
+  } catch { return false; } // The program refuses the words itself.
+}
+
+// That script as a module, or null for one from before the marker. It is loaded with import(), which every runtime has.
+export const typedScript = async (script) => (marked(script) ? import(pathToFileURL(script).href) : null);
+
 // The installed scripts this process looked at, by folder: { mark, module }, the module null for a script without the marker.
 const loaded = new Map();
 function scriptModule(script) {
@@ -37,8 +53,7 @@ function scriptModule(script) {
   const mark = folderMark(dir);
   if (!loaded.has(dir)) {
     const file = path.join(dir, path.basename(script));
-    const marked = /^export const IN_PROCESS_READS = 1;\r?$/m.test(fs.readFileSync(file, 'utf8'));
-    loaded.set(dir, { mark, module: marked ? createRequire(import.meta.url)(file) : null });
+    loaded.set(dir, { mark, module: marked(file) ? createRequire(import.meta.url)(file) : null });
   }
   // A module is loaded once per process, so a script that changed since is run as a program from then on.
   const known = loaded.get(dir);

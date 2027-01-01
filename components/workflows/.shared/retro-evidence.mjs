@@ -88,23 +88,26 @@ export function periodEvidence(window, measured, read, rejectedTasks = null, act
   const fastLaneStops = report ? (report.rows ?? []).reduce((a, x) => a + (x.fastLaneStops ?? 0), 0) : null;
   const workflows = [...byWorkflow.values()].map((w) => ({ ...w, usd: sum(w.usd), ...(w.workflow === 'hornbook-selftest' && { probeBlocks }) }));
   const runsOf = (wf) => workflows.find((w) => w.workflow === wf)?.runs ?? 0;
-  // Runs per task from the cost-by-task rows, whose samples count runs; unattributed runs have no task.
+  // Runs per task from the cost-by-task rows; unattributed runs have no task. eligibleCount holds all runs of a row and
+  // sampleSize those with a price, which are all that is known where hb metrics cannot tell the number of all runs (null).
   const tasks = new Map();
   for (const r of rows.filter((x) => x.measureId === 'task.usd' && typeof x.dimensions?.task === 'string')) {
     const t = tasks.get(r.dimensions.task) ?? { task: r.dimensions.task, runs: 0, usd: [] };
-    t.runs += r.sampleSize ?? 0; t.usd.push(r.value);
+    t.runs += r.eligibleCount ?? r.sampleSize ?? 0; t.usd.push(r.value);
     tasks.set(t.task, t);
   }
   const perTask = [...tasks.values()].map((t) => ({ ...t, usd: sum(t.usd) }))
     .sort((a, b) => b.runs - a.runs || a.task.localeCompare(b.task, 'en', { numeric: true }));
   const total = report ? workflows.reduce((a, w) => a + w.runs, 0) : null;
-  // DH-3016: a cost or a number of repeats covers the runs with a recorded price; the others are left out, as are the builds
-  // known only from receipts. How many those are is unknown when the runs or the receipts could not be read.
+  // DH-3016: a cost covers the runs with a recorded price and a number of repeats those with a known task (DH-3143); the
+  // others are left out, as are the builds known only from receipts. How many those are is unknown when the runs or the
+  // receipts could not be read.
   const priced = pick(rows, 'task.usd');
   const costCovers = priced.length ? sum(priced.map((r) => r.sampleSize)) : report ? sum((report.rows ?? []).map((r) => r.usd?.count)) ?? 0 : null;
   const repeatsKnown = rows.length > 0 && !elsewhere;
   const repeatsCover = repeatsKnown ? perTask.reduce((a, t) => a + t.runs, 0) : null;
   const leftOut = (covered) => (report && covered !== null && buildsFromReceipts !== null ? Math.max(0, total - covered) + buildsFromReceipts : null);
+  const allRunsKnown = !rows.some((r) => r.measureId === 'task.usd' && r.eligibleCount === null);
   // Builds missing here make each count of the local records a part of the whole, never the whole.
   const partly = (state) => (state === 'complete' && buildsFromReceipts > 0 ? 'partial' : state);
   const passed = report ? workflows.reduce((a, w) => a + w.passed, 0) : null;
@@ -135,7 +138,7 @@ export function periodEvidence(window, measured, read, rejectedTasks = null, act
     ...releaseEvidence(window, activations, report),
     time: { timeLostMs: value(rows, 'reliability.timeLost'), decisionWaitMs: value(rows, 'flow.human_decision_wait') },
     coverage: {
-      runs: !report ? 'unavailable' : buildsFromReceipts === 0 ? 'complete' : 'partial',
+      runs: !report ? 'unavailable' : buildsFromReceipts === 0 && allRunsKnown ? 'complete' : 'partial',
       ...Object.fromEntries(Object.entries(MEASURES).map(([name, [id, dims]]) => {
         const state = coverage(rows, id, dims);
         return [name, LOCAL.has(name) ? partly(state) : state];
@@ -161,7 +164,7 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
     days, sources,
     definitions: {
       accepted: 'tasks first DONE in the period (hb metrics flow.throughput)',
-      rejected: 'tasks the owner rejected (quality.owner_rejections); rejectedTasks lists each owner rejection recorded in the period with its reason and the stage it returned the task to (hb task history), so in rare cases it holds one more entry than the count, which leaves out unauthorized rejections',
+      rejected: 'different tasks the owner rejected (quality.owner_rejections); rejectedTasks lists every owner rejection recorded in the period with its reason and the stage it returned the task to (hb task history), so a task sent back twice counts once and stands there twice. In rare cases the list also holds an unauthorized rejection, which the count leaves out',
       paused: 'run pauses (reliability.incidents, paused), each counted once at the time the run began to wait, not paused tasks: the tasks paused today are now.pausedTasks (never one that is DONE or CLOSED), each with the reason and time of its latest pause (hb task history); an older pause without a known time is left out, and coverage.paused is then not complete',
       stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
       failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks) and planned fast-lane stops (fastLaneStops)',
@@ -169,11 +172,11 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
       buildsFromReceipts: 'hornbook-task builds of the period known only from their receipts on the ledger, because this computer holds no readable record of them (hb runs report, receipts.builds); receipts name no other runs. When they are all that is known of the period, its runs, failures, conflict repairs and interruptions are null: unknown, not zero. Beside runs that are readable here, those counts, the time lost and the cost cover only the readable part (coverage: partial). null: the receipts could not be read',
       probeBlocks: 'hornbook-selftest runs blocked as designed: their probe gate (required-check or verdict-gate) failed and nothing else did; they are not failures (hb runs report, Selftest probe blocks)',
       fastLaneStops: 'hornbook-task runs on the fast lane stopped as designed at their first failed check or first review asking for changes, after which the task goes on by the full route; they are not failures (hb runs report, the day rows\' Fast-lane stops)',
-      repeated: 'runs beyond a task\'s first in the period, any workflow, counting only runs with a recorded cost and a known task (hb metrics task.usd samples): repeatedRunsCovered of them; repeatedRunsLeftOut is how many runs it leaves out: the other runs of hb runs report and the builds known only from receipts, null when that is unknown',
-      time: 'timeLostMs: time lost to interruptions (reliability.timeLost), a pause up to its answer or the next start, without the hours the computer slept while hb watched the run, and without the pauses whose time is unknown (coverage.timeLostMs); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time, also without that sleep (hb runs report). Sleep is measured only on Linux and WSL; where it is not known it is still in these times (reliability.sleepUnknown, sleepUnknown)',
+      repeated: 'runs beyond a task\'s first in the period, any workflow, counting each run with a known task, with or without a recorded cost (hb metrics task.usd, eligibleCount): repeatedRunsCovered of them; repeatedRunsLeftOut is how many runs it leaves out: the other runs of hb runs report and the builds known only from receipts, null when that is unknown. Where hb metrics cannot tell the number of all runs, because run records could not be read, only the runs with a recorded cost count: the number is then a part, and coverage.runs is partial',
+      time: 'timeLostMs: time lost to interruptions in the period (reliability.timeLost): the run time of each failed or stopped attempt, from its start to its failure or stop, and each pause up to its answer or the next start, without the hours the computer slept while hb watched the run, and without the pauses whose time is unknown (coverage.timeLostMs); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time, also without that sleep (hb runs report). Sleep is measured only on Linux and WSL; where it is not known it is still in these times (reliability.sleepUnknown, sleepUnknown)',
       cost: 'usd: USD of the period\'s runs with a recorded cost (hb metrics task.usd, else hb runs report), runsCovered of them; runsLeftOut is how many runs it leaves out: the other runs of hb runs report and the builds known only from receipts, null when that is unknown',
       needsCoordinator: 'decisionWaitMs: time tasks waited on a decision while a person alone holds the role that makes it (flow.human_decision_wait), so it is 0 where agents hold PO and owner, paused tasks included; coordinatorStops: runs stopped by the coordinator, by a coordinator item or by cancelling them (part of them when coverage.coordinatorStops is partial)',
-      coverage: 'how complete each count is; a partial count is a part of the period, not the whole, and an unavailable one is unknown, not zero. runs stands for the run counts (total, passed, failed, probeBlocks, fastLaneStops, repeated, byWorkflow, conflictRepairs and those of the releases): partial when builds are known only from receipts or the receipts could not be read, unavailable when the period\'s runs are unknown. It rests on hornbook-task builds only, because receipts name no other runs. The others follow the sourceCoverage of their hb metrics rows: unavailable when no row holds a value, complete when every row is complete, partial otherwise; paused, stalled, coordinatorStops, unreachable, timeLostMs and usd come from the same local records and are partial too when builds are known only from receipts',
+      coverage: 'how complete each count is; a partial count is a part of the period, not the whole, and an unavailable one is unknown, not zero. runs stands for the run counts (total, passed, failed, probeBlocks, fastLaneStops, repeated, byWorkflow, conflictRepairs and those of the releases): partial when builds are known only from receipts, the receipts could not be read or hb metrics cannot tell the number of all runs (see repeated), unavailable when the period\'s runs are unknown. Receipts name only hornbook-task builds, so other runs recorded on another computer stay unnoticed. The others follow the sourceCoverage of their hb metrics rows: unavailable when no row holds a value, complete when every row is complete, partial otherwise; paused, stalled, coordinatorStops, unreachable, timeLostMs and usd come from the same local records and are partial too when builds are known only from receipts',
       rechecks: 'recorded recheck receipts', conflictRepairs: 'hornbook-conflict runs (coverage.runs says whether all could be read)',
       releases: 'each release activation dated in the period, with its time (hb metrics releases), and conflictRepairs, the period\'s hornbook-conflict runs that started on that release (hb runs report conflictsByRelease); a release activated again in the period counts them on its first entry only; null when hb metrics was not read; coverage.runs says whether all repairs could be read',
       conflictRepairsOnOtherReleases: 'the period\'s hornbook-conflict runs that started on a release not activated in the period, (unrecorded) included; with the releases entries\' conflictRepairs it adds up to conflictRepairs; null when hb metrics or the runs report was not read, or the period\'s runs are unknown (buildsFromReceipts); coverage.runs says whether all repairs could be read',

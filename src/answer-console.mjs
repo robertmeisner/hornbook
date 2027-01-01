@@ -11,9 +11,12 @@ import { recordedGone } from './archon.mjs';
 // On Windows a program that started after the file was written is no console either.
 // shortcut: on Linux and macOS a stale server.json whose pid another process reused holds the answer wrongly; the route still works.
 export function refuseWhileConsoleLive(runId, home) {
-  const file = path.join(home, 'server.json');
   let server, written;
-  try { server = readJson(file); written = fs.statSync(file).mtimeMs; } catch { return; }
+  try {
+    const file = path.join(home, 'server.json');
+    server = readJson(file);
+    written = fs.statSync(file).mtimeMs;
+  } catch { return; }
   const pid = Number(server?.pid);
   if (!Number.isInteger(pid) || pid <= 0 || recordedGone(pid, written)) return;
   throw new Error(`an Archon console (server pid ${pid}, port ${server.port ?? 'unknown'}) is live in run ${runId}'s Archon home: `

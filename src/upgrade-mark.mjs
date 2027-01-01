@@ -26,8 +26,11 @@ export function markUpgrade(project) {
 // so the file's own tells a later program with its number.
 // shortcut: a pid reused after a killed upgrade still counts on Linux and macOS, until the mark records the start time.
 export function upgradeBuilding(project) {
-  const file = statePath(project, MARK);
   let pid, written;
-  try { pid = readJson(file, null)?.pid; written = fs.statSync(file).mtimeMs; } catch { return null; }
+  try {
+    const file = statePath(project, MARK);
+    pid = readJson(file, null)?.pid;
+    written = fs.statSync(file).mtimeMs;
+  } catch { return null; }
   return Number.isInteger(pid) && pid > 0 && !recordedGone(pid, written) ? pid : null;
 }

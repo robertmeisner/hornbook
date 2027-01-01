@@ -518,12 +518,12 @@ test('a write typed as hb task that loses its first push builds on the new backl
     const preload = path.join(root, 'rival.cjs');
     // Another writer gets in right before the first push of the command, whichever process makes it.
     fs.writeFileSync(preload, `const cp = require('node:child_process'), fs = require('node:fs');
-const { syncBuiltins } = require(${JSON.stringify(path.join(import.meta.dirname, 'runtime-fakes.cjs'))});
+const { syncBuiltins } = require('${path.join(import.meta.dirname, 'runtime-fakes.cjs').replaceAll('\\', '/')}');
 const real = cp.spawnSync;
 cp.spawnSync = function (command, args, options) {
   if (command === 'git' && args.includes('push') && !fs.existsSync(${JSON.stringify(done)})) {
     fs.writeFileSync(${JSON.stringify(done)}, '');
-    for (const step of ${JSON.stringify(steps)}) if (real('git', step, { cwd: ${JSON.stringify(project)}, windowsHide: true }).status) throw new Error('the rival failed: ' + step);
+    for (const step of ${JSON.stringify(steps)}) cp.execFileSync('git', step, { cwd: ${JSON.stringify(project)}, windowsHide: true });
   }
   return real.call(this, command, args, options);
 };

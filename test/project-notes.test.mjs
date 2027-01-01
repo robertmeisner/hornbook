@@ -424,6 +424,8 @@ test('a first note to a bare repository shows in each of its worktrees', () => {
   assert.match(w.send(web, two, 'SECRETMARK'), /was not sent again/, 'either folder names it');
   connectProject(two, id, w.by());
   for (const dir of [one, two]) assert.match(readProjectNote(dir, id, w.by()), /SECRETMARK/, dir);
+  clearProject(web, one, w.by());
+  assert.deepEqual(w.notes(), [], 'and either one clears it');
 });
 
 test('a project that agreed in one store and then in a second one keeps its notes in both', () => {

@@ -178,12 +178,12 @@ function holds(p) {
 
 // The saved project that stands at this place, or null: the one with the id there, else the one whose request waits for
 // this folder and origin. In a copied folder the id still belongs to the saved folder, as long as that one holds it too.
-// A saved folder that hb cannot look into does not stop the project that moved away from it; with `sure` it throws.
-function projectAt(store, place, sure = false) {
+// A saved folder that hb cannot look into does not stop the project that moved away from it.
+function projectAt(store, place) {
   const id = place && idOf(place), saved = id && store.projects.find((p) => p.id === id);
   if (saved) {
     let there = null;
-    try { there = holds(saved); } catch (e) { if (sure) throw e; }
+    try { there = holds(saved); } catch {}
     if (!there || sameDirectory(there.common, place.common)) return saved;
   }
   return (place && store.projects.find((p) => p.identity === place.identity && standsAt(p, place))) ?? null;
@@ -192,7 +192,7 @@ function projectAt(store, place, sure = false) {
 // The same for a place that the other side names, which saves the new folder of a project that moved there: a later copy of
 // it is then told apart. Throws where hb cannot tell whether this is a copy.
 function namedAt(store, place) {
-  const saved = projectAt(store, place, true);
+  const saved = projectAt(store, place);
   if (saved && saved.identity === undefined && !UNSAFE.test(place.path) && !holds(saved)) saved.path = place.path;
   return saved;
 }
@@ -242,7 +242,7 @@ function projectNamed(store, { arg, listed, places }, me, actor) {
     const { other: saved, pair } = p;
     if (path.basename(saved.path) !== arg || found.has(saved.id) || isUnseen(p)) continue;
     const at = look(saved.path);
-    found.set(saved.id, { place: projectAt(store, at, true) === saved ? at : null, saved, pair });
+    found.set(saved.id, { place: projectAt(store, at) === saved ? at : null, saved, pair });
   }
   const all = [...found.values()], others = listed.filter((dir) => dir !== me.path);
   if (all.length > 1) {

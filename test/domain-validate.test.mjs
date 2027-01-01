@@ -141,6 +141,10 @@ test('a skills component naming a missing folder gives a not-ok build result and
   assert.equal(build.ok, false);
   assert.match(build.detail, /missing-art/);
   assert.equal(calls.length, 0);
+  const seconds = Object.fromEntries(r.results.map((x) => [x.name, x.seconds]));
+  for (const [name, s] of Object.entries(seconds)) assert.ok(s >= 0 && Number(s.toFixed(3)) === s, `${name}: ${s}`);
+  assert.ok(seconds['domain tests'] > 0);
+  assert.equal(seconds['release check'], 0, 'a step that was not run took no time');
 });
 
 // DH-2718 part A.

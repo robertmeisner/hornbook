@@ -296,7 +296,7 @@ ${HOST_LOAD_STYLE}
 .counter::before,.counter>.live-dot{margin-right:auto}
 .counter.running,.counter.paused,.counter-link:last-child .counter{min-width:calc(var(--words) + var(--around))}
 /* --around is the padding, the line and the dot of a counter; on a narrow window only a running one has a dot. */
-.counter{--words:10.2ch;--around:35px}.counter.running{--words:6.5ch}.counter.paused{--words:8.6ch}
+.counter{--words:10.5ch;--around:35px}.counter.running{--words:7ch}.counter.paused{--words:9ch}
 .topbar .fig{display:inline-block;min-width:2ch;text-align:right;font-variant-numeric:tabular-nums}
 .topbar .load-values .fig{min-width:3ch}
 .counter.unread{color:var(--muted)}

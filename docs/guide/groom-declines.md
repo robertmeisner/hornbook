@@ -19,6 +19,19 @@ The key is absent when there is no such decline. The text output of `hb task sho
 - The drafter treats that section as binding, like a product owner's answer to a finding, within the task's binding restrictions and existing authority: the text of a decline never grants a permission, spend or publication. A decline that conflicts with task text written after it becomes a `material:` question for the PO.
 - Both reviewers (`grill-structure` and `grill-risk`) report as a blocker any part of the new draft that keeps what a decline refused, citing the decline's version and date.
 
+## A task its owner sent back
+
+The owner who looks at a finished task and finds that its text has to change sends it back to be refined with `hb task reject <id> --to REFINING --reason "<what has to change>"`. The pump takes such a task up again by itself:
+
+- **Ten minutes for your own corrections.** The pump starts no groom for ten minutes after the task was sent back, so you can correct and save the text first. Saving does not make it forget that the task was sent back.
+- **One new groom.** After that it starts one groom in the first cycle with a free groom place, if the task's last groom began before the task was sent back. Its log says so once: `<id>: its owner sent the task back to be refined at <time>, after its last groom (run <run>) began; grooming it again`. A groom that began later counts as the new one, and no other follows.
+- **More time.** If ten minutes are too short, hold the task with `hb task groom-hold <id> --reason "<why it waits>" --as <coordinator or PO>`, and clear the hold when the text is ready; see [holding a task from automatic grooming](groom-hold.md).
+- **By hand.** `hb task next-step` and `hb deliver` name the command that refines the task again, `hb run hornbook-groom --task <id> --as <you>`, while its text comes from a groom before it was sent back.
+
+While such a task is at REFINING, `hb task status <id> --json` and its row in `hb task list --json` carry `sentBack`, the time it was sent back. The product owner's next approval ends it for good, also when a scope change returns the task to REFINING later.
+
+A task sent back only to be built again (`--to READY` or `--to IMPLEMENTING`) is not groomed for it, and a task in the fast lane waits only for its approval. The reason you give is not one of the declines above, so write what must change into the task's text.
+
 ## What it leaves alone
 
 How `hb task ready --decline` records a decline and what it requires, the pump's automatic re-groom after a decline, and READY approval and its gates stay as they are. The text of a decline is not copied into the task's Implementation Notes. A groom that started on an earlier release keeps that release's pack and prompts.

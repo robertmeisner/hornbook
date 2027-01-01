@@ -22,13 +22,13 @@ test('AC1: fixes records a receipt and one dated line on a READY repair of DONE 
   repairTask(project, minute(acceptedAt(project) + 86400000));
   const before = status(project, 'DH-2');
   assert.equal(before.stage, 'READY');
-  const out = fixes(project, ['DH-2', 'DH-1', 'the', 'menu overlaps on a phone']);
+  const out = fixes(project, ['DH-2', 'DH-1', 'the', 'menu /shop/cart overlaps on a phone']);
   assert.deepEqual([out.id, out.repaired, out.version], ['DH-2', 'DH-1', before.version]);
   const receipt = history(project, 'DH-2').filter((r) => r.type === 'fixes');
   assert.equal(receipt.length, 1);
   const data = JSON.parse(git(remote, 'show', `refs/heads/hb/backlog:${receipt[0].receipt}`));
-  assert.deepEqual([data.repaired, data.found, data.what, data.actor.id], ['DH-1', 'after', 'the menu overlaps on a phone', 'claude:coord']);
-  assert.deepEqual(notes(project, 'DH-2'), ['- 2026-12-12: Repair of DH-1 (found after acceptance): the menu overlaps on a phone']);
+  assert.deepEqual([data.repaired, data.found, data.what, data.actor.id], ['DH-1', 'after', 'the menu <path> overlaps on a phone', 'claude:coord']);
+  assert.deepEqual(notes(project, 'DH-2'), ['- 2026-12-12: Repair of DH-1 (found after acceptance): the menu <path> overlaps on a phone']);
   const after = status(project, 'DH-2');
   assert.deepEqual([after.version, after.stage, after.gates.find((g) => g.into === 'READY').ok], [before.version, 'READY', true]);
   // A second link of the same pair is refused, so the count holds one link per repair and repaired task.

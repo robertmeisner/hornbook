@@ -37,14 +37,20 @@ test('answer ticks only the asked question with its decision, and refuses a repe
 
 test('a person\'s decision adds their words to the line, and an actor who is not the coordinator may not record them', () => {
   const p = withQuestions(fixtures.tasks(1));
-  const said = ['--person', 'human:robert', '--words', 'use 8080', '--source', 'chat 2026-12-03'];
+  const said = ['--person', 'human:robert', '--words', 'use 8080 as on /shop/cart', '--source', 'chat 2026-12-03'];
   const tip = ledgerTip(p.remote);
   const refused = answer(p.project, 2, 'human:robert', said);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /limit \(a\)/);
   assert.equal(ledgerTip(p.remote), tip);
-  assert.equal(answer(p.project, 2, 'claude:coord', said).status, 0);
-  assert.equal(questions(p.project)[1], '- [x] Which port? - decision (claude:coord, 2026-12-03): x; human:robert said "use 8080" (chat 2026-12-03)');
+  const res = answer(p.project, 2, 'claude:coord', said);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /^note: hb saved --words as: use 8080 as on <path>$/m);
+  assert.equal(questions(p.project)[1], '- [x] Which port? - decision (claude:coord, 2026-12-03): x; human:robert said "use 8080 as on <path>" (chat 2026-12-03)');
+  const second = run(p.project, ['answer', 'DH-1', '--question', '1', '--decision', 'ask noreply@example.com/shop/cart'], { as: 'claude:coord' });
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(questions(p.project)[0], /ask <email><path>$/);
+  assert.match(second.stderr, /^note: hb saved --decision as: ask <email><path>$/m);
 });
 
 test('answer refuses a paused task and writes nothing', () => {

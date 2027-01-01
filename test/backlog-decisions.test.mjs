@@ -64,6 +64,11 @@ test('--supersedes and --partly-supersedes change the earlier decision in its ow
   const text = show(p, first);
 
   const before = count(p);
+  const preview = run(p.project, [...args({ title: 'See /shop/cart\ndiscarded', partlySupersedes: 'decision-1', replaces: 'Use /shop/home\ndiscarded' }), '--dry-run'], { as: 'claude:coord' });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stderr, /^note: hb would save --title as: See <path>$/m);
+  assert.match(preview.stderr, /^note: hb would save --replaces as: Use <path>$/m);
+  assert.doesNotMatch(preview.stderr, /discarded/);
   assert.equal(record(p, { title: 'Part', partlySupersedes: 'decision-1', replaces: "the runtime\nsecond line" }), 'decision-3');
   assert.equal(count(p), before + 1);
   assert.deepEqual(changedLines(p, first), ["+partly_superseded_by: 'decision-3'"]);

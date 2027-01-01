@@ -178,6 +178,15 @@ test('a home folder or a drive is refused wherever it stands', (t) => {
     const text = [...home.slice(0, 2), name, 'plan.txt'].join('\\/');
     assert.equal(scrub(`see ${text} and go on`), 'see <path> and go on', text);
   }
+  // DH-3190: a home folder on a Windows drive is the same folder in each of its spellings, whichever one the system reports;
+  // and one of one word is found directly behind a dash or an underscore.
+  const spelled = (...names) => [['C:', ...names].join('\\'), ...[[''], ['', 'mnt']].map((top) => [...top, 'c', ...names].join('/'))];
+  for (const reported of spelled('Users', 'Zoe Quill')) {
+    process.env.HOME = process.env.USERPROFILE = reported;
+    for (const text of spelled('Users', 'Zoe Quill', 'plan.txt')) assert.equal(scrub(`see ${text} and go on`), 'see <path> and go on', `${text} with the home folder ${reported}`);
+  }
+  process.env.HOME = process.env.USERPROFILE = [...home.slice(0, 2), 'zoe'].join('/');
+  for (const before of ['-', '_']) assert.equal(scrub(`see copy${before}${process.env.HOME}/plan.txt and go on`), `see copy${before}<path> and go on`);
   // A value stays hidden whatever stands before it: a folder that runs up to its key, or one whose last word is the key itself.
   for (const [name, text, clean] of [
     ...['zoe', 'Zoe Quill'].map((name) => [name, (folder) => `credentials=${folder}/gcp.json;token: abc123 next`, 'credentials=<secret>token: <secret> next']),
@@ -196,6 +205,44 @@ test('a home folder or a drive is refused wherever it stands', (t) => {
   const res = refused(p, ['evidence', 'DH-1', '--file', put(`const a = 1;\nconst file = \`\${root}${folders[0]}\`;\n`, 'home.ts')]);
   assert.match(res.stderr, /home\.ts: line 2 holds what looks like an absolute path/);
   assert.ok(!`${res.stdout}${res.stderr}`.includes('zoe'), 'the refusal printed the name');
+});
+
+test('a secret in a variable or in JSON is hidden; a count, a reference and an empty value stay', () => {
+  for (const [text, clean] of [
+    ['GITHUB_TOKEN=value then', 'GITHUB_TOKEN=<secret> then'],
+    ['export db_password: "value" then', 'export db_password: <secret> then'],
+    ['{"token":"value","id":7}', '{"token":"<secret>","id":7}'],
+    ['{"client_secret": "two words, \\" a quote", "id": 7}', '{"client_secret": "<secret>", "id": 7}'],
+    ['{"password": 12345678}', '{"password": <secret>}'],
+    ['"token": "cut off in the middle', '"token": "<secret>"'],
+    ['passwords: 12345678', 'passwords: <secret>'],
+    ['tokens: 12ab34', 'tokens: <secret>'],
+    ['secrets: nonesuch', 'secrets: <secret>'],
+    ['token=$value', 'token=<secret>'],
+    ['token:\nnext', 'token:\n<secret>'],
+    ['credentials: 123456', 'credentials: <secret>'],
+    ['api_keys: 12345678', 'api_keys: <secret>'],
+    ['tokens: 1234567890123', 'tokens: <secret>'],
+    ['?access_token=<token>&refresh_token=value1', '?access_token=<token>&refresh_token=<secret>'],
+    ['?access_token=demo&refresh_token=$TOKEN', '?access_token=<secret>&refresh_token=$TOKEN'],
+    ['"token":' + ['', 'srv', 'file,part'].join('/'), '"token":<path>'],
+    ...['a,b', 'a[b]'].map((part) => ['"token": ' + ['', 'home', part, 'file'].join('/'), '"token": <path>']),
+  ]) {
+    assert.equal(scrub(text), clean);
+    assert.equal(scrub(clean), clean, 'a cleaned text is not cleaned again');
+  }
+  for (const kept of [
+    'GITHUB_TOKEN=\nNEXT=on', 'GITHUB_TOKEN=  \r\nNEXT=on', 'github_token:\n  required: true',
+    'GITHUB_TOKEN: ***', 'token: ***', 'password: [REDACTED]', 'GITHUB_TOKEN=""', 'GITHUB_TOKEN="', 'GITHUB_TOKEN=`',
+    ...['true', 'false', 'yes', 'null'].map((v) => 'GITHUB_TOKEN=' + v),
+    'cost_per_token: 0.000015', '{"cost_per_token":0.000015}', 'cost_per_token: 1.5e-5', 'time_to_first_token=412',
+    'next_token == expected', 'next_token === expected', 'secrets: 123456789012',
+    'input tokens: 1.2M', 'set `max_tokens=500` here', '`secrets: none`', 'input_tokens=1,200, output_tokens=40k.', 'secrets: none found', 'token: no', 'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
+    'GITHUB_TOKEN=<your token>', 'GITHUB_TOKEN="$OTHER"', 'GITHUB_TOKEN=?', '{"input_tokens":1200,"token":null,"secret": true, "password": false}',
+    '{"token": {"id": 7}, "tokens": ["a"], "secret": "", "GITHUB_TOKEN": "${GITHUB_TOKEN}"}',
+  ]) assert.equal(scrub(kept), kept);
+  const word = 'a'.repeat(1_000_000);
+  assert.equal(scrub(`${word} "token": "${word}" ${word}_token=${word} ${'token '.repeat(1000)}`), `${word} "token": "<secret>" ${word}_token=<secret> ${'token '.repeat(1000)}`);
 });
 
 test('a refused picture is told at once that evidence is text and where it goes', () => {

@@ -69,6 +69,21 @@ test('a repeated answer and a mix of done and criterion answers stay refused', (
   assert.deepEqual(kept(), [[action, null, 'Completed'], [question, 1, 'A']]);
 });
 
+test('a decision hb would save in other words is refused with those words, and recorded once it is reworded', () => {
+  const { interpret, kept } = stopped();
+  for (const [option, item, args] of [['--answer', question, (text) => ['--criterion', '1', '--answer', text, '--widen-scope', 'no']], ['--done', action, (text) => ['--done', text]]]) {
+    const before = kept();
+    const r = interpret(item, ...args('the page /shop/cart shows it'));
+    assert.notEqual(r.status, 0, `${option} was recorded`);
+    assert.match(r.stderr, new RegExp(`${option}[^\\n]*: the page <path> shows it`));
+    assert.doesNotMatch(r.stderr, /shop/);
+    assert.deepEqual(kept(), before, `${option} wrote something`);
+    const again = interpret(item, ...args('the cart page shows it'));
+    assert.equal(again.status, 0, again.stderr);
+  }
+  assert.deepEqual(kept(), [[action, null, 'the cart page shows it'], [question, 1, 'the cart page shows it']]);
+});
+
 test('a stop whose one item has two criterion answers is not blocked', () => {
   const version = 'a'.repeat(64);
   const record = { run: 'r1', status: 'failed', artifacts: '/r1', completedAt: '2026-01-01T00:00:00Z', provenance: { criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } } };

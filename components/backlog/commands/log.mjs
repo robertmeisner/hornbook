@@ -5,10 +5,10 @@ import path from 'node:path';
 import { makeActor } from '../lib/state.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from '../lib/decisions.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from '../lib/goals.mjs';
-import { scrub } from '../lib/jev.mjs';
+import { oneLine, scrub } from '../lib/jev.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from '../lib/optimisation.mjs';
 import { manifestName } from '../lib/names.mjs';
-import { call, fileIdea, harness, HERE, lessonPlan, load, noLedger, openTasks, otherCase, print, readText, task, write } from '../task.mjs';
+import { call, cleaned, fileIdea, harness, HERE, lessonPlan, load, noLedger, openTasks, otherCase, print, readText, shownText, task, write } from '../task.mjs';
 
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
@@ -79,7 +79,7 @@ const optimisation = {
       // --expect-next is the coordinator's guard for a sequence of adds: it refuses when the log moved since its check.
       if (opts.expectNext !== undefined && opts.expectNext !== id) throw new Error(`--expect-next ${opts.expectNext} is not the next id, ${id}; the log changed`);
       const same = [...log.values()].find((e) => !e.archived && optionKey(e.option) === optionKey(option));
-      if (same) throw new Error(`${same.id} already has this option; use optimise confirm ${same.id} --evidence <text> instead`);
+      if (same) throw new Error(`${same.id} already has this option, which hb compared as "${shownText(option)}"; use optimise confirm ${same.id} --evidence <text> instead`);
       return { event: 'add', id, date: entryDay(opts, today), actor: actor.id, option, effect, status, evidence, ...(rule && { rule }) };
     });
     print(opts, { id: res.result, ledger: res.commit }, `added ${res.result}`);
@@ -162,7 +162,11 @@ const goalCommands = {
     const questions = goalQuestions();
     const { answers, addTo } = validateReview(questions, opts.answer, opts.addTo);
     // Cleaned again once split off: a path directly behind the answer's colon is not seen as one in the whole option.
-    for (const a of answers) a.evidence = scrub(a.evidence).replace(/\s+/g, ' ').trim();
+    for (const a of answers) {
+      const clean = scrub(a.evidence), given = [opts.answer].flat().find((text) => text.split('=')[0].trim() === a.id);
+      cleaned('--answer', given, given.replace(a.evidence, () => clean), clean !== a.evidence);
+      a.evidence = clean.replace(/\s+/g, ' ').trim();
+    }
     const actor = makeActor(opts, call.env);
     const cycle = currentCycle();
     const res = write(opts, actor, (model, files) => {
@@ -192,6 +196,8 @@ const decisionCommands = {
     const actor = makeActor(opts, call.env);
     const input = { title: opts.title, status: opts.status, task: opts.task, supersedes: opts.supersedes, partlySupersedes: opts.partlySupersedes, replaces: opts.replaces,
       context: readText(opts.context, 'context'), decision: readText(opts.decision, 'decision'), ...(opts.consequences !== undefined && { consequences: readText(opts.consequences, 'consequences') }) };
+    if (input.title !== undefined) cleaned('--title', input.title, oneLine(input.title));
+    if (input.replaces !== undefined) cleaned('--replaces', input.replaces, oneLine(input.replaces));
     const res = write(opts, actor, (model, files) => {
       if (input.task !== undefined) task(model, input.task);
       const p = decisionPlan(readDecisions(files), input, new Date(opts.now ?? Date.now()).toISOString());

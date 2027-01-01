@@ -22,7 +22,7 @@ import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
 import { resumeText } from './reading.mjs';
-import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checkEvidenceRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertTaskTarget, call, chatLimits, chatWords, checkDependency, checkEvidenceRefusal, cleaned, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, groomsByHand, hasGoalFit, holderOf, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, readJson, roleFor, setMetaField, shownText, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify', 'repair-owed']);
@@ -778,6 +778,8 @@ export default {
     const id = opts._[0], actor = makeActor(opts, call.env);
     const usage = 'usage: interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>';
     if (opts.widenScope === 'yes') throw refuse('an answer that widens scope needs hb task scope-change');
+    // A decision is recorded once and read by the next build as it stands, so hb never records one in other words than given.
+    if (call.cleaned.length) throw refuse(`a decision is recorded only as it was given, and hb replaces paths, addresses and secrets in it; nothing recorded. Write these parts another way: ${call.cleaned.map((c) => `${c.name} would be saved as: ${shownText(c.saved)}`).join('; ')}`);
     // The i-th --criterion pairs with the i-th --answer; no pair at all means a --done answer.
     const nums = [opts.criterion ?? []].flat(), answers = [opts.answer ?? []].flat();
     if (!opts.run || !opts.question?.trim() || !(opts.done === undefined ? opts.widenScope === 'no' && nums.length && nums.length === answers.length && answers.every((a) => a?.trim()) && nums.every((n) => /^[1-9][0-9]*$/.test(n)) : opts.done?.trim() && !nums.length && !answers.length && (opts.widenScope === undefined || opts.widenScope === 'no'))) throw new Error(usage);
@@ -925,7 +927,7 @@ export default {
     const list = JSON.parse(bytes);
     if (list.run !== run || list.task !== id) throw new Error(`the list is of run ${list.run} for ${list.task}, not of run ${run} for ${id}; nothing recorded`);
     // Each reason is cleaned after it is read, as a path in the JSON text could take its closing quote along.
-    const given = Object.fromEntries(Object.entries(JSON.parse(opts.setAside ?? '{}')).map(([fault, reason]) => [fault, typeof reason === 'string' ? scrub(reason) : reason]));
+    const given = Object.fromEntries(Object.entries(JSON.parse(opts.setAside ?? '{}')).map(([fault, reason]) => [fault, typeof reason === 'string' ? cleaned(`--set-aside ${fault}`, reason, scrub(reason)) : reason]));
     const { verdict, findings, dispositions } = tryoutDecision(list, given);
     const node = `${run}:refute`;
     const reviewer = { kind: 'workflow-node', id: `archon:${node}`, host: opts.nodeHost ?? 'unknown', model: opts.nodeModel ?? 'unknown', session: node };

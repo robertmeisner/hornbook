@@ -66,9 +66,14 @@ onEach('a yes counts for the reviewed commit it names and for no later one, and 
   await b.cycle(0, { last: true });
   accepted(yes(p, back('DH-1')));
   assert.deepEqual([given(p, 'DH-1'), given(p, 'DH-2').commit], [null, two]);
+  // DH-3170: the list says so too, only for a task whose yes to its reviewed commit was taken back.
+  const taken = task(p.project, ['list', '--json']).tasks.map((r) => r.landYesTakenBack);
+  assert.ok(Date.parse(taken[0]?.at), JSON.stringify(taken));
+  assert.deepEqual(taken, [{ commit: one, by: COORD, at: taken[0].at, reason: 'a measurement raised a doubt' }, null, undefined]);
   await b.cycle(1, { last: true });
   assert.ok(b.lines.some((l) => l.startsWith('NEEDS COORDINATOR:') && l.includes(`hb task land-yes DH-1@${one} --as ${COORD}`)), b.lines.join('\n'));
   accepted(yes(p, [`DH-1@${one}`]));
+  assert.equal(task(p.project, ['list', '--json']).tasks[0].landYesTakenBack, null);
   await b.cycle(2, { last: true });
   assert.deepEqual(b.landed, [['DH-1', 'DH-2'], ['DH-2'], ['DH-1', 'DH-2']]);
   // A new commit goes through its own review, and its landing waits for a yes of its own.

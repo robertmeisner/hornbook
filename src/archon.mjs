@@ -208,6 +208,7 @@ const homeAt = (home) => ({ home, version: path.basename(path.dirname(home)) ===
 // home that gave no answer; it proves nothing. A bound route would answer for every home, so none is used here.
 // `quiet` is for a sweep over many runs: the homes that gave no answer in it, which are not asked again. The sweep goes on
 // past them and learns the run's `status`, as runHomeFor finds it: the recorded home settles it, else one home must hold it.
+// While the recorded home gives no answer, a copy of the run in another home settles nothing (DH-3170).
 export function forgottenRun(project, runId, { timeout = STATUS_READ_MS, quiet } = {}) {
   return withArchonHome(null, () => {
     const homes = engineHomes();
@@ -227,7 +228,7 @@ export function forgottenRun(project, runId, { timeout = STATUS_READ_MS, quiet }
       if (answer?.id === runId) held.push(answer.status);
       else if (answer?.error === 'not_found' && answer.runId === runId) absent = true;
       else { silent ??= home; quiet?.add(at); }
-      if (held.length ? !quiet || (recorded && at === path.resolve(recorded)) : silent && !quiet) break;
+      if ((held.length || silent) && (!quiet || (recorded && at === path.resolve(recorded)))) break;
     }
     if (held.length) return { forgotten: false, silent: null, status: held.length === 1 ? held[0] : null };
     return { forgotten: absent && !silent, silent, status: null };

@@ -631,20 +631,23 @@ describe('hb brief: the whole project', () => {
     process.env.HB_HOME = home;
     t.after(() => { if (before === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = before; });
     const places = placeFolder(t, home);
+    // This process is the waiter. On Windows a record older than the process belongs to a previous waiter.
+    const since = new Date().toISOString();
+    const minute = since.slice(0, 16).replace('T', ' ');
     // The marker of a run's checks names its worktree; its main checkout gives the project's name.
     places.hold(1, 'holder-run', '/runs/worktrees/x1', { checkout: '/work/other-project' });
     places.hold(2, 'short-run', '/work/third');
-    places.wait('11111111-aaaa', { at: Date.parse('2026-12-24T08:15:30Z') });
-    const view = () => brief(project, { fetch: false, now: NOW, archon: archon([
-      runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'check', started_at: NOW }),
-      runRow('22222222-bbbb', { user_message: 'Backlog task DH-8 - do it', status: 'running', current_step_name: 'check', started_at: NOW }),
+    places.wait('11111111-aaaa', { at: Date.parse(since) });
+    const view = () => brief(project, { fetch: false, now: since, archon: archon([
+      runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'check', started_at: since }),
+      runRow('22222222-bbbb', { user_message: 'Backlog task DH-8 - do it', status: 'running', current_step_name: 'check', started_at: since }),
     ]) });
     const waiting = view();
     // The second place is above the highest one this waiter may take, so its holder is not named.
-    assert.deepEqual(waiting.runs.active.map((r) => r.waits), [{ since: '2026-12-24T08:15:30.000Z', holders: [{ run: 'holder-run', project: 'other-project' }] }, undefined]);
+    assert.deepEqual(waiting.runs.active.map((r) => r.waits), [{ since, holders: [{ run: 'holder-run', project: 'other-project' }] }, undefined]);
     const today = (id, task) => `  ${id} hornbook-task ${task} running step check elapsed 0m`;
     const rows = (result) => { const lines = briefText(result).split('\n'); return lines.slice(lines.indexOf('runs in progress') + 1).slice(0, 2); };
-    assert.deepEqual(rows(waiting), [`${today('11111111', 'DH-7')}, waits for a place for its checks since 2026-12-24 08:15 UTC, held by run holder-run of other-project`, today('22222222', 'DH-8')]);
+    assert.deepEqual(rows(waiting), [`${today('11111111', 'DH-7')}, waits for a place for its checks since ${minute} UTC, held by run holder-run of other-project`, today('22222222', 'DH-8')]);
     places.clear();
     assert.deepEqual(rows(view()), [today('11111111', 'DH-7'), today('22222222', 'DH-8')]);
     fs.writeFileSync(places.dir, 'not a folder');

@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.903] - 2027-01-01
+## [0.12.905] - 2027-01-01
 
 ### A missing file can no longer loosen your project's rules
 
@@ -14,15 +14,33 @@ If files are missing from the active release, hb tries to restore them from your
 
 If someone changed a file in that folder, hb leaves it alone. Run `hb doctor` to see the next step. [Recovering a damaged release](docs/guide/short-answers.md#a-damaged-release).
 
+### Which tests ran, and where
+
+`hb validate --domain <folder>` now reports how long each step took. The [test record](docs/guide/customising.md#which-tests-a-check-covered) lists the selected files, working folder, command, Git revision, Node version and outcome. It also says whether tracked files had changed. Use it to compare a check at the top of a repository with one in a profile. The same test can pass in one folder and fail in the other. hb still runs both checks.
+
+### When the pump stops
+
+The report, brief and Tasks page check old requests against the current task list. If one task is done and another still needs you, only the second counts towards the wait. If hb cannot read the list, it keeps the request and says what it could not verify.
+
+`hb monitor status` shows running work even when only some Archon homes answer. A handover more than ten awake minutes past its deadline now reads as stalled.
+
+### A moving view of the 3D worlds
+
+Leave any of the [six worlds](docs/guide/ui-fun-mode.md#watch-it-as-a-3d-world) alone for a few seconds and the camera starts to move. Drag to take over, or follow an agent. Reduced motion keeps the automatic tour off. On the glowing reef, a successful landing sends the whale above the waves before it splashes back down.
+
 ### Other fixes
 
+- On Windows, when a new program gets the process number of an old one, hb can tell them apart and free the old program's place for a heavy check.
+- When the owner sends a task back for refinement, the pump gives them ten minutes to edit it before starting the next round of refinement.
+- hb recognises more ways of writing credentials in decision text and shows you the text it saved when it made a change.
+- The Live page keeps task numbers together and the top bar leaves room for two-digit counts.
 - During an update, the pump checks that both the hb program and the files used to build the release are stable before handing work over. If it cannot verify a private workflow remote, it waits up to an hour for the connection to return.
 - `hb store sources` reports a broken link as missing and recognises more ways of spelling the same Unicode file name after a move between computers.
 - The descriptions of lead time, cycle time and throughput now use the same stage names as the task board.
 
 ### Updating
 
-Follow the [update guide](docs/guide/updating.md). On the main computer, update hb to `v0.12.903`, settle stopped builds and run `hb upgrade --bump patch` in the project. Include the new `.hornbook/.gitattributes` file when you save the setup. It marks the release copy as generated so that it takes less space in a code review.
+Follow the [update guide](docs/guide/updating.md). On the main computer, update hb to `v0.12.905`, settle stopped builds and run `hb upgrade --bump patch` in the project. Include the new `.hornbook/.gitattributes` file when you save the setup. It marks the release copy as generated so that it takes less space in a code review.
 
 On a second computer, settle stopped builds with the old hb first. Then update hb, pull the project and run `hb sync`.
 

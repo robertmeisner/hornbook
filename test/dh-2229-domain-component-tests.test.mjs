@@ -130,7 +130,7 @@ test('the records of the top and of a profile of one repository name their folde
   assert.deepEqual(await recordOf(repo), committed);
   assert.deepEqual(await recordOf(profile), inProfile);
 
-  write(path.join(repo, 'tools/b.test.mjs'), testFile('// edited'));
+  write(path.join(repo, 'tools/b.test.mjs'), testFile('/* edited */'));
   assert.deepEqual(await recordOf(repo), { ...committed, changed: true });
   assert.deepEqual(await recordOf(profile), { ...inProfile, changed: true }, 'a changed file outside the checked folder counts too');
 });

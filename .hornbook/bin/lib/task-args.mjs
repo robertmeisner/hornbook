@@ -116,7 +116,7 @@ export function unsortedOptions(reads = READS) {
     .filter((key) => !sorted(name.split(' ')[0], key)).map((key) => `${name} ${flags([key])}`));
 }
 
-const flags = (keys) => keys.map((key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ');
+export const flags = (keys) => keys.map((key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`).join(', ');
 
 const TASK_ID = /^[A-Z][A-Z0-9]*-\d+(\.\d+)*$/;
 // What to type instead of a word too many, where there is a way (DH-2857); '' elsewhere.

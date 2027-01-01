@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.903.
+Applies to builder 0.12.904.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title, the [how-it-works picture](assets/readme-how-it-works.svg) under "How a task gets done" and the [Live page of hb ui](../site/img/live-dark.webp) under "What you do". Each of the last two is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) drawing. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all four diagrams, the three wide ones and the narrow one; the [hero](assets/hero.png), the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository. A project holds this index with commands in their place: `hb guide <page>` prints a page of the guide, from the hb you call.
 
@@ -448,6 +448,7 @@ The guide is this index and the topic pages. `hb guide <page>` prints a page, `h
 - [`guide/groom-declines.md`](guide/groom-declines.md): When a product owner declines a groomed version of a task, the next groom's drafter is given the text of the decline as a binding instruction, and the groom's reviewers check the new draft against them.
   - [Which declines count](guide/groom-declines.md#which-declines-count)
   - [What the groom does with them](guide/groom-declines.md#what-the-groom-does-with-them)
+  - [A task its owner sent back](guide/groom-declines.md#a-task-its-owner-sent-back)
   - [What it leaves alone](guide/groom-declines.md#what-it-leaves-alone)
 - [`guide/agent-pool-continue.md`](guide/agent-pool-continue.md): With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step. A fork copies history and does not guarantee a cache hit.
   - [The setting](guide/agent-pool-continue.md#the-setting)

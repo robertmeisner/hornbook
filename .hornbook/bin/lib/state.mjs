@@ -714,6 +714,7 @@ const keptRepairs = (standing) => standing.map(({ source, finding: f, latest }) 
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
+// `sentBack` is the time of that latest rejection when it returned the task to REFINING, until a later approval (DH-3199).
 // `kept` holds the accepted code findings an unfinished release left owed.
 export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null, parentHolds = () => false } = {}) {
   let valid = [];
@@ -721,6 +722,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   let paused = false;
   let closed = null;
   let rejection = null;
+  let sentBack = null;
   let kept = [];
   const built = new Set();
   const ignored = [];
@@ -828,12 +830,17 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
       // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.
       rejection = { receipt: r.file, returnTo: r.returnTo, reason: r.reason || null };
+      sentBack = r.returnTo === 'REFINING' ? r.at : null;
       goBack(r.returnTo);
     } else if (r.type === 'owner-decision' && r.outcome === 'accept') {
       // Only an owner's or delegate's acceptance of the verify counting at that moment clears it; a stale or
       // unauthorized acceptance leaves the rejection standing.
       const verify = valid.filter((x) => x.type === 'verify' || x.type === 'direct').at(-1);
       if (rejection && r.verify === verify?.file && holds('owner', r)) rejection = null;
+    } else if (r.type === 'direct' || (r.type === 'po-decision' && r.outcome === 'approve')) {
+      // Judged here and not from `valid` at the end: a later scope change takes the approval out of it. A direct delivery
+      // stands for an approval, and whoever recorded it was checked above.
+      if (r.type === 'direct' || holds('po', r)) sentBack = null;
     } else if (r.type === 'scope-change') {
       if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
       goBack('READY', { regrill: r.regrill });
@@ -857,7 +864,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy, ignored, paused, rejection, closed, kept };
+  return { valid, legacy, ignored, paused, rejection, sentBack, closed, kept };
 }
 
 // A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
@@ -1685,7 +1692,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused, rejection, closed, kept } = countedReceipts(model, id);
+  const { valid, legacy, ignored, paused, rejection, sentBack, closed, kept } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation' || r.type === 'appointment' || r.type === 'handover');
   const roles = roleProjection(delegations, withOwner(model, task));
   const V = task.version;
@@ -2344,7 +2351,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A task imported past IDEA was refined before its first receipt here, so none shows when that began.
   const inStage = closed ? null : stageSince(valid, stage, task.meta.created_date, imported ? null : firstWork);
   const pause = closed ? null : pauseOf(valid, paused);
-  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(landYesTakenBack && { landYesTakenBack }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, get fastLane() { const value = fastLaneFacts(); Object.defineProperty(result, 'fastLane', { value, writable: true }); return value; }, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(repairOwed && !closed && { repairOwed }), ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(sentBack && !closed && stage === 'REFINING' && { sentBack }), ...(inStage && { stageSince: inStage }), ...(pause && { paused: pause }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(landYes && { landYes }), ...(landYesTakenBack && { landYesTakenBack }), ...(!closed && stage === 'VERIFY' && historyFetch && { historyFetch }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, get fastLane() { const value = fastLaneFacts(); Object.defineProperty(result, 'fastLane', { value, writable: true }); return value; }, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(repairOwed && !closed && { repairOwed }), ...(startedOn && { startedOn }), advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs: directed ? repairs.filter((r) => r.repair) : repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: (r, f) => settled(r, f) || isApplied(r, f) });
   // Its preflight asks for the unmet dependencies too, which the gates name only once READY is met.

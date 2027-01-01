@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, defaultBranch, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, otherCase, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, cleaned, coordinatorFor, creationBranches, defaultBranch, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, LEDGER_COMMIT, lessonPlan, load, newIdea, newReceipt, openTasks, otherCase, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, WORDS, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 import { roleSourceFile } from '../lib/role-sources.mjs';
@@ -500,6 +500,8 @@ export default {
     const title = oneLine(opts.title);
     const cause = oneLine(opts.cause);
     if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge] --as A [--json]');
+    cleaned('--title', opts.title, title);
+    cleaned('--cause', opts.cause, cause);
     const actor = makeActor(opts, call.env);
     const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
     const line = `Cause: ${cause}`;
@@ -591,7 +593,8 @@ export default {
   lesson(opts) {
     // Checked before the scrub, which would mask the address: a typed private address is refused, not written masked.
     if (privateEmails(opts._.join(' ')).size) throw refuse(emailRefusal(opts.task ? 'the task card' : 'the new idea', opts.task ? 'section Implementation Notes' : 'section Description'));
-    const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
+    const typed = opts._.join(' ');
+    const text = cleaned(WORDS, typed, scrub(typed).replace(/\s+/g, ' ').trim());
     if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
     if (opts.task !== undefined && !String(opts.task).trim()) throw refuse('--task is empty, and nothing was written; run hb task lesson <text> --task <id> --as <host>:<name>, or the same without --task to file a new idea');
     const actor = makeActor(opts, call.env);
@@ -642,10 +645,13 @@ export default {
     const [id] = opts._;
     const n = /^[1-9]\d*$/.test(String(opts.question ?? '')) ? Number(opts.question) : null;
     const flat = (v) => scrub(String(v ?? '')).replace(/\s+/g, ' ').trim();
-    const decision = flat(opts.decision);
+    const decision = cleaned('--decision', opts.decision, flat(opts.decision));
     if (!id || !n || !decision) throw new Error('usage: answer <id> --question <n> --decision <text> [--person human:<name> --words "<their words>" --source "<where and when>"] --as <po, owner or coordinator> (with keepQuotes false, --summary "<your account of the decision>" in place of --words)');
     const actor = makeActor(opts, call.env);
     const said = chatWords(opts);
+    const source = said && cleaned('--source', said.source, flat(said.source));
+    const summary = said?.summary === undefined ? '' : cleaned('--summary', said.summary, flat(said.summary));
+    const spoken = said?.words === undefined ? '' : cleaned('--words', said.words, flat(said.words));
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -664,8 +670,8 @@ export default {
       const at = items[n - 1];
       if (at === undefined) throw refuse(`${id} has no question ${n}; Open Questions holds ${items.length}; nothing written`);
       if (!/^- \[ \]/.test(lines[at])) throw refuse(`question ${n} of ${id} is already answered; nothing written`);
-      const words = !said ? '' : said.summary === undefined ? `; ${said.person} said "${flat(said.words)}" (${flat(said.source)})`
-        : `; summary of ${said.person}'s decision: "${flat(said.summary)}" (${flat(said.source)})`;
+      const words = !said ? '' : said.summary === undefined ? `; ${said.person} said "${spoken}" (${source})`
+        : `; summary of ${said.person}'s decision: "${summary}" (${source})`;
       lines[at] = `${lines[at].replace(/^- \[ \]/, '- [x]')} - decision (${actor.id}, ${date}): ${decision}${words}`;
       return { message: `Answer to question ${n} of ${id}`, result: t.version, changes: [[t.file, `${text.slice(0, begin)}${lines.join('\n')}${text.slice(end)}`]] };
     });

@@ -556,12 +556,13 @@ export const groomVersion = (artifacts) => {
 
 // What is left to do about the refinement of a version, where hb deliver starts none: it and the next step both ask here, so
 // they cannot differ (DH-3083). 'again': only a person's command refines it again (refineCommand), as the PO declined the
-// version, a new refinement was asked for after it was made, or its refinement failed. 'settled': a refinement made it, and
+// version, a new refinement was asked for or its owner sent the task back to be refined after it was made, or its
+// refinement failed. 'settled': a refinement made it, and
 // what it still waits for (an open question, an empty field) another paid one would not settle. null: neither.
-// draft: the last draft receipt of the version; declined and regrill: the times in the task's status, where regrill stays
-// set after the refinement it asked for.
-export const refinementLeft = ({ draft, declined, regrill, failed }) => (!draft?.run ? (failed ? 'again' : null)
-  : declined || Date.parse(regrill) > Date.parse(draft.at) ? 'again' : 'settled');
+// draft: the last draft receipt of the version; declined, regrill and sentBack: the times in the task's status, where
+// regrill and sentBack stay set after the refinement they asked for.
+export const refinementLeft = ({ draft, declined, regrill, sentBack, failed }) => (!draft?.run ? (failed ? 'again' : null)
+  : declined || [regrill, sentBack].some((time) => Date.parse(time) > Date.parse(draft.at)) ? 'again' : 'settled');
 export const refineCommand = (id, as) => `hb run hornbook-groom --task ${id} --as ${as}`;
 
 // Whether a recorded groom of the task ended without passing on this version: hb deliver starts no second one (DH-3064).

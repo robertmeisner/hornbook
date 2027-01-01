@@ -6,6 +6,7 @@ import path from 'node:path';
 import { commonDir } from './cache.mjs';
 import { git } from './ledger.mjs';
 import { statePath } from './names.mjs';
+import { laterProgram } from './process-tree.mjs';
 import { workflowConfig } from './remotes.mjs';
 
 // DH-3133: the open lane (src/lane.mjs) in the state folder of `main`, the main checkout, that holds this task at this
@@ -39,7 +40,8 @@ function alive(pid) {
   }
 }
 
-// shortcut: a pid reused after a killed pump reads as a live pump; probe the pump lock socket if that ever misleads.
+// shortcut: on Linux and macOS a pid reused after a killed pump reads as a live pump; probe the pump lock socket if that
+// ever misleads. On Windows the pump's start in the status tells a later program.
 export function pumpLanding(project) {
   try {
     const common = commonDir(project);
@@ -55,6 +57,6 @@ export function pumpLanding(project) {
     if (!status || typeof status !== 'object' || Array.isArray(status)) return 'unknown';
     if (status.endedReason || status.land !== true) return 'deliver';
     if (!Number.isInteger(status.pid) || status.pid <= 0) return 'unknown';
-    return alive(status.pid) ? 'pump' : 'deliver';
+    return alive(status.pid) && !laterProgram(status.pid, status.startedAt) ? 'pump' : 'deliver';
   } catch { return 'unknown'; }
 }

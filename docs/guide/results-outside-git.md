@@ -150,7 +150,7 @@ The command only reads. It ends with exit code 0 when the result is whole and ev
 | `damaged`, or `missing` for the result | The stored copy changed, or this clone has none. | Put the file into the store again, as under [Accepting it](#accepting-it). On another computer see [Limits](#limits). |
 | `unchanged` | The file is there with the content the list names. | Nothing. |
 | `changed` | A file is there with another content. | Find the version the result was made with. Change the hash in the list only when you know that the new content makes the same result. |
-| `missing` for a file | No file is there. | Bring it back from the old place or a backup. |
+| `missing` for a file | No file is there, or only a link that no longer leads to one. | Bring it back from the old place or a backup. |
 | `unknown` | The reason stands beside it: the hash was never recorded, the file cannot be read, or its folder got no `--folder`. | Settle the reason. Until then, do not count on the file. |
 
 The rebuild line repeats what the list says, or says that nobody tried. hb rebuilds nothing and cannot tell whether the text is true. A path that leads out of its folder, also through a link, is refused before any of the files is read.

@@ -66,6 +66,18 @@ test('--folder stays an unknown option of every other form', () => {
 test('a file whose state cannot be known reads unknown with the reason, and the list keeps its bytes', (t) => {
   const unrecorded = (list) => { list.files[1].sha256 = 'unknown'; };
   const replaceLib = (put) => (e) => { fs.rmSync(path.join(e.work, 'lib'), { recursive: true }); put(path.join(e.work, 'lib')); };
+  // A link through the lost folder vendor and back up: its text names the real place, but the system cannot follow it.
+  const moveHelper = (to) => (e) => { fs.mkdirSync(path.dirname(path.join(e.work, to)), { recursive: true }); fs.renameSync(path.join(e.work, 'lib/titles.py'), path.join(e.work, to)); };
+  const linkedFile = (e) => { moveHelper('lib/real.py')(e); link('vendor/v1/../../real.py', path.join(e.work, 'lib/titles.py')); };
+  const linkedFolder = (e) => { moveHelper('real/titles.py')(e); replaceLib((lib) => link('vendor/v1/../../real', lib))(e); };
+  const refuseList = (e) => {
+    fs.rmSync(path.join(e.work, 'lib/titles.py'));
+    const list = fs.readdirSync;
+    t.mock.method(fs, 'readdirSync', (dir, ...rest) => {
+      if (path.basename(String(dir)) === 'lib') throw Object.assign(new Error(`EACCES: permission denied, scandir '${dir}'`), { code: 'EACCES' });
+      return list(dir, ...rest);
+    });
+  };
   const refuseRead = () => {
     const open = fs.openSync;
     t.mock.method(fs, 'openSync', (file, ...rest) => {
@@ -79,6 +91,12 @@ test('a file whose state cannot be known reads unknown with the reason, and the 
     ['never recorded and gone', unrecorded, replaceLib(() => {}), undefined, { helper: 'missing' }],
     ['its folder is a file now', undefined, replaceLib((lib) => fs.writeFileSync(lib, '')), undefined, { helper: 'missing' }],
     ['a folder lies in its place', undefined, replaceLib((lib) => fs.mkdirSync(path.join(lib, 'titles.py'), { recursive: true })), undefined, { helper: 'missing' }],
+    // Not on Windows: a junction gets its target with the .. already worked out, so it never leads through the lost folder.
+    ...(process.platform === 'win32' ? [] : [
+      ['a link through a lost folder and back up', undefined, linkedFile, undefined, { helper: 'missing' }],
+      ['its folder is a link through a lost folder and back up', undefined, linkedFolder, undefined, { helper: 'missing' }],
+    ]),
+    ['not found in a folder that cannot be listed', undefined, refuseList, undefined, { helper: 'unknown (it cannot be read, EACCES)' }],
     ['a link that leads to itself', undefined, replaceLib((lib) => link(lib, lib)), undefined, { helper: 'unknown (it cannot be read, ELOOP)' }],
     ['no right to read it', undefined, refuseRead, undefined, { helper: 'unknown (it cannot be read, EACCES)' }],
     ['no --folder', undefined, () => {}, [], { script: noFolder, helper: noFolder, data: noFolder }],
@@ -109,20 +127,26 @@ test('the rebuild line says that nobody tried, or repeats the text of the list',
   ]) assert.deepEqual(report(example((list) => { list.rebuilt = text; })), { ok: true, lines: lines({ rebuild: `rebuild: ${text}` }) });
 });
 
-test('a folder name may hold combining marks, and both Unicode forms of a folder or file name are one name', () => {
-  const office = 'B\u00fcro', marks = '\u0915\u093e\u092e', helper = 'lib/\u00dcbersicht.py', data = 'gr\u00f6\u00dfe/takes.csv';
-  const e = example((list) => {
-    const [script, second, third] = list.files;
-    script.folder = office;
-    Object.assign(second, { folder: office.normalize('NFD'), path: helper });
-    Object.assign(third, { folder: marks, path: data.normalize('NFD') });
-  });
-  fs.renameSync(path.join(e.work, 'lib/titles.py'), path.join(e.work, helper.normalize('NFD')));
-  fs.renameSync(path.join(e.work, 'data'), path.join(e.work, path.dirname(data)));
-  assert.deepEqual(report(e, [`${office.normalize('NFD')}=${e.work}`, `${marks}=${e.work}`]), {
-    ok: true,
-    lines: [lines()[0], `script ${office}/scripts/cut.py: unchanged`, `helper ${office}/${helper}: unchanged`, `data file ${marks}/${data.normalize('NFD')}: unchanged`, NOBODY],
-  });
+test('a folder name may hold combining marks, and all Unicode forms of a folder or file name are one name', () => {
+  const office = 'B\u00fcro', marks = '\u0915\u093e\u092e', helper = 'lib/\u00c5\u00dcbersicht.py', data = 'gr\u00f6\u00dfe/takes.csv';
+  for (const [form, stored] of [
+    ['decomposed', helper.normalize('NFD')],
+    ['the Angstrom sign', 'lib/\u212b\u00dcbersicht.py'],
+    ['composed and decomposed mixed', 'lib/A\u030a\u00dcbersicht.py'],
+  ]) {
+    const e = example((list) => {
+      const [script, second, third] = list.files;
+      script.folder = office;
+      Object.assign(second, { folder: office.normalize('NFD'), path: helper });
+      Object.assign(third, { folder: marks, path: data.normalize('NFD') });
+    });
+    fs.renameSync(path.join(e.work, 'lib/titles.py'), path.join(e.work, stored));
+    fs.renameSync(path.join(e.work, 'data'), path.join(e.work, path.dirname(data)));
+    assert.deepEqual(report(e, [`${office.normalize('NFD')}=${e.work}`, `${marks}=${e.work}`]), {
+      ok: true,
+      lines: [lines()[0], `script ${office}/scripts/cut.py: unchanged`, `helper ${office}/${helper}: unchanged`, `data file ${marks}/${data.normalize('NFD')}: unchanged`, NOBODY],
+    }, form);
+  }
 });
 
 test('a path, list or --folder that is refused names its entry, before any declared file is read', (t) => {

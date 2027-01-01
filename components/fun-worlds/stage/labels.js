@@ -123,7 +123,7 @@ export class Labels {
     for (const l of live) {
       if (!l.on || l.glides || !l.item.side) continue;
       const taken = [...walls, ...live.filter((o) => o.on && o !== l).map((o) => this.#rect(o))],
-        box = wishedPlace({ ...l.item, w: l.w, h: l.h }, { taken, things, frame });
+        box = wishedPlace({ ...l.item, w: l.w, h: l.h, box: this.#rect(l) }, { taken, things, frame });
       if (!box || Math.hypot(box[0] - l.x, box[1] - l.y) < LEAD * 2) continue;
       l.dx = box[0] - l.item.x; l.dy = box[1] - l.item.y; l.glides = true; return;
     }

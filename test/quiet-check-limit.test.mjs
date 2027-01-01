@@ -141,12 +141,13 @@ describe('in a build', { concurrency: 4 }, () => {
   });
 
   // The list of processes is what can fail or hang, so a stand-in takes the place of the program that gives it.
-  for (const [how, code, said] of [
+  // Only the one that never answers gets a short limit: a slow start of the other would read as no answer.
+  for (const [how, code, said, limit] of [
     ['fails', 'process.exit(3)', /exit 3/],
-    ['does not answer', 'setTimeout(() => {}, 60000)', /no answer within 0\.5 s/],
+    ['does not answer', 'setTimeout(() => {}, 60000)', /no answer within 0\.5 s/, { HB_TEST_QUIET_LIMIT_MS: '500' }],
   ]) {
     test(`a process list that ${how} keeps no check from being ended, and the picture says so in one line`, async () => {
-      const g = await gateRun('hang', { seconds: 60, quiet: SILENT }, { HB_TEST_QUIET_LIST: JSON.stringify([process.execPath, '-e', code]), HB_TEST_QUIET_LIMIT_MS: '500' });
+      const g = await gateRun('hang', { seconds: 60, quiet: SILENT }, { HB_TEST_QUIET_LIST: JSON.stringify([process.execPath, '-e', code]), ...limit });
       assert.equal(g.entry.reason, STOOD, `${JSON.stringify(g.entry)}\n${g.text}`);
       const picture = fs.readFileSync(g.entry.quiet.picture, 'utf8'), lines = picture.split('\n').filter((l) => /^processes: not read/.test(l));
       assert.equal(lines.length, 1, picture);

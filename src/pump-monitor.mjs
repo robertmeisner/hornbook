@@ -664,7 +664,9 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const holder = await io.probe(project);
   const read = io.readInFlight(project);
   const flight = { runs: read.runs };
-  if ('runs' in read.unavailable && read.unavailable.runs !== 'not read') {
+  // A fresh Git project has no pump and no engine to ask. A failed home, even the first one, still counts.
+  const unconfigured = !status && !holder && !read.unread && read.unavailable.runs === 'Archon runs: no active harness in this project';
+  if (!unconfigured && 'runs' in read.unavailable && read.unavailable.runs !== 'not read') {
     if (read.answered || read.runs?.length) flight.warning = '; some Archon homes could not be read';
     else { flight.runs = null; flight.warning = inBrief ? '. See the runs section' : '. Check hb brief'; }
   }

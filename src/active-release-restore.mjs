@@ -11,9 +11,6 @@ import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
 import { git } from './util.mjs';
 
-// A partial clone would otherwise ask its remote for each file it lacks.
-const offline = () => ({ ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
-
 // The release folder as active.json records it; an altered release.json can be no JSON at all.
 const recorded = (project, active) => { try { return readRelease(project, active.release).release?.content === active.content; } catch { return false; } };
 
@@ -28,7 +25,7 @@ export function restoreActiveRelease(project, active) {
   const refs = [...new Set(branches.flatMap((branch) => [route.ref(branch), `refs/remotes/${route.alias}/${branch}`]))];
   const reasons = [];
   for (const ref of refs.length ? refs : [null]) {
-    const copy = restoreRelease(project, active.release, () => ref, { env: offline() });
+    const copy = restoreRelease(project, active.release, () => ref);
     // Read in any case: another command may have put the folder back meanwhile.
     if (recorded(project, active)) return { restored: true };
     if (copy.dir) fs.rmSync(copy.dir, { recursive: true, force: true });

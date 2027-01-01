@@ -77,6 +77,9 @@ const inFlight = (runs = []) => ({ runs, lane: [], unavailable: {} });
 
 test('classifier: one state each, the first that applies, from the status file, the lock holder and the runs', () => {
   const holder = { pid: 4242 };
+  // DH-3197: a pump that waits to hand over after an update, as src/pump-handoff.mjs writes it.
+  const unmet = 'release hornbook-0.0.2 on origin/main is not yet in this checkout, which is at hornbook-0.0.1';
+  const deadline = '2026-12-06T12:49:00.000Z';
   const cases = [
     ['a fresh-cycle holder with only a paused run listed', pumpStatus(), holder, { runs: [run('paused')] }, 'idle'],
     ['quota-held', pumpStatus({ held: [HOLD] }), holder, { runs: [] }, 'quota-held'],
@@ -85,8 +88,12 @@ test('classifier: one state each, the first that applies, from the status file, 
     ['a held route beside a running run', pumpStatus({ held: [HOLD] }), holder, { runs: [run('running')] }, 'working'],
     ['a pump gone with no holder, last phase sleeping', pumpStatus(), null, { runs: [] }, 'stopped'],
     ['a holder with no status file', null, holder, { runs: [] }, 'unavailable'],
+    ...[1, 11].map((n) => [`a hand-over waiting ${n} min after the last cycle`, pumpStatus({ phase: 'handoff-waiting', phaseAt: ago(n * MIN), lastCycleAt: ago(n * MIN), unmet, deadline }), holder, { runs: [] }, 'idle', `waiting until ${deadline} to hand over to the new version: ${unmet}`]),
   ];
-  for (const [name, status, h, flight, state] of cases) assert.equal(classifyPump(status, h, flight, LIMITS, T0).state, state, name);
+  for (const [name, status, h, flight, state, reason] of cases) {
+    const c = classifyPump(status, h, flight, LIMITS, T0);
+    assert.deepEqual([c.state, c.reason], [state, reason ?? c.reason], name);
+  }
   const held = classifyPump(pumpStatus({ held: [HOLD] }), holder, { runs: [] }, LIMITS, T0);
   assert.match(held.reason, /claude\/claude-opus/);
   assert.match(held.reason, /2026-12-06T18:00:00\.000Z/);

@@ -4,11 +4,13 @@
 // never writes the status file. The pump runs with fake io, lock, drift, clock, sleep, spawn and lock probe; the status
 // file is the real one, written by the fixture as a successor (or the predecessor) would.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { continuousPump } from '../src/pump-continuous.mjs';
+import { printedArg } from '../src/project.mjs';
 import { git } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -153,3 +155,37 @@ for (const [name, each, pattern] of [
     if (name.includes('2 minutes')) assert.equal(f.t, 2 * 60000);
   });
 }
+
+// DH-3195: real processes, as hb pump --detach starts them: the pump and its successor write to one file. The script is
+// both of them, since a pump starts its successor with its own script; the successor says why it cannot go on and exits.
+test('a limited pump tells in the same log that its successor ended, after the reason the successor gave', async () => {
+  const dir = repo();
+  const script = path.join(dir, 'pump.mjs'), log = path.join(dir, 'pump.log');
+  const url = (file) => JSON.stringify(new URL(file, import.meta.url).href);
+  fs.writeFileSync(script, `
+import * as handoff from ${url('../src/pump-handoff.mjs')};
+import { observePump } from ${url('../src/pump-status.mjs')};
+if (process.argv[2] === 'pump') {
+  console.log('the successor cannot go on');
+  process.exit(3);
+}
+let drifts = 0;
+await (handoff.limitedPump ?? observePump)(${JSON.stringify(dir)}, ${JSON.stringify(ACTOR)}, {
+  cycles: 3, builds: 1, grooms: 0, env: {}, io: { runs() { throw new Error('nothing to do here'); } }, sleep: async () => {},
+  drift: () => ({ release: drifts++ ? 'r2' : 'r1', fingerprint: 'x' }),
+  handoff: { readActive: () => ({ release: 'r2' }), pending: () => null, own: () => false, me: () => ({ fingerprint: 'x' }), sleep: () => new Promise((r) => setTimeout(r, 20)) },
+});
+`);
+  const fd = fs.openSync(log, 'a');
+  try {
+    const old = spawn(process.execPath, [script], { cwd: dir, stdio: ['ignore', fd, fd], windowsHide: true });
+    await new Promise((resolve, reject) => { old.once('close', resolve); old.once('error', reject); });
+  } finally { fs.closeSync(fd); }
+  const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+  const asks = lines.filter((l) => l.includes('NEEDS COORDINATOR:'));
+  assert.equal(asks.length, 1, lines.join('\n'));
+  assert.match(asks[0], /exited \(exit code 3\) before it took over/);
+  assert.ok(asks[0].endsWith(`hb pump --as ${ACTOR} --builds 1 --grooms 0 --cycles 2 --project ${printedArg(dir)} --detach`), asks[0]);
+  const reason = lines.indexOf('the successor cannot go on');
+  assert.ok(reason >= 0 && reason < lines.indexOf(asks[0]), lines.join('\n'));
+});

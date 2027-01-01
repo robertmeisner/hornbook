@@ -16,6 +16,7 @@ import { fixtures, importCommits, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { projectArg } from './project-arg.mjs';
 import { noHbPath } from './path-tools.mjs';
+import { writeRelease } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -187,7 +188,7 @@ test('the start check reads both ways of writing an option of a backlog command'
 
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
 function releasedProject(builder, activatedBy, { project, remote } = fixtures.ready()) {
-  fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });
+  writeRelease(path.join(project, '.harness/releases/fx-1.0.0'), {}, { agents: ['claude'], skills: {}, components: {}, tools: {}, archon: { provider: 'claude' } });
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', ...(builder && { builder }), ...(activatedBy && { activatedBy }) }));
   const files = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'fx-1.0.0', files, preexisting: {}, reused: {} }));
@@ -627,6 +628,7 @@ function longLivedBranch(builder) {
   const old = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-b', 'develop');
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-2.0.0', builder }));
+  writeRelease(path.join(project, '.harness/releases/fx-2.0.0'));
   git('commit', '-qam', 'release fx-2.0.0 on develop');
   const wt = path.join(tmp('wt'), 'w');
   git('worktree', 'add', '-q', '-b', 'topic', wt, old);

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
+import { noHarnessProject, NO_HARNESS_LINE } from '../components/backlog/lib/no-harness.mjs';
 import { hbId, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, orientation, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { builderRoot, startEnv } from '../src/identity.mjs';

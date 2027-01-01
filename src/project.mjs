@@ -941,8 +941,9 @@ export function surfaceDrift(project, ledger = readLedger(project), only = () =>
   for (const [rel, hash] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
     if (!only(rel)) continue;
     const file = path.join(project, rel);
-    if (!exists(file)) problems.push({ rel, kind: 'missing' });
-    else if (hashFile(file) !== hash) problems.push({ rel, kind: 'modified' });
+    let now = null;
+    try { now = hashFile(file); } catch (e) { if (exists(file)) throw e; }
+    if (now !== hash) problems.push({ rel, kind: now === null ? 'missing' : 'modified' });
   }
   for (const rel of surfaceFiles(project, ledger, only)) {
     if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push({ rel, kind: 'unowned' });

@@ -13,6 +13,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi } from './ui-page-helpers.mjs';
+import { flowCatalogue } from '../src/metrics-flow.mjs';
 import { statePath } from '../src/names.mjs';
 import { METRICS_VIEW, overviewHeadline, overviewTrend, readMetrics } from '../src/ui-metrics.mjs';
 
@@ -318,6 +319,11 @@ test('a long table shows five rows, whole-cohort first, says how many it holds a
     assert.match(opus, /showing 5 of 2000/);
     assert.match(opus, /<a href="\/p\/shop\/metrics\?cohort=[^"]+&amp;group=Cost">/);
   });
+});
+
+test('no explanation of a flow measure, shown on pointing at its name, holds a command\'s word for a stage', () => {
+  const held = Object.entries(flowCatalogue).filter(([, m]) => /\b(?:READY|VERIFY|ACCEPTANCE|REFINING|IMPLEMENTING|DONE)\b/.test(m.definition)).map(([id]) => id);
+  assert.deepEqual(held, []);
 });
 
 test('the whole-table link keeps the period and shows every row of that one table and no other cohort table', async (t) => {

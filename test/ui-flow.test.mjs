@@ -1,6 +1,7 @@
 // DH-1424: the lane chart of a run's steps (src/ui-flow.mjs), rendered in-process from step models shaped as buildGraph
 // returns them. No server, console or browser.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { escapeHtml as esc } from '../src/ui-components.mjs';
 import { CHAR_WIDTH, FLOW_STYLE, renderFlow, renderPlan, renderStepCard, renderTimeBlock } from '../src/ui-flow.mjs';
@@ -461,6 +462,19 @@ test('plan order', () => {
       }
     }
   }
+});
+
+test('plan words: no shipped description of a workflow or a step holds a command\'s word for a stage', () => {
+  const held = [];
+  for (const name of fs.readdirSync(new URL('../components/workflows/', import.meta.url)).filter((n) => n.startsWith('hornbook-'))) {
+    const plan = shippedPlan(name);
+    assert.ok(plan.about, `${name} has a description`);
+    for (const { id = name, about } of [{ about: plan.about }, ...plan.nodes]) {
+      const word = about?.match(/\b(?:READY|VERIFY|ACCEPTANCE|REFINING|IMPLEMENTING|DONE)\b/)?.[0];
+      if (word) held.push(`${name}, ${id}: ${word}`);
+    }
+  }
+  assert.deepEqual(held, [], 'the workflow pages show these texts');
 });
 
 test('plan cycles', () => {

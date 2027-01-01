@@ -109,17 +109,18 @@ export class Shelves {
       const at = M.makeTranslation(x, d.y + dy - d.thick * 0.5, d.z1 + 0.012);
       this.kit.letters.set(name, text, at, { size, colour: this.sign, width: wide });
     };
-    const plate = (name, part) => plateOf(name, counts[part], 0).brief;
-    say('idea', plate('Ideas', 'idea'), bowl.x, top);
-    say('refine', plate('Refining', 'refine'), mids.refine, top);
-    say('ready', plate('Ready', 'ready'), (bins.ready.x0 + bins.ready.x1) / 2, top);
-    say('refiners', own && `${counts.agents.refine} refining`, own && (own.x0 + own.x1) / 2, own);
+    const { names } = counts,
+      plate = (part) => plateOf(names[part], counts[part], 0).brief;
+    say('idea', plate('idea'), bowl.x, top);
+    say('refine', plate('refine'), mids.refine, top);
+    say('ready', plate('ready'), (bins.ready.x0 + bins.ready.x1) / 2, top);
+    say('refiners', own && `${counts.agents.refine} ${counts.agents.refine === 1 ? 'agent' : 'agents'}`, own && (own.x0 + own.x1) / 2, own);
     const long = (text) => text.length * 0.52 * size,
       room = (part) => parts[part].wide * (shelves.length > 1 ? 1 : 1.12);
     for (const [part, name] of [
       ['after', counts.merging ? 'Merging' : tall ? 'After' : 'After review'],
-      ['build', 'Building'],
-      ['review', 'Review'],
+      ['build', names.build],
+      ['review', names.review],
     ]) {
       const { x, known } = parts[part],
         wide = room(part),

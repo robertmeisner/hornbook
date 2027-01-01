@@ -335,3 +335,12 @@ test('the words of the landing are gone while the drum is out of sight', () => b
   assert.equal(look(at, 30), false, shape); assert.equal(look(live.at('agent:a13'), 5), true, shape); stage.end();
 }));
 test('with more open tasks than it draws a sign says how many are not drawn, and with fewer there is none', () => saysWhatItLeavesOut(world, { most: 1200 }));
+// DH-3182: the world writes its plates itself, so they are read off the drawn shelves.
+test('the plates of the shelves say the names of the stations they are told', () => both((tall, where) => {
+  for (const name of ['quiet', 'busy']) {
+    const stage = new Stage({ tall, sample: moments[name] }), { signs } = stage;
+    for (const [part, word] of [['idea', 'Idea'], ['refine', 'Refinement'], ['ready', 'Ready'], ['build', 'Build'], ['review', 'Review']]) assert.match(signs.get(part), new RegExp(`^${word} \\d`), `${name} ${where}: ${part}`);
+    assert.deepEqual([...signs.values()].filter((text) => /\b(ideas|refining|building)\b/i.test(text)), [], `${name} ${where}: no plate has another word for a station`);
+    stage.end();
+  }
+}));

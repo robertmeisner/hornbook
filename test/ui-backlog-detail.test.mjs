@@ -66,7 +66,7 @@ test('the Tasks detail pane beside the board', async (t) => {
       const pane = paneOf(body);
       assert.ok(pane, `${name}: the page holds a pane`);
       assert.match(body, /<div class="tasks-view on-board"><div class="board-col">[\s\S]*?<div class="stage-board[^"]*">[\s\S]*?<\/div><\/div>\n<article class="task-pane">/, `${name}: beside the board, in one on-board tasks view`);
-      assert.match(pane, /<span class="stage-chip" data-stage="IMPLEMENTING">IMPLEMENTING<\/span>/, `${name}: the pane names the stage in a chip`);
+      assert.match(pane, /<span class="stage-chip" data-stage="IMPLEMENTING"><span class="stage-name" title="IMPLEMENTING">Build<span class="sr-only"> \(IMPLEMENTING\)<\/span><\/span><\/span>/, `${name}: the pane names the stage in a chip`);
       assert.ok(pane.includes('Pane-Description-Marker') && pane.includes('<code>pane-code-marker</code>'), `${name}: the description renders its Markdown`);
       assert.match(pane, /<ul class="criteria"><li class="">&#9744; First-Criterion-Marker<\/li><li class="">&#9744; Open-Criterion-Marker<\/li><\/ul>/, `${name}: each criterion shows its open mark`);
       assert.ok(pane.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && !pane.includes('<script>alert'), `${name}: a description holding <script> shows as escaped text`);
@@ -147,10 +147,10 @@ test('Workflow runs case: a passed run in the History is listed once, beside the
 });
 
 test('children case: a parent lists its children as links with their stages and says its stage follows them', async () => {
-  const children = [{ id: 'DH-1701', stage: 'REVIEW' }, { id: 'DH-1702', stage: 'VERIFY' }];
+  const children = [{ id: 'DH-1701', stage: 'REVIEW', name: 'Review' }, { id: 'DH-1702', stage: 'VERIFY', name: 'Waiting to land' }];
   const pane = await paneFor({ id: 'DH-1640', meta: { title: 'Parent' }, sections: { description: 'D' }, derived: { stage: 'REVIEW', children } });
   for (const c of children) {
-    assert.ok(pane.includes(`<a href="/p/shop/tasks?task=${c.id}">${c.id}</a> <span class="stage-chip" data-stage="${c.stage}">${c.stage}</span>`), `${c.id} is a link with its stage`);
+    assert.ok(pane.includes(`<a href="/p/shop/tasks?task=${c.id}">${c.id}</a> <span class="stage-chip" data-stage="${c.stage}"><span class="stage-name" title="${c.stage}">${c.name}<span class="sr-only"> (${c.stage})</span></span></span>`), `${c.id} is a link with its stage`);
   }
   assert.equal(pane.match(/stage follows its children/g)?.length, 1, 'one line says the parent\'s stage follows its children');
 });

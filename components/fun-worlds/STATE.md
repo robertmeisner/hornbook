@@ -32,11 +32,11 @@ The ten stations, in their order:
 
 | Station | Its usual name | What happens there |
 | --- | --- | --- |
-| `idea` | Ideas | Written down, not yet refined |
-| `refine` | Refining | An agent writes the task out, others question it |
+| `idea` | Idea | Written down, not yet refined |
+| `refine` | Refinement | An agent writes the task out, others question it |
 | `ready` | Ready | Approved, waits for an agent |
-| `build` | Building | An agent works on it |
-| `review` | Review | Another agent looks at the work; a repair goes back to Building |
+| `build` | Build | An agent works on it |
+| `review` | Review | Another agent looks at the work; a repair goes back to Build |
 | `waiting` | Waiting to land | Finished, waits for the next landing |
 | `landing` | Landing | Put together with other tasks and checked as a whole |
 | `accept` | To accept | Part of the project, waits for a last yes |
@@ -140,7 +140,7 @@ Each thing that waits has an alarm of its own.
 | `task` | text, or null | The number of its task. A few agents have none |
 | `title` | text | The title of the task, or what the agent does |
 | `workflow` | `task`, `groom`, `conflict`, `recheck`, `selftest` | It works on a task, writes one out, merges work that collided, looks a second time, or tests the tools themselves |
-| `kind` | `draft`, `question`, `settle`, `build`, `review`, `repair`, `check`, `merge` | What it does right now. The first three belong to Refining |
+| `kind` | `draft`, `question`, `settle`, `build`, `review`, `repair`, `check`, `merge` | What it does right now. The first three belong to Refinement |
 | `station` | station | Where its task stands. An agent without a task stands at `version` |
 | `steps` | list of text | All steps of its work, in order |
 | `step` | number, or null | Which of them it is at, counted from 0 |

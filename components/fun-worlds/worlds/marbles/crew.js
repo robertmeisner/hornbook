@@ -131,6 +131,7 @@ export function countsOf(state) {
     after = state.agents.filter((a) => a.station !== 'refine' && partOf(a) === 'after');
   return {
     ...Object.fromEntries(['idea', 'refine', 'ready', 'build', 'review'].map((key) => [key, count(key)])),
+    names: Object.fromEntries(state.stations.map((s) => [s.key, s.name])),
     after: new Set(after.map((a) => a.task ?? a.id)).size,
     merging: after.every((a) => a.kind === 'merge'),
     agents: crowdOf(state.agents),

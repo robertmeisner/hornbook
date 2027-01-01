@@ -97,7 +97,7 @@ test('a thing chosen in the world opens its card, which leads to its page and to
   assert.match(card(s.html()), /data-choose="task:DH-2"/);
   assert.equal(s.last('choose').id, 'agent:b', 'and stays marked in the world');
   for (const [id, words, href] of [['task:DH-1', /DH-1 .*being built/, '/p/shop/task/DH-1'], ['task:DH-92', /Shorter checkout Done/, '/p/shop/task/DH-92'], ['landing', /3 of 10 passed/, '/p/shop/workflows/landing/lane-1'], ['station:accept', /To accept .*1 task/, '/p/shop/tasks?layout=board#stage-ACCEPTANCE'],
-    ['stops:build', /Building .*Stopped agent on DH-2/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['project:mill', /Mill .*Another project/, '/p/mill/live?world=reef'], ['way:ready>build', /Ready to Building/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['version:rel-1', /rel-1 .*In use/, '/p/shop/setup']]) {
+    ['stops:build', /Build .*Stopped agent on DH-2/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['project:mill', /Mill .*Another project/, '/p/mill/live?world=reef'], ['way:ready>build', /Ready to Build/, '/p/shop/tasks?layout=board#stage-IMPLEMENTING'], ['version:rel-1', /rel-1 .*In use/, '/p/shop/setup']]) {
     await s.out({ type: 'choose', hit: now({ id }) });
     assert.match(text(card(s.html())), words, id);
     assert.ok(card(s.html()).includes(`href="${href}"`), `${id}: ${card(s.html())}`);
@@ -247,7 +247,7 @@ test('DH-2949: the page of all projects lies over a world that is told them all,
   assert.deepEqual([s.last('state').state.project, s.last('state').state.others], [{ key: '', name: 'All projects', release: 'rel-1', needsYou: 0 }, []]);
   assert.deepEqual(s.last('work').items.map((t) => t.id), ['shop:DH-90', 'shop:DH-91', 'shop:DH-92', 'mill:DH-93']);
   for (const [id, words, href] of [['task:mill:DH-1', /mill:DH-1 .*being built/, '/p/mill/task/DH-1'], ['task:shop:DH-1', /shop:DH-1 /, '/p/shop/task/DH-1'], ['task:mill:DH-93', /Faster sails Done/, '/p/mill/task/DH-93'], ['agent:mill:a', /Agent on mill:DH-1/, '/p/mill/workflows/run/a'],
-    ['landing', /1 other landing is under way/, '/p/mill/workflows/landing/lane-9'], ['station:build', /Building .*4 tasks/, '/live?world=plain#part-projects'], ['station:version', /Versions .*rel-1/, '/live?world=plain'], ['version:rel-1', /In use: Shop, Mill/, '/live?world=plain']]) {
+    ['landing', /1 other landing is under way/, '/p/mill/workflows/landing/lane-9'], ['station:build', /Build .*4 tasks/, '/live?world=plain#part-projects'], ['station:version', /Versions .*rel-1/, '/live?world=plain'], ['version:rel-1', /In use: Shop, Mill/, '/live?world=plain']]) {
     await s.out({ type: 'choose', hit: now({ id }) });
     assert.match(text(card(s.html())), words, id);
     assert.ok(card(s.html()).includes(`href="${href}"`), `${id}: ${card(s.html())}`);

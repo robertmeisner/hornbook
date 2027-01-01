@@ -186,7 +186,7 @@ test('counting: an approval, a rejection and an acceptance on a summary count in
   const now = new Date().toISOString();
   const rows = history(p, 'DH-1');
   assert.match(settledLine(rows, now), /accepted/i);
-  assert.match(historyCard(rows, now), /Owner decision: reject, back to VERIFY/);
+  assert.match(historyCard(rows, now), /Owner decision: reject, back to Waiting to land/);
   assert.match(historyCard(rows, now), /Owner decision: accept/);
   assert.match(historyCard(history(p, 'DH-2'), now), /PO decision: approve/);
 

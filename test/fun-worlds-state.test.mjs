@@ -6,6 +6,7 @@ import { finishedWork } from '../components/fun-worlds/stage/finished.js';
 import { attention, escape } from '../src/ui-assets/fun/draw.mjs';
 import { sentence, stations } from '../src/ui-assets/fun/now.mjs';
 import { stateAt } from '../src/ui-assets/fun/past.mjs';
+import { moments } from '../components/fun-worlds/sample.js';
 import { wrongScene } from './fun-worlds-form.mjs';
 
 const missing = (e) => { if (e.code === 'ERR_MODULE_NOT_FOUND') return {}; throw e; };
@@ -45,7 +46,7 @@ test('a quiet hour, a busy one and an hour of the past have the form of the hand
     assert.equal(state.sentence, sentence(one), name);
     const page = Object.fromEntries(stations(answer.projects[0]).map((s) => [s.name, s.tasks.length]));
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map((k) => page[k]), name);
-    assert.equal(count(state, 'build') + count(state, 'review'), page.Build, `${name}: Building and Review are the page's Build`);
+    assert.equal(count(state, 'build') + count(state, 'review'), page['Build and review'], `${name}: Build and Review are the page's Build and review`);
     const list = attention(one, { at: more ? state.time : null });
     assert.deepEqual(state.alarms.filter((a) => !list.includes(`<b>${escape(a.words)}</b>`)), [], `${name}: every alarm stands on the page`);
     assert.equal(state.agents.some((a) => a.stopped), name !== 'quiet', `${name}: an agent that stands still is told as one`);
@@ -178,7 +179,7 @@ test('DH-2949: all projects are one picture with the sums of the plain page, and
     assert.deepEqual([state.project.key, state.project.name, state.others], ['', 'All projects', []], name);
     assert.equal(state.sentence, sentence({ projects: answer.projects }), name);
     assert.deepEqual(['idea', 'refine', 'ready', 'waiting', 'landing', 'accept'].map((k) => count(state, k)), ['Idea', 'Refinement', 'Ready', 'Waiting to land', 'Landing', 'To accept'].map(sum), name);
-    assert.equal(count(state, 'build') + count(state, 'review'), sum('Build'), name);
+    assert.equal(count(state, 'build') + count(state, 'review'), sum('Build and review'), name);
     assert.equal(new Set(state.tasks.map((t) => t.id)).size, state.tasks.length, `${name}: no two tasks are one`);
     assert.equal(state.agents.length, answer.projects.reduce((n, p) => n + p.runs.length, 0), name);
   }
@@ -188,7 +189,7 @@ test('DH-2949: all projects are one picture with the sums of the plain page, and
   assert.deepEqual(flows.map((f) => [f.id, f.count]), facts(now(busy)).flows.map((f) => [f.id, 2 * f.count]), 'both histories went the same ways');
   assert.deepEqual([state.project.release, all(three({ release: 'rel-2' })).state.project.release], ['rel-1', null], 'one version only where all use it');
   assert.deepEqual(state.alarms.map((a) => a.target), ['landing', 'agent:shop:b', 'needs']);
-  const { alarms } = all(three({}, { waits: [{ task: 'DH-3', what: 'Approve READY', action: 'Approve' }] })).state;
+  const { alarms } = all(three({}, { waits: [{ task: 'DH-3', what: 'Approve as Ready', action: 'Approve' }] })).state;
   assert.deepEqual(alarms.slice(2).map((a) => [a.task, a.title, a.action]), [['shop:DH-2', 'The task DH-2', 'Look at'], ['yard:DH-3', 'The task DH-3', 'Approve']], 'each begins with its project');
 });
 
@@ -259,4 +260,12 @@ test('two checkouts of one backlog give a world the numbers of one alone, also w
   const moments = (checkouts) => worldMoments(told(checkouts), told(checkouts, { change, at })).map((m) => [m.kind, m.target.split(':').at(-1), m.words, m.station, m.tasks]).sort();
   assert.deepEqual(moments([all]).map(([kind]) => kind), ['agent-end', 'done', 'landed', 'move', 'move'], 'and there is something to tell');
   for (const [what, checkouts] of Object.entries(SHARED)) assert.deepEqual(moments(checkouts), moments([all]), what);
+});
+
+// DH-3182: a world shows building and review apart, each under the name of the board. The sample of somebody who builds a
+// world is not made by hb, so it is held to the same names.
+test('a world calls its stations what the board calls its columns, and the sample of a world does the same', () => {
+  const names = ({ stations: list }) => list.map((s) => s.name), { state } = facts(now(busy));
+  assert.deepEqual(names(state), ['Idea', 'Refinement', 'Ready', 'Build', 'Review', 'Waiting to land', 'Landing', 'To accept', 'Done', 'Versions']);
+  for (const [name, sample] of Object.entries(moments)) assert.deepEqual(names(sample.state), names(state), `the sample ${name}`);
 });

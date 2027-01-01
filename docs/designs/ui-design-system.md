@@ -145,7 +145,8 @@ A new colour token that carries text joins these pairs in the test.
   about 1.25 for titles.
 - **Weights**: three, as tokens: `--weight-text` 400 (text), `--weight-strong` 600 (labels, badges, task ids, tabs,
   panel headings) and `--weight-title` 700 (page titles, the brand, large figures). A view uses no other weight.
-- Uppercase is kept for short labels (stage names, side headings) with added letter spacing.
+- Uppercase is kept for short labels (side headings) with added letter spacing. A stage's name is written as the
+  table in `src/ui-assets/fun/stage-names.mjs` gives it, so it reads the same in every view (DH-3182).
 - A view's style sets no raw px font size: it takes a `--text-*` token. `test/ui-shared-parts.test.mjs` counts the raw
   sizes in each `src/ui-*.mjs` file and fails when a file holds more than its allowance: the larger of its entry in the
   ceiling map and its count at the merge base of HEAD with `origin/<integration branch>`, so only sizes the change itself

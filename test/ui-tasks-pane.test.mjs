@@ -51,7 +51,7 @@ test('header: the id and title as an h2, stage and condition chips, one facts ro
   const html = pane(showOf());
   assert.match(html, /^<header class="pane-head"><h2 class="pane-title" title="DH-5 Pane title">DH-5 Pane title<\/h2>/, 'the pane opens with the id and title as an h2');
   assert.ok(!html.includes('<h1>'), 'no h1 in the pane');
-  assert.ok(html.includes('<span class="stage-chip" data-stage="IMPLEMENTING">IMPLEMENTING</span>'), 'a stage chip');
+  assert.ok(html.includes('<span class="stage-chip" data-stage="IMPLEMENTING"><span class="stage-name" title="IMPLEMENTING">Build<span class="sr-only"> (IMPLEMENTING)</span></span></span>'), 'a stage chip');
   assert.ok(html.includes('<span class="cond-chip">blocked</span>'), 'a condition chip');
   const facts = html.match(/<ul class="pane-facts">[\s\S]*?<\/ul>/g) ?? [];
   assert.equal(facts.length, 1, 'one facts row');

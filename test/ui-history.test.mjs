@@ -36,8 +36,8 @@ const [timeline, raw = ''] = html.split('<details');
 const entries = [...timeline.matchAll(/<li class="tl-entry[^"]*">([\s\S]*?)<\/li>/g)].map((m) => m[0]);
 
 test('criterion 1: stage groups follow the receipts in order, a rejection leading back to IMPLEMENTING', () => {
-  const headings = [...timeline.matchAll(/<h3 class="tl-heading">([A-Z]+)<\/h3>/g)].map((m) => m[1]);
-  assert.deepEqual(headings, ['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'IMPLEMENTING', 'DONE']);
+  const headings = [...timeline.matchAll(/<h3 class="tl-heading"><span class="stage-name" title="([A-Z]+)">([^<]*)<span class="sr-only"> \(\1\)<\/span><\/span><\/h3>/g)].map((m) => m[2]);
+  assert.deepEqual(headings, ['Refinement', 'Ready', 'Build', 'Review', 'Waiting to land', 'To accept', 'Build', 'Done']);
 });
 
 test('criterion 2: decisions and a pause are marked entries naming their outcome', () => {
@@ -105,8 +105,8 @@ test('DH-2879 verdicts: a review run says approved, asked for changes or recorde
 });
 
 test('DH-2879 reasons: a rejection, a return and a pause say why; one without a reason guesses none', () => {
-  const rejection = one({ ...row('owner-decision', 'human:robert', 'reject'), reason: 'The labels are <b>too</b> small', returnTo: 'REVIEW' });
-  assert.match(rejection.text, /^Owner decision: reject, back to REVIEW human:robert .* ago The labels are &lt;b&gt;too&lt;\/b&gt; small$/);
+  const rejection = one({ ...row('owner-decision', 'human:robert', 'reject'), reason: 'The labels are <b>too</b> small', returnTo: 'VERIFY' });
+  assert.match(rejection.text, /^Owner decision: reject, back to Waiting to land human:robert .* ago The labels are &lt;b&gt;too&lt;\/b&gt; small$/);
   assert.match(one({ ...row('scope-change', 'human:robert'), reason: 'Two sizes instead of one' }).text, /^Returned: scope change .*Two sizes instead of one$/);
   assert.match(one({ ...row('release', 'codex:w1'), reason: 'Another session goes on', finished: false }).text, /^Returned: claim released .*Another session goes on$/);
   assert.match(one({ ...row('checkpoint', 'human:robert'), reason: 'The shop is closed' }).text, /^Paused human:robert .*The shop is closed$/);

@@ -1,7 +1,8 @@
 // The History card of a task's page (DH-1389): the rows of `hb task history --json` as a timeline of consecutive stage
 // groups, with decisions, returns, pauses and the landing marked (DH-2879), each workflow run's receipts folded into one
 // plain-words line, and the raw rows behind a closed "All receipts" disclosure.
-import { ago, dateTime, escapeHtml as esc } from './ui-components.mjs';
+import { ago, dateTime, escapeHtml as esc, stageLabel } from './ui-components.mjs';
+import { stageName } from './ui-assets/fun/stage-names.mjs';
 import { itemText } from './ui-long-text.mjs';
 import { runHref } from './ui-run-row.mjs';
 
@@ -51,7 +52,7 @@ function markOf(r) {
   const outcome = r.outcome ?? '';
   switch (r.type) {
     case 'po-decision': return { text: `PO decision: ${outcome}${outcome === 'decline' && !r.reason ? ', no reason recorded' : ''}`, why: outcome === 'decline' };
-    case 'owner-decision': return { text: `Owner decision: ${outcome}${outcome === 'reject' && r.returnTo ? `, back to ${r.returnTo}` : ''}`, why: outcome === 'reject' };
+    case 'owner-decision': return { text: `Owner decision: ${outcome}${outcome === 'reject' && r.returnTo ? `, back to ${stageName(r.returnTo)}` : ''}`, why: outcome === 'reject' };
     case 'checkpoint': return { text: 'Paused', why: true };
     case 'scope-change': return { text: 'Returned: scope change', why: true };
     // A release that ended finished work is no return, and an older release does not say which it was.
@@ -144,7 +145,7 @@ export function historyCard(rows, now, project = null, cancelled = () => false) 
     else if (!run && !last && entries.length && same(entries.at(-1)[0], r)) entries.at(-1).push(r);
     else entries.push([r]);
   }
-  const timeline = groups.map((g) => `<li class="tl-stage" data-stage="${esc(g.stage)}"><h3 class="tl-heading">${esc(g.stage)}</h3><ul class="tl-entries">${g.entries.map((e) => entry(e, now, project)).join('')}</ul></li>`).join('');
+  const timeline = groups.map((g) => `<li class="tl-stage" data-stage="${esc(g.stage)}"><h3 class="tl-heading">${stageLabel(g.stage)}</h3><ul class="tl-entries">${g.entries.map((e) => entry(e, now, project)).join('')}</ul></li>`).join('');
   const raw = rows.map((r) => `<li class="history-row"><span class="type">${esc(r.type)}</span><span class="who">${esc(r.actor?.id ?? '')}</span> <span class="outcome">${esc(r.outcome ?? '')}</span> <span class="who">${dateTime(r.at)}</span></li>`).join('');
   return `<ol class="timeline">${timeline}</ol><details class="all-receipts"><summary>All receipts (${rows.length})</summary><ul class="history">${raw}</ul></details>`;
 }

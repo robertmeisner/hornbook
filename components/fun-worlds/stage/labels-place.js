@@ -3,6 +3,7 @@
 // The rules, in this order: a label never covers a part of the page, another label or the edge; what must be seen comes
 // first and stands farther away rather than nowhere; then the more important one stays;
 // one that stands well is left alone; a new place is near its thing, off other things and off other labels' lines.
+// The chosen gem of a world is stricter than other things: no label but its own stands on it, also not one that stood there before it came.
 
 export const touches = (a, b, gap = 0) => a[0] < b[2] + gap && a[2] > b[0] - gap && a[1] < b[3] + gap && a[3] > b[1] - gap;
 
@@ -44,17 +45,23 @@ const inside = (b, f) => b[0] >= f[0] && b[1] >= f[1] && b[2] <= f[2] && b[3] <=
 /** Is a label that already stands somewhere still allowed to stand there? */
 export const stands = (box, taken, frame, gap = 2) => inside(box, frame) && !taken.some((t) => touches(box, t, gap));
 
-const covers = (box, [x, y, r]) => {
+const covers = (box, [x, y, r], gap = 0) => {
   const dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
-  return dx * dx + dy * dy < r * r;
+  return dx * dx + dy * dy < (r + gap) ** 2;
 };
+/** The chosen gem, for every label but its own: that one follows the gem on its way and may touch it. With air for a new place, so that none comes back
+ * to where it has to go again. */
+const CHOSEN = 'extra:chosen';
+const onChosen = (it, box, things, gap = 0) => !it.chosen && things.some((t) => t[3] === CHOSEN && covers(box, t, gap));
 
 /** The place right beside its thing on the side a label wishes for, when it is free now; else null. With less air than a new place has, two labels
- * could push each other away again and again. */
+ * could push each other away again and again. box: where it stands now. When the own label of the chosen gem lies on it because the eye came near, a thing
+ * wider than the gem, such as the landing, is a background: else it would hold the label there. */
 export function wishedPlace(it, { taken, things, frame }) {
   const side = SIDES.find(([name]) => name && name === it.side); if (!side) return null;
-  const box = boxOn(it, side[1], side[2], 0);
-  return stands(box, taken, frame, AIR) && !things.some((t) => t[3] !== it.id && covers(box, t)) ? box : null;
+  const box = boxOn(it, side[1], side[2], 0),
+    gem = it.chosen && it.box && things.find((t) => t[3] === CHOSEN && covers(it.box, t)), near = gem ? things.filter((t) => t[2] <= gem[2]) : things;
+  return stands(box, taken, frame, AIR) && !near.some((t) => t[3] !== it.id && covers(box, t)) && !onChosen(it, box, things, AIR) ? box : null;
 }
 
 /**
@@ -68,7 +75,7 @@ function findPlace(it, { taken, things = [], lines = [], frame, gap = AIR, reach
     if (ring > reach || ring > least) break;                       // farther places can only cost more
     for (const [name, sx, sy] of SIDES) {
       const box = boxOn(it, sx, sy, ring);
-      if (!inside(box, frame) || taken.some((t) => touches(box, t, gap))) continue;
+      if (!inside(box, frame) || taken.some((t) => touches(box, t, gap)) || onChosen(it, box, things, gap)) continue;
       let cost = ring + (name === it.side ? -24 : name ? 0 : 3) + (sx * (it.x - middle) < 0 ? 5 : 0);   // rather outwards than over the middle
       for (const t of things) if (covers(box, t)) cost += 26 + Math.min(30, t[2] * 0.5);
       const [ex, ey] = doorOf(box, it.x, it.y);
@@ -81,11 +88,11 @@ function findPlace(it, { taken, things = [], lines = [], frame, gap = AIR, reach
 }
 
 /** For a label that must be seen when nothing near its thing is free: the nearest free place of the whole window, or null. */
-function anyPlace(it, { taken, frame, gap = AIR, step = 12 }) {
+function anyPlace(it, { taken, things, frame, gap = AIR, step = 12 }) {
   let best = null, least = Infinity;
   for (let y = frame[1]; y + it.h <= frame[3]; y += step) for (let x = frame[0]; x + it.w <= frame[2]; x += step) {
     const box = [x, y, x + it.w, y + it.h], [ex, ey] = doorOf(box, it.x, it.y), far = Math.hypot(ex - it.x, ey - it.y);
-    if (far < least && !taken.some((t) => touches(box, t, gap))) { least = far; best = box; }
+    if (far < least && !taken.some((t) => touches(box, t, gap)) && !onChosen(it, box, things, gap)) { least = far; best = box; }
   }
   return best;
 }
@@ -99,10 +106,10 @@ export function placeAll(labels, { walls, frame, things = [], most = 24, reach =
   const order = [...labels].sort((a, b) => (b.must ? 1 : 0) - (a.must ? 1 : 0) || b.rank - a.rank || (a.id < b.id ? -1 : 1));
   for (const it of order) {
     if (out.size >= most && !it.must) continue;
-    const old = it.box && stands(it.box, taken, frame) ? it.box : null;
+    const old = it.box && stands(it.box, taken, frame) && !onChosen(it, it.box, things) ? it.box : null;
     // things that belong to the label itself are no reason to go away from it
     const others = old ? null : things.filter((t) => t[3] !== it.id);
-    const box = old ?? findPlace(it, { taken, things: others, lines, frame, reach }) ?? (it.must ? anyPlace(it, { taken, frame }) : null);
+    const box = old ?? findPlace(it, { taken, things: others, lines, frame, reach }) ?? (it.must ? anyPlace(it, { taken, things, frame }) : null);
     if (!box) continue;
     out.set(it.id, box); taken.push(box);
     const [ex, ey] = doorOf(box, it.x, it.y);

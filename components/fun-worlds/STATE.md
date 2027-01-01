@@ -7,7 +7,7 @@ show(state, { work, flows, since, moments, past, fast, instant })
 ```
 
 You need nothing else, and you never work a fact out yourself. How a world is written is told in [WORLD.md](WORLD.md). [sample.js](sample.js) holds an invented bakery
-in exactly this form: eight standing moments and one day.
+in exactly this form: nine standing moments and one day.
 
 | Handed to `show` | What it is |
 | --- | --- |
@@ -84,6 +84,7 @@ The second column says what a fact can be:
 | `work` | number | How much goes on: 0 is nothing, 1 is a very full hour, 1.5 the most |
 | `sentence` | text | What goes on, in one breath |
 | `alarms` | list of [an alarm](#an-alarm) | What must be seen first, the worst first. Empty when all is well |
+| `trouble` | yes or no, or null | Whether something failed or stopped in one of the projects of the picture: an agent that stands still, a landing that failed, only while it is open, or a run that ended failed in the last ten minutes, which has no alarm. `null` in the past |
 | `tasks` | list of [a task](#a-task) | Every open task, never a finished one |
 | `agents` | list of [an agent](#an-agent) | Every agent, also one that stopped |
 | `landing` | [the landing](#the-landing), or null | The landing that is going on |
@@ -109,6 +110,11 @@ The second column says what a fact can be:
 | `kind` | `failed`, `stopped`, `needs` | A test failed in the landing, an agent stopped with an error, or something waits for the person |
 | `target` | `landing`, `agent:…`, `needs` | The thing it is about |
 | `words` | text | One sentence |
+| `task` | text, or null | The number of the task that waits for the person. `null` for a failed test and a stopped agent, and so are the next two |
+| `title` | text, or null | What that task is about, when it is known |
+| `action` | `Accept`, `Answer`, `Approve`, `Check`, `Look at`, or null | What the person can do: accept a result, answer a question, approve a task, check something after a landing, or look at it |
+
+Each thing that waits has an alarm of its own.
 
 ### A task
 
@@ -222,7 +228,7 @@ The second column says what a fact can be:
 | `agents` | number | How many agents work there |
 | `stopped` | number | How many stopped with an error |
 | `landing` | yes or no | Is a landing going on? |
-| `failed` | number | How many tests failed in it |
+| `failed` | number | How many checks failed in it: its test files, or 1 when it failed without naming one |
 | `open` | number | How many tasks are open |
 | `done` | number, or null | How many are finished |
 
@@ -288,7 +294,7 @@ Each kind adds what is named here, and nothing else.
 | `test-failed` | `files`: list of text | A test failed |
 | `landing-step` | `step`: number | The landing is at its next step |
 | `release` | `version`: text; `tasks`: list of text | A new version is out, with these tasks where they are known |
-| `needs` | `count`: number | Something more waits for the person |
+| `needs` | `count`: number | Something waits for the person that did not wait before. `count` is how many do now |
 
 ## Several projects at once
 
@@ -308,7 +314,7 @@ A person with several projects can look at all of them together. A world is then
 The page can show an earlier moment, and play a whole day quickly (`fast`). For the past some facts are not recorded:
 
 - The project's `needsYou` is `null`, and a landing's `tests`, `share`, `step` and `minutesLeft` are `null`.
-- `alarms` is empty: the page says only of now what must be seen first. An agent that stood still then has its `stopped`.
+- `alarms` is empty and `trouble` is `null`: the page says only of now what must be seen first. An agent that stood still then has its `stopped`.
 - An agent's `steps` are empty; `step`, `stepName`, `stepMinutes`, `quietMinutes` and `life` are `null`.
 - Reviews happen inside a build and are not recorded: the station `review` has `known: false`, and tasks go from `build` straight to `waiting`.
 - An agent that stopped may stand at another place than its task, because the task has moved on. So show a stopped agent at the agent, never at its task.

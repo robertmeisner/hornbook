@@ -516,7 +516,7 @@ test('every NEEDS COORDINATOR line the pump can print names its tasks or stands 
 // start of the key, or, where the key is a variable, with what follows it.
 const REPEATED = ['adjudication:', 'decision:', 'groom-retired:', 'groom:', 'groomed:', 'integrate:', 'key, text, { kind });', 'launchRefused:', 'paused:', 'questions:', 'quota:', "release:hold"];
 // The kinds that keep a request from standing twice where a place shows it as a decision already.
-const KINDS = { 'decision:': 'run-decision', 'fast-lane:': 'fast-lane', 'land:yes:': 'land-yes', 'questions:': 'question', 'split:': 'd.kind', 'stale:': 'stopped', '${d.kind}:': 'd.kind' };
+const KINDS = { 'decision:': 'run-decision', 'fast-lane:': 'fast-lane', 'land:back:': 'land-yes', 'land:yes:': 'land-yes', 'questions:': 'question', 'split:': 'd.kind', 'stale:': 'stopped', '${d.kind}:': 'd.kind' };
 
 test('every request about a task is said once or repeated as listed, and keeps the kind that lets it stand once', () => {
   const source = fs.readFileSync(path.join(SRC, 'pump.mjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
@@ -524,7 +524,7 @@ test('every request about a task is said once or repeated as listed, and keeps t
   const calls = [...source.matchAll(/\b(need|needOnce|ask)\((?=\[|laneTasks|`)((?:(?!\b(?:need|needOnce|ask)\()[^])*?)[;}]$/gm)].map(([call, helper, args]) => {
     // The key follows the tasks; ask() has it fourth, after what the request waits for, the task and its words.
     const rest = helper === 'ask' ? args.split(', ').slice(3).join(', ') : args.replace(/^(\[[^\]]*\]|laneTasks\([^)]*\)(?=, )|laneTasks\(prep \?\? lane\)), /, '');
-    const key = /^[`']/.test(rest) ? /^.((?:\$\{d\.kind\}:)?[^$`':]*(?::(?:yes|hold))?:?)/.exec(rest)[1] : `${rest};`.slice(0, 40);
+    const key = /^[`']/.test(rest) ? /^.((?:\$\{d\.kind\}:)?[^$`':]*(?::(?:yes|hold|back))?:?)/.exec(rest)[1] : `${rest};`.slice(0, 40);
     return { helper, key, kind: /\{ kind: '([\w-]+)' \}/.exec(call)?.[1] ?? /\b(d\.kind)\)/.exec(call)?.[1] };
   });
   const keys = (helper) => [...new Set(calls.filter((c) => c.helper === helper).map((c) => c.key))].sort();

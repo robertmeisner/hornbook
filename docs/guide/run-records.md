@@ -178,7 +178,7 @@ console.log({size: after.size, modified: after.mtimeMs, inode: after.ino, change
 
 `hb run --check` and `hb run --wait` read a run against the release it started on and the activation recorded at its baseline commit. When that is not possible they refuse, say what they could not find, and end with `restore the recorded release and its baseline before retrying`:
 
-- `release <id> is missing`: no folder of that release is installed.
+- `release <id> is missing`: no folder of that release is installed, and the history of the integration branch here does not hold it either; where it does, hb [brings the folder back](updating.md#restoring-a-missing-rollback-payload) and goes on.
 - `release <id> folder <state folder>/releases/<id> has no release.json (it holds ...)`: the folder is there but lost its release record; the refusal lists up to ten of the files it still holds.
 - `run baseline commit <commit> is not in this checkout`: the run started on a commit this checkout does not have.
 

@@ -56,7 +56,7 @@ hb task land-yes <task>@<commit>... --as <coordinator>
 - **It counts for that commit only.** When a task is reviewed again at a new commit, it needs a new yes. The pump compares the commit once more with the one that joined the landing.
 - **Tasks without a yes never land.** The others land without them. While nothing else can land, the pump already [checks the unread ones](#checked-before-your-yes).
 - **It is not an acceptance.** The checks, the review and the owner's acceptance stay as they are. Landings by hand with `hb lane` and `hb deliver` do not ask for it; only a landing the pump prepared before the yes does, also when you run `hb lane land` on it.
-- **You can take it back.** When a doubt comes up, [one command](#taking-a-yes-back) stops the landing, and a new yes lets it go on. No pause is needed, which only a person could lift.
+- **You can take it back.** When a doubt comes up, [one command](#taking-a-yes-back) stops the landing of that task, and the pump lands the others without it. A new yes lets it land. No pause is needed, which only a person could lift.
 
 The setting is read afresh at each landing, so the pump needs no restart. With any value other than `true` or `false` the pump lands nothing and says so. On [a private workflow remote](pump-private-route.md) you land by hand: a yes can be recorded and the brief lists what waits, but no pump acts on it. An older hb that reads the ledger ignores a yes and warns that its receipt type is `not known to this hb`.
 
@@ -68,16 +68,18 @@ A doubt can come up after your yes, for example from a measurement. Take the yes
 hb task land-yes <task> --take-back --reason "<why>" --as <coordinator>
 ```
 
-The task then waits for a yes as if it never had one: `hb brief` lists it again, it joins no landing of agreed tasks, and nothing the pump prepared with it is pushed. When the doubt is settled, give the yes again with `hb task land-yes <task>@<commit> --as <coordinator>`. Whoever may give the yes may take it back, and the reason stays in the task's record.
+The task then waits for a yes as if it never had one: `hb brief` lists it again, it joins no landing of agreed tasks, and nothing the pump prepared with it is pushed. This holds with `pump.landAfterYes` off too: the pump then needs no yes, but it leaves out a task whose yes was taken back, asks for the new yes once per take-back in a `NEEDS COORDINATOR:` line, and lands the others. When the doubt is settled, give the yes again with `hb task land-yes <task>@<commit> --as <coordinator>`. Whoever may give the yes may take it back, and the reason stays in the task's record.
 
 **To have a failed landing tried again.** The pump holds a task whose landing check failed. When the cause was outside the task and is repaired, for example a full disk or a service that was down, the commit has nothing to change. A new yes to it then has the pump check it once more. While your earlier yes still stands, take it back first, with the reason, and give it again; without one, just give the yes. The pump's request about the failed check names the commands. One new yes gives one more try: when that fails too, the pump holds the task again and says so again. This works with `pump.landAfterYes` on or off. A yes given while the check still ran is not a new one.
 
-**When a landing already holds the task.** The pump may have prepared the landing after your yes, and its check may still run. `hb lane land` then pushes nothing, names the task and the reason, and the lane stays open. The pump does not try again by itself, and no other landing of the pump starts while the lane is open. There are two ways on; the answer to the take-back, the refusal and `hb lane status` name them:
+**When a landing already holds the task.** The pump may have prepared the landing after your yes, and its check may still run. Nothing of it is pushed while the yes is missing. A running `hb pump --land` does the rest by itself:
 
-- **Give the yes again**: `hb task land-yes <task>@<commit> --as <coordinator>`. While the check still runs, that is all: the pump lands the lane once the check has passed. After a refused landing, also run `hb lane land --as <coordinator>`; it lands the lane without a second check.
-- **Take the lane apart**: `hb lane drop`, once no check runs. The pump then prepares the other tasks again by itself, without the one in doubt.
+- **The yes is still missing when the check has ended.** The pump drops the lane, says for which task and why, and prepares the other tasks again. The task in doubt lands in a later landing, after its new yes.
+- **You give the yes again before the check has ended.** The pump lands the lane once the check has passed, without a second check.
 
-An [early landing](#checked-before-your-yes) needs neither: it waits for each yes anyway and goes on after the new one. A lane you prepared by hand lands without a yes, so a take-back does not stop it; the answer says so.
+Where no pump runs, the lane stays open, and `hb lane land` refuses with the task and the reason. Then give the yes again and run `hb lane land --as <coordinator>`, which lands the lane without a second check, or remove the lane with `hb lane drop` once no check runs. The answer to the take-back, the refusal and `hb lane status` say what the pump does and name both commands. The pump never drops a lane you prepared by hand, or one that already pushed something.
+
+An [early landing](#checked-before-your-yes) is not dropped for this: it waits for each yes anyway and goes on after the new one. A lane you prepared by hand lands without a yes, so a take-back does not stop it; the answer says so.
 
 **When it is refused.** There is no yes to the reviewed commit, the task is not at VERIFY or is paused, the reason is missing, the actor may not say it, or the lane that holds the task is already pushed. Then nothing is recorded.
 

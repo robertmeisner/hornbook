@@ -19,7 +19,7 @@ import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { checkMergeSuffix } from '../components/backlog/lib/landing-gap.mjs';
 import { settingsFault } from '../components/backlog/lib/settings-fault.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { STATUS_READ_MS, archonJson, forgottenRun, gone } from './archon.mjs';
+import { STATUS_READ_MS, archonJson, forgottenRun, gone, recordedHome } from './archon.mjs';
 import { actorOf } from './run-proposal.mjs';
 import { NEVER_STARTED_MS } from './run-cancel.mjs';
 import { integrationFix } from './run-preflight.mjs';
@@ -97,6 +97,14 @@ const reached = (j) => (j.phase === 'refused' ? j.refusal?.from : j.phase);
 export const beforeIntent = (j) => PHASES.slice(0, PHASES.indexOf('intent')).includes(reached(j));
 // The journal of a run that is bound to it, if any.
 export const landingOf = (project, runId) => journals(project).find((x) => x.j.run === runId)?.j;
+// DH-3170: refuses to settle a landing that has not begun its update while the engine home its launch recorded gives no answer.
+// The run may still go on there, so a copy of it in another home, as a restored backup or a moved folder leaves one, proves
+// nothing. Every other run is looked up as before.
+export function askRecordedHome(project, runId) {
+  const j = recordedHome(project, runId) && landingOf(project, runId);
+  const { silent } = j && beforeIntent(j) ? forgottenRun(project, runId) : {};
+  if (silent && path.resolve(silent) === path.resolve(recordedHome(project, runId))) throw new Refusal('engine-silent', `the engine home ${silent}, where this landing started, gave no answer about run ${runId}, so the run may still go on there; nothing was changed. Run the same command again once that home answers`);
+}
 // What hb says of a run no engine home knows (DH-3159). It names the close only for a landing that can be closed.
 export function forgottenAnswer(project, runId, actor = '<you>') {
   const says = `no engine home knows run ${runId}`;

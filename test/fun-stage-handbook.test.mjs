@@ -117,7 +117,7 @@ test('every word for the address of the look page, and every moment, is one the 
 
 // ----- the facts -----
 test('every sample moment and every step of the sample day has the facts of STATE.md and no others', () => {
-  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'busy', 'failed', 'begun', 'past', 'pile', 'several']); assert.equal(STATIONS.length, 10);
+  assert.deepEqual(Object.keys(moments), ['quiet', 'usual', 'needed', 'busy', 'failed', 'begun', 'past', 'pile', 'several']); assert.equal(STATIONS.length, 10);
   for (const [name, scene] of scenes) {
     assert.deepEqual(wrongScene(scene, name), []); assert.deepEqual(scene.state.stations.map((s) => s.key), STATIONS, name);
     const { list, days } = finishedWork(scene.finished); assert.ok(list.length >= scene.state.done.listed, name);
@@ -137,6 +137,11 @@ test('the sample moments show what their names say, and the day goes on in time 
   assert.deepEqual(busy.state.agents.filter((a) => a.minutes === null).map((a) => a.words), ['BK-107, being built'], 'when an agent began can be unknown');
   assert.ok(quiet.state.work < usual.state.work && usual.state.work < busy.state.work);
   assert.deepEqual([...new Set(failed.state.alarms.map((a) => a.kind))].sort(), ['failed', 'needs', 'stopped']); assert.equal(begun.state.done.count, 0);
+  assert.ok(moments.needed, 'there is a moment in which one thing waits');
+  const { state: { alarms, tasks, others } } = moments.needed, [asks] = alarms;
+  assert.deepEqual([alarms.length, asks.kind, asks.action, asks.title], [1, 'needs', 'Accept', tasks.find((t) => t.key === asks.task && t.station === 'accept').title], 'one result to accept, and nothing failed or stopped');
+  assert.ok(others.length && others.every((p) => !p.failed && !p.stopped), 'in another project neither');
+  for (const [name, { state }] of Object.entries(moments)) assert.equal(state.alarms.filter((a) => a.kind === 'needs').length, state.project.needsYou ?? 0, `${name}: each waiting thing is told`);
   const times = day.map((step) => step.state.time); assert.deepEqual(times, [...times].sort((a, b) => a - b)); assert.ok(new Set(times).size === times.length);
   for (const { state } of [...Object.values(moments), ...day]) assert.equal(Date.parse(state.at), state.time);
   const kinds = new Set(day.flatMap((step) => step.moments.map((m) => m.kind)));

@@ -361,7 +361,7 @@ async function sweepOnce() {
   for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in.exe'), { source: nodeProgram() });
   writeJson(path.join(base, 'runs.json'), {});
   const run = (id, status) => ({ id, status, workflow_name: 'hornbook-integrate' });
-  writeJson(path.join(other, 'runs.json'), { a1: run('a1', 'completed'), l1: run('l1', 'completed'), l2: run('l2', 'running'), l4: run('l4', 'completed'), l5: run('l5', 'completed') });
+  writeJson(path.join(other, 'runs.json'), { a1: run('a1', 'completed'), l1: run('l1', 'completed'), l2: run('l2', 'running'), l4: run('l4', 'completed'), l5: run('l5', 'completed'), c1: run('c1', 'completed') });
   writeJson(statePath(dir, 'bin/tasks.json'), LEDGER);
   writeFile(statePath(dir, 'bin/task.mjs'), `import fs from 'node:fs';
 const [command, id] = process.argv.slice(2);
@@ -380,6 +380,10 @@ process.stdout.write(JSON.stringify(tasks[id]));
   journal('l4', { run: 'l4', task: 'DH-3' });
   journal('l5', { run: 'l5', phase: 'intent' });
   journal('l6', { launch: 'l6', phase: 'launching' });
+  // The other home holds a copy of this run; the home it started in gives no answer (DH-3170). Asked before l3, after which
+  // the sweep asks neither home again.
+  journal('c1', { run: 'c1' });
+  fs.appendFileSync(statePath(dir, 'runs.jsonl'), `${JSON.stringify({ run: 'c1', workflow: 'hornbook-integrate', archonHome: base })}\n`);
   const before = Object.fromEntries(fs.readdirSync(jdir).filter((f) => f.endsWith('.json')).map((f) => [f, fs.readFileSync(path.join(jdir, f), 'utf8')]));
   const shim = path.join(TEST_TMP, 'upgrade-readiness-archon.cjs');
   writeFile(shim, STAND_IN);
@@ -407,9 +411,9 @@ test('DH-1344 AC 1: an upgrade closes a pre-intent journal of a DONE task whose 
 test('DH-1344 AC 2: a task not DONE, a live run in another home, a run no home holds, an unreadable ledger, intent and a launch journal stay open', async () => {
   swept ??= await sweepOnce();
   const { jdir, before, text } = swept;
-  for (const name of ['l1', 'l2', 'l3', 'l4', 'l5', 'l6']) assert.equal(fs.readFileSync(path.join(jdir, `${name}.json`), 'utf8'), before[`${name}.json`], `${name} is unchanged`);
+  for (const name of ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'c1']) assert.equal(fs.readFileSync(path.join(jdir, `${name}.json`), 'utf8'), before[`${name}.json`], `${name} is unchanged`);
   // With the task read from the ledger, a run journal before intent also names the coordinator's --close command.
-  for (const id of ['l1', 'l2', 'l3']) assert.match(text, new RegExp(`integration journal ${id} is at running; left in place: finish it with hb run --check ${id} --as claude:old-coord\\. Once its run has ended, the task's coordinator or PO can close it: hb run --check ${id} --close --as claude:coord\\.$`, 'm'));
+  for (const id of ['l1', 'l2', 'l3', 'c1']) assert.match(text, new RegExp(`integration journal ${id} is at running; left in place: finish it with hb run --check ${id} --as claude:old-coord\\. Once its run has ended, the task's coordinator or PO can close it: hb run --check ${id} --close --as claude:coord\\.$`, 'm'));
   assert.match(text, /integration journal l4 is at running; left in place: finish it with hb run --check l4 --as claude:old-coord\.$/m);
   assert.match(text, /integration journal l5 is at intent; left in place: finish it with hb run --check l5 --as claude:old-coord\.$/m);
   assert.match(text, /integration journal l6 is at launching; left in place: finish it with hb run --recover-launch l6 --as claude:old-coord\.$/m);

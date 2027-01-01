@@ -232,6 +232,20 @@ test('the first line for a finished task is the pump: how to start a stopped one
     fs.writeFileSync(current, '{');
     assert.match(first(project, 'idle'), /^DH-1: the pump lands nothing now: the lane in the main checkout cannot be read \(/);
     removeFolder(current);
+    // DH-3170: a yes that was taken back holds its task, before the pump's next cycle asks for it and while that request is open.
+    const reviewed = task(project, ['show', 'DH-1', '--json']).derived.reviewedHead;
+    task(project, ['land-yes', `DH-1@${reviewed}`], { as: 'claude:coord' });
+    requests();
+    assert.match(first(project, 'idle'), /the pump lands DH-1 and DH-2; nothing to do by hand$/);
+    task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: 'claude:coord' });
+    const waits = `DH-1: the yes to landing DH-1 was taken back, so the pump leaves it out until that is given again: hb task land-yes DH-1@${reviewed} --as claude:coord; the pump lands DH-2`;
+    for (const from of [project, linked]) assert.equal(first(from, 'idle'), waits);
+    requests({ key: `land:back:DH-1:${reviewed}:${now}`, tasks: ['DH-1'], kind: 'land-yes' });
+    assert.equal(first(project, 'idle'), 'DH-1: the pump waits for a repair or a decision before it lands DH-1; hb brief shows its request under "open requests of the pump"; the pump lands DH-2');
+    // Under pump.landAfterYes every task waits for its yes, this one like the others.
+    requests();
+    writeJsonFile(project, 'harness.json', { pump: { landAfterYes: true } });
+    assert.match(first(project, 'idle'), /the pump lands DH-1 and DH-2 after the coordinator's yes/);
   }
   assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
   // On a private route a pump lands nothing, whether it runs or not.

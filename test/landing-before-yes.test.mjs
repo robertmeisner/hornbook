@@ -30,6 +30,7 @@ const head = (id, n = 0) => `${id.slice(3)}${n}`.padEnd(40, 'a');
 // ---- the decision --------------------------------------------------------------------------------------------------
 
 const row = (id, over = {}) => ({ id, stage: 'VERIFY', condition: null, priority: 'medium', dependencies: [], children: [], coordinator: COORD, stageSince: at(-5), reviewedHead: head(id), landYes: null, ...over });
+const DOUBT = 'a measurement raised a doubt';
 const agreedAt = (id, minutes = 0) => ({ landYes: { commit: head(id), by: COORD, at: at(minutes) } });
 
 test('the state of the tasks decides whether an early landing starts, stays, lands or is given up', () => {
@@ -65,6 +66,7 @@ const OLD = { id: 'lane-old', steps: [{ task: 'DH-90' }], landedSteps: 1, outcom
 // A project whose lane keeps its state between commands as hb lane does. `apart`: tasks whose merge needs a recheck;
 // `clash`: a task that conflicts with another one of its lane; `stuck`: tasks that conflict with main itself; `inMain`: tasks whose
 // commit main already holds; `w.hold`: an early check runs until it is stopped; `w.refuseDrops`: how many drops are refused;
+// `w.during`: called while a check runs; `w.refused`: called once when a landing is refused over a yes taken back (DH-3170);
 // `w.folder`: the branch checked out in the main folder, whose head on origin is not main's; a row's `integration`: its own
 // branch where that is not main; `w.ended`: the checks of another process that the pump had ended, which `w.endless` refuses.
 function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuck = [], inMain = [], runs = [], open = [] } = {}) {
@@ -82,7 +84,7 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
   };
   const close = (extra) => { w.closed = [...w.closed, { ...w.lane, closed: at(w.minute), ...(w.lane.release && { result: { records: [] } }), ...extra }]; w.lane = null; };
   const lane = {
-    status: () => (w.lane ? { ...w.lane, lane: w.lane.id, pushed: null, partial: null, recorded: null, checkedRelease: w.lane.release } : { lane: null, steps: [] }),
+    status: () => (w.lane ? { ...w.lane, lane: w.lane.id, pushed: w.lane.pushed ?? null, partial: null, recorded: null, checkedRelease: w.lane.release } : { lane: null, steps: [] }),
     prep(tasks, { beforeYes } = {}) {
       if (w.lane) throw new Error('a lane is open');
       if (w.refusesPrep) throw new Error(w.refusesPrep);
@@ -99,6 +101,7 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
           signal.addEventListener('abort', () => { w.stopped++; if (w.passesStopped) { resolve(); return; } mine.checks = 'interrupted'; reject(new Error('hb lane check ended by SIGTERM')); }, { once: true });
         });
       }
+      w.during?.();
       Object.assign(mine, { checks: w.fails ? 'failed' : 'passed', release: w.release });
       return { ok: !w.fails, lines: w.fails ? ['not ok 1 - broken'] : [], suspects: [] };
     },
@@ -118,6 +121,13 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
       const { integration } = w.lane;
       if (w.refusesPush || w.lane.base !== tip(integration)) throw new Error(`origin's main is at ${w.main.slice(0, 12)}, the lane starts at ${w.lane.base.slice(0, 12)}; nothing is pushed or recorded.`);
       const ids = [...w.lane.steps, ...w.lane.contained].map((s) => s.task);
+      // As the landing step: an ordinary landing of the pump that holds a yes taken back pushes nothing.
+      const back = w.rows.filter((r) => ids.includes(r.id) && r.landYesTakenBack?.commit === r.reviewedHead);
+      if (back.length && w.lane.preparedBy === 'pump' && !w.lane.beforeYes) {
+        const why = new Error(`the yes was taken back for ${back.map((r) => `${r.id} (${r.landYesTakenBack.reason})`).join(', ')}; nothing is pushed`);
+        w.refused?.();
+        throw why;
+      }
       w.landed.push(ids);
       w.rows = w.rows.filter((r) => !ids.includes(r.id));
       close({ outcome: 'landed', landedSteps: ids.length });
@@ -133,7 +143,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     start: (workflow, id) => { w.started.push(`${workflow} ${id}`); return { run: `run-${w.started.length}` }; },
     laneAsync: async (sub) => { w.started.push(`lane ${sub}`); return { ok: true, results: [], lines: [] }; },
     verifying: () => w.rows.filter((r) => r.stage === 'VERIFY'),
-    landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY'), unfinished: [...w.rows, ...w.open] }),
+    // Each read gives rows of its own, as the real one.
+    landingTasks: () => ({ verifying: w.rows.filter((r) => r.stage === 'VERIFY').map((r) => ({ ...r })), unfinished: [...w.rows, ...w.open] }),
     // As closedLaneConflicts and openLaneConflicts read them: a dropped lane that held a task gives none.
     conflicts: () => w.closed.filter((l) => l.outcome === 'landed' || !l.steps.length).flatMap((l) => l.conflicts ?? []), openConflicts: () => w.lane?.conflicts ?? [],
     landings: () => w.closed, landAfterYes: () => true, activeRelease: () => w.release,
@@ -145,7 +156,8 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
   // One cycle at `minutes`; its landing may still run when it answers.
   w.begin = async (minutes, over = {}) => { w.minute = minutes; return { landing: (await pumpCycle({ actor: COORD, builds: 0, grooms: 0, land: true, io: w.io, memo, now: NOW + minutes * MINUTE, say: (l) => w.lines.push(l), ...over })).landing }; };
   w.cycle = async (minutes, over) => (await w.begin(minutes, over)).landing;
-  w.yes = (id, minutes) => Object.assign(w.rows.find((r) => r.id === id), agreedAt(id, minutes));
+  w.yes = (id, minutes) => Object.assign(w.rows.find((r) => r.id === id), { landYesTakenBack: null, ...agreedAt(id, minutes) });
+  w.back = (id, minutes, reason = DOUBT) => Object.assign(w.rows.find((r) => r.id === id), { landYes: null, landYesTakenBack: { commit: head(id), by: COORD, at: at(minutes), reason } });
   w.took = () => w.calls.splice(0);
   return w;
 }
@@ -296,6 +308,106 @@ test('a new yes to the same commit has a landing whose check failed tried once m
   Object.assign(stuck, { fails: false }).yes('DH-1', 1);
   await stuck.cycle(1);
   assert.deepEqual([stuck.took(), stuck.landed], [['prep DH-1', 'check', 'drop', 'drop', 'prep DH-1', 'check', 'land'], [['DH-1']]], text(stuck));
+});
+
+// DH-3170: a yes taken back stops its own task and no other, and the pump frees itself of a landing that holds it.
+test('without pump.landAfterYes a task whose yes was taken back is left out, asked for once with the command, and lands after a new yes or review', async () => {
+  const agree = `hb task land-yes DH-1@${head('DH-1')} --as ${COORD}`;
+  const asked = (w) => w.lines.filter((l) => l.startsWith('NEEDS COORDINATOR:') && l.includes(agree) && l.includes(DOUBT)).length;
+  const settled = [
+    ['a new yes', (w) => w.yes('DH-1', 3)],
+    ['a review at a new commit', (w) => Object.assign(w.rows[0], { reviewedHead: head('DH-1', 1) })],
+  ];
+  for (const [name, settle] of settled) {
+    const w = world();
+    w.io.landAfterYes = () => false;
+    w.back('DH-1', -1);
+    // DH-1 was reviewed five minutes ago, and DH-2 does not wait for its yes.
+    for (const minute of [0, 1, 2]) await w.cycle(minute);
+    assert.deepEqual([w.took(), w.landed, asked(w)], [['prep DH-2', 'check', 'land'], [['DH-2']], 1], `${name}\n${text(w)}`);
+    settle(w);
+    await w.cycle(3);
+    assert.deepEqual([w.took(), w.landed, asked(w)], [['prep DH-1', 'check', 'land'], [['DH-2'], ['DH-1']], 1], `${name}\n${text(w)}`);
+  }
+  // Each take-back is asked about once, also a second one for the same commit.
+  const again = world({ rows: [row('DH-1')] });
+  again.io.landAfterYes = () => false;
+  for (const minute of [0, 1]) { again.back('DH-1', minute); for (const later of [0.1, 0.2]) await again.cycle(minute + later); }
+  assert.deepEqual([again.took(), asked(again)], [[], 2], text(again));
+});
+
+test('a yes taken back while its landing is checked has the pump drop that landing and land the others, and one given again in time changes nothing', async () => {
+  const dropped = (w) => w.lines.filter((l) => l.includes('dropped') && l.includes('DH-1') && l.includes(DOUBT)).length;
+  for (const needsYes of [false, true]) {
+    const start = () => {
+      const w = world({ rows: ['DH-1', 'DH-2'].map((id) => row(id, agreedAt(id))) });
+      w.io.landAfterYes = () => needsYes;
+      return w;
+    };
+    const whole = ['prep DH-1 DH-2', 'check', 'land'], other = ['drop', 'prep DH-2', 'check', 'land'], what = `pump.landAfterYes ${needsYes}`;
+    // Half an hour after the reviews no landing waits for a yes that is missing.
+    const w = start();
+    w.during = () => { w.during = null; w.back('DH-1', 30); };
+    await w.cycle(30);
+    assert.deepEqual([w.took(), w.landed, dropped(w)], [[...whole, ...other], [['DH-2']], 1], `${what}\n${text(w)}`);
+    w.yes('DH-1', 31);
+    await w.cycle(31);
+    assert.deepEqual(w.landed, [['DH-2'], ['DH-1']], `${what}\n${text(w)}`);
+
+    // A refused drop is tried again in the next cycle.
+    const stuck = start();
+    stuck.during = () => { stuck.during = null; stuck.back('DH-1', 30); };
+    stuck.refuseDrops = 1;
+    for (const minute of [30, 31]) await stuck.cycle(minute);
+    assert.deepEqual([stuck.took(), stuck.landed, dropped(stuck)], [[...whole, 'drop', ...other], [['DH-2']], 1], `${what}\n${text(stuck)}`);
+    assert.match(text(stuck), /hb lane drop was refused: .*this pump tries again/, what);
+
+    // Given again before the check has ended, or just as the landing is refused: no second check.
+    const inTime = start(), late = start();
+    inTime.during = () => { inTime.back('DH-1', 30); inTime.yes('DH-1', 30.5); };
+    late.during = () => late.back('DH-1', 30);
+    late.refused = () => late.yes('DH-1', 30.5);
+    for (const [v, calls] of [[inTime, whole], [late, [...whole, 'land']]]) {
+      await v.cycle(30);
+      assert.deepEqual([v.took(), v.landed], [calls, [['DH-1', 'DH-2']]], `${what}\n${text(v)}`);
+    }
+  }
+});
+
+test('a pump started again drops its own landing that holds a yes taken back once its check has ended, and leaves every other open lane', async () => {
+  // What the pump before it left: a landing of both tasks, with `marks` on its lane.
+  const found = async (needsYes, marks, back = true) => {
+    const w = world({ rows: ['DH-1', 'DH-2'].map((id) => row(id, agreedAt(id))) });
+    w.io.landAfterYes = () => needsYes;
+    await w.io.lane('prep', ['DH-1', 'DH-2']);
+    Object.assign(w.lane, { checks: 'passed', release: 'r1', ...marks });
+    if (back) w.back('DH-1', 29);
+    w.took();
+    return w;
+  };
+  const own = ['drop', 'prep DH-2', 'check', 'land'];
+  for (const needsYes of [false, true]) {
+    for (const checks of ['passed', 'failed', 'interrupted']) {
+      const w = await found(needsYes, { checks });
+      await w.cycle(30);
+      assert.deepEqual([w.took(), w.landed], [own, [['DH-2']]], `${needsYes} ${checks}\n${text(w)}`);
+      assert.doesNotMatch(text(w), /never touches it/);
+    }
+    // While its check still runs it is waited for.
+    const w = await found(needsYes, { checks: 'checking' });
+    await w.cycle(30);
+    assert.deepEqual([w.took(), w.lane?.checks], [[], 'checking'], text(w));
+    w.lane.checks = 'passed';
+    await w.cycle(31);
+    assert.deepEqual([w.took(), w.landed], [own, [['DH-2']]], text(w));
+    // Left alone, as today.
+    for (const [name, marks, back] of [['prepared by hand', { preparedBy: null }, true], ['pushed already', { pushed: 'DH-2-merge' }, true], ['refused for another reason', {}, false]]) {
+      const other = await found(needsYes, marks, back);
+      await other.cycle(30);
+      assert.deepEqual([other.took(), other.landed, other.lane?.id], [[], [], 'lane-1'], `${name}\n${text(other)}`);
+      assert.match(text(other), /lane lane-1 \(DH-1 DH-2\) already exists and this pump never touches it/, name);
+    }
+  }
 });
 
 test('an early landing says that a refused check is tried again, and what an active release that knows no early landing needs', async () => {
@@ -534,7 +646,6 @@ test("the pump's log says that the check runs, then that it has passed, and that
 
 const headOf = (p, id) => git(p.remote, 'rev-parse', `refs/heads/hb/task/${id}`);
 const yes = (p, ...ids) => { const r = run(p.project, ['land-yes', ...ids.map((id) => `${id}@${headOf(p, id)}`)], { as: COORD }); assert.equal(r.status, 0, r.stderr); };
-const DOUBT = 'a measurement raised a doubt';
 const takeBack = (project, id) => { const r = run(project, ['land-yes', id, '--take-back', '--reason', DOUBT], { as: COORD }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
 const early = (p, ids) => {
   const prep = lanePrep(p.project, ids, { byPump: true, beforeYes: true });
@@ -543,6 +654,13 @@ const early = (p, ids) => {
   assert.equal(check.ok, true, check.lines.join('\n'));
 };
 const land = (p) => laneLand(p.project, { actor: COORD });
+// A pump whose landing works on a real project; `used` collects its lane commands.
+const onReal = (real, { used = [], landAfterYes = true } = {}) => {
+  const w = world({ rows: [] });
+  Object.assign(w.io, { landAfterYes: () => landAfterYes, landings: real.landings, integrationHead: real.integrationHead, activeRelease: real.activeRelease, landingTasks: real.landingTasks, status: real.status, endCheck: real.endCheck,
+    lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
+  return w;
+};
 
 test('hb lane land pushes no early landing while a yes is missing, names an older commit or was taken back, or a task was paused or sent back after it', () => {
   const p = fixture();
@@ -618,7 +736,7 @@ test('hb brief and hb lane status say that only the yes is missing, a landing by
   assert.equal(checksRun(p), spent);
 });
 
-test('a yes taken back stops the push of an ordinary pump landing until it is given again, without a second check', () => {
+test('a yes taken back stops the push of an ordinary pump landing until it is given again, without a second check', async (t) => {
   const p = fixture();
   yes(p, 'DH-1', 'DH-2');
   assert.equal(lanePrep(p.project, ['DH-1', 'DH-2'], { byPump: true }).ok, true);
@@ -634,6 +752,8 @@ test('a yes taken back stops the push of an ordinary pump landing until it is gi
   assert.match(refusal, new RegExp(`DH-1.*${DOUBT}`));
   assert.doesNotMatch(refusal, /DH-2@/);
   for (const said of [answer, refusal, next()]) {
+    // DH-3170: what a running pump does by itself stands before the commands for the case that none runs.
+    assert.match(said, /hb pump --land drops (?:this lane|lane \S+) .*by itself.*where no pump runs.*hb lane land --as.*hb lane drop/, said);
     assert.ok(said.includes(`hb task land-yes DH-1@${headOf(p, 'DH-1')} --as ${COORD}`), said);
     assert.match(said, /hb lane land --as/);
     assert.match(said, /hb lane drop/);
@@ -644,6 +764,24 @@ test('a yes taken back stops the push of an ordinary pump landing until it is gi
   assert.equal(land(p).ok, true);
   assert.notEqual(originMain(p), main);
   assert.equal(checksRun(p), spent);
+
+  // DH-3170: the same with a pump, without pump.landAfterYes: the second task lands, then the first after its new yes.
+  const q = oneTask({ second: true, hostCheck: 'node -e 0' });
+  useArchon(q);
+  const w = onReal(projectIo(q.project, COORD), { landAfterYes: false });
+  yes(q, 'DH-1', 'DH-2');
+  const heads = ['DH-1', 'DH-2'].map((id) => headOf(q, id));
+  const landed = () => heads.map((sha) => git(q.remote, 'branch', '--list', 'main', '--contains', sha) !== '');
+  assert.equal(lanePrep(q.project, ['DH-1', 'DH-2'], { byPump: true }).ok, true);
+  const said = [takeBack(q.project, 'DH-1').trim()];
+  assert.equal(laneCheck(q.project).ok, true);
+  said.push(laneStatus(q.project).lines.at(-1));
+  await w.cycle(0);
+  assert.deepEqual([landed(), laneStatus(q.project).lane], [[false, true], null], text(w));
+  yes(q, 'DH-1');
+  await w.cycle(1);
+  assert.deepEqual([landed(), laneStatus(q.project).lane], [[true, true], null], text(w));
+  for (const line of [...said, ...w.lines]) t.diagnostic(line);
 });
 
 test('a lane prepared by hand lands although a yes was taken back, and the answer says so', () => {
@@ -705,14 +843,8 @@ setInterval(() => {}, 1e6);
 `);
   const real = projectIo(p.project, COORD);
   const used = [];
-  const onReal = () => {
-    const w = world({ rows: [] });
-    Object.assign(w.io, { landAfterYes: () => true, landings: real.landings, integrationHead: real.integrationHead, activeRelease: real.activeRelease, landingTasks: real.landingTasks, status: real.status, endCheck: real.endCheck,
-      lane: (sub, ...rest) => { used.push(sub); return real.lane(sub, ...rest); } });
-    return w;
-  };
   // `killed`: a pump whose place `next` takes while the check of its early landing runs, as after a hard kill.
-  const w = onReal(), killed = onReal(), next = onReal();
+  const w = onReal(real, { used }), killed = onReal(real, { used }), next = onReal(real, { used });
   const started = () => fs.readdirSync(pids).map(Number);
   const landings = [];
   // The place as Windows records it, without start times or custody.

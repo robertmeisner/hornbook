@@ -21,12 +21,10 @@ import { stillWorking } from './progress.mjs';
 import { homeCommand } from './engine-command.mjs';
 import { releaseAnchor } from './host.mjs';
 import { committedState } from './committed-state.mjs';
-import { restoreRelease } from './release-restore.mjs';
-import { integrationBranch } from './session.mjs';
+import { runReleaseCopy } from './release-restore.mjs';
 import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
 import { effectiveLaunches, journalLines } from './verdict-recording.mjs';
-import { runRoute } from './task-branch.mjs';
 import { pauseMs } from './run-costs.mjs';
 
 export function activeRelease(project) {
@@ -210,6 +208,7 @@ const homeAt = (home) => ({ home, version: path.basename(path.dirname(home)) ===
 // home that gave no answer; it proves nothing. A bound route would answer for every home, so none is used here.
 // `quiet` is for a sweep over many runs: the homes that gave no answer in it, which are not asked again. The sweep goes on
 // past them and learns the run's `status`, as runHomeFor finds it: the recorded home settles it, else one home must hold it.
+// While the recorded home gives no answer, a copy of the run in another home settles nothing (DH-3170).
 export function forgottenRun(project, runId, { timeout = STATUS_READ_MS, quiet } = {}) {
   return withArchonHome(null, () => {
     const homes = engineHomes();
@@ -229,7 +228,7 @@ export function forgottenRun(project, runId, { timeout = STATUS_READ_MS, quiet }
       if (answer?.id === runId) held.push(answer.status);
       else if (answer?.error === 'not_found' && answer.runId === runId) absent = true;
       else { silent ??= home; quiet?.add(at); }
-      if (held.length ? !quiet || (recorded && at === path.resolve(recorded)) : silent && !quiet) break;
+      if ((held.length || silent) && (!quiet || (recorded && at === path.resolve(recorded)))) break;
     }
     if (held.length) return { forgotten: false, silent: null, status: held.length === 1 ? held[0] : null };
     return { forgotten: absent && !silent, silent, status: null };
@@ -559,12 +558,9 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   const blocked = (problems) => ({ id, release: null, ledger: null, problems });
   // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
-  let found = readRelease(project, id);
-  // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits
-  // (DH-1957); the copy is then checked as any other. Read again whatever the outcome: a concurrent check may have restored it.
-  const restored = found.missing ? restoreRelease(project, id, () => { const branch = integrationBranch(project); return branch && runRoute(project).ref(branch); }) : null;
-  if (restored) found = readRelease(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(restored?.reason ? [restored.reason] : [])]);
+  // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits (DH-1957).
+  const found = runReleaseCopy(project, id);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(found.reason ? [found.reason] : [])]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);

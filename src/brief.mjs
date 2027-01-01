@@ -126,11 +126,12 @@ const openLane = (dir, next) => part(() => {
 });
 // What pumpFirst rests on beside the pump's state, read alike for hb brief and hb start (DH-3147). An unreadable
 // pump.landAfterYes is null, since the pump then lands nothing. The pump lands from the main checkout and sees only the
-// lane there. Its requests are unfiltered: one the brief shows elsewhere holds its task as well.
-export function pumpFacts(project, { settings = pumpSettingsOf(project), next = (dir) => laneWaiting(dir, []).lane?.next } = {}) {
+// lane there. Its requests are unfiltered: one the brief shows elsewhere holds its task as well. `verifying` gives the rows of
+// the tasks at VERIFY, read only when a task may land without a yes; unread, none has lost one.
+export function pumpFacts(project, { settings = pumpSettingsOf(project), verifying = () => part(() => taskJson(project, ['list', '--status', 'VERIFY', '--json', '--no-fetch'])).tasks ?? [], next = (dir) => laneWaiting(dir, []).lane?.next } = {}) {
   const main = primaryOf(project) ?? project;
   return { yes: settings?.unavailable ? null : settings?.landAfterYes, size: settings?.lane, manifest: manifestName(main),
-    requests: pumpRequests(project), lanes: { own: openLane(project, next), main: openLane(main, next) } };
+    requests: pumpRequests(project), verifying, lanes: { own: openLane(project, next), main: openLane(main, next) } };
 }
 
 // The tasks that wait for their coordinator's yes before the pump may land them (pump.landAfterYes, DH-2970).
@@ -843,7 +844,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(Array.isArray(runs.active) ? runs.active.filter((r) => r.decision || r.why === GONE).map((r) => ({ task: r.task, kind: r.decision ? 'run-decision' : 'stopped' })) : [])]);
   const privateRoute = Boolean(route.key || fetchErr?.startsWith('workflow route: '));
   if (you?.next?.stage === 'VERIFY') you.next.lines = pumpFirst(you.next.lines, { read: monitor, privateRoute, as,
-    ...pumpFacts(project, { settings: pumpSettings, next: (dir) => (dir === project ? lane.lane?.next : laneWaiting(dir, [], Array.isArray(tasks) ? tasks : null).lane?.next) }) });
+    ...pumpFacts(project, { settings: pumpSettings, verifying: () => (Array.isArray(tasks) ? tasks : []), next: (dir) => (dir === project ? lane.lane?.next : laneWaiting(dir, [], Array.isArray(tasks) ? tasks : null).lane?.next) }) });
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,

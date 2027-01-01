@@ -86,13 +86,19 @@ function landingOf(l) {
 
 // The alarms are lines of what the page says must be seen first; one a world has no place for stands on the page alone.
 // Of the past the page lists none (attention() in draw.mjs), so a world gets none.
+// DH-3176: what waits for a person names its task, the title when it is known, and what to do.
 const ALARMS = { failed: (x) => x.landing && ['failed', 'landing'], stopped: (x) => ['stopped', `agent:${x.run}`], waits: () => ['needs', 'needs'], unknown: () => null };
+const asked = (projects, { project, task, action }, name) => ({ task: name(project, task), title: projects.find((p) => p.key === project).tasks?.find((t) => t.id === task)?.title ?? null, action: action ?? 'Look at' });
 function alarmsOf(projects, landing, name = (key, id) => id) {
   return first({ projects }).flatMap((x) => {
     const [kind, target] = ALARMS[x.kind]({ ...x, run: x.run && name(x.project, x.run) }) || [];
-    return kind && (target !== 'landing' || name(x.project, x.landing) === landing?.key) ? [{ kind, target, words: x.text }] : [];
+    return kind && (target !== 'landing' || name(x.project, x.landing) === landing?.key) ? [{ kind, target, words: x.text, ...(kind === 'needs' ? asked(projects, x, name) : { task: null, title: null, action: null }) }] : [];
   });
 }
+
+// Whether something failed or stopped in one of these projects, by the same list: a run that ended failed has no place in a
+// world and so no alarm, and the page names it all the same.
+const troubled = (projects) => first({ projects }).some((x) => x.kind === 'failed' || x.kind === 'stopped');
 
 // How much goes on: the agents and landings at work and what went on in the last hour.
 const workOfHour = (busy, went) => 0.6 * Math.min(1.5, busy / 15) + 0.4 * Math.min(1.5, went / 100);
@@ -143,16 +149,17 @@ export function worldFacts({ now, history, finished, key, past = false }) {
   const at = new Map(tasks.map((x) => [x.key, x.station])), agents = runsOf(p).map((run) => agentOf(run, at.get(run.task) ?? over(run.task))), landing = landingOf(landingNow(p));
   const done = past ? finished.countAt(t) : finished.list.length, went = moves(record, t - HOUR, t), busy = working(p).length + (landing ? 1 : 0);
   const today = finished.days.find((d) => d.day === dayOf(t))?.items.filter((x) => x.time <= t || !past).length ?? 0;
+  const beside = now.projects.filter((x) => x !== p && x.runs && x.tasks);
   const state = {
     at: iso(t), time: t, past, project: { key, name: p.name, release: p.release, needsYou: past ? null : p.waiting },
-    work: workOfHour(busy, went.length), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf([p], landing), tasks, agents, landing,
+    work: workOfHour(busy, went.length), sentence: sentence({ projects: [p] }), alarms: past ? [] : alarmsOf([p], landing), trouble: past ? null : troubled([p, ...beside]), tasks, agents, landing,
     stations: STATIONS.map(({ key: k, name, about }) => {
       const here = tasks.filter((x) => x.station === k);
       return { id: `station:${k}`, key: k, name, about, count: k === 'done' ? done : k === 'version' ? null : here.length, tasks: here.map((x) => x.key), agents: agents.filter((a) => a.station === k).map((a) => a.id), known: k === 'landing' ? !p.remote : !(past && k === 'review') };
     }),
     // hb has the computer's load only as a share and does not count the checks that wait for a place.
     done: { count: done, listed: done, today }, computer: null, testPlaces: null,
-    others: past ? [] : now.projects.filter((x) => x !== p && x.runs && x.tasks).map((x) => ({
+    others: past ? [] : beside.map((x) => ({
       key: x.key, name: x.name, release: x.release, needsYou: x.waiting, agents: working(x).length, stopped: stopped(x).length,
       landing: Boolean(landingNow(x)), failed: landingNow(x) ? failuresOf(x.landing).length : 0, open: x.tasks.length, done: null,
     })),
@@ -197,7 +204,7 @@ function allFacts({ now, history, finished, past }) {
   const waiting = states.map((x) => x.project.needsYou).filter((n) => n !== null), went = parts.flatMap((x) => x.went).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const state = {
     ...one, project: { key: '', name: 'All projects', release: releases.size === 1 ? one.project.release : null, needsYou: waiting.length ? sum(waiting) : null },
-    work: workOfHour(sum(parts.map((x) => x.busy)), went.length), sentence: sentence({ projects }), alarms: past ? [] : alarmsOf(projects, landing, inProject), tasks: all('tasks'), agents: all('agents'),
+    work: workOfHour(sum(parts.map((x) => x.busy)), went.length), sentence: sentence({ projects }), alarms: past ? [] : alarmsOf(projects, landing, inProject), trouble: past ? null : troubled(projects), tasks: all('tasks'), agents: all('agents'),
     landing: landing && more ? { ...landing, words: `${landing.words}; ${count(more, 'other landing')} ${more === 1 ? 'is' : 'are'} under way` } : landing,
     // The finished work holds that of every project already, so only what is open is counted together.
     stations: one.stations.map((s, i) => { const same = states.map((x) => x.stations[i]), tasks = same.flatMap((x) => x.tasks); return { ...s, tasks, agents: same.flatMap((x) => x.agents), known: same.some((x) => x.known), count: ['done', 'version'].includes(s.key) ? s.count : tasks.length }; }),
@@ -207,9 +214,16 @@ function allFacts({ now, history, finished, past }) {
 }
 
 const momentOf = (now, kind, target, station, tone, words, more, at = now) => ({ kind, target, place: station && `station:${station}`, tone, words, at: iso(at), time: Date.parse(at), ...more });
-const moreWaits = ({ project: old }, { project: { needsYou } }) => needsYou !== null && needsYou > (old.needsYou ?? needsYou);
-function needsOf({ at, project: { needsYou } }, more) {
-  return more ? [momentOf(at, 'needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou })] : [];
+// Whether something waits in a project that did not wait there before: a task and what is asked, and the same twice is two. A
+// number that is known without its things is compared as a number, and what nobody knew before is not new.
+function newWaits({ project: old }, { project: is }) {
+  if (old.waiting === null || is.waiting === null) return false;
+  if ([old, is].some((p) => p.waits.length !== p.waiting)) return is.waiting > old.waiting;
+  const before = old.waits.map(({ task, what }) => `${task} ${what}`);
+  return is.waits.some(({ task, what }) => { const i = before.indexOf(`${task} ${what}`); if (i >= 0) before.splice(i, 1); return i < 0; });
+}
+function needsOf({ at, project: { needsYou } }, news) {
+  return news ? [momentOf(at, 'needs', 'needs', null, 'warn', `${count(needsYou, 'thing')} ${needsYou === 1 ? 'waits' : 'wait'} for a person`, { count: needsYou })] : [];
 }
 
 /**
@@ -225,8 +239,8 @@ export function worldMoments(was, is) {
   const before = (part) => was.parts.find((x) => x.state.project.key === part.state.project.key);
   const out = is.parts.flatMap((part) => { const old = before(part); return old?.readable && part.readable ? momentsOf(old, part, shown, b.landing?.key, is.parts) : []; });
   // The sum also grows when a number that nobody knew is known again, so each project is compared with itself; the call tells the sum.
-  const more = is.parts.some((part) => { const old = before(part); return old && moreWaits(old.state, part.state); });
-  return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(b, more)].sort((x, y) => x.time - y.time);
+  const news = is.parts.some((part) => { const old = before(part); return old && newWaits(old, part); });
+  return [...out.filter((m) => m.kind !== 'needs'), ...needsOf(b, news)].sort((x, y) => x.time - y.time);
 }
 // `parts` are those that tell the tasks of a landing, which another checkout of its backlog may do.
 function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.key, parts = [is]) {
@@ -283,7 +297,7 @@ function momentsOf(was, is, shown = () => true, landingKey = is.state.landing?.k
     if (l.step !== null && l.step !== old.step) add('landing-step', 'landing', 'landing', 'plain', `The landing is at “${l.stepName}”`, { step: l.step });
   }
   for (const e of fresh.filter((x) => x.kind === 'version')) add('release', `version:${e.release}`, 'version', 'good', told(e, is.project).text, { version: e.release, tasks: [] }, e.at);
-  return [...out, ...needsOf(b, moreWaits(a, b))].sort((x, y) => x.time - y.time);
+  return [...out, ...needsOf(b, newWaits(was, is))].sort((x, y) => x.time - y.time);
 }
 
 /** The tasks the moments tell as done, for the list of finished work: it must hold a task before a moment speaks of it. */

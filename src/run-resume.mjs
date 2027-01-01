@@ -296,6 +296,9 @@ function eligibleRecovery(project, { mode, runId, actor }, cutOff) {
 // run, persistence is dropped on loop nodes, and context.resume reaches only completed nodes of the same run. A release
 // that gains a supported mechanism sets supported and must also wire its launch, or preflight refuses to claim a resume
 // it cannot make. The reason is recorded on the rerun, so an operator sees why it started fresh.
+// resumeDecision compares no provider, model or session. Whoever wires a supported mechanism must first require a
+// recorded session and compare the prior run with the binding of the chosen provider profile, never the release's
+// default, its settings folder included: two profiles can share provider and model but not the sign-in.
 export function crossRunResume(release) {
   return {
     supported: false,
@@ -312,7 +315,7 @@ export function crossRunResume(release) {
 //   { action: 'blocked', code: 'evidence-unavailable', reason, source: null }  uncertain history
 //   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
 export function resumeDecision({
-  task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [],
+  task, version, branch, runInput = '', contextDigest = null, decisions = [],
   lines = [], malformed = 0,
   readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
   readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
@@ -408,14 +411,10 @@ export function resumeDecision({
   const binding = record.bindings?.implement ?? null;
   const priorProvider = binding?.provider ?? record.steps?.implement?.provider ?? null;
   const priorModel = binding?.requestedModel ?? record.provenance?.requestedModel ?? null;
-  if (!priorProvider || !priorModel) return fresh('binding-unavailable', 'the latest prior run did not record the provider and model of its implement step', base);
-  if (priorProvider !== provider) return fresh('provider-changed', `the implement step now runs on ${provider}, but the latest prior run ran on ${priorProvider}`, base);
-  if (priorModel !== model) return fresh('model-changed', `the implement step now runs ${model}, but the latest prior run ran ${priorModel}`, base);
   const sessionIds = (record.steps?.implement?.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
-  if (!sessionIds.length) return fresh('session-unavailable', 'the latest prior run recorded no implement session', base);
   const kind = diagnostic?.blocked === true ? 'coordinator-stop' : halted ? 'stopped' : 'incomplete';
   const source = {
-    run: chosen.run, sessionId: sessionIds.at(-1), sessionIds,
+    run: chosen.run, sessionId: sessionIds.at(-1) ?? null, sessionIds,
     workingPath: typeof record.workingPath === 'string' && record.workingPath ? record.workingPath : null,
     branch: chosen.delivery.taskBranch ?? branch, provider: priorProvider, model: priorModel, taskVersion: priorVersion,
     ended: record.status, stopped: record.stopped ?? null, kind,

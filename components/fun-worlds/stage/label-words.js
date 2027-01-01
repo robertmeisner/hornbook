@@ -14,11 +14,13 @@ function agent(a, narrow) {
     tone: a.life !== null && a.life < 0.35 ? 'still' : null };
 }
 
+/** A landing can fail without naming a test, so what failed is called a check. */
+const checks = (n) => `${number(n)} ${n === 1 ? 'check' : 'checks'} failed`;
+
 function landing(l, narrow) {
   if (!l) return null;
   const tasks = `${l.tasks.length} ${l.tasks.length === 1 ? 'task' : 'tasks'}`;
-  if (l.failed.length) return { head: l.failed.length === 1 ? 'A test failed' : `${l.failed.length} tests failed`,
-    text: narrow ? '' : `in a landing of ${tasks}`, tone: 'bad' };
+  if (l.failed.length) return { head: checks(l.failed.length), text: narrow ? '' : `in a landing of ${tasks}`, tone: 'bad' };
   const left = Number.isFinite(l.minutesLeft) ? `${minutes(l.minutesLeft)} left` : '';
   if (l.share === null || !l.tests) return { head: 'Landing', text: list(tasks, left) };
   return { head: `Landing ${Math.floor(l.share * 100)} %`,
@@ -31,13 +33,31 @@ function station(s, narrow) {
   return { head: narrow && s.key === 'waiting' ? 'To land' : s.name, text: s.known ? number(s.count ?? 0) : '' };
 }
 
+const LONG = 40, SIGNS = new Intl.Segmenter();                        // signs of a name that a label still has room for: a sign can be several letters
+/** A long name ends after a word, or where the room ends when that would leave less than half of it. */
+function short(name) {
+  const room = Array.from(SIGNS.segment(name), (s) => s.segment); if (room.length <= LONG) return name;
+  room.length = LONG; const end = room.findLastIndex((s) => /\s/.test(s));
+  return `${room.slice(0, end < LONG / 2 ? LONG : end).join('').replace(/[\s\p{P}]+$/u, '')}…`;
+}
+/** One thing that waits says what to do with it; several say how many they are. */
+function needs({ project: { needsYou: n }, alarms = [] }, narrow) {
+  if (!n) return null; const [it, more] = alarms.filter((a) => a.kind === 'needs' && a.task), one = n === 1 && it && !more;
+  return { head: `${number(n)} for you`, tone: 'wait',
+    text: !one ? '' : narrow || !it.title ? `· ${it.action} ${it.task}` : `· ${it.action}: ${short(it.title)}` };
+}
+
+/** What went wrong and what waits elsewhere, in plain words: "1 agent stopped, 2 for you". Empty when nothing does. */
+const wishOf = ({ failed = 0, stopped = 0, needsYou = 0 }) => list(failed && checks(failed),
+  stopped && `${number(stopped)} ${stopped === 1 ? 'agent' : 'agents'} stopped`, needsYou && `${number(needsYou)} for you`);
+
 /** { head, text, tone, share?, brief? } or null when there is nothing to say. tone: 'bad' failed, 'wait' for the person, 'still' long quiet, null. */
 export function labelWords(id, { state, finished, flows = [] }, narrow = false) {
   const [kind, key] = [id.slice(0, (id.indexOf(':') + 1 || id.length + 1) - 1), id.slice(id.indexOf(':') + 1)];
   if (kind === 'agent') { const a = state.agents.find((x) => x.id === id); return a ? agent(a, narrow) : null; }
   if (kind === 'landing') return landing(state.landing, narrow);
   if (kind === 'station') return station(state.stations.find((x) => x.id === id), narrow);
-  if (kind === 'needs') return state.project.needsYou ? { head: `${number(state.project.needsYou)} for you`, text: '', tone: 'wait' } : null;
+  if (kind === 'needs') return needs(state, narrow);
   if (kind === 'task') {
     const open = state.tasks.find((t) => t.id === id), done = finished?.get(key);
     if (open) return { head: key, text: '', tone: open.stopped ? 'bad' : null };
@@ -52,8 +72,7 @@ export function labelWords(id, { state, finished, flows = [] }, narrow = false) 
   if (kind === 'project') {
     const p = state.others.find((x) => x.key === key);
     if (!p) return null;
-    const bad = p.failed + p.stopped;
-    const wish = list(bad && 'needs a look', p.needsYou && `${p.needsYou} for you`), rest = p.agents ? `${p.agents} at work` : 'quiet';
+    const bad = p.failed + p.stopped, wish = wishOf(p), rest = p.agents ? `${p.agents} at work` : bad ? '' : 'quiet';
     // two projects side by side have no room for more on a phone
     return { head: p.name, text: narrow ? wish : list(wish, rest), tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
   }

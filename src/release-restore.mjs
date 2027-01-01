@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATE_DIRS } from './names.mjs';
-import { releasePath } from './project.mjs';
+import { readRelease, releasePath } from './project.mjs';
+import { integrationBranch } from './session.mjs';
+import { runRoute } from './task-branch.mjs';
 import { run } from './util.mjs';
 
 const ID = /^[\w+-][\w.+-]*$/; // readRelease's rule: a folder directly under releases
@@ -16,8 +18,10 @@ const present = (file) => { try { fs.lstatSync(file); return true; } catch { ret
 
 // Writes release `id` from the newest first-parent commit of the integration ref that holds its release.json, under either
 // state folder name, into the state folder in use now. `integrationRef()` names that ref (null when none is known).
-// `env` is the environment of its Git commands. Returns { dir, commit } or { reason }; never throws, never replaces an existing path, and removes only its own scratch.
-export function restoreRelease(project, id, integrationRef, { env } = {}) {
+// Returns { dir, commit } or { reason }; never throws, never replaces an existing path, and removes only its own scratch.
+export function restoreRelease(project, id, integrationRef) {
+  // Nothing is fetched: a partial clone would otherwise ask its remote for each file it lacks.
+  const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
   const git = (cwd, ...args) => run('git', args, { cwd, env, allowFail: true });
   if (typeof id !== 'string' || !ID.test(id)) return { reason: `release ${JSON.stringify(id)} was not restored: its id is not a folder name` };
   let ref = null;
@@ -81,4 +85,16 @@ export function restoreRelease(project, id, integrationRef, { env } = {}) {
   } catch (e) {
     return fail(`writing failed: ${e.message}`);
   }
+}
+
+// The release a run started on, as readRelease gives it. A missing folder is first brought back from the integration branch
+// as last fetched on the workflow route; `say` then gets one line, and `reason` tells why a restore failed. The caller
+// checks the copy as any other.
+export function runReleaseCopy(project, id, say) {
+  const found = readRelease(project, id);
+  if (!found.missing) return found;
+  const restored = restoreRelease(project, id, () => { const branch = integrationBranch(project); return branch && runRoute(project).ref(branch); });
+  if (restored.dir) say?.(`hb: release ${id}, which the run started on, had no folder here; it was brought back from commit ${restored.commit.slice(0, 12)} of the integration branch`);
+  // Read again whatever the outcome: a concurrent check may have restored it.
+  return { ...readRelease(project, id), reason: restored.reason };
 }

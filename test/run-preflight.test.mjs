@@ -598,9 +598,9 @@ test('the review range of a task started on another task begins at its start com
 test('an unanswered coordinator stop refuses the managed rerun before Archon starts; an answer records the coordinator-stop recovery', () => {
   const fx = setup();
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
-  // The active release binds implement to claude/opus, as the prior run's record says it ran.
+  // The release's default is codex, while the prior run ran on claude under a provider profile: no provider changed.
   fs.writeFileSync(path.join(fx.project, '.harness/releases/rel-B/release.json'), JSON.stringify({
-    id: 'rel-B', archon: { provider: 'claude', model: 'opus' },
+    id: 'rel-B', archon: { provider: 'codex', model: 'gpt-6.1-sol' },
     tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
   }));
   const artifacts = path.join(fx.root, 'artifacts', 'prior');

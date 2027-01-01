@@ -283,10 +283,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // starts fresh for a recorded reason. An unanswered coordinator stop refuses the rerun before any Archon process.
     if (!noWorktree && !branch) {
       const release = activeRelease(project);
-      const binding = release.archon?.models?.[workflow]?.implement ?? { provider: release.archon?.provider ?? null, model: release.archon?.model ?? null };
       const lines = readRunJournal(project, task);
       recovery = resumeDecision({
-        task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
+        task, version: show.version, branch: `hb/task/${task}`,
         runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [],
         lines, mechanism: crossRunResume(release),
       });

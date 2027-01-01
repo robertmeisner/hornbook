@@ -98,6 +98,7 @@ test('offline landing omits only the selected check’s inherited key and retain
   assert.deepEqual(shown.sort(), ['false', 'true'], 'no check ran without the list');
   assert.notEqual(half.status, 0, half.stdout);
   assert.match(half.stderr, /active release test.*not whole/);
+  forgetWhole();
   assert.throws(() => landingExecution(p.project, release), /release test .*host-check-omit-env\.json/);
   write(installed, { offline: ['OTHER'] });
   assert.equal(kept(), false);

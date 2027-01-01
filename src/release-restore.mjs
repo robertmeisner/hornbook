@@ -17,9 +17,9 @@ const MODES = { 100644: 0o644, 100755: 0o755 };
 const present = (file) => { try { fs.lstatSync(file); return true; } catch { return false; } };
 
 // Writes release `id` from the newest first-parent commit of the integration ref that holds its release.json, under either
-// state folder name, into the state folder in use now. `integrationRef()` names that ref (null when none is known).
+// state folder name, into `target`, by default its folder under the state folder in use now. `integrationRef()` names that ref (null when none is known).
 // Returns { dir, commit } or { reason }; never throws, never replaces an existing path, and removes only its own scratch.
-export function restoreRelease(project, id, integrationRef) {
+export function restoreRelease(project, id, integrationRef, target = null) {
   // Nothing is fetched: a partial clone would otherwise ask its remote for each file it lacks.
   const env = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
   const git = (cwd, ...args) => run('git', args, { cwd, env, allowFail: true });
@@ -29,7 +29,7 @@ export function restoreRelease(project, id, integrationRef) {
   try { ref = integrationRef(); } catch (e) { return fail(`the integration ref could not be resolved: ${e.message}`); }
   try {
     if (!ref) return fail('no integration branch is known in this checkout');
-    const target = releasePath(project, id);
+    target ??= releasePath(project, id);
     if (present(target)) return fail(`${path.relative(project, target)} already exists and is never replaced`);
     if (!git(project, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).ok) return fail('that ref does not exist here (nothing is fetched)');
     // One path-limited walk: the newest commit that touched the folder holds it, or it removed it and its parent holds it.

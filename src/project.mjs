@@ -591,11 +591,15 @@ export function releaseJev(dir, release) {
   return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
 }
 
-// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
+// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }. It keeps no answer:
+// callers read twice on purpose, to see a change between the two.
 export function readRelease(project, id) {
-  const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
-  if (!/^[\w+-][\w.+-]*$/.test(id)) return { missing: true };
+  return /^[\w+-][\w.+-]*$/.test(id) ? proveRelease(releasePath(project, id)) : { missing: true };
+}
+
+// The same for a release folder anywhere, such as a copy that recovery makes.
+export function proveRelease(dir) {
   // A folder that lost its release.json is still missing, but its top-level entries say what is left (DH-2201).
   if (!exists(path.join(dir, 'release.json'))) return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? { missing: true, entries: fs.readdirSync(dir).sort() } : { missing: true };
   const release = readJson(path.join(dir, 'release.json'));

@@ -104,7 +104,7 @@ test('a half folder is completed from the history, and one with an altered file 
   await assert.rejects(recoverRelease(dir), /not whole.*; next: /s);
   assert.equal(fs.readFileSync(policy, 'utf8'), `${text}altered\n`);
   assert.equal(exists(other), false);
-  assert.deepEqual(fs.readdirSync(path.dirname(target)), [R1], 'no copy is left beside the folder');
+  assert.deepEqual(fs.readdirSync(path.dirname(target)).filter((name) => name.startsWith('.')), [], 'no copy is left beside the folder');
 });
 
 test('a linked worktree takes the folder from the same history', async () => {

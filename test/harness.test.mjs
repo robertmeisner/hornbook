@@ -12,6 +12,7 @@ import { verifyRun } from '../src/run-verify.mjs';
 import { activate, install, readActive, readRelease, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { setupOf } from '../src/integrate.mjs';
+import { forgetWhole } from '../src/release-whole.mjs';
 import { hashFile, readJson, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 import { recordScript, setup } from './backlog-helpers.mjs';
@@ -488,10 +489,12 @@ const folderState = (dir) => Object.fromEntries(walk(dir).map((f) => [f, `${hash
 
 test('a release folder that lost files gets just those back, and one with a changed or added file is left as it is', async () => {
   const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
-  const dest = statePath(b, 'releases', rel.id), whole = folderState(dest);
+  const dest = statePath(b, 'releases', rel.id);
   const lost = ['policy.md', 'harness.lock.json', 'archon/hornbook/.shared/limits.json'];
   for (const gone of [lost, ['release.json'], walk(dest).filter((f) => f !== 'policy.md')]) {
+    const whole = folderState(dest);
     for (const f of gone) fs.rmSync(path.join(dest, f));
+    forgetWhole(); // each round stands for a command of its own
     assert.equal(await recoverRelease(b), true);
     const back = folderState(dest);
     assert.deepEqual(Object.keys(back), Object.keys(whole));
@@ -503,6 +506,7 @@ test('a release folder that lost files gets just those back, and one with a chan
     spoil();
     fs.rmSync(path.join(dest, 'policy.md'), { force: true });
     const before = folderState(dest);
+    forgetWhole();
     await assert.rejects(recoverRelease(b), /active release fixture-1\.0\.0 .*not whole.*; next: /s);
     const { stdout } = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'doctor', '--project', b], { encoding: 'utf8', windowsHide: true });
     assert.doesNotMatch(stdout, /rebuild failed/);
@@ -519,14 +523,16 @@ test('a whole release folder costs a command one proof at most, and hb brief and
   const cost = async (act) => { opened = 0; await act(); return opened; };
   const proof = await cost(() => readRelease(b, rel.id));
   assert.ok(proof > 20);
+  forgetWhole();
   assert.equal(await cost(() => recoverRelease(b)), proof);
+  forgetWhole();
   // No check setup is set, so each of these readers finds its file absent.
   assert.ok(await cost(() => { for (let i = 0; i < 10; i++) assert.equal(setupOf(b, rel.id), null); }) <= proof);
 
   const { project, root } = setup(1);
   recordScript(project);
   const folder = statePath(project, 'releases/fx-1.0.0');
-  const { content } = writeRelease(folder, Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`skills/x/${i}.md`, 'x'])), { skills: {}, gates: {}, tools: {} });
+  const { content } = writeRelease(folder, { 'archon/hornbook/.shared/limits.json': {}, ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`skills/x/${i}.md`, 'x'])) }, { skills: {}, gates: {}, tools: {} });
   writeJson(statePath(project, 'active.json'), { release: 'fx-1.0.0', content });
   const count = path.join(root, 'opened.txt'), shim = path.join(root, 'count.cjs');
   fs.writeFileSync(shim, `const fs = require('fs'), read = fs.readFileSync;

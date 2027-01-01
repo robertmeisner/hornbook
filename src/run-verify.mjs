@@ -475,7 +475,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   const claudeConfig = claudeConfigOf(project, runId);
   const filled = fillResumedSteps(detail, { folder: transcriptFolderOf(wt, claudeConfig), sessions: release?.sessions?.[workflow] ?? {} });
   const spend = runSpend(filled, billing, { priceDeepseek: deepseek });
-  const launchLimits = release ? releaseLimits(releasePath(project, started.id)) : null;
+  let launchLimits = null;
+  try { if (release) launchLimits = releaseLimits(releasePath(project, started.id)); } catch (e) { problems.push(e.message); }
   const limits = launchLimits && liveLimits(project, runId, launchLimits);
   const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && spendStop({ workflow, detail: filled, limits, billing, final: true, priceDeepseek: deepseek }));
   if (stopped) problems.push(`spend limit: ${stopped}`);

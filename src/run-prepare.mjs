@@ -36,6 +36,7 @@ import { briefPointer, checkRunMessage, preflightRun, prepareMessage, refuseUnsa
 import { effortLines, modelFree, profileSteps, runEffort, taskEffort, withEffort, workflowSteps, writeWorkflowSource } from './run-effort.mjs';
 import { launchEstimateLines } from './run-preflight-report.mjs';
 import { activeRelease, archonBinFor, archonEnv, archonJson, archonTry, launchEnv, noCheckWarnings, resumeFirst, runChargeMode, staleRuns } from './archon.mjs';
+import { releaseHas } from './release-whole.mjs';
 import { ADJUDICATE, CONFLICT, JUDGE, RECHECK } from './run-proposal.mjs';
 import { homeDay, todaySpend, withProtectedSpend } from './run-costs.mjs';
 import { abandonAdvice, appendAdvice, releaseCommand } from './run-cancel.mjs';
@@ -116,8 +117,8 @@ export function checkBuildCapacity(project, task, release, guardedTaskLaunch, pe
     if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
   }
   const scoped = [...pending ?? []].filter(([, slot]) => slot.project === path.resolve(project));
-  const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-  const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
+  const dir = releasePath(project, release.id), file = path.join(dir, 'task-run-limit.json');
+  const warning = taskRunLimitCheck(releaseHas(dir, file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
   if (warning) console.error(warning);
 }
 

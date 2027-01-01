@@ -31,6 +31,11 @@ export function startTimeOf(pid) {
   return stat && !stat.zombie ? stat.startTime : null;
 }
 
+// Whether the process that recorded this time about itself still runs.
+export function stillRuns(pid, recorded) {
+  return alive(pid);
+}
+
 // Ends the process the recorded time still names, and nothing when it does not. A stand-in process object follows the
 // live process, so endTree's bounded waits end with it; a successful return means the stop was attempted, not that every
 // process has exited. On Linux this reaches the recorded process, its linked descendants, and its group only if it leads that group.

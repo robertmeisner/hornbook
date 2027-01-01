@@ -14,7 +14,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
 import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
 import { endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { endRecordedPid, startTimeOf, stillRuns } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -158,6 +158,8 @@ describe('endRecordedPid', () => {
     // The supervisor's time is a live process's own record, used here only to stand in for a reused pid.
     assert.equal(await endRecordedPid(target.pid, supervisor.startTime), false);
     assert.ok(alive(target.pid), 'a time from another live process signals nothing');
+    assert.equal(stillRuns(target.pid, target.startTime), true, 'the process that recorded this time still runs');
+    assert.equal(stillRuns(target.pid, supervisor.startTime), false, 'a number that answers with another start time is another program');
   });
 
   test('a non-leader process is ended by the record it wrote about itself', async (t) => {
@@ -177,6 +179,7 @@ describe('endRecordedPid', () => {
     await endTree(child);
     await exited(child);
     assert.equal(await endRecordedPid(proc.pid, proc.startTime), false);
+    assert.equal(stillRuns(proc.pid, proc.startTime), false);
   });
 });
 

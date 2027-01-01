@@ -24,7 +24,7 @@ import { writeJson } from '../src/util.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { fixture as integrateFixture, integrate, useArchon } from './integrate-helpers.mjs';
 import { fixture as laneFixture } from './lane-fixture.mjs';
-import { releaseContent, writeLock, writeWorkflows, sealRelease } from './release-fixture.mjs';
+import { releaseContent, writeLock, writeRelease, writeWorkflows, sealRelease } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -51,6 +51,7 @@ function project(name) {
   git(root, 'init', '-q', dir);
   for (const id of ['ptr', 'plain']) fs.mkdirSync(path.join(dir, '.harness/releases', id, 'archon/hornbook/.shared'), { recursive: true });
   pointers(path.join(dir, '.harness/releases/ptr'));
+  writeRelease(path.join(dir, '.harness/releases/plain'));
   return dir;
 }
 

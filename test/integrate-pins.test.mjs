@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { check, COORD, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { sealRelease } from './release-fixture.mjs';
 
 function moveMain(p, file, edit) {
   git(p.project, 'checkout', '-q', 'main');
@@ -69,7 +70,9 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
 test('a release that configures no checks refuses the launch before anything is pinned or updated', async () => {
   const p = fixture();
   useArchon(p);
-  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), '{}');
+  const release = path.join(p.project, '.harness/releases/test');
+  fs.writeFileSync(path.join(release, 'archon/hornbook/.shared/checks.json'), '{}');
+  sealRelease(release);
   const before = originMain(p);
   let said = '';
   assert.equal(await refusal(integrate(p).catch((e) => { said = e.message; throw e; })), 'no-checks');

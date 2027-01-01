@@ -11,6 +11,7 @@ import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { uncollected } from './uncollected.mjs';
+import { writeRelease } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { COORD, fixture, integrate, journal, journalDir, journalFiles } from './integrate-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -65,7 +66,7 @@ if (process.argv[1]?.endsWith('archon-follow.mjs') && require('fs').existsSync(r
 `);
 writeFile(path.join(TEST_TMP, 'cli.020'), '');
 writeJson(path.join(project, '.harness/active.json'), { release: 'demo' });
-writeJson(path.join(project, '.harness/releases/demo/release.json'), { id: 'demo', tools: { archon: {
+writeRelease(path.join(project, '.harness/releases/demo'), {}, { tools: { archon: {
   version: engine, bin: { [platform]: exe }, assets: { [platform]: { name: 'unused', sha256: 'x' } },
 } } });
 Object.assign(process.env, { HB_HOME: TEST_TMP, ARCHON_HOME: path.join(TEST_TMP, 'home'),

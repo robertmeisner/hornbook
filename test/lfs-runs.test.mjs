@@ -22,7 +22,7 @@ import { writeJson } from '../src/util.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
 import { fixture as integrateFixture, integrate, useArchon } from './integrate-helpers.mjs';
 import { fixture as laneFixture } from './lane-fixture.mjs';
-import { releaseContent, writeLock, writeWorkflows, sealRelease } from './release-fixture.mjs';
+import { releaseContent, writeLock, writeWorkflows, writeRelease, sealRelease } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -273,6 +273,7 @@ describe('DH-2682: the shared run environment on a machine that skips', () => {
   test('both filter commands reach the child without --skip, after the inherited entries and otherwise unchanged', () => {
     const dir = path.join(root, 'skips');
     git(root, 'init', '-q', dir);
+    writeRelease(path.join(dir, '.harness/releases/plain'));
     const program = '"C:/Program Files/Git LFS/git-lfs.exe"';
     git(dir, 'config', 'filter.lfs.smudge', `${program} smudge --skip -- %f`);
     git(dir, 'config', 'filter.lfs.process', `${program} filter-process --skip`);
@@ -299,6 +300,7 @@ describe('AC 4: the doctor line', () => {
     writeJson(path.join(dir, `.harness/releases/${id}/release.json`), { id, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon: { provider: 'claude' } });
     writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/checks.json`), { lint: 'x' });
     if (release) pointers(path.join(dir, `.harness/releases/${id}`));
+    sealRelease(path.join(dir, `.harness/releases/${id}`));
     writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' }, checks: { lint: 'x' } });
     git(dir, 'init', '-q');
     fs.writeFileSync(path.join(dir, '.gitattributes'), lfs ? '*.bin filter=lfs diff=lfs merge=lfs -text\n' : '');

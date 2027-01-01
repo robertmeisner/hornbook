@@ -79,6 +79,7 @@ const recorded = setInterval(() => {
 }, 20);
 `);
   fs.writeFileSync(path.join(p.shared, 'host-check-omit-env.json'), JSON.stringify({ test: ['LANE_CHECK_COUNTER'] }));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const checked = p.check();
   const text = checked.lines.join('\n'), [record] = checked.checks;
   assert.equal(checked.ok, false, text);
@@ -146,6 +147,7 @@ setTimeout(() => process.exit(0), ${HANG_MS});
 test('a check setup that hangs says so too, and a one-task lane names no split', () => {
   const p = limited(['DH-1'], () => '');
   fs.writeFileSync(path.join(p.shared, 'check-setup.json'), JSON.stringify([process.execPath, '-e', `setTimeout(() => {}, ${HANG_MS})`]));
+  sealRelease(path.join(p.project, '.harness/releases/test'));
   const checked = p.check();
   assert.deepEqual([checked.ok, checked.checks, checked.suspects], [false, [], []], checked.lines.join('\n'));
   saysTimeLimit(p, checked, checked.lines.find((l) => l.startsWith('setup: ')).match(/output (\S+)/)[1]);

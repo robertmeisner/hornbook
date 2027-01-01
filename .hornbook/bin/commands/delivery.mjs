@@ -52,7 +52,7 @@ function takeYesBack(opts) {
   const next = unread ? `give it again with ${yes}. The open lane could not be read (${unread}): hb lane status shows whether one holds ${id}`
     : !lane || (lane.beforeYes && !reachedOrigin(lane)) ? `give it again with ${yes}`
       : reachedOrigin(lane) ? `but lane ${lane.id} was pushed at the same moment, so ${id} lands with it`
-        : ordinaryPumpLane(lane) ? `lane ${lane.id} holds it and is not pushed meanwhile: ${takenBackWays(yes, { checking: true })}`
+        : ordinaryPumpLane(lane) ? `lane ${lane.id} holds it and is not pushed meanwhile: ${takenBackWays(yes, lane.id)}`
           : `lane ${lane.id} holds it, was prepared by hand and lands without a yes: to stop it, run hb lane drop once no check runs. Give the yes again with ${yes}`;
   print(opts, { id, commit: head, takenBack: true, reason, lane: lane?.id ?? null, ...(unread && { laneUnread: unread }), ledger: res.commit ?? null }, `${id} waits for a yes again; ${next}`);
 }

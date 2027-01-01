@@ -14,7 +14,7 @@ import { modelClassOf } from './model-classes.mjs';
 import { LFS_NEEDS, needsSetup } from './lfs-setup.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
-import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson, writeStateGitFiles } from './util.mjs';
 import { copyFolder } from './copy-folder.mjs';
 import { recorded, recoveryFailure, restoreActiveRelease } from './active-release-restore.mjs';
 import { releaseDamage } from './release-damage.mjs';
@@ -1284,7 +1284,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (existing.buildModels && JSON.stringify(existing.buildModels) !== JSON.stringify(buildModels)) throw new Error(`${id} already exists with a different modelClasses setting; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, startupRules, ...source };
   }
-  if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery && !dryRun) writeStateGitFiles(statePath(dir));
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, startupRules, ...source, ...(replaced && { replaced }) };

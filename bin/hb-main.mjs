@@ -91,7 +91,7 @@ import { report as buildReport, render as renderReport, flowOf, flowText } from 
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
 import { TRYOUT, tryoutHint, tryoutLines } from '../src/tryout.mjs';
-import { exists, run } from '../src/util.mjs';
+import { STATE_GIT_FILES, exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { validateDomain } from '../src/domain-validate.mjs';
@@ -866,7 +866,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // Each activation says, on stderr after its JSON, what the release changed for agents.
     install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
     activate: async () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); await saveAfterSwitch(); afterActivation(toStderr); },
-    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
+    rollback: async () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${Object.keys(STATE_GIT_FILES).map((f) => stateRel(project, f)).join(' and ')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); await saveAfterSwitch(); afterActivation(toStderr); },
     async uninstall() {
       if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
       if (opts.all) {

@@ -5,7 +5,7 @@ import { guideIndex } from './guide-index.mjs';
 import { readTopics } from './guide.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { lockName, manifestName, stateRel } from './names.mjs';
-import { exists, readJson, writeJson } from './util.mjs';
+import { STATE_GIT_FILES, exists, readJson, writeJson } from './util.mjs';
 
 // Identify the source layout independently of version records that may be missing or damaged.
 export function sourceCheckout(project) {
@@ -102,7 +102,7 @@ export function checkSourcePayload(dir, id, version) {
 export const sourceVersionRecords = ['package.json', 'package-lock.json', 'docs/guide.md'];
 
 export function saveReleaseFiles(project, own) {
-  const files = [manifestName(project), lockName(project), stateRel(project, '.gitignore'), ...(own ? sourceVersionRecords : [])];
+  const files = [manifestName(project), lockName(project), ...Object.keys(STATE_GIT_FILES).map((f) => stateRel(project, f)), ...(own ? sourceVersionRecords : [])];
   return Object.fromEntries(files.map((f) => [f, exists(path.join(project, f)) ? fs.readFileSync(path.join(project, f)) : null]));
 }
 

@@ -21,6 +21,7 @@ import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { git, task } from './backlog-helpers.mjs';
 import { deliverProject } from './deliver-fixture.mjs';
+import { stillRuns } from './started-pid.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const ACTOR = 'codex:w1';
@@ -132,13 +133,14 @@ function pausedRun(f, n, { version = 'v-old', commit = true, dirty = false, dive
   return { id, branch, wt, head };
 }
 
-// The launch's detached supervisor, when one started, has ended: it runs Git in the project while it records.
+// The launch's detached supervisor, when one started, has ended: it runs Git in the project while it records. Its log
+// holds its number and then its first heartbeat, a moment at which it ran; without that line the number alone decides.
 async function supervisorsEnded(p) {
   const dir = path.join(p, '.harness');
   for (let i = 0; i < 1200; i++) {
-    const pids = fs.readdirSync(dir).filter((f) => /^last-run-.*\.log$/.test(f))
-      .map((f) => Number(fs.readFileSync(path.join(dir, f), 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null).filter(Boolean);
-    if (!pids.some((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } })) return;
+    const supervisors = fs.readdirSync(dir).filter((f) => /^last-run-.*\.log$/.test(f))
+      .map((f) => fs.readFileSync(path.join(dir, f), 'utf8').match(/supervisor-pid (\d+)(?:\nheartbeat \S+ (\S+)\n)?/)).filter(Boolean);
+    if (!supervisors.some(([, pid, beat]) => stillRuns(Number(pid), Date.parse(beat)))) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.fail('the launch supervisor did not end');

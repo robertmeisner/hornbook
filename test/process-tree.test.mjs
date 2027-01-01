@@ -14,7 +14,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
 import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
 import { endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
-import { endRecordedPid, startTimeOf, stillRuns } from './started-pid.mjs';
+import { endRecordedPid, moment, startTimeOf, stillRuns } from './started-pid.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -146,6 +146,7 @@ os.waitpid(pid, 0)`;
 
 describe('endRecordedPid', () => {
   test('a process the test did not start is refused with no time and with another process\'s time', async (t) => {
+    const before = moment() - 5000;
     const child = start(STAGGERED, pidFile('foreign-target'), pidFile('foreign-supervisor'));
     t.after(() => endTree(child));
     const supervisor = await recordOf(pidFile('foreign-supervisor'));
@@ -160,6 +161,14 @@ describe('endRecordedPid', () => {
     assert.ok(alive(target.pid), 'a time from another live process signals nothing');
     assert.equal(stillRuns(target.pid, target.startTime), true, 'the process that recorded this time still runs');
     assert.equal(stillRuns(target.pid, supervisor.startTime), false, 'a number that answers with another start time is another program');
+    // A record without a start time tells by a moment at which the process ran: here now, or when it had written its record.
+    const ran = [moment(), fs.statSync(pidFile('foreign-target')).mtimeMs];
+    assert.deepEqual(ran.map((at) => stillRuns(target.pid, at)), [true, true], 'a program that started before the moment is the one that ran then');
+    const now = Date.now, clock = t.mock.method(Date, 'now', () => now() + 60000);
+    assert.deepEqual(ran.map((at) => stillRuns(target.pid, at)), [true, true], 'a clock set forward since then ends no program');
+    clock.mock.restore();
+    assert.equal(stillRuns(target.pid, before), false, 'a program that started after the moment is another one');
+    assert.equal(stillRuns(target.pid), true, 'without any time the number alone decides');
   });
 
   test('a non-leader process is ended by the record it wrote about itself', async (t) => {

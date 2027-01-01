@@ -15,6 +15,7 @@ import { ownTestShare } from '../src/own-tests.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyWorkers, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { checksRun, fixture } from './lane-fixture.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
+import { stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { sealRelease } from './release-fixture.mjs';
 
@@ -29,7 +30,9 @@ const SIX = adds(['a', 'b', 'c'], ['d', 'e', 'f']), FOUR = adds(['a', 'b'], ['c'
 const FAKE = (p, modes, socket) => `const fs = require('fs'), path = require('path');
 const log = ${JSON.stringify(path.join(p.root, 'own.jsonl'))}, id = process.argv[2];
 const entries = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').slice(0, -1).map((l) => JSON.parse(l)) : [];
-const say = (at, more) => fs.appendFileSync(log, JSON.stringify({ id, at, ...more }) + '\\n');
+// moment() of started-pid.mjs, for a file that runs without imports.
+const now = () => process.platform === 'linux' ? require('os').uptime() * 1000 : Date.now();
+const say = (at, more) => fs.appendFileSync(log, JSON.stringify({ id, at, ms: now(), ...more }) + '\\n');
 const earlier = entries().some((e) => e.id === id);
 const mode = (${JSON.stringify(modes)})[path.basename(id, '.test.mjs')] ?? 'pass';
 // whole: the checkout holds every task's files, so this run is not one of the bisect's.
@@ -103,7 +106,8 @@ const log = (p) => fs.readFileSync(path.join(p.root, 'own.jsonl'), 'utf8').trim(
 const starts = (p) => log(p).filter((e) => e.at === 'start');
 const later = (p) => ['quick', 'afterfix'].map((n) => (fs.existsSync(path.join(p.root, `${n}.count`)) ? 1 : 0)).concat(checksRun(p));
 const verdicts = (checked) => checked.lines.map((l) => l.match(/^own test file (\S+) \((\S+)\): (\w+), /)).filter(Boolean).map((m) => m.slice(1).join(' '));
-const gone = (pid) => { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+// Whether the process of a log entry still runs; it ran when the entry was written.
+const runs = ({ pid, ms }) => stillRuns(pid, ms);
 // Runs the check with these environment variables set (undefined: removed), then restores them.
 function checkWith(p, env) {
   const keep = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
@@ -159,7 +163,7 @@ test('a stopped landing ends its own test files', async (t) => {
   const server = await listenOn(net.createServer(), address);
   t.after(() => server.close());
   const p = lane(FOUR, { a: 'socket', b: 'socket' }, address);
-  t.after(() => { for (const { pid } of starts(p)) if (!gone(pid)) process.kill(pid, 'SIGKILL'); });
+  t.after(() => { for (const e of starts(p)) if (runs(e)) { try { process.kill(e.pid, 'SIGKILL'); } catch { /* it ended since the question */ } } });
   const within = (what, promise) => {
     let timer;
     return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`never came: ${what}`)), 60000); })]).finally(() => clearTimeout(timer));
@@ -190,7 +194,7 @@ test('a file at its time limit is unknown, nothing it or another file started is
   const text = checked.lines.join('\n');
   assert.ok(checked.lines.some((l) => l.startsWith(`own test file ${file('a')} (DH-1): unknown, exit none `)), text);
   assert.equal(starts(p).length, 4, text);
-  assert.deepEqual([starts(p).find((e) => e.id === file('a')).pid, log(p).find((e) => e.at === 'left').pid].map(gone), [true, true], text);
+  assert.deepEqual([starts(p).find((e) => e.id === file('a')), log(p).find((e) => e.at === 'left')].map(runs), [false, false], text);
   assert.equal(checked.ok, true, text);
   assert.deepEqual(later(p), [1, 1, 1], text);
 });

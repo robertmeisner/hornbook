@@ -18,6 +18,7 @@ import { lockDirectory, slotName, takenSlots } from '../components/backlog/lib/h
 import { commitOnTaskBranch, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as oneTask, useArchon } from './integrate-helpers.mjs';
 import { COORD, checksRun, fixture, message, originMain } from './lane-fixture.mjs';
+import { stillRuns } from './started-pid.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 delete process.env.HB_INTEGRATION_BRANCH; // a workflow step sets it, a pump has none
@@ -969,6 +970,8 @@ setInterval(() => {}, 1e6);
   // `killed`: a pump whose place `next` takes while the check of its early landing runs, as after a hard kill.
   const w = onReal(real, { used }), killed = onReal(real, { used }), next = onReal(real, { used });
   const started = () => fs.readdirSync(pids).map(Number);
+  // A process of a check ran at the time of the file with its number.
+  const runs = (pid) => stillRuns(pid, fs.statSync(path.join(pids, String(pid))).mtimeMs);
   const landings = [];
   // The place as Windows records it, without start times or custody.
   const asOnWindows = () => {
@@ -994,7 +997,7 @@ setInterval(() => {}, 1e6);
     yes(p, 'DH-2');
     fs.writeFileSync(passes, '');
     await next.cycle(1);
-    assert.deepEqual([orphans.filter(alive), takenSlots()], [[], 0], text(next));
+    assert.deepEqual([orphans.filter(runs), takenSlots()], [[], 0], text(next));
     const last = closedLanes(p.project).reduce((a, b) => (b.closed > a.closed ? b : a));
     assert.deepEqual([last.outcome, last.steps.map((s) => s.task)], ['landed', ['DH-2']], text(next));
     await Promise.all(landings.splice(0));
@@ -1011,13 +1014,13 @@ setInterval(() => {}, 1e6);
     assert.match(message(() => lanePrep(p.project, ['DH-1'])), new RegExp(`${checking.at}.*hb lane drop`));
     task(p.project, ['reject', 'DH-1', '--to', 'IMPLEMENTING', '--reason', 'one more change', '--channel', 'chat: send it back'], { as: 'human:robert' });
     await w.cycle(1);
-    assert.deepEqual([started().filter(alive), takenSlots(), laneStatus(p.project).lane], [[], 0, null], text(w));
+    assert.deepEqual([started().filter(runs), takenSlots(), laneStatus(p.project).lane], [[], 0, null], text(w));
     assert.equal(closedLanes(p.project).at(-1).outcome, 'dropped');
     assert.doesNotMatch(text(w), /hb lane check .* was refused|the checks of the lane .* failed/);
   } finally {
     // No further lane command starts; a check that was started again may not have written its pids yet.
     for (const pump of [killed, next, w]) pump.io.lane = () => { throw new Error('the test is over'); };
-    const end = setInterval(() => { for (const pid of started()) if (alive(pid)) process.kill(pid, 'SIGKILL'); }, 100);
+    const end = setInterval(() => { for (const pid of started()) if (runs(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* it ended since the question */ } } }, 100);
     try { await Promise.all(landings); } finally { clearInterval(end); }
   }
 });

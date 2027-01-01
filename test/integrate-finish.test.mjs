@@ -7,6 +7,7 @@ import test from 'node:test';
 import { preloadEnv } from './runtime-fakes.cjs';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { removeFolder } from './remove-folder.mjs';
+import { stillRuns } from './started-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, check, fixture, GATE_NODE, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
@@ -231,22 +232,26 @@ test('timed out host setup ends its descendant before refusing', async () => {
   const p = fixture({ checkSetup: ['node', '-e', code], checkLimit: 1 });
   useArchon(p); const before = originMain(p);
   process.env.HB_TEST_SETUP_READY_FILE = ready;
-  let pid; let needsCleanup = true;
+  // The descendant writes its number itself, so it ran at the time of the file.
+  const runs = (pid) => stillRuns(pid, fs.statSync(ready).mtimeMs);
+  let needsCleanup = true;
   try {
     assert.equal(await refusal(integrate(p)), 'check-failed');
-    pid = Number(fs.readFileSync(ready, 'utf8'));
+    const pid = Number(fs.readFileSync(ready, 'utf8'));
     const state = (() => {
       if (process.platform === 'linux') { try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(' ')[2]; } catch (e) { if (e.code === 'ENOENT') return null; throw e; } }
       try { process.kill(pid, 0); return 'running'; } catch (e) { if (e.code === 'ESRCH') return null; throw e; }
     })();
-    needsCleanup = state !== null && state !== 'Z';
+    needsCleanup = state !== null && state !== 'Z' && runs(pid);
     assert.equal(needsCleanup, false, `setup descendant ${pid} is still running (${state})`);
     const j = journal(p, journalFiles(p)[0].replace('.json', ''));
     assert.equal(j.hostSetup.timedOut, true); assert.equal(originMain(p), before); assert.equal(verifies(p).length, 0);
   } finally {
     delete process.env.HB_TEST_SETUP_READY_FILE;
-    if (!pid && fs.existsSync(ready)) pid = Number(fs.readFileSync(ready, 'utf8'));
-    if (pid && needsCleanup) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    if (needsCleanup && fs.existsSync(ready)) {
+      const pid = Number(fs.readFileSync(ready, 'utf8'));
+      if (pid && runs(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    }
     removeFolder(dir);
   }
 });

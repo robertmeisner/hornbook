@@ -91,8 +91,11 @@ test('a file whose state cannot be known reads unknown with the reason, and the 
     ['never recorded and gone', unrecorded, replaceLib(() => {}), undefined, { helper: 'missing' }],
     ['its folder is a file now', undefined, replaceLib((lib) => fs.writeFileSync(lib, '')), undefined, { helper: 'missing' }],
     ['a folder lies in its place', undefined, replaceLib((lib) => fs.mkdirSync(path.join(lib, 'titles.py'), { recursive: true })), undefined, { helper: 'missing' }],
-    ['a link through a lost folder and back up', undefined, linkedFile, undefined, { helper: 'missing' }],
-    ['its folder is a link through a lost folder and back up', undefined, linkedFolder, undefined, { helper: 'missing' }],
+    // Not on Windows: a junction gets its target with the .. already worked out, so it never leads through the lost folder.
+    ...(process.platform === 'win32' ? [] : [
+      ['a link through a lost folder and back up', undefined, linkedFile, undefined, { helper: 'missing' }],
+      ['its folder is a link through a lost folder and back up', undefined, linkedFolder, undefined, { helper: 'missing' }],
+    ]),
     ['not found in a folder that cannot be listed', undefined, refuseList, undefined, { helper: 'unknown (it cannot be read, EACCES)' }],
     ['a link that leads to itself', undefined, replaceLib((lib) => link(lib, lib)), undefined, { helper: 'unknown (it cannot be read, ELOOP)' }],
     ['no right to read it', undefined, refuseRead, undefined, { helper: 'unknown (it cannot be read, EACCES)' }],

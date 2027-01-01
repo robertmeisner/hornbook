@@ -83,11 +83,16 @@ function update(env, change) {
 // --- which project ---
 
 // The folder's true path, its place in its repository, that repository's Git folder and origin; null where there is none.
-// The native path is the same in whatever case it was typed. Starts no git.
+// The native path is the same in whatever case it was typed. Starts no git. A folder that only a linked worktree of its
+// repository has, as on a branch, has its place too.
 function look(folder) {
   let where;
   try { where = fs.realpathSync.native(folder); } catch (e) {
-    if (['ENOENT', 'ENOTDIR'].includes(e.code)) return null;
+    if (['ENOENT', 'ENOTDIR'].includes(e.code)) {
+      const name = path.basename(folder), up = name && look(path.dirname(folder));
+      const place = up && { ...up, path: path.join(up.path, name), spot: path.posix.join(up.spot, name) };
+      return place && inLinked(place) ? place : null;
+    }
     throw new Error(`hb cannot look into the folder ${folder} (${e.code}), so it cannot tell which project is there`);
   }
   for (let root = where; ; root = path.dirname(root)) {
@@ -97,11 +102,26 @@ function look(folder) {
   }
 }
 
-// A linked worktree counts as its project, so it is named by the folder in the primary checkout.
+// Whether a linked worktree of the repository has a folder at this place.
+function inLinked({ common, spot }) {
+  const all = path.join(common, 'worktrees');
+  let names;
+  try { names = fs.readdirSync(all); } catch { return false; }
+  return names.some((name) => {
+    try {
+      const root = path.dirname(path.resolve(all, name, fs.readFileSync(path.join(all, name, 'gitdir'), 'utf8').trim()));
+      return sameDirectory(commonDir(root), common) && fs.statSync(path.join(root, spot)).isDirectory();
+    } catch { return false; }
+  });
+}
+
+// The one place of a project, for its own commands and for whoever names it: a linked worktree counts as its project, so it
+// stands at the folder in the primary checkout. Runs git, so it is called before the lock.
 function placeOf(folder) {
   const here = look(folder), primary = here && primaryOf(folder);
-  return primary ? { ...here, path: look(primary)?.path ?? primary } : here;
+  return (primary && look(primary)) || here;
 }
+const samePlace = (a, b) => a.spot === b.spot && sameDirectory(a.common, b.common);
 
 function usable(place) {
   if (!place) throw new Error('the folder of one of the two projects is in no Git repository, and hb keeps the id for these notes in its Git folder; nothing was delivered or changed');
@@ -165,31 +185,32 @@ function enter(store, me) {
 const label = (p) => `project "${p.path}"`;
 const folders = (list) => [...new Set(list)].filter((f) => !UNSAFE.test(f)).map((f) => `\n  ${f}`).join('');
 const isFolder = (arg) => path.basename(arg) !== arg || arg === '.' || arg === '..';
-const namedFolder = (arg) => (isFolder(arg) ? placeOf(path.resolve(arg)) : null);
+// What `arg` names on this computer, looked up before the lock: the folders of hb projects, and the places of the named
+// folder or of those listed with that name.
+function lookUp(arg, env) {
+  const listed = projectsList({ env, me: {} }).map((p) => p.path);
+  return { arg, listed, places: (isFolder(arg) ? [path.resolve(arg)] : listed.filter((dir) => path.basename(dir) === arg)).map(placeOf).filter(Boolean) };
+}
 
-// The project that `arg` names, { place, saved }: a folder (looked at before, as `place`), or the last part of a folder in
-// hb projects or of one saved for a pair of this project. A saved one that moved has no place, its id finds it. A project
-// without an active release has no start that would show a note.
-function projectNamed(store, arg, place, me, env) {
-  const listed = projectsList({ env, me: {} }).map((p) => p.path), found = new Map();
-  const add = (at) => { const saved = projectAt(store, at); found.set(saved?.id ?? at.path, { place: at, saved }); };
-  if (place) add(place);
-  else if (!isFolder(arg)) {
-    const named = (folder) => path.basename(folder) === arg;
-    for (const at of listed.filter(named).map(look)) if (at) add(at);
-    for (const { other: saved, unseen } of pairsOf(store, projectAt(store, me))) {
-      if (!named(saved.path) || unseen || found.has(saved.id)) continue;
-      const at = look(saved.path);
-      found.set(saved.id, { place: projectAt(store, at) === saved ? at : null, saved });
-    }
+// The project so named, { place, saved }, also by the last part of a folder saved for a pair of this project. A saved one
+// that moved has no place, its id finds it. A project without an active release has no start that would show a note; the
+// release may stand only in the folder that was named or listed, a linked worktree.
+function projectNamed(store, { arg, listed, places }, me) {
+  const found = new Map();
+  for (const place of places) { const saved = projectAt(store, place); found.set(saved?.id ?? place.path, { place, saved }); }
+  if (!isFolder(arg)) for (const { other: saved, unseen } of pairsOf(store, projectAt(store, me))) {
+    if (path.basename(saved.path) !== arg || unseen || found.has(saved.id)) continue;
+    const at = look(saved.path);
+    found.set(saved.id, { place: projectAt(store, at) === saved ? at : null, saved });
   }
   const all = [...found.values()], others = listed.filter((dir) => dir !== me.path);
   if (all.length > 1) throw new Error(`${all.length} projects have that name; nothing was delivered or changed. Name one by the folder it is in now:${folders(all.map((p) => (p.place ?? p.saved).path).filter((dir) => dir !== me.path))}`);
   const [one] = all;
-  if (one?.place && one.place.spot === me.spot && sameDirectory(one.place.common, me.common)) throw new Error('that is this project itself; nothing was delivered or changed');
+  if (one?.place && samePlace(one.place, me)) throw new Error('that is this project itself; nothing was delivered or changed');
   if (one && !one.place) return one;
-  if (one && [one.place.path, ...(place ? [path.resolve(arg)] : [])].some((dir) => { try { return readActive(dir).release; } catch { return false; } })) return one;
-  if (one && (one.saved || listed.includes(one.place.path))) throw new Error('hb finds no active release in that project any more, so no coordinator would see a note there; nothing was delivered or changed');
+  const here = one ? listed.filter((dir) => { try { return samePlace(look(dir), one.place); } catch { return false; } }) : [];
+  if (one && [one.place.path, ...here, ...(isFolder(arg) ? [path.resolve(arg)] : [])].some((dir) => { try { return readActive(dir).release; } catch { return false; } })) return one;
+  if (one && (one.saved || here.length)) throw new Error('hb finds no active release in that project any more, so no coordinator would see a note there; nothing was delivered or changed');
   throw new Error(`hb knows no such project on this computer; nothing was delivered or changed. ${others.length ? `hb projects lists these others:${folders(others)}` : 'hb projects lists no other; run an hb command in that project first'}`);
 }
 
@@ -272,13 +293,13 @@ function openLines(pairs, actor) {
 // Leaves a note for the coordinator of another project; the same words again are the same note while it is kept.
 export function sendNote(project, target, input, by) {
   const { env = process.env } = by, actor = permit(by), text = plainText('the note', input);
-  const me = usable(placeOf(project)), to = namedFolder(target);
+  const me = usable(placeOf(project)), to = lookUp(target, env);
   return update(env, (store) => {
-    const named = projectNamed(store, target, to, me, env), { place } = named;
+    const named = projectNamed(store, to, me), { place } = named;
     if (place) usable(place);
     const joined = join(store, me, named), { own, pair, side, other } = joined;
     // What nobody sees any more in that folder or from that origin gives way: another project may stand there now.
-    const old = place ? pairsOf(store, own).filter((p) => p.unseen && (p.other.path === place.path || p.other.identity === place.identity)) : [];
+    const old = place ? pairsOf(store, own).filter((p) => p.pair !== pair && p.unseen && (p.other.path === place.path || p.other.identity === place.identity)) : [];
     drop(store, old.map((p) => p.pair));
     const went = old.reduce((n, p) => n + p.pair.notes.length, 0);
     const removed = went ? `; ${went} earlier note${went === 1 ? '' : 's'} that nobody could see there any more ${went === 1 ? 'was' : 'were'} removed` : '';
@@ -294,13 +315,13 @@ export function sendNote(project, target, input, by) {
 
 // Agrees to notes from the project that a note waiting here comes from, or from a project named before its first note.
 export function connectProject(project, arg, by) {
-  const { env = process.env } = by, actor = permit(by), me = usable(placeOf(project)), to = namedFolder(arg);
+  const { env = process.env } = by, actor = permit(by), me = usable(placeOf(project)), to = lookUp(arg, env);
   return update(env, (store) => {
     let place = pairsOf(store, projectAt(store, me)).find((p) => p.pair.notes.some((n) => n.id === arg && n.from !== p.side));
     if (!place && NOTE_ID.test(arg)) throw new Error('no note with that id waits here; nothing was changed');
     if (place) enter(store, me);
     else {
-      const named = projectNamed(store, arg, to, me, env);
+      const named = projectNamed(store, to, me);
       if (named.place) usable(named.place);
       place = join(store, me, named);
     }
@@ -360,12 +381,12 @@ export function answerNote(project, id, input, by) {
 export function clearProject(project, arg, by) {
   const { env = process.env } = by;
   permit(by);
-  const me = usable(placeOf(project)), folder = path.resolve(arg), to = namedFolder(arg);
+  const me = usable(placeOf(project)), folder = path.resolve(arg), { places } = lookUp(arg, env);
   return update(env, (store) => {
     const pairs = pairsOf(store, mine(store, me));
     let named = pairs.filter(({ pair }) => pair.notes.some((n) => n.id === arg));
-    if (!named.length) named = pairs.filter(({ other }) => (isFolder(arg) ? [folder, to?.path].includes(other.path) : path.basename(other.path) === arg));
-    if (!named.length && to) { const there = projectAt(store, to); named = pairs.filter(({ other }) => other === there); }
+    if (!named.length) named = pairs.filter(({ other }) => (isFolder(arg) ? [folder, places[0]?.path].includes(other.path) : path.basename(other.path) === arg));
+    if (!named.length) { const there = places.map((place) => projectAt(store, place)); named = pairs.filter(({ other }) => there.includes(other)); }
     if (named.length !== 1) throw new Error(`${named.length ? `${named.length} projects have that name or folder; name one by its folder, or by the id of one of its notes, which hb note list shows` : 'this project has no notes with a project of that name or folder, and none with that id'}; nothing was changed.${pairs.length ? ` It has notes with:${folders((named.length ? named : pairs).map((p) => p.other.path))}` : ''}`);
     const [{ pair, other }] = named;
     drop(store, [pair]);

@@ -327,6 +327,44 @@ test('a request shows only where folder and origin are as they were; the next se
   assert.match(w.lines(web)[0], /is not read yet$/);
 });
 
+test('a project whose release stands only in a linked worktree gets its notes, by name and by folder', () => {
+  const w = world(), web = w.place('web');
+  // hb was set up on a branch in a worktree, in its top folder or in a sub folder that the primary checkout does not have.
+  for (const sub of ['', 'app']) {
+    const primary = path.join(w.root, `main${sub}`), linked = path.join(w.root, `shop${sub}`), dir = path.join(linked, sub), name = path.basename(dir);
+    git(w.root, 'init', '-q', '-b', 'main', primary);
+    commit(primary);
+    git(primary, 'worktree', 'add', '-q', '--detach', linked);
+    fs.mkdirSync(path.join(dir, '.hornbook'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.hornbook/active.json'), JSON.stringify({ release: 'r-1' }));
+    w.listed(dir);
+    const to = path.join(primary, sub), id = idIn(w.send(web, name, 'Same words.'));
+    for (const named of [name, dir, to]) assert.match(w.send(web, named, 'Same words.'), new RegExp(`was not sent again: note ${id} to project .* is not read yet; that project has not agreed`), named);
+    assert.equal(w.notes().length, 1);
+    assert.match(w.lines(dir).join(), WAITS);
+    assert.deepEqual(w.lines(web), [`${TO}note ${id} to project "${to}" is not read yet; that project has not agreed to notes from here yet`]);
+
+    // Another origin, and then the same one without the sub folder, and nobody sees the request any more.
+    git(primary, 'remote', 'add', 'origin', 'https://example.invalid/new.git');
+    assert.deepEqual(w.lines(dir), []);
+    assert.match(w.lines(web)[0], /nobody sees note /);
+    assert.match(w.send(web, dir, 'Same words.'), /; 1 earlier note that nobody could see there any more was removed$/);
+    assert.match(w.lines(dir).join(), WAITS);
+    if (sub) {
+      fs.renameSync(dir, `${dir}-away`);
+      assert.match(w.lines(web)[0], /nobody sees note /);
+      fs.renameSync(`${dir}-away`, dir);
+    }
+
+    connectProject(dir, w.notes()[0].id, w.by());
+    assert.match(w.send(web, name, 'Same words.'), /was not sent again: note n\w+ to project .* is not read yet$/);
+    assert.match(w.send(dir, 'web', 'And back.'), /^note n\w+ waits/);
+    assert.throws(() => w.send(dir, name, 'x'), /this project itself; nothing was delivered/);
+    assert.match(clearProject(web, name, w.by()), /^removed the agreement and every note with .*, 2 in all$/);
+    assert.deepEqual(w.notes(), []);
+  }
+});
+
 test('two projects in one repository have an id each, and a start, a brief and a list write nothing', () => {
   const w = world(), web = w.place('web'), mono = w.place('mono');
   const [one, two] = ['one', 'two'].map((name) => {

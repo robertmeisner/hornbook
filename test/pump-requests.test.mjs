@@ -15,8 +15,8 @@ import { monitorDir, observePump } from '../src/pump-status.mjs';
 import { report, render } from '../src/report.mjs';
 import { boardView } from '../src/ui-board.mjs';
 import { splitWaiting } from '../src/ui-project.mjs';
-import { tasksView } from '../src/ui-tasks.mjs';
-import { git, makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { TASKS_VIEW, tasksView } from '../src/ui-tasks.mjs';
+import { advance, git, makeReady, setup, snapshot, task, taskPath } from './backlog-helpers.mjs';
 import { DEAD_PID } from './dead-pid.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -70,7 +70,7 @@ async function places(dir, whole = false, archon = { runs: () => ({ runs: [] }),
   return {
     brief: briefText(brief(dir, { fetch: false, now, archon, as: COORD }), now),
     report: whole ? render(result) : /### With agents[\s\S]*?(?=\n### |$)/.exec(render(result))?.[0] ?? '',
-    board: agents(boardView(project, { now: Date.now(), read: () => ({ tasks }) })),
+    board: agents(boardView(project, { now: Date.now(), read })),
     list: agents(tasksView(project, { read, selected: 'DH-2', ctx: { now: Date.now() } })),
   };
 }
@@ -290,6 +290,55 @@ test('a said-once request outlives a restart, and what happened between the two 
   task(project, ['release', 'DH-1', '--reason', 'handed back'], { as: 'codex:w1' });
   await pump(project, io);
   assert.deepEqual(open(project).map(([tasks]) => tasks), [['DH-2']]);
+});
+
+// A stopped pump cannot judge its own list. These reads must agree without changing what the next pump sees.
+function stopped(dir, open) {
+  const at = new Date(Date.now() - 600000).toISOString();
+  fs.mkdirSync(monitorDir(dir), { recursive: true });
+  const requests = { at, open: open.map((e, i) => ({ at, key: String(i), ...e })) };
+  fs.writeFileSync(statusFile(dir), JSON.stringify({ phase: 'ended', pid: DEAD_PID, actor: COORD, requests }));
+  return fs.readFileSync(statusFile(dir), 'utf8');
+}
+
+test('a stopped pump leaves out DONE and CLOSED in all four views, including the oldest wait and list selection', async () => {
+  const { project: dir } = fixture();
+  advance(dir, 'DH-1', 'DONE');
+  task(dir, ['close', 'DH-3', '--kind', 'obsolete', '--reason', 'superseded'], { as: 'human:robert' });
+  const before = stopped(dir, [
+    { tasks: ['DH-1', 'DH-3'], text: 'old finished work', at: '2021-01-01T00:00:00Z' },
+    { tasks: ['DH-1', 'DH-2', 'DH-3'], text: 'check the work' },
+  ]);
+  const all = await places(dir);
+  assert.deepEqual(holding(all, 'old finished work'), []);
+  assert.deepEqual(holding(all, 'still open for DH-2: check the work'), EVERY);
+  assert.match(all.report, /Oldest wait: .*\(DH-2\)/);
+  const own = task(dir, ['report', '--json']);
+  const project = { dir, key: 'shop', name: 'shop', ledger: own.ledger, ...splitWaiting(own.needsYou) };
+  const seen = [];
+  const read = async (p, args) => { seen.push(args); return task(dir, [...args, '--json']); };
+  const page = await TASKS_VIEW.route({ project, read, ctx: { now: Date.now() }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('layout=list') });
+  assert.match(page, /still open for DH-2: check the work/);
+  assert.deepEqual(seen.filter(([name]) => name === 'show').map(([, id]) => id), ['DH-2']);
+  assert.ok(seen.every((args) => args.includes(own.ledger) && args.includes('--no-fetch')));
+  const result = await report(dir, { runs: async () => ({ runs: [] }) });
+  assert.equal(result.needsYou.filter((r) => r.outcome === 'Pump request').length, 1);
+  assert.equal(fs.readFileSync(statusFile(dir), 'utf8'), before);
+});
+
+test('a stopped pump compares only saved facts and keeps a task it cannot read', async () => {
+  const { project: dir } = fixture(), tasks = ['DH-1'];
+  const was = projectIo(dir, COORD).requestFacts(tasks)['DH-1'];
+  const entry = (text, over) => ({ text, once: true, tasks, facts: { 'DH-1': { ...was, ...over } } });
+  stopped(dir, [entry('same claim', {}), entry('previous claim', { claim: 'old' }), entry('previous stage', { stage: 'READY' }),
+    entry('earlier decision', { decided: 'old' }), { tasks, text: 'still repeated' }, { tasks: ['DH-99'], text: 'unknown task' }]);
+  const all = await places(dir);
+  for (const text of ['previous claim', 'previous stage', 'earlier decision']) assert.deepEqual(holding(all, text), [], text);
+  for (const text of ['same claim', 'still repeated', 'unknown task', 'present state unknown']) assert.deepEqual(holding(all, text), EVERY, text);
+  const missing = () => { throw new Error('unreadable'); };
+  const rows = agentItems({ dir, ledger: 'unreadable' }, missing);
+  assert.equal(rows.length, 6);
+  assert.ok(rows.every((r) => r.result.startsWith('present state unknown')));
 });
 
 test('each fact of a task closes a said-once request, and an unreadable one closes nothing', () => {

@@ -17,6 +17,7 @@ import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
 import { ignoredMedia } from './ignored-media.mjs';
 import { localRemotePath } from './edit.mjs';
+import { dropPairs, notesFile, pairsHere } from './project-notes.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
 import { exists, git, quotePs, storeDir, unlockFolders, walk } from './util.mjs';
 import { startEnv } from './identity.mjs';
@@ -218,11 +219,14 @@ export function plan(project) {
   const local = localPlan(project);
   let origin;
   try { origin = readOrigin(project, doomedBranches(local)); } catch (e) { throw new Error(`${e.message}; nothing was changed (hb uninstall --remove-records removes the project's files without reading origin)`); }
-  return { ...local, counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
+  return { ...local, notes: pairsHere(project), counts: uninstallCounts(project), ...origin, size: origin.folder ? sizeOf(origin.folder) : null };
 }
 
+// DH-3175: why the notes stay, or undefined: hb cannot read a file they need, and the person learns what may be left.
+const notesLeft = ({ problem }) => problem && `${problem}; hb leaves that file, and ${notesFile()} may still hold texts of this project's notes`;
+
 // The local part of the plan: what --yes removes first, before it reaches origin.
-function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [], listed = 0 }) {
+function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [], listed = 0, notes = null }) {
   const kept = (i) => (i.keep ? `; kept: ${i.keep}` : '');
   return [
     ...(wts.length ? [`run worktrees of this repository under Archon's workspaces folder (git worktree remove, never forced):`,
@@ -230,6 +234,7 @@ function formatLocal({ worktrees: wts = [], localBranches = [], workspaces = [],
     ...(localBranches.length ? ['local hb/ branches:', ...localBranches.map((b) => `  ${b.name} ${b.sha.slice(0, 8)}, ${commits(b.unique)}${kept(b)}`)] : ['local hb/ branches: none']),
     ...(workspaces.length ? workspaces.map((w) => `Archon workspace folder: ${w.dir}, ${w.size}; ${w.stays ? `--yes skips workspace removal: ${w.stays}; the records sweep can still delete it if nested inside the project state folder` : '--yes removes it with its artifacts, logs and state'}`)
       : [`Archon workspace folder: none; no folder under ${path.join(archonHome(), 'workspaces')} links to this project, so no folder is removed`]),
+    ...(notes && notesLeft(notes) ? [notesLeft(notes)] : notes ? [`notes between this project and others in ${notesFile()}; --yes removes the agreement and every note with each:`, ...notes.others.map((dir) => `  ${dir}`)] : []),
     ...(listed ? [`hb's list of projects ${projectsFile()} holds this project; --yes drops its entry last`] : []),
     '--yes first checks that no run of this project is running or paused, and refuses before it removes anything while one is',
   ];
@@ -319,7 +324,8 @@ const leaseArg = (b) => `--force-with-lease=refs/heads/${b.name}:${b.sha}`;
 
 // Runs the steps in order; one that fails stops the run and names itself, and the later ones are left undone. A step whose
 // work is already done has a skip reason (a function, when what it finds depends on the steps before it) and is not run.
-// The local steps and the dropping of the project's entry in hb's list of projects are steps only when the plan found something for them.
+// The local steps, the notes between projects and the dropping of the project's entry in hb's list of projects are steps only
+// when the plan found something for them.
 // Each origin step reads origin again with recheck(project) when it starts and stops if it differs from the plan (DH-939).
 export function apply(project, p, { print = () => {}, list, recheck = readOrigin, budget = 24000 } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb uninstall --all --yes cannot run inside a workflow run (HB_READONLY is set)');
@@ -328,7 +334,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
   if (running.ids.length || running.unreadable) throw refuseRuns(running);
   const reg = registration(project);
   const origin = p.url === null ? 'the project has no origin remote' : p.own ? null : "origin is not this project's local remote";
-  const { worktrees: wts = [], localBranches = [], workspaces = [], listed = 0 } = p;
+  const { worktrees: wts = [], localBranches = [], workspaces = [], listed = 0, notes = null } = p;
   const local = [];
   if (wts.length) {
     local.push({ name: 'remove the run worktrees', skip: wts.some((w) => !w.keep) ? null : 'every listed worktree is kept',
@@ -410,6 +416,9 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         const res = uninstall(project, { removeRecords: true });
         return [`removed ${res.removed} files and the records ${res.records.removed.join(', ') || 'none'}${res.kept.length ? `; kept the edited ${res.kept.join(', ')}` : ''}`];
       } },
+    // Found by the plan, while origin still said for whom a request waits.
+    ...(notes ? [{ name: 'remove the notes between this project and others', skip: notesLeft(notes) ?? null,
+      run() { const n = dropPairs(notes.own); return [`removed the agreement and every note with ${n} other project${n === 1 ? '' : 's'} from ${notesFile()}`]; } }] : []),
     // Last, matched by the path field: the entry's identity is the origin URL, which the steps above may have removed.
     ...(listed ? [{ name: "drop the project from hb's list of projects", skip: null,
       run() { const n = forgetProject(project); return [`dropped ${n} entr${n === 1 ? 'y' : 'ies'} for ${path.resolve(project)} from ${projectsFile()}`]; } }] : []),

@@ -36,6 +36,7 @@ import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor 
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { quotaWays } from '../components/backlog/lib/continuation.mjs';
 import { clearNote, markNoteRead, noteLines, noteList, saveNote } from '../src/coordinator-note.mjs';
+import { answerNote, clearProject, connectProject, projectNoteLines, projectNoteList, readProjectNote, sendNote } from '../src/project-notes.mjs';
 import { CAP, OUTPUT_LIMIT, changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, cutOffFromChat, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -1626,15 +1627,19 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.json) show(result);
       else {
         console.log(briefText(result, now));
-        if (harness) for (const line of noteLines(project)) console.log(line);
+        if (harness) for (const line of [...noteLines(project), ...projectNoteLines(project, { as: opts.as })]) console.log(line);
       }
     },
-    // The coordinator's one local note (DH-2614), its read mark and the notes before it (DH-2914).
+    // The coordinator's one local note (DH-2614), its read mark and the notes before it (DH-2914), and with a project or a
+    // note's id the notes between two projects (DH-3175).
     note() {
       const [sub, ...rest] = args;
-      if (!['save', 'read', 'list', 'clear'].includes(sub) || rest.length !== (sub === 'save' ? 1 : 0) || (opts.all && sub !== 'clear') || Object.keys(opts).some((k) => !['project', 'as', 'all'].includes(k))) throw new Error(`usage: ${HELP.note}`);
-      if (sub === 'list') return console.log(noteList(project).join('\n'));
+      const values = { save: [1], send: [2], connect: [1], answer: [2], read: [0, 1], clear: [0, 1], list: [0] };
+      if (!Object.hasOwn(values, sub ?? '') || !values[sub].includes(rest.length) || (opts.all && (sub !== 'clear' || rest.length)) || Object.keys(opts).some((k) => !['project', 'as', 'all'].includes(k))) throw new Error(`usage: ${HELP.note}`);
+      if (sub === 'list') return console.log([...noteList(project), ...projectNoteList(project, { as: opts.as })].join('\n'));
       const by = { as: opts.as, all: opts.all, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
+      const between = { send: sendNote, connect: connectProject, answer: answerNote, read: readProjectNote, clear: clearProject }[sub];
+      if (between && rest.length) return console.log(between(project, ...rest, by));
       if (sub === 'save') {
         const reset = saveNote(project, rest[0], by);
         console.log(`coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository${reset ? '; the earlier notes could not be used and are no longer listed' : ''}`);
@@ -1771,7 +1776,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (!opts.json && res.status === 0) {
         const active = readActive(project).release;
         if (active) say(comparisonLine({ ...releaseComparison(project, active), setup: setupStep(project) }));
-        for (const line of noteLines(project)) say(line);
+        for (const line of [...noteLines(project), ...projectNoteLines(project, { as: opts.as })]) say(line);
         // DH-3017: the delivery reports whose proposals wait for a decision, as hb brief says them.
         let waiting;
         try { waiting = waitingReports(project, Date.now()); } catch (e) { waiting = { unavailable: e.message.split('\n')[0] }; }

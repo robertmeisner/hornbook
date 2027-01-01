@@ -4,6 +4,8 @@ A coordinator can leave one short note on this computer, so a new chat, another 
 
 The backlog already shows where every task stands. The note adds what it does not hold: the goal, the last verified outcome, a blocker if there is one, and the next step or task ID.
 
+A question for the coordinator of another project on the same computer has a form of its own: see [notes to another project](#notes-to-another-project).
+
 ## Save, replace and clear
 
 ```bash
@@ -52,22 +54,74 @@ coordinator note saved by claude:coordinator at 2026-12-21T10:00:00.000Z was rea
 
 The note is background. It starts nothing and proves nothing, so check the live tasks, runs and decisions before acting on it; where they differ, the live state is right. `--json` output never carries the note, and a release too old to have a start screen does not show it in `hb start`.
 
+## Notes to another project
+
+You work with two projects on one computer, each with a coordinator of its own, perhaps one in Claude Code and one in Codex. A coordinator can leave the other one a question or a decision. Whoever coordinates there finds it at the next start and answers it, so you carry nothing from chat to chat.
+
+In project `web`:
+
+```bash
+hb note send shop "Which export format do you read, CSV or JSON?" --as claude:coordinator
+```
+
+Name the other project by its folder, or by its name, the last part of its folder in `hb projects`. If two projects have that name, hb sends nothing and lists their folders to choose from. It also refuses a project from which hb was removed, because nobody would see the note there, and one whose folder is in no Git repository.
+
+**The first time, the other side agrees.** `hb start` and `hb brief` in `shop` say which folder wants to send notes and print the command to agree. Every line about these notes begins with `for the coordinator:`, because only a coordinator may run the command in it. The text stays hidden until then:
+
+```text
+for the coordinator: the project in the folder "/work/web" wants to send notes here (1 waiting); to agree: hb note connect n1a2b3c4d --as codex:coordinator
+```
+
+This is needed once for each pair of projects, and sending counts as the sender's yes. To agree before a first note comes, use `hb note connect <project>`.
+
+**Then the coordinator of `shop` reads the note and answers it:**
+
+```bash
+hb note read n1a2b3c4d --as codex:coordinator
+hb note answer n1a2b3c4d "JSON, one object per line." --as codex:coordinator
+```
+
+**`web` sees what became of it.** Its next starts say that the note is not read yet, then who read it, then that it was answered. `hb note read n1a2b3c4d` there prints the answer, and with that the note is finished and leaves both start screens.
+
+Good to know:
+
+- **A note is a report.** It gives no right and starts no work, and nothing accepts it as a decision or an approval. The coordinator checks its source and tells you what it asks. Work it asks for becomes an idea in that project's own backlog.
+- **The text shows in one place only.** `hb note read <id>` prints it, to a coordinator. A start screen, a brief and `hb note list` name the other project, the id and the state.
+- **Sending twice is safe.** The same text to the same project is the same note while hb keeps it: you get its id and its state.
+- **One answer for each note**, after it was read. For anything more, send a new note.
+- **A project may move.** The first time a project sends or agrees, hb puts a random id into that project's own Git folder, and from then on only this id says which project it is. It moves with the folder, a new `origin` changes nothing, and a linked worktree is its project. hb then shows the project's folder in the main checkout, also when hb is set up only in the worktree. The next `hb note send`, `connect`, `read`, `answer` or `clear` in the moved project tells the other side its new folder. Until then, name the project as before, or by its new folder.
+- **What makes a project new.** These start without the earlier notes, and both sides agree again: a new clone, also one with the same `origin`; a Git folder made anew; a copied folder; another project in the folder that a moved one left; and a project in a sub folder that was renamed inside its repository. If you copied a project and then want to move the original, run one of those commands in the original right after the move and before you use notes in the copy; otherwise hb can take the copy for the original.
+- **Before the other project agrees, the note waits for its folder and its `origin` as they were.** If one of them changes first, nobody sees the note. Your start screen says so, and you send it again: the new note takes the place of the old one, and hb says how many it removed. When both changed, the old one stays until you run `hb note clear` with its id.
+- **Nobody is woken.** A closed chat stays closed, and an open one sees the note at its next `hb start` or `hb brief`. Notes do not reach another computer, nor from Windows into WSL.
+- **The other project needs an hb that knows these notes.** With an older one it cannot agree, and your start screen goes on saying so.
+
+**End it.** `hb note clear <project> --as <you>` removes the agreement and every note between the two projects, also when the other folder is gone. In place of the project you can give the id of one of the notes. You need that when two projects were saved with the same folder, because one moved away and another took its place.
+
+**If hb cannot save.** The command ends with an error that gives the reason, and nothing was delivered. The error names the folder that hb could not write to: hb's store, where the notes are, or the project's own Git folder, where its id is. A Codex chat often may write to neither, because the store lies outside the project and Codex protects `.git` inside it. Allow the command when Codex asks to run it outside its sandbox. For the store you can instead add the folder that the error names to `writable_roots` under `[sandbox_workspace_write]` in your Codex settings (`config.toml`). Reading a note needs the store too, because hb records who read it.
+
+**If a file is damaged.** `hb start` and `hb brief` go on and print one line that names the file. hb never repairs or overwrites it, and you decide whether to move or delete it. Without `project-notes.json`, all agreements and notes of every project on this computer are gone, and both sides agree again. A damaged `project-ids.json` in a Git folder stops only the notes of the projects in that repository. Without it they count as new, and the other side can remove the old pair with `hb note clear`.
+
 ## Limits
+
+These points are about the coordinator's own note; the last one is about notes to another project.
 
 - The text is one line of 1 to 600 characters, counted after spaces at both ends are removed. Line breaks, tabs, other control characters and characters that change the text direction are refused; any other language or symbol is fine. The author's name follows the same rules, up to 100 characters.
 - Only a coordinator can save a note, mark it as read or remove the history: an actor the backlog names as coordinator, by a task, a delegation or the project's default. If hb cannot read that from the backlog, it refuses. A coordinator can clear the present note, and so can the author it names.
 - A workflow run can list the notes, but not save, mark or clear one.
 - A refused command leaves the note as it was.
+- [Notes to another project](#notes-to-another-project) and their answers follow the same rules for the text. Only a coordinator of the project it runs in can send, agree, read, answer or remove them. Each direction holds up to 20 open notes, and hb refuses one more; a note is open until its sender has read the answer. The last 20 finished ones are kept. `hb start` and `hb brief` print at most five lines about open notes, then how many more there are. A project whose folder name holds a line break or another control character cannot take part.
 
-If the file is damaged, too large or not a plain file, `hb start` and `hb brief` carry on and print one fixed line instead of the content. Save a new note or clear it to repair that. A note in such a file does not go into the history.
+If the file of the coordinator's note is damaged, too large or not a plain file, `hb start` and `hb brief` carry on and print one fixed line instead of the content. Save a new note or clear it to repair that. A note in such a file does not go into the history.
 
 A damaged history stops neither `hb start` nor a save. `hb note list` names it in one line and prints none of its content, and the next save starts a new history. Because hb cannot read a damaged history, `hb note clear` tells you that it may still hold the cleared text; `hb note clear --all` removes it.
 
 ## Privacy
 
-The note is the file `hb/coordinator-note.json` in the repository's Git common directory (usually `.git`), and the earlier notes are in `hb/coordinator-note-history.json` beside it. Both stay on this computer: Git does not track them, no commit, push or clone carries them, and they leave no backlog entry or event. Where the system has file permissions, only your user account can read them.
+The coordinator's note is the file `hb/coordinator-note.json` in the repository's Git common directory (usually `.git`), and the earlier notes are in `hb/coordinator-note-history.json` beside it. Both stay on this computer: Git does not track them, no commit, push or clone carries them, and they leave no backlog entry or event. Where the system has file permissions, only your user account can read them.
 
-They are still plain text that every agent chat on this repository sees, and hb does not scan them. Never put secrets, private quotes, personal data or raw logs in a note. If it happened, remove the text with `hb note clear`, or `hb note clear --all` when a later note has already replaced it.
+Notes to another project are in `project-notes.json` in hb's store, the folder `.hornbook` in your home folder that all your projects share (`.dev-harness` in an older installation), because both projects need them. The file holds the texts, the folders of the projects and, while a request waits, the address of its `origin`. The random id of a project is in `hb/project-ids.json` in its Git common directory. Nothing of this goes into a commit, the backlog or the event feed of either project, and a third project sees none of it. Any program of your computer account can read and write that file, and hb signs nothing: such a note proves nothing, not even who wrote it. [`hb uninstall --all --yes`](uninstall.md) removes the notes of its project and requests that wait for it, and leaves the id in the Git folder; a plain `hb uninstall` keeps the notes.
+
+The coordinator's notes are still plain text that every agent chat on this repository sees, and hb does not scan them. Never put secrets, private quotes, personal data or raw logs in any of these notes. If it happened, remove the notes with another project with `hb note clear <project>`, or with the id of one of them; for the coordinator's note, remove the text with `hb note clear`, or `hb note clear --all` when a later note has already replaced it.
 
 ## Hand over to the next coordinator
 

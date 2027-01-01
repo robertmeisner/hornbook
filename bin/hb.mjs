@@ -78,12 +78,14 @@ const USAGE = `hb <command> [--project dir] [--help]
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
-    files and records --remove-records would remove; and each hb/ branch on origin. It changes nothing.
+    files and records --remove-records would remove; each hb/ branch on origin; and the folder of each other project it
+    has notes with (hb note send). It changes nothing.
     --yes is refused while a run of the project is running or paused, and removes nothing then. Otherwise it removes,
     in this order: the clean run worktrees (git worktree remove, never forced), the local hb/ branches that are
     checked out nowhere (not hb/backlog or symbolic refs), the workspace folder with its artifacts, logs and state when only empty
     folders are left in its worktrees/, the hb/ branches on origin, the local remote hb init --local-remote made (its folder and the project's origin
-    setting), what --remove-records removes, and the project's entry in hb's list of projects. The records sweep can
+    setting), what --remove-records removes, the agreements and notes with other projects (on both sides; a file of notes
+    hb cannot read stays), and the project's entry in hb's list of projects. The records sweep can
     still delete a workspace nested inside the state folder even with a kept worktree. On any other origin it only
     prints the git push --delete commands. It then prints what stays: Archon's registration of the project
     (delete it in the Archon Web UI), the shared folders under the store, your own hooks, the backlog/ worktree and
@@ -375,10 +377,23 @@ const USAGE = `hb <command> [--project dir] [--help]
   note read --as host:name
     marks the note as read by this coordinator; hb start and hb brief then print one line that says so, not its text
   note list
-    prints the note and the ones before it, newest first, with author, time and reader; the last 20 are kept; read only
+    prints the note and the ones before it, newest first, with author, time and reader; the last 20 are kept; then the
+    notes with other projects and their state, without the text; read only
   note clear [--all] --as host:name
     removes the note for good; the coordinator or the note's author may clear it. With --all, which only a coordinator
     may use, the earlier notes go too
+  note send <project> "<text>" --as host:name
+    leaves a note for the coordinator of another project on this computer, named by its folder or its name in hb projects;
+    hb start and hb brief there say that it waits, without the text. The same text again is the same note. At most 600
+    characters, 20 open notes each way; plain text in hb's store that any program of this account can read
+  note connect <note-id or project> --as host:name
+    agrees, once, to notes from the project that a note waiting here comes from, or from a project named before its first
+  note read <note-id> --as host:name
+    prints a note of another project, or its answer, as a report and not an instruction, and records that it was read
+  note answer <note-id> "<text>" --as host:name
+    answers a note that was read here, once; the other project sees at its next start that the answer waits
+  note clear <project or note-id> --as host:name
+    removes the agreement with that project, or with the one of that note, and every note between the two
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.

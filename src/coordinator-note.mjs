@@ -6,20 +6,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
+import { replaceFile } from './util.mjs';
 
 export const NOTE_FILE = 'hb/coordinator-note.json';
 const HISTORY_FILE = 'hb/coordinator-note-history.json';
 // Notes kept, the present one included.
 const KEEP = 20;
-const MAX_TEXT = 600;
+export const MAX_TEXT = 600;
 const MAX_AUTHOR = 100;
 const MAX_BYTES = 8 * 1024;
 // Characters that could break the line, drive a terminal or reorder what a reader sees.
-const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+export const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 const UNUSABLE = 'coordinator note: the saved note cannot be used and is not shown; the coordinator replaces it with hb note save "<text>" --as host:name or removes it with hb note clear --as host:name';
 const UNUSABLE_HISTORY = 'earlier coordinator notes: their history cannot be used and is not shown; the next hb note save starts a new one, and hb note clear --all --as host:name removes it';
 
-function checkLine(what, text, max) {
+export function checkLine(what, text, max) {
   if (UNSAFE.test(text)) throw new Error(`${what} holds a line break, tab or other control or text-direction character; use one plain line`);
   const length = [...text].length;
   if (length > max) throw new Error(`${what} has ${length} characters; use at most ${max}`);
@@ -33,7 +34,7 @@ function checkText(text) {
 const checkAuthor = (id) => checkLine("the author's name", id, MAX_AUTHOR);
 
 // Whether <common dir>/hb is there; a link or a file in its place is refused, so nothing outside is read or written.
-function folderExists(dir) {
+export function folderExists(dir) {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) throw new Error("hb's folder in the Git common directory is not a plain folder; nothing was written");
   return Boolean(stat);
@@ -46,7 +47,7 @@ function notePaths(project) {
 }
 
 // The text of a plain file of at most `max` bytes, or null when there is none; throws on anything else.
-function readText(file, max) {
+export function readText(file, max) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
   folderExists(path.dirname(file));
   // A link is refused before the open too, for systems without O_NOFOLLOW.
@@ -66,7 +67,7 @@ function readText(file, max) {
 }
 
 // Who did something with a note and when, or a throw when hb would not have written it so.
-function checkStamp({ actor, at }) {
+export function checkStamp({ actor, at }) {
   if (typeof actor !== 'string' || typeof at !== 'string') throw new Error('not a note');
   makeActor({ as: actor }, {});
   checkAuthor(actor);
@@ -97,16 +98,17 @@ function readHistory(file) {
 // A save cut off between its two writes leaves the present note in the history too; it counts once.
 const without = (notes, { text, actor, at }) => notes.filter((n) => n.text !== text || n.actor !== actor || n.at !== at);
 
-function writeFile(file, value) {
+// Private to the user account from its first byte, and never half written.
+export function writeFile(file, value) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     fs.writeFileSync(tmp, `${JSON.stringify(value)}\n`, { flag: 'wx', mode: 0o600 });
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 
 // `roles(id)` is the ledger's answer from the start screen's data; no answer means no permission.
-function requireCoordinator(id, roles) {
+export function requireCoordinator(id, roles) {
   let held;
   try {
     const r = roles(id);
@@ -117,7 +119,7 @@ function requireCoordinator(id, roles) {
   if (!held) throw new Error(`${id} is not a coordinator on this project's backlog; the note is unchanged`);
 }
 
-function writer(as, env) {
+export function writer(as, env) {
   if (env.HB_READONLY) throw new Error('hb note writes, which a workflow run may not (HB_READONLY is set); the note is unchanged');
   const { id } = makeActor({ as }, env);
   checkAuthor(id);

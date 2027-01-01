@@ -85,6 +85,9 @@ test('a groomed version the product owner sends back names the groom command, an
   task(project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(tmp(), 'r.json', { taskVersion: version, run: 'groom-2' })], { as: coord });
   const settled = nextLines(project, ['DH-1'], coord);
   assert.ok(settled.some((l) => l.includes('no grill receipt')) && !settled.includes(GROOM('DH-1')) && !settled.includes(DELIVER('DH-1')), settled.join('\n'));
+  // DH-3199: its owner sends the task itself back to be refined.
+  task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'the text asks for the wrong thing', '--channel', 'chat: no'], { as: PO });
+  refinesWith(project, 'DH-1', GROOM('DH-1'), 'sent back by its owner');
   refine(project, 'DH-1', coord, { description: 'Another text.' });
   refinesWith(project, 'DH-1', DELIVER('DH-1'), 'a new version');
 });

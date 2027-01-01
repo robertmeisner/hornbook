@@ -1309,6 +1309,18 @@ test('a task the PO declined after its last groom began is groomed again at once
     assert.deepEqual(q.calls.filter((c) => c.startsWith('start')), [], JSON.stringify(row));
     assert.equal(q.lines.some((l) => /PO declined/.test(l)), false);
   }
+  // DH-3199: its owner sent the finished task back to be refined. The text may be corrected for ten minutes, then one groom
+  // starts; a task sent back before its last groom began gets none.
+  const nothingOpen = { stages: { 'DH-92': { open: { task: [], code: [], owed: [] } } } };
+  for (const [sentBack, grooms] of [[9, 0], [11, 1], [70, 0]]) {
+    const q = fake({ runs: [old()[0]], recorded: { 'old-groom': 'passed' }, refining: [{ id: 'DH-92', sentBack: at(sentBack) }], ...nothingOpen });
+    await q.cycle(0, 2);
+    await q.cycle(0, 2);
+    assert.deepEqual(q.calls, grooms ? ['start hornbook-groom DH-92'] : [], `sent back ${sentBack} minutes ago`);
+    const named = q.lines.filter((l) => /DH-92/.test(l) && /owner sent/.test(l));
+    assert.equal(named.length, grooms, q.lines.join('\n'));
+    if (grooms) assert.match(named[0], /old-groom/);
+  }
 });
 
 test('a second pump for the same project is refused while the first runs, and admitted after it ends', async () => {

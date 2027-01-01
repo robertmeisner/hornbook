@@ -10,6 +10,7 @@ import { brief, briefText } from '../src/brief.mjs';
 import { laneStatus } from '../src/lane.mjs';
 import { statePath } from '../src/names.mjs';
 import { startWithPump } from '../src/start-models.mjs';
+import { monitorStatus } from '../src/pump-monitor.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { advance, fixtures, git, makeReady, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -58,6 +59,11 @@ const stub = (extra) => ({
   runs: { active: [], toRecord: [] }, staleBranches: [], backlog: { text: 'backlog' }, changed: { unavailable: 'stub' },
   spend: { unavailable: 'stub' }, rules: { unavailable: 'stub' }, goals: { unavailable: 'stub' }, ...extra,
 });
+// DH-3199: what the brief reads of a pump that waits to hand over after an update, as src/pump-handoff.mjs writes its status.
+const HANDOFF = { unmet: 'release hornbook-0.0.2 on origin/main is not yet in this checkout', deadline: '2026-12-09T12:30:00.000Z' };
+const waitingPump = (held = []) => monitorStatus(tmp(), { now: Date.parse(NOW), limits: {}, io: {
+  readStatus: () => ({ schema: 1, pid: 4242, phase: 'handoff-waiting', phaseAt: NOW, startedAt: at(1), lastCycleAt: NOW, builds: 2, grooms: 1, land: true, held, ...HANDOFF }),
+  probe: async () => ({ pid: 4242 }), readInFlight: () => ({ runs: [], lane: [], unavailable: {} }) } });
 const moveLine = (m, i) => `  ${i + 1}. ${m.action} (${m.reason}): ${m.command}`;
 
 test('placement and cap: three numbered moves right after the you section, before release', () => {
@@ -97,6 +103,20 @@ test('landing batch: pump.lane 2 takes the high-priority tasks at VERIFY in ledg
     assert.match(said, /hb lane prep DH-3 DH-1"/, `${state} ${privateRoute}`);
     assert.doesNotMatch(said, /DH-2/, `${state} ${privateRoute}`);
     assert.deepEqual(nextMoves({ ...facts, tasks: doubted.filter((t) => t.id === 'DH-2') }), [], `${state} ${privateRoute}`);
+  }
+});
+
+test('a pump that waits to hand over after an update is said to wait, not to start the approved tasks (DH-3199)', async () => {
+  const ready = (hoursAgo) => [{ id: 'DH-7', stage: 'READY', stageSince: at(hoursAgo), condition: null, children: [] }];
+  const hold = { workflow: 'hornbook-task', route: 'claude/claude-opus', until: '2026-12-09T18:00:00.000Z' };
+  // Also for a task that has waited two hours beside a held route, where the move is raised.
+  for (const [hoursAgo, held] of [[1, []], [3, []], [3, [hold]]]) {
+    const moves = rankMoves({ flow: CALM, tasks: ready(hoursAgo), pump: await waitingPump(held), as: 'claude:coord', backlog: { decisions: [], plan: { parallel: ['DH-7'] }, claims: [] } });
+    assert.equal(moves.length, 1);
+    const [{ action, reason, command }] = moves;
+    assert.ok(reason.includes(HANDOFF.unmet) && reason.includes(HANDOFF.deadline), reason);
+    assert.doesNotMatch(`${action} ${reason}`, /starts them itself|let the pump start|hb task next/);
+    assert.equal(command, 'hb monitor status');
   }
 });
 
@@ -157,7 +177,7 @@ test('the first line for a finished task is the pump: how to start a stopped one
   const archon = { runs: () => ({ runs }), get: () => ({}) };
   const now = new Date().toISOString();
   const first = (project, state, settings = { builds: 2, grooms: 1, land: true }) => briefText(
-    brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now)
+    brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: state.pump ? state : { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now)
     .split('\n').find((l) => l.startsWith('  next, for ')).slice('  next, for '.length);
   const one = fixtures.at('VERIFY');
   const { project: two } = snapshot('two tasks at VERIFY', () => {
@@ -175,6 +195,10 @@ test('the first line for a finished task is the pump: how to start a stopped one
     assert.equal(first(project, 'stopped', null), `DH-1: ${PUMP}; for a task that has to land now: hb lane prep ${ids.join(' ')}`);
     for (const state of ['working', 'idle']) assert.equal(first(project, state), `DH-1: the pump lands ${ids.join(' and ')}; nothing to do by hand`);
     for (const [state, settings] of [['idle', { builds: 2, grooms: 1, land: false }], ['working', null], ['stalled'], ['quota-held'], ['unavailable']]) assert.equal(first(project, state, settings), byHand, state);
+    // DH-3199: a pump that waits to hand over lands nothing, and its lock keeps a landing by hand out.
+    const waits = first(project, await waitingPump());
+    assert.ok(waits.includes(HANDOFF.unmet) && waits.includes(HANDOFF.deadline), waits);
+    assert.doesNotMatch(waits, /the pump lands DH|nothing to do by hand|hb lane prep/);
     const manifest = (pump) => writeJsonFile(project, 'harness.json', { pump });
     manifest({ landAfterYes: true });
     assert.equal(first(project, 'idle'), `DH-1: the pump lands ${ids.join(' and ')} after the coordinator's yes; hb brief lists each reviewed commit that still waits for one`);

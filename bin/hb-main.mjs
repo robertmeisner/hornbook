@@ -21,9 +21,8 @@ import { readPump } from '../src/ui-pump.mjs';
 import { inspectCommand } from '../src/ui-inspect.mjs';
 import { deliver, deliverBatch } from '../src/deliver.mjs';
 import { LANE_MAX, laneSizeOk, listRuns, NOT_MEASURED_LINE, REVIEW_SKIP } from '../src/pump.mjs';
-import { observePump } from '../src/pump-status.mjs';
 import { continuousPump } from '../src/pump-continuous.mjs';
-import { parseSession } from '../src/pump-handoff.mjs';
+import { limitedPump, parseSession } from '../src/pump-handoff.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { parkers, recordPark } from '../src/run-park.mjs';
@@ -1271,7 +1270,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, economy: limits.economy, profile: opts.profile, land: opts.land === true, lane,
           startup: opts.startup, carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
       }
-      else if ((await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane, ...(route && { route }) }))?.routeStopped) process.exitCode = 1;
+      else if ((await limitedPump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane,
+        expectRelease: opts['expect-release'], expectHb: opts['expect-hb'], ...(route && { route }) }))?.routeStopped) process.exitCode = 1;
     },
     async run(readOnlyResult) {
       const actor = opts.as ?? process.env.HB_ACTOR;

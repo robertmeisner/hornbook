@@ -2844,15 +2844,6 @@ export const startState = (state, economy) => (economy ? { ...state, pool: econo
 // The line that says, once per problem, that an economy pump keeps its caps because the setting cannot be used.
 export const poolProblemLine = (problem, economy) => `the agent pool setting in hornbook.json cannot be used (${problem}); the pump keeps ${poolWords(economy)}`;
 
-// Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
-// and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
-export async function reexecPump(project, { actor, builds, grooms, total, economy, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
-  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, ...pumpLimitArgs({ builds, grooms, economy }), '--cycles', String(cycles),
-    ...(total === undefined ? [] : ['--total', String(total)]), ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
-  await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
-  child.unref();
-}
-
 // The limit arguments a handed-over pump gets: --economy alone, since it refuses --builds and --grooms (DH-2144).
 export const pumpLimitArgs = ({ builds, grooms, economy }) => (economy ? ['--economy'] : ['--builds', String(builds), '--grooms', String(grooms)]);
 
@@ -2864,12 +2855,12 @@ export function pumpSleep(ms, wake) {
 }
 
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
-// cycle after the first it hands over to a new pump, with the cycles left, when the active release, the hb code or an
-// economy pump's agent pool caps changed, and returns without waiting for it.
+// cycle after the first it hands over through reexec, with the cycles left, when the active release, the hb code or an
+// economy pump's agent pool caps changed, and returns.
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor, economy), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
-  drift = () => hbState(project, { economy }), reexec = (args) => reexecPump(project, args), now = Date.now, route,
+  drift = () => hbState(project, { economy }), reexec, now = Date.now, route,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -2913,11 +2904,12 @@ export async function pump(project, actor, {
         memo.reviewController?.abort();
         await memo.landing;
         await memo.review;
+        if (route?.stopped()) break; // work in flight met a changed route: the pump ends below and hands nothing over
         const left = scheduled - c + 1;
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;
         await release();
-        // The new pump prints its own lines and refusals on the inherited terminal; this one ends here.
+        // observePump's hand-over (src/pump-handoff.mjs) starts the new pump and says whether it took over; this one ends here.
         await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }), ...(economy && { economy }) });
         return;
       }

@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchingTasks, projectIo, pumpCycle, pumpStartEnv, reexecPump } from '../src/pump.mjs';
-import { reexecContinuous } from '../src/pump-continuous.mjs';
+import { launchingTasks, projectIo, pumpCycle, pumpStartEnv } from '../src/pump.mjs';
+import { startSuccessor } from '../src/pump-handoff.mjs';
 import { economyOptions, poolWaiting } from '../src/pump-economy.mjs';
 import { statePath } from '../src/names.mjs';
 import { makeReady, refine, setup, task } from './backlog-helpers.mjs';
@@ -174,8 +174,8 @@ test('the economy options', async () => {
 
   const argv = [];
   const spawn = (cmd, a) => { argv.push(a); return child(); };
-  await reexecPump('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, cycles: 2, land: true }, spawn);
-  await reexecContinuous('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, land: true }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, cycles: 2, land: true }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, land: true }, spawn);
   assert.equal(argv.length, 2);
   for (const a of argv) {
     assert.ok(a.includes('--economy') && a.includes('--land'), a.join(' '));

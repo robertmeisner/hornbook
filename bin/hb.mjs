@@ -495,7 +495,7 @@ try {
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, 'set-aside': { type: 'string', multiple: true }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
     preflight: { type: 'boolean' }, 'override-quota': { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
-    // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
+    // A pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, 'before-yes': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, decide: { type: 'string' }, 'covered-by': { type: 'string' }, 'not-wanted': { type: 'boolean' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     'completed-worktrees-only': { type: 'boolean' }, 'save-preview': { type: 'boolean' },
@@ -547,8 +547,8 @@ try {
   if (judgeOption && positionals[0] !== 'judge') throw new Error(`unknown option '--${judgeOption}'`);
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
-  const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
-  if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
+  const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined && (positionals[0] !== 'pump' || (key === 'carry-session' && !opts.continuous)));
+  if (handoffOption) throw new Error(`unknown option '--${handoffOption}'`);
   if (opts['completed-worktrees-only'] || opts['save-preview']) {
     const allowed = ['completed-worktrees-only', 'save-preview', 'yes', 'json', 'project', 'help'];
     if (positionals[0] !== 'clean' || positionals.length !== 1 || !opts['completed-worktrees-only'] ||

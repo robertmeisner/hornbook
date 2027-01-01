@@ -8,7 +8,8 @@ import test from 'node:test';
 import { runningTasks } from '../components/backlog/lib/groom.mjs';
 import { preflightRun } from '../src/run-preflight.mjs';
 import { recordRefusal } from '../src/retrospect.mjs';
-import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, reexecPump, startArgs, taskOf } from '../src/pump.mjs';
+import { decisionOf, inventoryRuns, launchingTasks, launchOutcomes, projectIo, projectRuns, pump, pumpCycle, pumpLock, pumpStartResult, startArgs, taskOf } from '../src/pump.mjs';
+import { startSuccessor } from '../src/pump-handoff.mjs';
 import { statePath } from '../src/names.mjs';
 import { releaseGate } from '../src/session.mjs';
 import { removeFolder } from './remove-folder.mjs';
@@ -1671,36 +1672,36 @@ test('a pump whose release or hb code cannot be read, or did not change, runs ev
 function child(event, value) {
   const c = new EventEmitter();
   c.events = [];
-  c.on('error', () => {}); // a reexecPump that does not listen must fail its assertion, not crash the file
+  c.on('error', () => {}); // a startSuccessor that does not listen must fail its assertion, not crash the file
   c.unref = () => { c.events.push('unref'); };
   setImmediate(() => { c.events.push(event); c.emit(event, value); });
   return c;
 }
 
-test('the default re-exec runs hb pump on the same script with the explicit arguments', async () => {
+test('a hand-over runs hb pump on the same script with the explicit arguments and the release and hb to find', async () => {
   const calls = [];
   const spawn = (cmd, argv, opts) => { calls.push([cmd, argv, opts.stdio]); return child('spawn'); };
-  await reexecPump('/p', { actor: ACTOR, builds: 2, grooms: 1, cycles: 3 }, spawn);
-  await reexecPump('/p', { actor: ACTOR, builds: 0, grooms: 0, cycles: 1, profile: 'fast' }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 2, grooms: 1, cycles: 3, expectRelease: 'r2', expectHb: 'fp' }, spawn);
+  await startSuccessor('/p', { actor: ACTOR, builds: 0, grooms: 0, cycles: 1, profile: 'fast', expectRelease: 'r2', expectHb: 'fp' }, spawn);
   assert.deepEqual(calls, [
-    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--cycles', '3', '--project', '/p'], 'inherit'],
-    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '0', '--grooms', '0', '--cycles', '1', '--profile', 'fast', '--project', '/p'], 'inherit'],
+    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '2', '--grooms', '1', '--cycles', '3', '--project', '/p', '--expect-release', 'r2', '--expect-hb', 'fp'], 'inherit'],
+    [process.execPath, [process.argv[1], 'pump', '--as', ACTOR, '--builds', '0', '--grooms', '0', '--cycles', '1', '--profile', 'fast', '--project', '/p', '--expect-release', 'r2', '--expect-hb', 'fp'], 'inherit'],
   ]);
 });
 
-test('the re-exec hands over once the new pump has started: it unrefs the child and never waits for its end', async () => {
+test('a successor is handed back once it has started: it is unreferenced, its end is not waited for, and on Linux it stays in the process group', async () => {
   let options;
   let c;
   const spawn = (cmd, argv, opts) => { options = opts; c = child('spawn'); return c; };
-  assert.equal(await reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, spawn), undefined);
+  assert.equal(await startSuccessor('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, spawn, 'linux'), c);
   assert.deepEqual(c.events, ['spawn', 'unref']);
   assert.equal(options.stdio, 'inherit');
   assert.ok(!('detached' in options));
 });
 
-test('a new pump that fails to start rejects the re-exec with its error', async () => {
+test('a new pump that fails to start rejects the hand-over\'s start with its error', async () => {
   const error = new Error('spawn ENOENT');
-  await assert.rejects(async () => reexecPump('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => child('error', error)), (e) => e === error);
+  await assert.rejects(async () => startSuccessor('/p', { actor: ACTOR, builds: 1, grooms: 1, cycles: 1 }, () => child('error', error)), (e) => e === error);
 });
 
 // DH-1346: hb run adds a "next:" line after a delivery-lock deferral. The pump reads the last "hb: " line, so that extra

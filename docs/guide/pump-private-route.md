@@ -9,7 +9,7 @@ hb pump --as claude:coordinator --detach   # keeps builds and grooms going up to
 hb pump --as claude:coordinator --once     # tries one cycle
 ```
 
-`--cycles N`, `--builds`, `--grooms`, `--total`, `--economy`, `--profile` and `--detach` work as they do on `origin`, and a profile the active release does not allow is refused as there. The cycle limit counts as on `origin` too: a change of the backlog can wake the pump early, and that extra cycle is not counted. When the limit is reached the pump ends; start it again for more.
+`--cycles N`, `--builds`, `--grooms`, `--total`, `--economy`, `--profile` and `--detach` work as they do on `origin`, and a profile the active release does not allow is refused as there. The cycle limit counts as on `origin` too: a change of the backlog can wake the pump early, and that extra cycle is not counted. When the limit is reached the pump ends; start it again for more. After an update of the release or of hb, the pump hands over to a new one with the cycles left, without an `hb start`. Commit the change of the release here first: the pump waits for that commit, up to 60 minutes. If that fails, its log says why and gives the command that starts it again ([Hand-over](pump-continuous.md#hand-over)).
 
 **One fixed route.** The pump looks up the private remote once, when it starts, and works on that repository only. Before everything it writes or starts, it checks that the primary checkout, the remote's name and the place a push would go are still the same. The commands it starts check this once more themselves, just before they push, and so does each run when it records its result. Messages and records name the remote by its alias, never by its address. The steps inside a run do not get the route's key.
 

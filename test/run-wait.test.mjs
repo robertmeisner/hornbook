@@ -384,6 +384,10 @@ beforeEach(() => {
   // DH-2857: a run whose check waits for a place looked like a hanging one.
   test('the running line says that a check waits for a place, since when and who holds it', async (t) => {
     const places = placeFolder(t, home);
+    // This process is the waiter. On Windows a record older than the process belongs to a previous waiter.
+    // Distinguish the minute in the record from the real clock when the log is read.
+    const since = new Date(Date.now() + 2 * 60_000).toISOString();
+    const minute = since.slice(0, 16).replace('T', ' ');
     places.hold(1, 'holder-run', '/work/other-project');
     // A killed waiter leaves its file; it says nothing about the run now.
     places.wait(UUID, { pid: DEAD_PID, start: null });
@@ -391,14 +395,14 @@ beforeEach(() => {
     let polls = 0;
     const onPause = () => {
       polls++;
-      if (polls === 1) places.wait(UUID, { at: Date.parse('2026-12-24T08:15:30Z') });
+      if (polls === 1) places.wait(UUID, { at: Date.parse(since) });
       if (polls === 3) places.clear();
       if (polls === 4) runs([run('completed')]);
     };
     await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say, onPause });
     const today = `hb: run ${UUID} running; UNSUPERVISED (no detached supervisor started this run); its spend limit is not enforced here; nothing is cancelled`;
     assert.deepEqual(log.lines.slice(0, 3), [today,
-      today.replace('running;', 'running, waits for a place for its checks since 2026-12-24 08:15 UTC, held by run holder-run of other-project;'), today]);
+      today.replace('running;', `running, waits for a place for its checks since ${minute} UTC, held by run holder-run of other-project;`), today]);
   });
 
   // DH-1347: the running line prints once, then only when its text changes or the repeat interval has passed.

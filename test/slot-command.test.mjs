@@ -79,10 +79,10 @@ test('Windows gives a command the place of an earlier holder with the same proce
   // Compare with the last affected public release when its exact local tree is available.
   // A shallow checkout still checks the current CLI. Never fetch a release for this test.
   const before = 'd523ca31488b6104e2132e68e7c856f5c2c8623f';
-  const git = { cwd: import.meta.dirname, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, windowsHide: true, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 };
-  if (spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', before], git).status === 0) {
+  const git = { cwd: import.meta.dirname, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 };
+  if (spawnSync('git', ['--no-replace-objects', 'cat-file', '-e', before], { ...git, windowsHide: true }).status === 0) {
     const f = prepare();
-    extractArchive(f.root, execFileSync('git', ['--no-replace-objects', '-C', '..', 'archive', before, 'bin', 'src', 'components', 'package.json'], git));
+    extractArchive(f.root, execFileSync('git', ['--no-replace-objects', '-C', '..', 'archive', before, 'bin', 'src', 'components', 'package.json'], { ...git, windowsHide: true }));
     const old = slot(t, { ...f, cli: path.join(f.root, 'bin/hb.mjs') }, '--', 'node', '--version');
     await old.until('stderr', WAITING);
     t.diagnostic('0.12.900 hb slot -- node --version: ' + old.out.stderr.trim());

@@ -90,33 +90,27 @@ test('a folder outside git and a linked worktree of a bare repository record the
   assert.deepEqual(entries().map((p) => [p.path, p.release]).sort(), [[bw, 'b-1'], [plain, 'n-1']]);
 });
 
-// DH-3175: the address was cut at its first space, so both projects had one identity and the second took the first one's entry.
-test('two projects whose origins lie below one folder with a space are both listed', () => {
-  const root = tmp('hb-projects-space');
-  const env = { HB_HOME: path.join(root, 'home') };
-  const projects = ['shop', 'web'].map((name) => {
-    const dir = path.join(root, name);
-    git(root, 'init', '-q', dir);
-    git(dir, 'remote', 'add', 'origin', path.join(root, 'my remotes', `${name}.git`));
-    return activate(dir, `${name}-1`);
+// DH-3175: the address was cut at its first space, and a relative one was not read from the project's folder, so each of
+// these pairs counted as one project and the second took the first one's entry.
+for (const [what, origin, identity] of [
+  ['lie below one folder with a space', (root, name) => path.join(root, 'my remotes', `${name}.git`)],
+  ['are in quotes in the Git settings', (root, name) => path.join(root, 'my #1 remotes', `${name}.git`)],
+  ['are the same relative address with ../', () => '../app.git', (dir) => path.join(path.dirname(dir), 'app.git')],
+  ['are the same relative address without ./', () => 'remotes/app.git', (dir) => path.join(dir, 'remotes', 'app.git')],
+]) {
+  test(`two projects whose origins ${what} are both listed, each also from a linked worktree`, () => {
+    const root = tmp('hb-projects-origin');
+    const env = { HB_HOME: path.join(root, 'home') };
+    const projects = ['shop', 'web'].map((name) => {
+      const dir = path.join(root, `in-${name}`, name);
+      fs.mkdirSync(path.dirname(dir));
+      git(root, 'init', '-q', dir);
+      git(dir, 'remote', 'add', 'origin', origin(root, name));
+      git(dir, 'commit', '-q', '--allow-empty', '-m', 'start');
+      git(dir, 'worktree', 'add', '-q', '--detach', path.join(root, `linked-${name}`));
+      return activate(dir, `${name}-1`);
+    });
+    for (const dir of [...projects, path.join(root, 'linked-shop')]) assert.equal(touchProject(dir, { env, me }), null);
+    assert.deepEqual(projectsList({ env, me }).map((p) => [p.path, p.identity]), projects.map((dir) => [dir, identity ? identity(dir) : origin(root, path.basename(dir))]));
   });
-  for (const dir of projects) assert.equal(touchProject(dir, { env, me }), null);
-  assert.deepEqual(projectsList({ env, me }).map((p) => p.path), projects);
-});
-
-// DH-3175: Git reads such an address from the project's folder, so the same words name another repository in each project.
-test('two projects whose origins are the same relative address are both listed, each also from a linked worktree', () => {
-  const root = tmp('hb-projects-relative');
-  const env = { HB_HOME: path.join(root, 'home') };
-  const projects = ['a', 'b'].map((parent) => {
-    const dir = path.join(root, parent, 'web');
-    fs.mkdirSync(path.dirname(dir));
-    git(root, 'init', '-q', dir);
-    git(dir, 'remote', 'add', 'origin', '../app.git');
-    git(dir, 'commit', '-q', '--allow-empty', '-m', 'start');
-    git(dir, 'worktree', 'add', '-q', '--detach', path.join(root, `linked-${parent}`));
-    return activate(dir, `${parent}-1`);
-  });
-  for (const dir of [...projects, path.join(root, 'linked-a')]) assert.equal(touchProject(dir, { env, me }), null);
-  assert.deepEqual(projectsList({ env, me }).map((p) => [p.path, p.identity]), projects.map((dir) => [dir, path.join(path.dirname(dir), 'app.git')]));
-});
+}

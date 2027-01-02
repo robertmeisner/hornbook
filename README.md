@@ -91,7 +91,7 @@ Hornbook is free and open source. The extra AI work uses your subscription allow
 Start with a low-risk project on Windows, Linux or an Apple silicon Mac. You need a Git repository and one check that can fail, such as a test suite or a link checker.
 
 > [!IMPORTANT]
-> **Save your work first.** Commit or stash local edits. Check that Git ignores secrets and that no commit contains them. If you approve a push, it sends **every outgoing commit** on the integration branch. Tasks and decisions go to your Git remote. [Use a private remote](docs/guide/getting-started.md#a-private-workflow-remote) if needed.
+> **Save your work first.** Stash local edits or commit them on a separate branch. Check that Git ignores secrets and that no commit contains them. If you approve a push, it sends **every outgoing commit** on the integration branch. Tasks and decisions go to your Git remote. [Use a private remote](docs/guide/getting-started.md#a-private-workflow-remote) if needed.
 
 Open Claude Code or Codex in your local project folder. Copy this message into the chat.
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import tty from 'node:tty';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, processIdentity, smallPlaces, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, POOL_CUSTODY_ENV, heavyCheckSettings, heavyWorkers, processIdentity, smallPlaces, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { HELP } from './help-text.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -51,6 +51,12 @@ export async function slotMain(argv) {
   const args = [...argv];
   let short = false;
   while (args[0] === '--short') { short = true; args.shift(); }
+  const named = args[0] === '--pool';
+  const pool = named ? args.splice(0, 2)[1] : null;
+  if (named && (short || !pool || args[0] !== '--')) {
+    console.error(`hb slot: use --pool <name> -- <command> without --short or another pool\nusage: ${HELP.slot}`);
+    process.exit(2);
+  }
   if (args[0] === '--help' || args[0] === '-h') { process.argv.splice(2, Infinity, 'help', 'slot'); return; }
   const unknown = args[0]?.startsWith('-') && args[0] !== '--' ? args[0] : null;
   if (args[0] === '--') args.shift();
@@ -68,17 +74,24 @@ export async function slotMain(argv) {
     if (signal !== 'SIGINT' || !interrupted) child.kill?.(signal);
   });
 
-  const holder = await takePlace(short);
+  let holder;
+  try { holder = named ? await (await import('./slot-pools.mjs')).namedPlaces(pool) : await takePlace(short); }
+  catch (error) {
+    console.error(`hb slot: ${error.message}`);
+    process.exit(2);
+  }
   // hb's own switch for a Bun-built hb would turn a Bun-built command into Bun, as in the agent pool.
   const { BUN_BE_BUN, ...env } = process.env;
-  if (holder) {
+  if (named) env.HB_SLOT_POOL = pool;
+  if (holder && (!named || holder.machine)) {
     env[ADMITTED_ENV] = '1';
     env[WORKERS_ENV] = String(short ? 1 : heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }));
-    if (holder.custody) env[CUSTODY_ENV] = holder.custody;
   }
+  if (holder?.custody) env[named && env[CUSTODY_ENV] ? POOL_CUSTODY_ENV : CUSTODY_ENV] = holder.custody;
   child = start(command, rest, env);
   // Recorded, so that a later waiter can tell when the command has ended and end what it left running.
-  if (child.pid) holder?.supervise(processIdentity(child.pid));
+  const failedWatch = child.pid && holder?.supervise(processIdentity(child.pid)) === false && named;
+  if (failedWatch) child.kill('SIGKILL');
   const code = await new Promise((resolve) => {
     const failed = (e) => {
       console.error(`hb slot: cannot start ${command}: ${e.code === 'ENOENT' ? 'no such program' : e.message}`);
@@ -90,5 +103,5 @@ export async function slotMain(argv) {
   });
   holder?.releaseSync();
   // Never settles: hb must not go on to read the command's arguments as its own.
-  return new Promise(() => process.stderr.write('', () => process.exit(code)));
+  return new Promise(() => process.stderr.write('', () => process.exit(failedWatch ? 126 : code)));
 }

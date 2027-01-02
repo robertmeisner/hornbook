@@ -6,6 +6,24 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.909] - 2027-01-02
+
+### Let two renders share a machine with one build
+
+Give each tool its own limit in `hornbook.json`. With `"slots": { "engine": 2, "build": 1 }` and three places available for long commands (for example, four machine places with one reserved for short checks), two renders can run alongside one build. A third render waits and tells you which processes hold the places and for how long.
+
+Use `hb slot --pool engine -- node render.mjs` at the project root or in a project check. Use the same names and limits in every checkout sharing the hb store. The [machine limit](docs/guide/checks.md) still applies. Existing commands need no changes.
+
+### See who acts next
+
+An otherwise quiet `hb report` now shows the first task in refinement and its coordinator. It counts recent blocks separately from decisions waiting on you. The report can reuse task history already checked by `hb brief`. In Live, expand repeated failures to reach each run. A single card in Links has more room for its title and next step.
+
+### Find the right fix before starting a run
+
+When Claude Code or Codex reports a login but hb cannot confirm the account, check the profile folder on the machine that runs the job. Setup, `hb brief` and `hb doctor --all` now distinguish that case from being signed out. When a login is missing, preflight groups repeated requirements and shows the fix before the affected steps.
+
+Run `hb guide` before setup for the first steps. At a terminal, `hb start --as human:alex` leads with Alex’s role and next action. `hb init` explains which costs your limits cover, and `hb apply` shows the Git total including release files and removals.
+
 ## [0.12.908] - 2027-01-02
 
 ### The landing privacy check reads saved releases again

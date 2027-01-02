@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -35,6 +36,7 @@ test('DH-3065: hb alone is a short start, and hb help lists every command', () =
   for (const command of ['init', 'start', 'deliver', 'doctor', 'guide']) assert.match(alone.stdout, new RegExp(`\\bhb ${command}\\b`), command);
   assert.equal(help.status, 0, help.stderr);
   assert.equal(help.stdout, full.stdout);
+  assert.match(full.stdout.split('\n').slice(0, 10).join('\n'), /hb start[\s\S]*hb report/);
 });
 
 test('hb <command> --help exits 0 and names that command', () => {
@@ -97,4 +99,24 @@ test('metrics options are rejected before other commands dispatch', () => {
     assert.equal(result.stdout, '');
     assert.match(result.stderr, new RegExp(`unknown option '${option}'`));
   }
+});
+
+test('before setup the short guide and task help work without creating project files', () => {
+  const prior = fs.readdirSync(TEST_TMP);
+  const guide = run('guide');
+  assert.equal(guide.status, 0, guide.stderr);
+  assert.match(guide.stdout, /hb init/);
+  assert.match(guide.stdout, /hb guide getting-started/);
+  assert.ok(lines(guide.stdout).length <= 10);
+  const newHelp = run('task', 'new', '--help');
+  assert.equal(newHelp.status, 0, newHelp.stderr);
+  assert.match(newHelp.stdout, /hb task new .*--as/);
+  assert.equal(run('help', 'task', 'new').stdout, newHelp.stdout);
+  assert.equal(run('task', '--help').status, 0);
+  assert.equal(run('task', 'new', 'Show price').status, 1, 'real writes still need a project');
+  const status = run('status');
+  assert.equal(status.status, 2);
+  assert.match(status.stderr, /hb report.*hb brief/);
+  assert.doesNotMatch(status.stderr, /startup/);
+  assert.deepEqual(fs.readdirSync(TEST_TMP), prior);
 });

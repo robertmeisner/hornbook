@@ -61,7 +61,7 @@ function writtenModels(dir) {
 
 const unavailable = (why) => [`model plan: unavailable (${why}); tell the person the planned models are unknown`];
 
-export function modelPlanLines(project) {
+export function modelPlanLines(project, { person = false } = {}) {
   let found, id;
   try {
     id = readActive(project).release;
@@ -80,7 +80,7 @@ export function modelPlanLines(project) {
   return [
     `model plan (release ${id}; the default, not confirmed by a run): ${profile ? `profile ${profile.id}; --profile selects another` : 'no provider profile'}`,
     ...choiceLines(models),
-    '  in your first message, tell the person this plan and the model you run on yourself; say when either changes',
+    ...(person ? [] : ['  in your first message, tell the person this plan and the model you run on yourself; say when either changes']),
   ];
 }
 

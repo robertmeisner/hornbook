@@ -217,6 +217,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // The copy of a skill the project really has, on either surface; the state folder's releases/ is absent in worktrees and fresh clones.
     const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
     const { session, me } = mark;
+    if (!session && !opts.json && opts.as.startsWith('human:')) {
+      const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: null }));
+      if (lines.length || others.length) write([...lines, ...others].join('\n'));
+      return;
+    }
     const before = plan?.before;
     // What changed and the reading list, with at most `cap` characters of changed text; nothing without a plan.
     const screen = (cap) => {
@@ -1602,6 +1607,16 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // Prints the agent guide the active release carries: the release's copy, not the builder's. With a page it prints that page of
     // this hb's own user guide, rebuilds nothing, and says so when another hb built the release and the gate did not say it.
     async guide() {
+      if (!args.length && noHarnessProject(project)) {
+        console.log([
+          'Start in a Git project with your work saved. Check who can read the remote before sharing tasks.',
+          '1. Run hb init to propose checks, or hb init --local-remote if there is no remote.',
+          '2. Review the checks, model costs and integration branch in hornbook.json.',
+          '3. Run hb apply --as <host>:<name>, then hb doctor.',
+          'Full setup instructions: hb guide getting-started. After setup, hb guide shows the project rules.',
+        ].join('\n'));
+        return;
+      }
       if (args.length) {
         const page = readGuidePage(args[0]);
         const v = invocationGate?.told ? null : versionsOf(project, invocationGate?.identity);
@@ -1611,7 +1626,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       await recoverRelease(project);
       const id = readActive(project).release;
-      if (!id) throw new Error('no active release in this project; run hb apply first');
+      if (!id) throw new Error('no active release in this project; run hb apply first. Setup instructions: hb guide getting-started');
       const found = readRelease(project, id);
       if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
       // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
@@ -1802,7 +1817,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const namesSkills = source.includes('missingSkills') || (source.includes("from './commands/reading.mjs'") && fs.existsSync(reading) && fs.readFileSync(reading, 'utf8').includes('missingSkills'));
       if (!opts.json && res.status === 0 && !namesSkills) say(OLDER_RELEASE);
       // The planned models, on the plain screen only: the JSON of the start screen stays the task script's own.
-      if (!opts.json && res.status === 0) say(modelPlanLines(project).join('\n'));
+      if (!opts.json && res.status === 0) say(modelPlanLines(project, { person: opts.as?.startsWith('human:') && !mark?.session }).join('\n'));
       process.stderr.write(res.stderr ?? '');
       if (res.status !== 0) process.exitCode = res.status ?? 1;
       if (!opts.as) return;
@@ -1814,6 +1829,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
 
   const handler = opts.version ? printVersion : Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
   if (!handler) {
+    if (cmd === 'status') {
+      console.error("hb: unknown command 'status'. Use hb report for the summary, hb brief for next steps or hb task status <id> for one task.");
+      process.exitCode = 2;
+      return;
+    }
     const near = nearest(cmd, Object.keys(HELP));
     console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
     process.exitCode = 2;

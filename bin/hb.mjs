@@ -33,14 +33,20 @@ const FIRST_SCREEN = `hb runs a project's tasks through AI workflows with your c
 set up      hb init, then hb apply --as <host>:<name>
 begin       hb start --as <host>:<name>
 tasks       hb task new "<title>", then hb deliver <id> --as <host>:<name>
-the state   hb brief, or hb ui in the browser
+the state   hb report for a summary, hb brief for next steps, or hb ui in the browser
 a problem   hb doctor
-to read     hb guide
+to read     hb guide (before setup: hb guide getting-started)
 
 every command: hb help; one command: hb help <command>`;
 
 const USAGE = `hb <command> [--project dir] [--help]
 
+First project    hb guide     hb init     hb apply --as <host>:<name>
+Pick up work     hb start --as <host>:<name>     hb report     hb brief
+Find a problem   hb doctor     hb help <command>
+Watch the work   hb ui
+
+All commands
   init [--local-remote] [--as <host:name>] [--json]  write the project's manifest, hornbook.json, and name the next steps
   extract <folder>                      print the route that moves this project's own part of hornbook.json into a
     new domain harness folder that the project then extends; read only
@@ -460,6 +466,12 @@ async function answerWrongTurn(turn) {
   process.exit(1);
 }
 
+// Only for help before installation. An installed project always supplies its own command reference.
+function taskIntro(topic) {
+  const name = topic === 'new' ? 'new "<title>"' : '<command>';
+  return `usage: hb task ${name} --as <host>:<name>\nexample: hb task new "Show the total before payment" --as codex:coordinator\nBefore creating tasks, set up this project with hb init and hb apply. See hb guide getting-started. After setup, hb task help lists the commands for the installed version.`;
+}
+
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
@@ -467,7 +479,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   await answerWrongTurn({ project: path.resolve(taskAt > 2 ? process.argv[taskAt - 1] : '.'), cmd: 'task', typed: process.argv.slice(2),
     opts: asksHelp(process.argv.slice(taskAt + 1)) || process.argv.includes('--project') ? { help: true } : {} });
   const { forwardTask } = await import('./hb-project.mjs');
-  await forwardTask(taskAt);
+  await forwardTask(taskAt, taskIntro);
 }
 
 // parseArgs throws on a malformed command line. That is a usage error: one line on stderr, no stack trace.
@@ -665,6 +677,7 @@ function printHelp() {
   const helpFor = cmd === 'help' ? args[0] : cmd;
   const script = helpFor ? statePath(project, 'bin/task.mjs') : null;
   if (!helpFor) { console.log(cmd || opts.help ? USAGE : FIRST_SCREEN); process.exitCode = 0; }
+  else if (helpFor === 'task' && !exists(script)) console.log(taskIntro(args[1]));
   else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
     process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true }).status ?? 1;
   } else if (Object.hasOwn(HELP, helpFor)) {

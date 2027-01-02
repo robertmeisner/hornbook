@@ -70,8 +70,24 @@ export function attention(state, view) {
   const dark = items.filter((i) => i.kind === 'unknown'), waits = items.filter((i) => i.kind === 'waits');
   const alarms = items.filter((i) => i.kind !== 'unknown' && i.kind !== 'waits');
   const ul = (rows) => (rows.length ? `<ul class="fun-items">${rows.map((r) => (typeof r === 'string' ? r : row(r))).join('')}</ul>` : '');
+  // The same failure can recur. Keep one summary per project, task and message with a link to each run.
+  const groups = new Map(), visible = [];
+  for (const item of alarms) {
+    if (item.kind !== 'failed' || !item.run) { visible.push(item); continue; }
+    const task = of(item).lately.find((e) => e.id === item.run)?.task;
+    const key = JSON.stringify([item.project, task, item.text]);
+    if (!groups.has(key)) { groups.set(key, []); visible.push(groups.get(key)); }
+    groups.get(key).push(item);
+  }
+  const grouped = visible.map((entry) => {
+    if (!Array.isArray(entry)) return entry;
+    const first = entry[0];
+    if (entry.length === 1) return first;
+    const title = several(state) ? `${of(first).name} · ${first.text}` : first.text;
+    return `<li data-key="failures:${escape(first.key)}"><details class="fun-more" data-key="more:${escape(first.key)}"><summary>${escape(title)} · ${entry.length} runs</summary>${ul(entry.map((item, i) => ({ ...item, text: `${i + 1}. ${item.text}` })))}</details></li>`;
+  });
   const failures = open.map((p) => `<li data-key="open:${escape(p.key)}">${thing('fun-item failed', `open:${p.key}`, page(p.key, 'workflows?ended=open'), ABOUT_OPEN, `<span class="fun-words"><b>${openFailures(p.facts.open)}</b>${several(state) ? `<span class="fun-quiet">${escape(p.name)}</span>` : ''}</span>`)}</li>`);
-  return part('first', alarms.length + failures.length + waits.length ? 'Look here first' : 'Not known', ul([...alarms, ...failures]) + folded('waits', waits, SHOWN.waits, ul)
+  return part('first', alarms.length + failures.length + waits.length ? 'Look here first' : 'Not known', ul([...grouped, ...failures]) + folded('waits', waits, SHOWN.waits, ul)
     + (dark.length ? `<ul class="fun-dark">${dark.map((i) => `<li data-key="${escape(i.key)}">${i.page ? `<a href="${escape(page(i.project, i.page))}">${escape(i.text)}</a>` : escape(i.text)}</li>`).join('')}</ul>` : ''));
 }
 

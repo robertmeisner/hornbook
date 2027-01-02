@@ -359,3 +359,14 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
     });
   });
 });
+
+test('repeated failures share a summary while each run and the open attempts remain reachable', async (t) => {
+  const time = clock(Date.now()), shop = project('shop', time, { tasks: TASKS() });
+  for (const n of [31, 32]) shop.ran(n, null, { verdict: 'blocked', workflow: 'hornbook-selftest', from: 30, ago: n - 28 });
+  const page = await serve(t, time, [shop]);
+  const first = partOf((await page.get('/p/shop/live')).body, 'first');
+  assert.match(first, /<summary>[^<]*2 runs/);
+  assert.equal(new Set([...first.matchAll(/href="([^"]+\/workflows\/run\/[^"]+)"/g)].map((m) => m[1])).size, 2);
+  assert.match(first, /workflows\?ended=open/);
+  assert.doesNotMatch(first, /waits for a person/);
+});

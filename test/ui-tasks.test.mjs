@@ -131,7 +131,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   assert.deepEqual(switchOf(tasks), { Board: ['/p/shop/tasks?layout=board', false], List: ['/p/shop/tasks?layout=list', true], Links: ['/p/shop/tasks', false] }, 'the switch names no task when none was chosen');
   const quiet = await at('/p/calm/tasks?layout=list');
   assert.equal(rows(listOf(quiet)).filter((r) => r.selected).length, 0, 'nothing is selected when nobody is needed');
-  assert.equal(paneOf(quiet), '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>', 'the empty pane is one line');
+  assert.equal(paneOf(quiet), '<p class="empty">Choose a task in the list to see its details.</p>', 'the empty pane is one line');
   assert.equal(quiet.split('<h1>Tasks</h1>').length, 2, 'the page title stays, once, with nothing chosen');
   assert.ok(quiet.indexOf('<h1>Tasks</h1>') < quiet.indexOf('<nav class="task-list"'), 'before the task list');
 

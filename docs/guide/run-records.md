@@ -184,8 +184,10 @@ console.log({size: after.size, modified: after.mtimeMs, inode: after.ino, change
 
 `hb run --check` and `hb run --wait` read a run against the release it started on and the activation recorded at its baseline commit. When that is not possible they refuse, say what they could not find, and end with `restore the recorded release and its baseline before retrying`:
 
-- `release <id> is missing`: no folder of that release is installed, and the history of the integration branch here does not hold it either; where it does, hb [brings the folder back](updating.md#restoring-a-missing-rollback-payload) and goes on.
+- `release <id> is missing`: the folder is absent. When possible, hb [brings the folder back](updating.md#restoring-a-missing-rollback-payload) from the integration branch and goes on. If the branch, history or files are missing, the message names the fetch that helps. A write failure gives the system error. A damaged copy is discarded and the message names its commit. If the complete history has no copy, the message ends with the usual advice to restore the release and its baseline.
 - `release <id> folder <state folder>/releases/<id> has no release.json (it holds ...)`: the folder is there but lost its release record; the refusal lists up to ten of the files it still holds.
 - `run baseline commit <commit> is not in this checkout`: the run started on a commit this checkout does not have.
 
-For a run Archon reports completed, failed or cancelled, these refusals also name the way out that needs no old release: `hb run --retire <run-id> --reason "<why>" --as <you>` writes one retirement line, and the brief then stops listing the run as one to record. Nothing is recorded by the refused check itself. Restore the release instead when its result still matters.
+If files of the history or the ledger settings are unavailable, check the workflow remote and follow the recovery instructions first. hb refuses to retire the run while it cannot tell which release is available. If only the history is cut off, a retirement records that limit.
+
+For other refusals on a run Archon reports completed, failed or cancelled, one option needs no old release. `hb run --retire <run-id> --reason "<why>" --as <you>` writes one retirement line, and the brief then stops listing the run as one to record. Nothing is recorded by the refused check itself. Restore the release instead when its result still matters.

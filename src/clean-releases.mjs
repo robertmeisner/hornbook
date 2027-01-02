@@ -101,11 +101,20 @@ function tracked(project) {
   return new Set(r.stdout.split('\0').filter(Boolean).map((f) => f.slice(rel.length + 1).split('/')[0]));
 }
 
+// An interrupted restore can leave its scratch folder with or without a manifest.
+// A recent one may still be in use. Never follow a link when checking its age.
+const scratch = (id) => id.startsWith('.restore-');
+function oldScratch(dir) {
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  return stat?.isDirectory() && Date.now() - stat.mtimeMs > 24 * 60 * 60 * 1000;
+}
+
 /** { remove, keep } of `release` and `build` items: { kind, name, path, reason, bytes }. runs is the Archon run list,
  * verdicts the recorded verdict per run id. Reads nothing more when no folder is a candidate. */
 export function releasePlan(project, { runs, verdicts, foreign }) {
   const releases = folders(statePath(project, 'releases')).filter((id) => {
     const dir = statePath(project, 'releases', id);
+    if (scratch(id)) return oldScratch(dir);
     return exists(path.join(dir, 'release.json')) && extras(dir).length > 0;
   });
   const builds = folders(statePath(project, 'build')).filter((id) => ID.test(id));
@@ -121,6 +130,11 @@ export function releasePlan(project, { runs, verdicts, foreign }) {
       const dir = statePath(project, kind === 'release' ? 'releases' : 'build', id);
       const reason = why(id);
       if (reason) { keep.push({ kind, name: id, path: dir, reason, bytes: null }); continue; }
+      if (kind === 'release' && scratch(id)) {
+        const bytes = bytesOf(dir);
+        remove.push({ kind, name: id, path: dir, bytes, reason: `unfinished restore older than a day; ${mb(bytes)} MB` });
+        continue;
+      }
       const bytes = kind === 'release' ? extras(dir).reduce((n, name) => n + bytesOf(path.join(dir, name)), 0) : bytesOf(dir);
       remove.push({ kind, name: id, path: dir, bytes, reason: kind === 'release' ? `old release; trimming it to its records frees ${mb(bytes)} MB` : `build folder of an old release; ${mb(bytes)} MB` });
     }
@@ -131,16 +145,18 @@ export function releasePlan(project, { runs, verdicts, foreign }) {
 /** Why a listed item may no longer go, or null: active.json, pending.json and ledger.json are read again; needs is
  * runNeeds' result from the run list read once for the removal. */
 export function releaseChanged(project, item, needs) {
+  if (item.kind === 'release' && scratch(item.name) && (!oldScratch(item.path) || tracked(project).has(item.name))) return 'restore folder changed since the listing';
   const states = readStates(project);
   const why = states.all ?? needs.all ?? stateReason(states, item.name) ?? needs.get(item.name);
   return why ? `${why} since the listing` : null;
 }
 
-/** Removes a build folder, or trims a release folder to its records; { ok, stderr }. */
+/** Removes a build or restore folder, or trims a release folder to its records; { ok, stderr }. */
 export function releaseRemove(item) {
+  const whole = item.kind === 'build' || scratch(item.name);
   try {
-    if (item.kind === 'build') fs.rmSync(item.path, { recursive: true });
+    if (whole) fs.rmSync(item.path, { recursive: true });
     else for (const name of extras(item.path)) fs.rmSync(path.join(item.path, name), { recursive: true });
   } catch (e) { return { ok: false, stderr: e.message }; }
-  return item.kind === 'build' && exists(item.path) ? { ok: false, stderr: 'still present after removal' } : { ok: true };
+  return whole && exists(item.path) ? { ok: false, stderr: 'still present after removal' } : { ok: true };
 }

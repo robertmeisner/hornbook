@@ -169,3 +169,13 @@ test('a paused build can still be answered after a git pull removed the release 
   assert.equal(lines.filter((line) => /release test\b.*brought back/.test(line)).length, 1, lines.join('\n'));
   assert.ok(fs.existsSync(path.join(folder, 'release.json')));
 });
+
+test('a missing answer release names the missing branch and how to fetch it', async (t) => {
+  const { project } = setup(1);
+  activate(project, 'test', 'lock');
+  const answer = pausedBuild(project);
+  activate(project, 'new', 'new-lock');
+  fs.rmSync(path.join(project, '.harness/releases/test'), { recursive: true });
+  git(project, 'update-ref', '-d', 'refs/remotes/origin/main');
+  await assert.rejects(answer(t), /refs\/remotes\/origin\/main.*git fetch origin/);
+});

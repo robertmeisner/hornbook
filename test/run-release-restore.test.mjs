@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { runReleaseCopy } from '../src/release-restore.mjs';
 import { runRelease } from '../src/archon.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 
@@ -136,4 +137,20 @@ test('a partial folder already at the release\'s place is never replaced', () =>
   assert.match(r.problems[1] ?? '', /already exists/);
   assert.deepEqual(fs.readdirSync(folder), ['partial.txt']);
   assert.deepEqual(fs.readdirSync(path.dirname(folder)).sort(), [ID, 'rel-B'], 'no scratch folder is left');
+});
+
+test('a damaged copy from the newest holding commit is refused before it can stay or be announced', () => {
+  const { git, project, folder, baseline } = fixture('bad-release');
+  git('checkout', '-q', '-b', 'damaged', baseline);
+  fs.writeFileSync(path.join(folder, 'bin/task.mjs'), 'changed');
+  git('commit', '-qam', 'damage the release');
+  const head = git('rev-parse', 'HEAD');
+  git('update-ref', REF, head);
+  git('checkout', '-q', 'main');
+  const said = [];
+  const result = runReleaseCopy(project, ID, (line) => said.push(line));
+  assert.ok(result.missing);
+  assert.ok(!fs.existsSync(folder));
+  assert.match(result.reason, new RegExp(head.slice(0, 12) + '.*another commit'));
+  assert.deepEqual(said, []);
 });

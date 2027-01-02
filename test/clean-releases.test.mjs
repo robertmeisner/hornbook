@@ -177,3 +177,20 @@ test('a release activated after the listing stays and is reported failed; a run 
   assert.deepEqual(snapshot(g.state), untouched);
   assert.ok(!progress.some((l) => l.startsWith('clean: releases')), progress.join('\n'));
 });
+
+test('only a restore folder older than a day is listed, then removed whole', () => {
+  const { project, state } = fixture(8);
+  const old = path.join(state, 'releases', '.restore-abcdef');
+  const young = path.join(state, 'releases', '.restore-123456');
+  write(path.join(old, 'one'), 'partial');
+  write(path.join(young, 'release.json'), '{}');
+  write(path.join(young, 'started'), 'partial');
+  const past = new Date(Date.now() - 2 * 86400000);
+  fs.utimesSync(old, past, past);
+  const plan = cleanPlan(project);
+  assert.deepEqual(plan.remove.filter((i) => i.name.startsWith('.restore-')).map((i) => i.path), [old]);
+  assert.ok(!plan.keep.some((i) => i.path === young));
+  assert.deepEqual(cleanRemove(project).failed, []);
+  assert.equal(fs.existsSync(old), false);
+  assert.ok(fs.existsSync(path.join(young, 'started')));
+});

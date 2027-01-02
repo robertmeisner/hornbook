@@ -212,6 +212,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   if (provenance && typeof provenance === 'object' && !Array.isArray(provenance)) {
     const checked = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null, conflictAnchor(project, id, detail));
     if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
+    if (checked.incomplete) throw new Error(`run ${id} cannot be retired: ${checked.problems.join('; ')}; nothing recorded`);
     problems = checked.problems;
   }
   const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: problems.length ? `${why} (hb run --check cannot verify its release: ${problems.join('; ')})` : why, by, retiredAt: new Date().toISOString(), archonStatus: detail.status };

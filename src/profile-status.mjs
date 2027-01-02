@@ -6,7 +6,7 @@
 // output). A key variable that is set only shows configuration. No credential value is read into the result.
 import fs from 'node:fs';
 import path from 'node:path';
-import { profileFolder } from './provider-profiles.mjs';
+import { profileFolder, resolveAccounts } from './provider-profiles.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { PROFILES_FILE, deepseekRelease, parseNodes, providerProfileFacts, DEEPSEEK } from './models.mjs';
 import { readActive, readRelease, releasePath } from './project.mjs';
@@ -65,6 +65,22 @@ function routesOf(profile, env) {
 
 const timedOut = (res) => res.status === null || res.status === undefined || res.error;
 
+const UNCONFIRMED = 'signed in, but hb cannot confirm the account';
+const MISSING = 'the account folder is missing or not a folder';
+export function accountProblem(route) {
+  if (route.mode !== 'config-dir' || route.state !== UNAVAILABLE) return null;
+  return route.detail === UNCONFIRMED ? 'unconfirmed' : route.detail === MISSING ? 'missing' : null;
+}
+
+// A CLI can be signed in without exposing the stable identity that a profiled launch needs.
+// Resolve just this route. Never return the account, its digest or a provider error to the caller.
+function identified({ provider, reference }, env) {
+  const account = provider === 'claude' ? { claudeConfigDir: reference } : { codexHome: reference };
+  try { resolveAccounts(provider, { accounts: { [provider]: account } }, env); }
+  catch { return { state: UNAVAILABLE, detail: UNCONFIRMED }; }
+  return { state: READY, detail: 'signed in' };
+}
+
 // One bounded local diagnostic for a route, or a verdict reached without one. `probe` runs a command with the timeout.
 function check(route, env, probe) {
   const { provider, mode, reference } = route;
@@ -75,7 +91,7 @@ function check(route, env, probe) {
     const res = probe('pi', ['--version'], { env });
     return timedOut(res) || !res.ok ? { state: UNKNOWN, detail: 'the pi probe did not answer' } : { state: READY, detail: 'keyless vendor; the pi command answers' };
   }
-  if (!isDir(reference)) return { state: UNAVAILABLE, detail: 'the account folder is missing or not a folder' };
+  if (!isDir(reference)) return { state: UNAVAILABLE, detail: MISSING };
   if (provider === 'claude') {
     const child = { ...env, CLAUDE_CONFIG_DIR: reference };
     for (const name of CLAUDE_STRIPPED) delete child[name];
@@ -83,7 +99,7 @@ function check(route, env, probe) {
     if (timedOut(res)) return { state: UNKNOWN, detail: 'the claude probe did not answer' };
     let loggedIn;
     try { loggedIn = JSON.parse(res.stdout)?.loggedIn; } catch { /* unreadable below */ }
-    if (loggedIn === true) return { state: READY, detail: 'signed in' };
+    if (loggedIn === true) return identified(route, env);
     if (loggedIn === false) return { state: UNAVAILABLE, detail: 'signed out' };
     return { state: UNKNOWN, detail: 'the claude probe printed no readable status' };
   }
@@ -91,7 +107,7 @@ function check(route, env, probe) {
   if (timedOut(res)) return { state: UNKNOWN, detail: 'the codex probe did not answer' };
   const signedIn = codexSignedIn(res);
   if (signedIn === false) return { state: UNAVAILABLE, detail: 'signed out' };
-  if (signedIn) return { state: READY, detail: 'signed in' };
+  if (signedIn) return identified(route, env);
   return { state: UNKNOWN, detail: 'the codex probe printed no readable status' };
 }
 

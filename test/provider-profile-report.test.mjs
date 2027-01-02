@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { claudeTrustStep, doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
 import { profileStatus } from '../src/profile-status.mjs';
-import { variantFile } from '../src/provider-profiles.mjs';
+import { resolveAccounts, variantFile } from '../src/provider-profiles.mjs';
 import { statePath } from '../src/names.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
@@ -59,6 +59,10 @@ const reset = () => fs.rmSync(LOG, { force: true });
 const folder = (name, ...marks) => {
   const dir = path.join(HOME, name);
   fs.mkdirSync(dir, { recursive: true });
+  if (marks.includes('login')) {
+    if (name === 'codex-home') writeJson(path.join(dir, 'auth.json'), { tokens: { account_id: 'sample' } });
+    else writeJson(path.join(dir, '.claude.json'), { oauthAccount: { accountUuid: 'sample' } });
+  }
   for (const m of marks) fs.writeFileSync(path.join(dir, m), '');
   return dir;
 };
@@ -161,6 +165,34 @@ describe('profile readiness', () => {
     assert.deepEqual(routeOf(status, 'local').map((r) => [r.provider, r.mode, r.reference]), [['pi', 'keyless', 'ollama']]);
     assert.deepEqual(routeOf(status, 'ds').map((r) => [r.provider, r.reference]), [['deepseek', 'DEEPSEEK_API_KEY']]);
     assert.equal(routeOf(status, 'cx')[0].state, 'ready');
+  });
+
+  test('a positive CLI probe is insufficient when the launch cannot identify the account', () => {
+    const profiles = [];
+    for (const [provider, name] of [['codex', '.codex'], ['claude', 'work-unconfirmed']]) {
+      const dir = folder(name, 'login');
+      fs.writeFileSync(path.join(dir, provider === 'claude' ? '.claude.json' : 'auth.json'), JSON.stringify({ secret: SECRET }));
+      const config = provider === 'claude' ? { claudeConfigDir: `~/${name}` } : { codexHome: `~/${name}` };
+      const accounts = { [provider]: config };
+      assert.throws(() => resolveAccounts(provider, { accounts }, env()), /cannot be established/);
+      profiles.push([provider, pick(provider, 'model-test'), accounts]);
+    }
+    const dir = project({ profiles });
+    const result = briefOf(dir), report = doctorOf(dir);
+    assert.deepEqual(result.profiles, report.profiles);
+    for (const name of ['codex', 'claude']) {
+      const [route] = routeOf(result.profiles, name);
+      assert.equal(route.state, 'unavailable');
+      assert.match(route.detail, /signed in.*cannot confirm.*account/);
+    }
+    for (const text of [briefText(result), printed(report).join('\n'), JSON.stringify(report.profiles)]) {
+      assert.ok(text.includes('cannot confirm'));
+      assert.ok(!text.includes(SECRET));
+    }
+    writeJson(path.join(HOME, '.codex', 'auth.json'), { OPENAI_API_KEY: SECRET });
+    const key = FAST_STATUS(dir);
+    assert.deepEqual(stateOf(key, 'codex'), ['ready']);
+    assert.ok(!JSON.stringify(key).includes(SECRET));
   });
 
   test('a missing probe binary is unknown, not unavailable', () => {

@@ -3,6 +3,7 @@
 // decides what the project's work needs now, and it returns each problem as an entry of the page's list of repairs. The
 // caller passes the run journal's rows, doctor's profile roster, the release's provider profiles, the release record and
 // the UI process environment; nothing here reads a file or a credential value.
+import { accountProblem } from './profile-status.mjs';
 import { DEEPSEEK, ambientKey, onDeepseek } from './models.mjs';
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -57,7 +58,8 @@ const isSet = (env, key) => typeof env[key] === 'string' && env[key] !== '';
 function signInOfRoute(route, provider = text(route.provider)) {
   const kind = route.mode === 'api-key' ? 'key' : route.mode === 'keyless' ? 'keyless' : 'account';
   const label = kind === 'key' ? 'key' : kind === 'keyless' ? `${provider} ${text(route.vendor)}, no key`.trim() : `${provider} account`;
-  return { kind, provider, reference: text(route.reference), label };
+  const issue = accountProblem(route);
+  return { kind, provider, reference: text(route.reference), label, ...(issue && { issue }) };
 }
 
 // How a step signs in. With a profile in use whose roster entry has a route for the pick's provider, that route decides
@@ -84,7 +86,10 @@ export const routeNeed = (route) => needOf(signInOfRoute(route));
 const and = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 const FOLDER = { claude: ['claude auth login', 'CLAUDE_CONFIG_DIR'], codex: ['codex login', 'CODEX_HOME'] };
 // What is wrong with one sign-in, and the step that repairs it.
-function trouble({ kind, provider, reference }, whose) {
+function trouble({ kind, provider, reference, issue }, whose) {
+  if (issue === 'unconfirmed') return [`${provider} is signed in, but hb cannot confirm the account`,
+    'check the profile folder on the machine that runs the job, then repeat the workflow with --preflight'];
+  if (issue === 'missing') return [`the ${provider} account folder is missing`, 'check the profile folder on the machine that runs the job'];
   if (kind === 'key') return [`${whose} key ${reference} is not set`, `set ${reference} where hb runs`];
   if (kind === 'keyless') return [`${whose} ${provider} runtime does not answer`, `check that the ${provider} command runs`];
   const [login, variable] = FOLDER[provider] ?? [];

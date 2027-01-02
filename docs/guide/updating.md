@@ -105,7 +105,7 @@ Use `--candidate` for a release ID already installed in this checkout. Both inst
 | The reason says | What to do |
 | --- | --- |
 | `a file of the active release was changed` | Run `hb doctor`. It prints the command that puts the file back. |
-| `the folder of the active release is missing` | Run `hb doctor`, which builds it again. |
+| `the folder of the active release is missing` | Run `hb doctor` to try a restore or a rebuild and see what to do if both fail. |
 | `the activation of the active release is not committed` | Run the `git add`, `git commit` and `git push` commands it prints. |
 | `the activation of the active release is not pushed to origin/main` | Run the `git push` it prints. When this copy has not fetched that branch yet, it prints the fetch instead. |
 

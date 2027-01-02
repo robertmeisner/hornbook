@@ -45,7 +45,7 @@ next: move notes.txt out of .hornbook/releases/shop-1.0.0 if you want to keep it
 
 - hb takes the copy that your branch shares with the branch runs start from, or else the oldest undamaged one in the history of your branch. If the damage was committed, the line goes on with the commit that saves the repair and the push.
 - `git clean` deletes the added files for good, so move out first what you want to keep.
-- If Git holds no undamaged copy, as before the first commit of the setup, first make sure the manifest, lock and sources still give that release. Move your files aside, then follow the line to remove the folder and let `hb doctor` try a rebuild.
+- If Git has no usable copy, keep all remaining files and any staged edits. Restore the original manifest, lock and component sources, or find a good copy of this release. Move the damaged folder aside before putting that copy in its place or asking `hb doctor` to try a rebuild. Keep the old folder until you have checked the result.
 
 You run these commands yourself, because they undo a change somebody made.
 

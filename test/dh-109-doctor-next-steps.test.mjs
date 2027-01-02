@@ -270,7 +270,7 @@ test('hb doctor calls the active release damaged when one of its workflow files 
   writeFile(file, 'name: hornbook-task\n');
   writeJson(path.join(at, 'release.json'), release({ content: releaseContent(at) }));
   // Without Git nothing holds another copy; test/doctor-repair-ends.test.mjs follows the steps of a project in Git.
-  const step = () => doctorNext(report(dir)).find((l) => l.endsWith('remove that folder; hb doctor then builds it again'));
+  const step = () => doctorNext(report(dir)).find((l) => /keep .*restore .*original .*move .*aside.*then hb doctor again/i.test(l));
   assert.equal(report(dir).damaged, false);
   assert.equal(step(), undefined);
   for (const damage of [() => fs.appendFileSync(file, '# more\n'), () => fs.rmSync(file)]) {

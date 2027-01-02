@@ -1000,3 +1000,26 @@ for (const shape of ['folder', 'file', 'broken link']) {
     assert.equal(readRelease(b, rel.id).release.content, readActive(b).content);
   });
 }
+
+test('without a saved copy or a working rebuild the only remaining files must stay', async () => {
+  const b = builderProject(), rel = await buildRelease(b);
+  install(b, rel.dir);
+  sh(b, 'init', '-q');
+  const dest = statePath(b, 'releases', rel.id);
+  fs.rmSync(path.join(dest, 'policy.md'));
+  fs.renameSync(path.join(b, 'mine'), path.join(b, 'held'));
+  const before = folderState(dest);
+  const check = (text) => {
+    assert.doesNotMatch(text, /git clean|git rm|builds it again|hb apply/);
+    assert.match(text, /keep .*restore .*original .*move .*aside.*then hb doctor again/i);
+    assert.deepEqual(folderState(dest), before);
+  };
+  await assert.rejects(recoverRelease(b), (e) => { check(e.message); return true; });
+  const result = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'doctor', '--project', b], { encoding: 'utf8', windowsHide: true });
+  check(result.stdout.split('\n').find((line) => line.startsWith('next: ') && line.includes(rel.id)) ?? result.stdout);
+  fs.renameSync(path.join(b, 'held'), path.join(b, 'mine'));
+  fs.renameSync(dest, path.join(b, 'original'));
+  assert.equal(await recoverRelease(b), true);
+  assert.equal(readRelease(b, rel.id).release.content, readActive(b).content);
+  assert.deepEqual(folderState(path.join(b, 'original')), before);
+});

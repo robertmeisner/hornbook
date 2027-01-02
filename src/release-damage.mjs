@@ -73,11 +73,8 @@ export function releaseDamage(project, { route, target } = {}) {
   const copy = inGit && savedCopy(project, active, folder, target?.tip ?? target?.fallback?.tip, fine, directory);
   if (fine && !(copy && (copy.changed || copy.added.length))) return null;
   if (!copy) {
-    const tracked = inGit && git(project, 'ls-files', '--', folder).stdout;
-    const commands = [tracked && `git rm -r -f -q --cached -- ${folder}`, `git clean -ffdxq -- ${folder}`].filter(Boolean);
-    return { changed: true, added: [], step: inGit
-      ? `no undamaged copy of ${folder} is in Git, so hb doctor builds it again once the damaged one is gone. Move out what you added there, then remove the folder: run ${commands.join(', then ')}; then hb doctor again`
-      : `move what you added out of ${folder}, then remove that folder; hb doctor then builds it again` };
+    // The rebuild may have just failed too. This can be the last copy, including changes in the index.
+    return { changed: true, added: [], step: `keep what remains of ${folder} and any staged edits. No sound copy was found in Git. First restore the original manifest, lock and component sources or find a good copy of this release. Move the damaged entry aside before replacing it or trying a rebuild, then hb doctor again` };
   }
   const { changed, added } = copy;
   const damaged = git(project, 'rev-parse', `HEAD:./${folder}`).stdout.trim() !== copy.tree;

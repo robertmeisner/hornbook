@@ -49,7 +49,7 @@ export async function namedPlaces(name) {
     const { places, machine, busy, holders } = attempt();
     if (places) return {
       machine, custody: places[0].custody,
-      supervise(identity) { for (const place of places) place.supervise(identity); },
+      supervise(identity) { return places.map((place) => place.supervise(identity, true)).every(Boolean); },
       releaseSync() { for (const place of places) place.releaseSync(); },
     };
     // A competing process may still be writing its exclusive marker. Never run through a broken one.

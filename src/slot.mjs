@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import tty from 'node:tty';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, processIdentity, smallPlaces, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, POOL_CUSTODY_ENV, heavyCheckSettings, heavyWorkers, processIdentity, smallPlaces, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { HELP } from './help-text.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -87,10 +87,11 @@ export async function slotMain(argv) {
     env[ADMITTED_ENV] = '1';
     env[WORKERS_ENV] = String(short ? 1 : heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }));
   }
-  if (holder?.custody) env[CUSTODY_ENV] = holder.custody;
+  if (holder?.custody) env[named && env[CUSTODY_ENV] ? POOL_CUSTODY_ENV : CUSTODY_ENV] = holder.custody;
   child = start(command, rest, env);
   // Recorded, so that a later waiter can tell when the command has ended and end what it left running.
-  if (child.pid) holder?.supervise(processIdentity(child.pid));
+  const failedWatch = child.pid && holder?.supervise(processIdentity(child.pid)) === false && named;
+  if (failedWatch) child.kill('SIGKILL');
   const code = await new Promise((resolve) => {
     const failed = (e) => {
       console.error(`hb slot: cannot start ${command}: ${e.code === 'ENOENT' ? 'no such program' : e.message}`);
@@ -102,5 +103,5 @@ export async function slotMain(argv) {
   });
   holder?.releaseSync();
   // Never settles: hb must not go on to read the command's arguments as its own.
-  return new Promise(() => process.stderr.write('', () => process.exit(code)));
+  return new Promise(() => process.stderr.write('', () => process.exit(failedWatch ? 126 : code)));
 }

@@ -10,6 +10,9 @@ import { assertStoreSeparate, manifestPath, storePath } from './names.mjs';
 export const SLOT_DIR = ['locks', 'heavy-checks-v1'];
 export const DEFAULT_HEAVY_CHECKS = 2;
 export const CUSTODY_ENV = 'HB_HEAVY_CUSTODY';
+// A named job below a gate retains the gate's marker. Its own marker identifies just the pool job.
+export const POOL_CUSTODY_ENV = 'HB_POOL_CUSTODY';
+const hasCustody = (environment, token) => environment.split('\0').some((item) => item === `${CUSTODY_ENV}=${token}` || item === `${POOL_CUSTODY_ENV}=${token}`);
 // Names a check or suite that already runs under a held slot, so its own test command never takes a second slot.
 export const ADMITTED_ENV = 'HB_HEAVY_ADMITTED';
 // The worker budget of a check under a held slot (DH-1644): its share of the cores, so its test command sizes its workers by
@@ -211,7 +214,7 @@ function scanCustody(root, key, token, previous) {
       try {
         const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
         empty = environment.length === 0;
-        matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
+        matches = hasCustody(environment, token);
       } catch (e) {
         if (e.code === 'ENOENT') { incomplete = true; continue; }
         // Newer kernels answer ESRCH for a process without memory of its own (a kernel thread, an uncollected process) where
@@ -569,7 +572,7 @@ function cleanOrphans(file, slot, state, { pending, reports, env }, pass) {
         try {
           if (processStart(pid) !== start) return true;
           const environment = fs.readFileSync(`/proc/${pid}/environ`).toString();
-          if (!environment.split('\0').includes(`${CUSTODY_ENV}=${meta.custody}`) || processStart(pid) !== start) return true;
+          if (!hasCustody(environment, meta.custody) || processStart(pid) !== start) return true;
           process.kill(pid, escalate ? 'SIGKILL' : 'SIGTERM');
           if (!reports.has(text)) reports.set(text, { run: meta.run, targets: new Map() });
           reports.get(text).targets.set(pid, { pid, start });
@@ -690,9 +693,10 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
     // Records the supervisor's identity before the supervisor starts the check, so a killed gate leaves a slot whose
     // check tree can still be found and confirmed stopped. On failure the check runs without custody, and an
     // unremovable slot is left untouched for a later contender.
-    supervise(identity) {
+    supervise(identity, required = false) {
       if (!file) return true;
       const drop = (why) => {
+        if (required) { log(`${why}. Stopping the named command with its slot held`); return false; }
         if (stillMine()) { try { remove(file); } catch {} }
         abandoned = fs.existsSync(file);
         log(`${why}${abandoned ? '; the slot was kept' : ''}; the check runs without a slot`);
@@ -817,8 +821,12 @@ export function poolAttempt({ project, env, dir, limit, inherited }) {
             const holders = [];
             for (let n = 1; n <= top; n++) {
               const state = stateOf(path.join(dir, slotName(n)), n, env);
-              if (state.state === 'unverifiable') return { busy: 'uncertain', holders: [] };
-              if (state.meta) holders.push({ pid: state.meta.pid, at: state.meta.at });
+              const { meta, live } = state;
+              // Windows cannot compare start ticks. A known child still occupies the place after its wrapper dies.
+              const child = meta?.supervisor?.pid;
+              const supervising = process.platform === 'win32' && child && !groupGone(child, writtenAt(path.join(dir, slotName(n))));
+              if (state.state === 'unverifiable' && !supervising) return { busy: 'uncertain', holders: [] };
+              if (meta) holders.push({ pid: live?.[0] ?? child ?? meta.pid, at: meta.at });
             }
             return { busy: context === pool ? 'pool' : 'machine', holders };
           }

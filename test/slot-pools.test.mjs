@@ -13,30 +13,34 @@ const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 function project(t, limit = 4) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'pool-'));
   const env = { ...process.env, HB_HOME: path.join(root, 'machine'), HB_HEAVY_CHECKS: String(limit) };
-  for (const key of [ADMITTED_ENV, CUSTODY_ENV, WORKERS_ENV, 'WORKFLOW_ID', 'NODE_OPTIONS', 'NODE_TEST_CONTEXT', 'HB_TEST_PROC_ROOT', 'HB_SLOT_POOL']) delete env[key];
+  for (const key of [ADMITTED_ENV, CUSTODY_ENV, WORKERS_ENV, 'WORKFLOW_ID', 'NODE_OPTIONS', 'NODE_TEST_CONTEXT', 'HB_TEST_PROC_ROOT', 'HB_SLOT_POOL', 'HB_POOL_CUSTODY']) delete env[key];
   const cwd = path.join(root, 'a'), other = path.join(root, 'b');
   for (const dir of [cwd, other]) {
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ slots: { engine: 2, build: 1 } }));
   }
   const run = (args, dir = cwd) => spawnSync(process.execPath, [cli, 'slot', ...args], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 20000 });
-  function job(pool, dir = cwd, admitted = false) {
+  function job(pool, dir = cwd, admitted = false, sentinel = null) {
+    // When the wrapper dies, its stdin may close before the caller asks the command to finish.
+    const hold = sentinel
+      ? "const fs = require('node:fs'); setInterval(() => { if (!fs.existsSync(process.argv[2])) process.exit() }, 50); setTimeout(() => process.exit(1), 30000)"
+      : 'process.stdin.resume()';
     const prefix = pool ? ['--pool', pool] : [];
     const child = spawn(process.execPath, [cli, 'slot', ...prefix, '--', process.execPath, '-e',
-      "console.log('started ' + process.pid + ' ' + process.env.HB_HEAVY_WORKERS); process.stdin.resume()", 'private-argument'],
+      "console.log('started ' + process.pid + ' ' + process.env.HB_HEAVY_WORKERS); " + hold, 'private-argument', ...(sentinel ? [sentinel] : [])],
     { cwd: dir, env: admitted ? { ...env, [ADMITTED_ENV]: '1', [WORKERS_ENV]: '17' } : env, windowsHide: true });
     let text = '', ended = false;
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { text += chunk; });
     child.stdin.on('error', () => {});
     const done = new Promise((resolve) => child.once('close', (status) => { ended = true; resolve(status); }));
-    t.after(() => { child.stdin.destroy(); if (!ended) child.kill('SIGKILL'); });
+    t.after(() => { if (sentinel) fs.rmSync(sentinel, { force: true }); child.stdin.destroy(); if (!ended) child.kill('SIGKILL'); });
     async function until(pattern) {
       const stop = performance.now() + 20000;
       while (!ended && !pattern.test(text) && performance.now() < stop) await delay(30);
       assert.match(text, pattern);
     }
     return { child, done, text: () => text, started: () => until(/started \d+/), until,
-      finish: () => { child.stdin.end(); return done; } };
+      finish: () => { if (sentinel) fs.rmSync(sentinel, { force: true }); child.stdin.end(); return done; } };
   }
   return { cwd, other, env, run, job, count: () => takenSlots(lockDirectory(env)) };
 }
@@ -103,13 +107,17 @@ test('a named command must obey its pool even with the machine limit off, and re
   assert.equal(await waiting.finish(), 0);
 });
 
-test('a killed wrapper leaves a live command in charge until it exits', { skip: process.platform === 'win32' }, async (t) => {
+test('a killed wrapper leaves a live command in charge until it exits', { timeout: 45000 }, async (t) => {
   const f = project(t);
-  const holder = f.job('build');
+  const sentinel = path.join(f.cwd, 'hold');
+  fs.writeFileSync(sentinel, '');
+  const holder = f.job('build', f.cwd, false, sentinel);
   await holder.started();
   holder.child.kill('SIGKILL');
   const waiter = f.job('build');
   await waiter.until(/pool build.*held by pid/);
+  if (process.platform === 'win32') await delay(2600);
+  assert.match(waiter.text(), new RegExp(`held by pid ${holder.text().split(' ')[1]} `));
   assert.doesNotMatch(waiter.text(), /started /);
   await holder.finish();
   await waiter.started();
@@ -147,4 +155,42 @@ test('bad flags, unknown names, malformed limits and broken storage never start 
   assert.equal(run().status, 2);
   fs.unlinkSync(file);
   assert.equal(run().status, 2);
+});
+
+test('a named command inside a gate retains the outer custody as well as its own', { skip: process.platform !== 'linux' }, async (t) => {
+  const f = project(t, 1);
+  f.env.HB_TEST_HEAVY_CHECK_STOP_WAIT_MS = '300';
+  const gate = acquireHeavyCheckSync({ env: f.env, project: f.cwd, run: 'gate', kind: 'build' });
+  assert.equal(gate.slot, 1);
+  t.after(() => gate.releaseSync());
+  f.env[CUSTODY_ENV] = gate.custody;
+  const sentinel = path.join(f.cwd, 'hold');
+  fs.writeFileSync(sentinel, '');
+  const inner = f.job('build', f.cwd, true, sentinel);
+  await inner.started();
+  const pid = inner.text().split(' ')[1];
+  const vars = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+  assert.ok(vars.includes(`${CUSTODY_ENV}=${gate.custody}`));
+  assert.ok(vars.some((v) => v.startsWith('HB_POOL_CUSTODY=') && !v.endsWith(gate.custody)));
+  delete f.env[CUSTODY_ENV];
+  inner.child.kill('SIGKILL');
+  const outside = f.job(null);
+  await outside.until(/waiting for a slot/);
+  assert.equal(gate.releaseSync(), false);
+  assert.doesNotMatch(outside.text(), /started /);
+  await inner.finish();
+  await outside.started();
+  assert.equal(await outside.finish(), 0);
+});
+
+test('a supervised named command stops on failure to publish its child identity', (t) => {
+  const f = project(t, 0);
+  const code = `import fs from 'node:fs';
+    const rename = fs.renameSync;
+    fs.renameSync = (a, b) => { if (b.endsWith('slot-1.lock')) throw Error('test failure'); return rename(a, b); };`;
+  const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(code)}`, cli, 'slot', '--pool', 'build', '--',
+    process.execPath, '-e', 'setTimeout(() => {}, 30000)'], { env: f.env, cwd: f.cwd, encoding: 'utf8', windowsHide: true, timeout: 15000 });
+  assert.equal(result.status, 126, result.stderr);
+  assert.match(result.stderr, /Stopping the named command/);
+  assert.equal(f.run(['--pool', 'build', '--', process.execPath, '--version']).status, 0);
 });

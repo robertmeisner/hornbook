@@ -6,6 +6,24 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.908] - 2027-01-02
+
+### The landing privacy check reads saved releases again
+
+Git usually hides the text of generated release files in a diff. That could hide a private address or home path added directly to a saved release. Projects with the [landing privacy check](docs/guide/landing-privacy.md) enabled now check those lines too.
+
+Activation keeps your other rules in `.hornbook/.gitattributes`. A build alone leaves the file unchanged. Uninstall removes only the release rule and deletes the file if nothing remains.
+
+### Recover a waiting run after an update
+
+If an update removed a run's release folder, run `hb run --check <run-id>` in the main checkout. With a configured integration branch in the task ledger, hb looks there even when you have a task branch checked out. If a partial clone lacks files needed to decide whether the run can be retired, hb blocks retirement until you fetch them.
+
+For a damaged active release, run `hb doctor`. If Git has no usable copy and a rebuild fails, keep the remaining files while you recover the original sources or find another copy. [Repairing a damaged release](docs/guide/short-answers.md#a-damaged-release).
+
+### A withdrawn approval stays visible
+
+When a coordinator takes back approval to land a task, `hb brief` and `hb task next-step` show the reason and how to approve the reviewed commit again. The pump can still land other tasks. [Taking a yes back](docs/guide/landing-together.md#taking-a-yes-back).
+
 ## [0.12.906] - 2027-01-02
 
 ### A missing file can no longer loosen your project's rules

@@ -14,9 +14,10 @@ import { toolBinPath, toolPath } from './tools.mjs';
 import { hashFile as hashBinary } from './store.mjs';
 import { copyFile, git, hashFile, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
+import { localGit } from './release-target.mjs';
 import { committedState } from './committed-state.mjs';
 import { builderIdentity, builderRoot } from './identity.mjs';
-import { restoreDetail, runReleaseCopy } from './release-restore.mjs';
+import { restoreDetail, runBaselineState, runReleaseCopy } from './release-restore.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -321,9 +322,10 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   const refuse = (why, retirable = false) => { throw Object.assign(new Error(`${why}; restore the recorded release and its baseline before retrying`), retirable ? { retirable } : {}); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
   const anchor = provenance ? releaseAnchor(project, { baseline, provenance, integrationRef, head }) : baseline;
-  if (anchor !== 'HEAD' && !git(project, 'cat-file', '-e', `${anchor}^{commit}`).ok) refuse(`run baseline commit ${anchor} is not in this checkout`, true);
+  if (anchor !== 'HEAD' && !localGit(project)('cat-file', '-e', `${anchor}^{commit}`).ok) refuse(`run baseline commit ${anchor} is not in this checkout`, true);
   const at = (file) => {
-    const result = committedState(project, anchor, `${file}.json`);
+    const result = (provenance ? runBaselineState : committedState)(project, anchor, `${file}.json`);
+    if (result.unavailable) refuse(result.unavailable);
     // Before the first commit there is nothing to restore: the person's next step is that commit (DH-3065).
     const setup = !result.ok && anchor === 'HEAD' && setupStep(project);
     if (setup?.state === 'uncommitted') throw Object.assign(new Error(setup.line), { oneLine: true, step: setup.step });

@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { restoreActiveRelease } from '../src/active-release-restore.mjs';
 import { runRoute } from '../src/release-target.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -258,20 +259,57 @@ test('retirement records a shallow boundary even when the baseline is here', () 
 
 test('absent ledger and release blobs in a partial clone are never fetched or mistaken for absent history', () => {
   const f = limited(pulled('partial'), '--filter=blob:none');
-  for (const file of ['active', 'ledger']) f.git('show', f.provenance.baseline + ':.harness/' + file + '.json');
-  const missing = () => f.git('rev-list', '--objects', '--all', '--missing=print').split('\n').filter((s) => s.startsWith('?')).sort();
-  const before = missing();
+  const before = missing(f);
   assert.ok(before.length >= 2);
+  for (const flag of ['--check', '--retire']) {
+    const cli = hbRun(f.project, flag, 'failed', f.provenance);
+    assert.deepEqual(missing(f), before, flag);
+    assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+    assert.match(cli.stderr, /baseline.*git fetch --refetch --no-filter origin/);
+    assert.doesNotMatch(cli.stderr, /hb run --retire/);
+    assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+  }
+  for (const file of ['active', 'ledger']) f.git('show', f.provenance.baseline + ':.harness/' + file + '.json');
+  const hydrated = missing(f);
   assert.throws(() => bind(f), /ledger.*git fetch --refetch --no-filter origin/);
-  assert.deepEqual(missing(), before);
+  assert.deepEqual(missing(f), hydrated);
   f.git('show', 'origin/hb/backlog:hb.json');
-  const rest = missing();
+  const rest = missing(f);
   for (const flag of ['--check', '--retire']) {
     const cli = hbRun(f.project, flag, 'failed', f.provenance);
     assert.equal(cli.status, 1, cli.stderr + cli.stdout);
     assert.match(cli.stderr, /files.*git fetch --refetch --no-filter origin/);
     assert.doesNotMatch(cli.stderr, /no commit|hb run --retire/);
     assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
-    assert.deepEqual(missing(), rest);
+    assert.deepEqual(missing(f), rest);
   }
+});
+
+function missing(f) {
+  return f.git('rev-list', '--objects', '--all', '--missing=print').split('\n').filter((s) => s.startsWith('?')).sort();
+}
+
+test('an available run payload cannot justify retirement when only its baseline ledger is missing offline', () => {
+  const f = limited(pulled('offline'), '--filter=blob:none');
+  f.git('show', 'origin/hb/backlog:hb.json');
+  f.git('show', f.provenance.baseline + ':.harness/active.json');
+  for (const file of f.git('ls-tree', '-r', '--name-only', f.provenance.baseline, '--', '.harness/releases/first').split('\n')) {
+    f.git('show', f.provenance.baseline + ':' + file);
+  }
+  assert.equal(missing(f).length, 1);
+  fs.renameSync(f.remote, f.remote + '.offline');
+  const cli = hbRun(f.project, '--retire', 'failed', f.provenance);
+  assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+  assert.match(cli.stderr, /baseline.*git fetch --refetch --no-filter origin/);
+  assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+});
+
+test('the verified active copy can use the main checkout without downloading missing ledger settings', () => {
+  const f = limited(pulled('active-filtered'), '--filter=blob:none');
+  const before = missing(f);
+  const target = path.join(f.project, '.harness/releases/second');
+  const active = JSON.parse(fs.readFileSync(path.join(f.project, '.harness/active.json')));
+  fs.renameSync(target, target + '.aside');
+  assert.ok(restoreActiveRelease(f.project, active, target).restored);
+  assert.deepEqual(missing(f), before);
 });

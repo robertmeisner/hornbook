@@ -21,8 +21,7 @@ import { ACTIVE, RUN_ID, lockProcess } from './task-launch.mjs';
 import { stillWorking } from './progress.mjs';
 import { homeCommand } from './engine-command.mjs';
 import { releaseAnchor } from './host.mjs';
-import { committedState } from './committed-state.mjs';
-import { runReleaseCopy } from './release-restore.mjs';
+import { runBaselineState, runReleaseCopy } from './release-restore.mjs';
 import { askConsole, consoleHost } from './console-address.mjs';
 import { withConsoleGuard } from './console-guard.mjs';
 import { effectiveLaunches, journalLines } from './verdict-recording.mjs';
@@ -557,7 +556,8 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   const baseline = typeof start === 'string' && /^[0-9a-f]{7,64}$/.test(start) ? releaseAnchor(project, { baseline: start, provenance, integrationRef, head }) : start;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
-    const res = committedState(project, baseline, 'ledger.json');
+    const res = runBaselineState(project, baseline, 'ledger.json');
+    if (res.unavailable) return { id, release: null, ledger: null, problems: [res.unavailable], incomplete: true };
     try { base = res.ok ? JSON.parse(res.stdout) : null; } catch { /* unreadable ledger */ }
     if (typeof base?.release !== 'string') base = null;
   }

@@ -15,11 +15,10 @@ export function restoreActiveRelease(project, active, target) {
   let route;
   try { route = releaseRefs(project, { active: true }); }
   catch (e) { return { reasons: [`the project's workflow remote could not be read: ${e.message}`], alias: null }; }
-  if (route.error) return { reasons: [route.error], alias: route.alias, missingFiles: route.missingFiles };
   const { refs } = route;
-  let missingFiles = false;
-  const reasons = [];
-  for (const ref of refs.length ? refs : [null]) {
+  let missingFiles = !!route.missingFiles;
+  const reasons = route.error ? [route.error] : [];
+  for (const ref of refs.length || route.error ? refs : [null]) {
     const copy = restoreRelease(project, active.release, () => ref, target);
     // Read in any case: another command may have put the folder back meanwhile.
     if (recorded(target, active)) return { restored: true };

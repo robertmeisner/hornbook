@@ -14,8 +14,8 @@ const FIXED = /^(?:HEAD|[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILES = ['active.json', 'ledger.json'];
 
 // showState's result for `file` at `ref` in `project`; reused only for a fixed ref while the memo is open.
-export function committedState(project, ref, file) {
-  const show = (spec) => git(project, 'show', spec);
+export function committedState(project, ref, file, read = null) {
+  const show = (spec) => read ? read('show', spec) : git(project, 'show', spec);
   if (!memo || !FIXED.test(ref) || !FILES.includes(file)) return showState(show, ref, file);
   return showState((spec) => {
     const key = `${project}\0${spec}`;

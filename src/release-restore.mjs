@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { committedState } from './committed-state.mjs';
 import { STATE_DIRS } from './names.mjs';
 import { proveRelease, readRelease, releasePath } from './project.mjs';
 import { integrationBranch } from './session.mjs';
@@ -16,6 +17,20 @@ const MODES = { 100644: 0o644, 100755: 0o755 };
 
 const present = (file) => { try { fs.lstatSync(file); return true; } catch { return false; } };
 
+// The baseline records themselves can be promised blobs. Use the same memo as
+// other readers without asking the remote to complete a partial checkout.
+export function runBaselineState(project, ref, file) {
+  const git = localGit(project);
+  const state = committedState(project, ref, file, git);
+  if (state.ok || !git('cat-file', '-e', `${ref}^{commit}`).ok) return state;
+  const tree = git('ls-tree', '-z', ref, '--', ...STATE_DIRS.map((dir) => `${dir}/${file}`));
+  if (tree.ok && !tree.stdout) return state; // Never recorded, rather than a missing file.
+  let alias;
+  try { alias = runRoute(project).alias; }
+  catch (e) { return { ...state, unavailable: `the project's workflow remote could not be read: ${e.message}` }; }
+  return { ...state, unavailable: `files of the run baseline (${file}) are not here; run git fetch --refetch --no-filter ${alias}` };
+}
+
 // A private workflow remote can have both hb's own ref and Git's ordinary tracking ref.
 // The checked-out branch is a fallback only for an unconfigured project or for a copy
 // checked against active.json. A run must never take its payload from a task branch.
@@ -23,18 +38,22 @@ export function releaseRefs(project, { active = false } = {}) {
   const route = runRoute(project);
   const git = localGit(project);
   const refs = (branch) => [...new Set([route.ref(branch), `refs/remotes/${route.alias}/${branch}`])];
+  const unreadable = (error, missingFiles = false) => {
+    const fallback = active && integrationBranch(project);
+    return { alias: route.alias, error, missingFiles, refs: fallback ? refs(fallback) : [] };
+  };
   let branch = null;
   for (const ref of refs('hb/backlog')) {
     if (!git('rev-parse', '--verify', '--quiet', ref).ok) continue;
     const tree = git('ls-tree', ref, '--', 'hb.json');
     if (tree.ok && !tree.stdout) break;
     const data = tree.ok && git('cat-file', 'blob', `${ref}:hb.json`);
-    if (!data.ok) return { alias: route.alias, error: `the ledger settings at ${ref} are not here`, missingFiles: true };
+    if (!data.ok) return unreadable(`the ledger settings at ${ref} are not here`, true);
     let settings;
     try { settings = JSON.parse(data.stdout); } catch { /* unreadable settings cannot authorize a different branch */ }
-    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return { alias: route.alias, error: `unreadable ledger settings at ${ref}` };
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return unreadable(`unreadable ledger settings at ${ref}`);
     branch = ledgerBranch(project, route, null, settings);
-    if (!branch && settings.integration != null) return { alias: route.alias, error: `unreadable integration branch at ${ref}` };
+    if (!branch && settings.integration != null) return unreadable(`unreadable integration branch at ${ref}`);
     break;
   }
   const branches = [branch, (active || !branch) && integrationBranch(project)].filter(Boolean);

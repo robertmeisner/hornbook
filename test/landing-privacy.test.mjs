@@ -59,6 +59,20 @@ test('each added line with a private address, a home-folder path or the host nam
   assert.deepEqual(r.lines.slice(0, -1), ['notes/a.md:2: email', 'notes/a.md:3: home-path', 'notes/a.md:4: host-name']);
   assert.match(r.lines.at(-1), /^next: remove each named value from its line on the task branch$/);
   noValue(r.lines);
+  for (const state of ['.hornbook', '.harness']) {
+    const file = `${state}/releases/v1/readme`;
+    put(dir, `${state}/.gitattributes`, 'releases/** linguist-generated=true -diff\n');
+    put(dir, file, 'kept\n');
+    put(dir, 'photo.png', Buffer.from([0]));
+    const before = commit(dir, 'saved release');
+    put(dir, file, `kept\n${ADDRESS}\n${HOME}\n`);
+    put(dir, 'photo.png', Buffer.from(`\0${ADDRESS}\n${HOME}\n`));
+    const after = commit(dir, 'edited release');
+    const findings = landingPrivacy(dir, after, before, after, { host: HOST });
+    assert.equal(findings.ok, false);
+    assert.deepEqual(findings.lines.slice(0, -1), [`${file}:2: email`, `${file}:3: home-path`]);
+    noValue(findings.lines);
+  }
 });
 
 test('a commit under an unlisted address after the cutoff is named by its short hash with the next step; earlier, listed and hb commits pass', () => {

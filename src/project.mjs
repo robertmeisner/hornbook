@@ -8,7 +8,7 @@ import { GUIDE_DIR } from './guide.mjs';
 import { LICENCE_MANIFEST, isLicenceFile } from './licences.mjs';
 import { readRuns } from './evidence.mjs';
 import { pinnedArchon, pinnedRtk, toolInstalled, toolPath } from './tools.mjs';
-import { HARNESS_GITIGNORE, STATE_GIT_FILES, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic, writeStateGitFiles } from './util.mjs';
+import { HARNESS_GITIGNORE, STATE_GIT_FILES, bareFileName, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, releaseAttributes, treeHash, userHome, walk, writeFile, writeJson, writeJsonAtomic, writeStateGitFiles } from './util.mjs';
 import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
 import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
@@ -308,7 +308,8 @@ export function setupPreview(project, built) {
   }
   const json = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
   count(lockName(project), fs.readFileSync(path.join(built, RELEASE_LOCK)));
-  if (!noop || !same(build)) for (const [name, text] of Object.entries(STATE_GIT_FILES)) count(stateRel(project, name), Buffer.from(text));
+  if (!noop || !same(build)) count(stateRel(project, '.gitignore'), Buffer.from(HARNESS_GITIGNORE));
+  if (!noop) count(stateRel(project, '.gitattributes'), releaseAttributes(stateDir(project), true));
   if (!noop) {
     const owned = Object.fromEntries([...next.desired].filter(([rel]) => !next.preexisting[rel]).map(([rel, src]) => [rel, hashFile(src)]));
     count(stateRel(project, 'ledger.json'), json(nextLedger(next.ledger, id, owned, next)));
@@ -886,7 +887,8 @@ function ownedFiles(project) {
 export function uninstallCounts(project) {
   const { removable, kept } = ownedFiles(project);
   const owned = new Set([...removable, ...kept]);
-  const records = walk(stateDir(project), new Set()).filter((f) => !owned.has(stateRel(project, f))).length;
+  const records = walk(stateDir(project), new Set()).filter((f) => !owned.has(stateRel(project, f))
+    && (f !== '.gitattributes' || releaseAttributes(stateDir(project), false)?.length === 0)).length;
   return { files: removable.length, records };
 }
 
@@ -915,6 +917,15 @@ export function uninstall(project, { removeRecords = false } = {}) {
   for (const f of walk(dir, new Set())) {
     const isState = STATE_FILES.includes(f);
     if (edited.has(f) || !(isState || removeRecords)) continue;
+    if (f === '.gitattributes') {
+      const remaining = releaseAttributes(dir, false);
+      if (remaining === null || remaining.length) {
+        if (remaining) writeFile(path.join(dir, f), remaining);
+        edited.add(f);
+        kept.push(stateRel(project, f));
+        continue;
+      }
+    }
     fs.rmSync(path.join(dir, f), { force: true });
     pruneEmptyDirs(dir, f);
     if (!isState) wentRecords.add(top(f));

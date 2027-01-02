@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { manifestName } from './names.mjs';
 import { proveRelease } from './project.mjs';
 import { releaseRefs, restoreRelease } from './release-restore.mjs';
+import { releaseDamage } from './release-damage.mjs';
 import { git } from './util.mjs';
 
 // Whether `dir` holds the release as active.json records it; an altered release.json can be no JSON at all.
@@ -36,6 +37,7 @@ export function recoveryFailure(project, active, rebuild, { reasons, alias, miss
     : missingFiles ? `run \`git fetch --refetch --no-filter ${alias}\`, then this command again`
     : shallow.stdout.trim() === 'true' ? `this clone holds only part of the history: run \`git fetch --unshallow ${alias}\`, then this command again`
       : `if this copy lacks newer commits, run \`git fetch ${alias}\`, then this command again`;
-  const apply = `${fetch ? 'or ' : ''}run \`hb apply --as <host>:<name> --ignore-unreadable-runs\` to take the release ${manifestName(project)} describes; after a rollback this gives up the rollback. Without the folder hb cannot list the runs in progress, so first make sure that none is going in this copy`;
+  const repair = state === 'not whole' && releaseDamage(project)?.step;
+  const apply = repair || `${fetch ? 'or ' : ''}run \`hb apply --as <host>:<name> --ignore-unreadable-runs\` to take the release ${manifestName(project)} describes; after a rollback this gives up the rollback. Without the folder hb cannot list the runs in progress, so first make sure that none is going in this copy`;
   return `active release ${active.release} is ${state} and could not be put back. From the manifest and the lock: ${rebuild}. From the history: ${reasons.join('; ')}. What helps: ${[fetch, apply].filter(Boolean).join('; ')}`;
 }

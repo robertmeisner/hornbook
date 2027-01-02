@@ -964,3 +964,39 @@ test('upgrade removes obsolete owned DS files and preserves preexisting and exte
   assert.equal(fs.readFileSync(personal, 'utf8'), 'ds-personal\n');
   assert.equal(fs.readFileSync(external, 'utf8'), 'external\n');
 });
+
+for (const shape of ['folder', 'file', 'broken link']) {
+  test(`a ${shape} in place of a release or one of its files gets a working repair step`, async (t) => {
+    const b = builderProject(), rel = await buildRelease(b);
+    install(b, rel.dir);
+    const dest = statePath(b, 'releases', rel.id);
+    sh(b, 'init', '-q');
+    sh(b, 'add', '-f', '--', path.relative(b, dest));
+    sh(b, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'release');
+    if (shape === 'folder') {
+      const file = path.join(dest, 'policy.md');
+      fs.rmSync(file);
+      fs.mkdirSync(file);
+    } else {
+      fs.rmSync(dest, { recursive: true });
+      if (shape === 'file') writeFile(dest, 'mine');
+      else {
+        try { fs.symlinkSync('absent', dest, 'dir'); }
+        catch (e) { if (e.code === 'EPERM') return t.skip('no permission for a symbolic link'); throw e; }
+      }
+    }
+    const doctor = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'doctor', '--project', b], { encoding: 'utf8', windowsHide: true });
+    assert.doesNotMatch(doctor.stdout + doctor.stderr, /rebuilt successfully|put back from|EEXIST|ENOTDIR|EISDIR/);
+    assert.match(doctor.stdout, /next: .*run git restore /, doctor.stdout + doctor.stderr);
+    await assert.rejects(recoverRelease(b), (e) => {
+      assert.doesNotMatch(e.message, /EEXIST|ENOTDIR|EISDIR/);
+      const step = /next: .*run (git restore [^;,\n]+)/.exec(e.message);
+      assert.ok(step, e.message);
+      if (shape === 'file') assert.equal(fs.readFileSync(dest, 'utf8'), 'mine');
+      sh(b, ...step[1].split(' ').slice(1));
+      return true;
+    });
+    forgetWhole();
+    assert.equal(readRelease(b, rel.id).release.content, readActive(b).content);
+  });
+}

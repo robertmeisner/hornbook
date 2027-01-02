@@ -14,7 +14,7 @@ import { modelClassOf } from './model-classes.mjs';
 import { LFS_NEEDS, needsSetup } from './lfs-setup.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
-import { copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson, writeStateGitFiles } from './util.mjs';
+import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { copyFolder } from './copy-folder.mjs';
 import { recorded, recoveryFailure, restoreActiveRelease } from './active-release-restore.mjs';
 import { releaseDamage } from './release-damage.mjs';
@@ -1284,7 +1284,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (existing.buildModels && JSON.stringify(existing.buildModels) !== JSON.stringify(buildModels)) throw new Error(`${id} already exists with a different modelClasses setting; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, startupRules, ...source };
   }
-  if (!recovery && !dryRun) writeStateGitFiles(statePath(dir));
+  if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, startupRules, ...source, ...(replaced && { replaced }) };
@@ -1341,6 +1341,10 @@ export async function recoverRelease(project) {
   if (!active.release) return false;
   const dest = releasePath(project, active.release);
   forgetWhole();
+  const entry = () => fs.lstatSync(dest, { throwIfNoEntry: false });
+  const altered = (fault) => Object.assign(new Error(`active release ${active.release} is not whole, and ${fault}; hb changed nothing; next: ${releaseDamage(project)?.step}`), { altered: true });
+  const current = entry();
+  if (current && !current.isDirectory()) throw altered('its place is taken by a file or link');
   if (isWhole(dest)) return false;
   if (!active.content) throw new Error(`active release ${active.release} has no content hash; reinstall it`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -1348,21 +1352,25 @@ export async function recoverRelease(project) {
   try {
     const copy = path.join(beside, active.release);
     const from = await savedRelease(project, active, copy, exists(dest) ? 'not whole' : 'missing');
-    if (!exists(dest)) {
+    const confirmed = () => {
+      if (!recorded(dest, active)) throw new Error(`active release ${active.release} is still not whole after repair; next: ${releaseDamage(project)?.step ?? 'run hb doctor'}`);
+      return from;
+    };
+    if (!entry()) {
       // Another command may put the folder back in this moment; its files are then compared like any others.
-      try { fs.renameSync(copy, dest); return from; } catch (e) { if (!exists(dest)) throw e; }
+      try { fs.renameSync(copy, dest); } catch (e) { if (!entry()) throw e; }
+      if (!exists(copy)) return confirmed();
     }
-    let fault = 'a file in it was changed or added';
     // The files that are left go over the copy. What that gives is the release only when each of them is one of its own, unchanged.
-    try { copyFolder(dest, copy); } catch (e) { fault = e.message; }
-    if (!recorded(copy, active)) throw Object.assign(new Error(`active release ${active.release} is not whole, and ${fault}; hb changed nothing; next: ${releaseDamage(project)?.step}`), { altered: true });
+    try { copyFolder(dest, copy); } catch { throw altered('a file or folder in it cannot be copied'); }
+    if (!recorded(copy, active)) throw altered('a file in it was changed or added');
     // Its record comes last: an interrupted repair leaves a folder that the next command completes.
     const lost = walk(copy).filter((f) => !exists(path.join(dest, f))).sort((a, b) => (a === 'release.json') - (b === 'release.json'));
     for (const f of lost) {
       fs.mkdirSync(path.dirname(path.join(dest, f)), { recursive: true });
       fs.renameSync(path.join(copy, f), path.join(dest, f));
     }
-    return from;
+    return confirmed();
   } finally { fs.rmSync(beside, { recursive: true, force: true }); }
 }
 

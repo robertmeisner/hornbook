@@ -823,7 +823,7 @@ See [the guide](guide/overview.md#user-store).
 
 ### Moving from legacy names
 
-In every project hb writes `.hornbook/.gitattributes` beside `.hornbook/.gitignore`. It marks the release files under `.hornbook/releases/` as generated, and Git leaves out their diffs. The file comes with the next `hb apply` or upgrade.
+Activation adds one rule to `.hornbook/.gitattributes` beside `.hornbook/.gitignore`. It marks the files under `.hornbook/releases/` as generated, and Git leaves out their diffs. `hb build` leaves the attributes file alone. `hb uninstall` removes the rule and keeps your other lines.
 
 The project-root moves are `harness.json` → `hornbook.json`, `harness.lock.json` → `hornbook.lock.json` and `.harness/` → `.hornbook/`. From the project root, use a current `hb` and run `hb version` for the notice. Pause admissions and settle runs and launches before moving project state. Check that both ends of a state move are separate from the user store, including through links. Record the active release from `hb doctor` before you move anything. Until you move them, use the existing manifest and state folder for maintenance. Follow the notice for the entries still using legacy names. It gives `git mv` for tracked paths and `mv` for untracked ones after checking that the destination is vacant, including dangling links. Fix or park a conflicting entry as directed before retrying.
 

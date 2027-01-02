@@ -200,3 +200,27 @@ for (const [name, args] of [['rollback', ['rollback']], ['activate', ['activate'
     assert.deepEqual(held(dir, R2), []);
   });
 }
+
+test('a damaged setup saved here but not pushed gives a working step even after a component changes', () => {
+  const dir = copyOf(saved, savedRemote, 'unpushed');
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD~1');
+  git(`${dir}.git`, 'update-ref', 'refs/heads/main', 'HEAD~1');
+  const manifest = path.join(dir, 'hornbook.json'), project = readJson(manifest);
+  const policy = path.join(dir, 'other-policy');
+  fs.cpSync(project.components.policy.source.path, policy, { recursive: true });
+  fs.appendFileSync(path.join(policy, 'policy.md'), '\nA new rule.\n');
+  project.components.policy.source.path = 'other-policy';
+  writeJson(manifest, project);
+  fs.rmSync(path.join(dir, folder(R2), 'policy.md'));
+  const sync = hb(dir, 'sync');
+  assert.equal(sync.status, 1, sync.stdout);
+  const step = /run (git restore [^;,\n]+)|`(hb apply .*?)` to take/.exec(sync.stderr);
+  assert.ok(step, sync.stderr);
+  if (step[1]) git(dir, ...step[1].split(' ').slice(1));
+  else {
+    const apply = hb(dir, ...step[2].replace('<host>:<name>', 'claude:test').split(' ').slice(1));
+    assert.equal(apply.status, 0, apply.stderr);
+  }
+  assert.ok(readRelease(dir, R2).release);
+  assert.doesNotMatch(sync.stderr, /hb apply/);
+});

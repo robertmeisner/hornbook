@@ -38,7 +38,7 @@ function commandEnv(env, tmp, keys) {
 // release, which holds it for the profiles the project allows and for the vendors its steps use. In a project with a manifest a
 // record that is missing stops the look like one that cannot be read, because no one can tell which keys it named (DH-3189).
 // shortcut: an inherited vendor that no step uses is not found; read it from the release once a build records the merged settings.
-function accountKeys(source) {
+async function accountKeys(source, start, env) {
   const read = (file) => {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
       if (e.code === 'ENOENT' && !fs.existsSync(manifestPath(source))) return {};
@@ -48,7 +48,15 @@ function accountKeys(source) {
   const texts = (value) => (typeof value === 'string' ? [value] : Object.values(value ?? {}).flatMap(texts));
   const under = (value, name) => (value && typeof value === 'object' ? Object.entries(value).flatMap(([key, v]) => (key === name ? texts(v) : under(v, name))) : []);
   const settings = read(manifestPath(source)), { release } = read(statePath(source, 'active.json'));
-  const built = release ? read(statePath(source, 'releases', release, 'release.json')) : {};
+  const record = (dir) => statePath(dir, 'releases', release, 'release.json');
+  let checkout = source;
+  if (release && !fs.existsSync(record(source))) {
+    // A linked worktree may lack the copy its active.json names. Keep that id even if the main checkout has moved on.
+    const { code, stdout } = await start('git', ['rev-parse', '--git-common-dir'], { cwd: source, env });
+    const common = code === 0 && path.resolve(source, stdout.trim());
+    if (common && path.basename(common) === '.git') checkout = path.dirname(common);
+  }
+  const built = release ? read(record(checkout)) : {};
   return [...under(settings.providers, 'keys'), ...under(settings.providerProfiles, 'apiKeyEnv'), ...under(built.providerProfiles, 'apiKeyEnv'), ...under(built.archon?.models, 'key')];
 }
 
@@ -152,7 +160,8 @@ function fileIn(copy, open, made) {
 // the project's and the run's folders out of a text; `open` starts the browser and sees to its end.
 export async function prepare({ look, source, head, root, env, start, onStage, open, clean, browserFor = () => findBrowser({ env, installed: true }) }) {
   const [copy, seen, tmp] = ['copy', 'seen', 'tmp'].map((name) => path.join(root, name));
-  const quiet = commandEnv(env, tmp, look.run ? accountKeys(source) : []);
+  const hidden = commandEnv(env, tmp, []);
+  const quiet = look.run ? commandEnv(env, tmp, await accountKeys(source, start, hidden)) : hidden;
   onStage('the reviewed commit was copied');
   await copyCommit({ source, head, copy, start, env: quiet });
   let printed = null, failed = null;

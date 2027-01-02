@@ -7,7 +7,11 @@ import path from 'node:path';
 import { stateRel } from './names.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath } from './project.mjs';
 import { onBranch, pushCommands } from './setup-saved.mjs';
-import { exists, git, hashFile, run, walk } from './util.mjs';
+import { exists, hashFile, run, walk } from './util.mjs';
+
+// Reading the saved copy for a repair step must not fetch objects from a partial clone.
+const gitEnv = () => ({ ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+const git = (cwd, ...args) => run('git', args, { cwd, env: gitEnv(), allowFail: true });
 
 // The release files, licence texts among them, that differ from what the ledger records although the installed copies agree
 // with it. An installed copy that differs too is drift, which has its own step.
@@ -31,7 +35,7 @@ function sound(project, active, home = project) {
 // The saved copy of the folder as { commit, tree, changed, added }, or null: the one this branch shares with `tip`, the commit runs
 // start from, else the oldest one here that is sound. A later copy may be the damage itself, committed. `changed` and `added` say
 // how the folder differs from the copy, also in the files no hash covers: the lock, the release record and the built-in guide.
-function savedCopy(project, active, folder, tip, fine) {
+function savedCopy(project, active, folder, tip, fine, directory) {
   const lines = (...args) => git(project, ...args).stdout.split(/\r?\n/).filter(Boolean);
   const prefix = git(project, 'rev-parse', '--show-prefix').stdout.trim(), tried = new Set();
   function* commits() {
@@ -45,10 +49,11 @@ function savedCopy(project, active, folder, tip, fine) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-release-copy-'));
     try {
       // An index of its own that holds only this copy: the project's index may lack the folder, or hold the damage.
-      const read = (...args) => run('git', args, { cwd: project, env: { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') }, allowFail: true });
+      const read = (...args) => run('git', args, { cwd: project, env: { ...gitEnv(), GIT_INDEX_FILE: path.join(scratch, 'index') }, allowFail: true });
       if (!read('read-tree', `--prefix=${prefix}${folder}/`, tree).ok) continue;
       const held = new Set(read('ls-files', '-z', '--', folder).stdout.split('\0').map((file) => file.slice(folder.length + 1)));
-      const copy = { commit, tree, changed: read('diff', '--quiet', '--', folder).status === 1, added: walk(releasePath(project, active.release)).filter((file) => !held.has(file)) };
+      const copy = { commit, tree, changed: !directory || read('diff', '--quiet', '--', folder).status === 1,
+        added: directory ? walk(releasePath(project, active.release)).filter((file) => !held.has(file)) : [] };
       if (fine && !copy.changed && !copy.added.length) return copy;
       if (read('checkout-index', '-a', '-q', `--prefix=${scratch}${path.sep}`).ok && sound(project, active, path.join(scratch, prefix))) return copy;
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
@@ -60,10 +65,12 @@ function savedCopy(project, active, folder, tip, fine) {
 // `changed` says that files of the release itself are changed or missing, `added` lists files that are not part of it.
 export function releaseDamage(project, { route, target } = {}) {
   const active = readActive(project), dir = active.release && releasePath(project, active.release);
-  if (!dir || !exists(dir)) return null;
-  const folder = stateRel(project, `releases/${active.release}`), fine = sound(project, active);
+  const entry = dir && fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!entry) return null;
+  const directory = entry.isDirectory();
+  const folder = stateRel(project, `releases/${active.release}`), fine = directory && sound(project, active);
   const inGit = git(project, 'rev-parse', '--is-inside-work-tree').ok;
-  const copy = inGit && savedCopy(project, active, folder, target?.tip ?? target?.fallback?.tip, fine);
+  const copy = inGit && savedCopy(project, active, folder, target?.tip ?? target?.fallback?.tip, fine, directory);
   if (fine && !(copy && (copy.changed || copy.added.length))) return null;
   if (!copy) {
     const tracked = inGit && git(project, 'ls-files', '--', folder).stdout;
@@ -79,7 +86,8 @@ export function releaseDamage(project, { route, target } = {}) {
   const commands = [`git restore --source=${damaged ? copy.commit.slice(0, 12) : 'HEAD'} --staged --worktree -- ${folder}`,
     ...(added.length ? [`git clean -ffdxq -- ${folder}`] : []),
     ...(damaged ? [`git commit -m "Restore the Hornbook release" -- ${folder}`, ...push] : [])];
-  return { changed, added, step: `${added.length ? `move ${named(added)} out of ${folder} if you want to keep ${added.length > 1 ? 'them' : 'it'}, then remove what was added and restore` : 'restore'} the saved copy of the release: run ${commands.join(', then ')}; then hb doctor again` };
+  const keep = directory ? '' : `move the entry at ${folder} aside if you want to keep it, then `;
+  return { changed, added, step: `${keep}${added.length ? `move ${named(added)} out of ${folder} if you want to keep ${added.length > 1 ? 'them' : 'it'}, then remove what was added and restore` : 'restore'} the saved copy of the release: run ${commands.join(', then ')}; then hb doctor again` };
 }
 
 export const named = (files) => `${files.slice(0, 10).join(', ')}${files.length > 10 ? ` and ${files.length - 10} more` : ''}`;

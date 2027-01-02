@@ -313,3 +313,29 @@ test('the verified active copy can use the main checkout without downloading mis
   assert.ok(restoreActiveRelease(f.project, active, target).restored);
   assert.deepEqual(missing(f), before);
 });
+
+test('the gate gives the command that restores the run release, including when a partial folder must move first', () => {
+  const f = pulled('gate-help');
+  const shared = path.join(f.project, '.archon/workflows/hornbook/.shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'checks.json'), '{}');
+  const identity = (release) => fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release }));
+  const gate = () => spawnSync(process.execPath, [path.join(ROOT, 'components/workflows/.shared/gate.mjs'), 'checks', f.dir, 'verify'],
+    { cwd: f.project, encoding: 'utf8', windowsHide: true, env: { ...process.env, WORKFLOW_ID: RUN } }).stderr;
+  identity('first');
+  const message = gate();
+  assert.match(message, /release first.*hb run --check .*main checkout/);
+  assert.doesNotMatch(message, /move .*aside/);
+  fs.mkdirSync(f.folder);
+  const partial = gate();
+  assert.match(partial, /move .*aside.*hb run --check .*main checkout/i);
+  fs.renameSync(f.folder, path.join(f.dir, 'aside'));
+  const [, flag, id] = /hb run (--check) ([\w-]+)/.exec(partial);
+  assert.equal(id, RUN);
+  const cli = hbRun(f.project, flag, 'paused', f.provenance);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(gate(), /set checks in/);
+  identity('second');
+  fs.rmSync(path.join(f.project, '.harness/releases/second/release.json'));
+  assert.match(gate(), /release second.*hb doctor/);
+});

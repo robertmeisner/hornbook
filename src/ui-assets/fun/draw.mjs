@@ -74,10 +74,19 @@ export function attention(state, view) {
   const groups = new Map(), visible = [];
   for (const item of alarms) {
     if (item.kind !== 'failed' || !item.run) { visible.push(item); continue; }
-    const task = of(item).lately.find((e) => e.id === item.run)?.task;
-    const key = JSON.stringify([item.project, task, item.text]);
+    const lately = of(item).lately, alarm = lately.find((e) => e.kind === 'run' && e.id === item.run);
+    const key = JSON.stringify([item.project, alarm?.task, item.text]);
     if (!groups.has(key)) { groups.set(key, []); visible.push(groups.get(key)); }
-    groups.get(key).push(item);
+    const group = groups.get(key);
+    group.push(item);
+    // first() keeps only the latest alarm for a task. Expand its history here, without changing the live count.
+    if (!alarm?.task) continue;
+    const runs = lately.filter((e) => e.kind === 'run' && e.task === alarm.task);
+    for (const e of runs) {
+      if (e.at >= alarm.at || e.verdict !== alarm.verdict || e.name !== alarm.name || e.says !== alarm.says) continue;
+      if (runs.some((r) => r.at > e.at && ['passed', 'cancelled'].includes(r.verdict))) continue;
+      if (!group.some((i) => i.run === e.id)) group.push({ ...item, key: `failed:${e.id}`, run: e.id });
+    }
   }
   const grouped = visible.map((entry) => {
     if (!Array.isArray(entry)) return entry;

@@ -360,9 +360,14 @@ describe('Live beside the menu, in a browser', { skip: lookup.reason ?? false },
   });
 });
 
-test('repeated failures share a summary while each run and the open attempts remain reachable', async (t) => {
+for (const task of [null, 'DH-4']) test('repeated failures for ' + (task ?? 'the project') + ' keep every link after the last resolution', async (t) => {
   const time = clock(Date.now()), shop = project('shop', time, { tasks: TASKS() });
-  for (const n of [31, 32]) shop.ran(n, null, { verdict: 'blocked', workflow: 'hornbook-selftest', from: 30, ago: n - 28 });
+  const workflow = task ? 'hornbook-task' : 'hornbook-selftest';
+  if (task) {
+    shop.ran(29, task, { verdict: 'blocked', workflow, from: 40, ago: 8 });
+    shop.ran(30, task, { verdict: 'passed', workflow, from: 35, ago: 6 });
+  }
+  for (const n of [31, 32]) shop.ran(n, task, { verdict: 'blocked', workflow, from: 30, ago: n - 28 });
   const page = await serve(t, time, [shop]);
   const first = partOf((await page.get('/p/shop/live')).body, 'first');
   assert.match(first, /<summary>[^<]*2 runs/);

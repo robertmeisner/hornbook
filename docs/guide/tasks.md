@@ -1,5 +1,7 @@
 # Hornbook guide: tasks
 
+A task in refinement can be waiting on its coordinator even when nothing is READY. Check `hb report` for the first such task and `hb task status <id>` for details. The flow estimate covers READY through VERIFY. A recent blocked run is history, separate from a decision waiting on a person.
+
 This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
 
 [Bring completed work back from a separate private checkout](rejoin.md) after integrating the code.

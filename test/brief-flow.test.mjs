@@ -88,3 +88,9 @@ test('wiring: hb brief reads the ledger and prints a flow section', () => {
   assert.equal(lines[lines.indexOf('flow') + 1], 'unavailable: history unreadable');
   for (const head of ['release', 'changed', 'spend', 'rules', 'goals']) assert.ok(lines.includes(head), head);
 });
+
+test('work before READY is outside the estimate', () => {
+  const facts = flowFacts([], [{ id: 'DH-1', stage: 'REFINING' }], NOW);
+  assert.deepEqual(facts.estimate, { none: 'no open tasks' });
+  assert.match(flowLines(facts)[0], /no tasks from READY through VERIFY/);
+});

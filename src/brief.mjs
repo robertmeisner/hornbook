@@ -1080,7 +1080,7 @@ export function briefText(result, now = new Date().toISOString()) {
   else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
   if (result.sessions?.length) section(lines, 'sessions', liveSessionLines(result.sessions).map((l) => `  ${l}`));
   if (result.you) section(lines, 'you', youRows(result.you));
-  if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
+  if (result.nextMoves && !(result.you?.next?.task && result.nextMoves.length === 0)) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
   if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor, result.pumpStart));
   if (result.landingOverhead) lines.push(result.landingOverhead);

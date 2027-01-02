@@ -975,3 +975,17 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/hornbook.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));
 });
+
+test('a task in refinement and a recent block are visible without becoming a decision or a ready task', async () => {
+  const { project } = quiet();
+  task(project, ['new', 'Show an estimate'], { as: 'claude:coord' });
+  refine(project, 'DH-1', 'claude:coord');
+  task(project, ['goal-fit', 'DH-1', 'yes', 'G1'], { as: 'claude:coord' });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ at: AT(6), run: 'demo-1', verdict: 'blocked' }) + '\n');
+  const data = await panel(project, { runs: async () => ({ runs: [] }) });
+  assert.match(data.status, /1 in refinement/);
+  assert.match(data.status, /1 recent block/);
+  assert.match(render(data), /DH-1.*claude:coord.*hb task status DH-1/);
+  assert.deepEqual([data.needsYou, data.next], [[], []]);
+  assert.ok(!('refining' in task(project, JSON_WINDOW)));
+});

@@ -545,7 +545,7 @@ const NONE = `  nobody holds a role yet. ${DEFAULT} hb start --as <host>:<name> 
 const firstStep = (lines) => (lines[1] === LAND_NOW ? `${lines[0]}; ${LAND_NOW} ${lines[2]}` : lines.find((l) => l.startsWith('hb ')) ?? lines[0]);
 
 // A role can be held on an open task, as a default for new work or by delegation.
-const holds = (roles, role) => roles[role] > 0 || roles.delegations?.includes(role) || roles.defaults?.includes(role);
+const holds = (roles, role) => roles[role] > 0 || (roles.delegations ?? []).includes(role) || (roles.defaults ?? []).includes(role);
 
 function youRows(you) {
   const unavailable = unavailableRows(you);
@@ -714,18 +714,18 @@ function monitorLine(m) {
 
 // DH-1758: the pump's state from the same read as the monitor line, and how a live pump was started. `start` is the
 // command that starts a stopped one (DH-3132), left out on a private route.
-export function pumpLine(m, start) {
+export function pumpLine(m, start, canRunPump = true) {
   if (m.unavailable) return `pump: unavailable (${m.unavailable})`;
   const line = `pump: ${m.pump.state} (${m.pump.reason})`;
-  if (m.pump.state === 'stopped' && start) return `${line}; start it with ${start}`;
+  if (m.pump.state === 'stopped' && canRunPump && start) return `${line}; start it with ${start}`;
   if (['stopped', 'unavailable'].includes(m.pump.state)) return line;
   // DH-2355: a pump running lowered says so, and how to start it at normal priority.
   const wait = m.landingWait ? `; ${waitLine(m.landingWait)}` : '';
-  if (!m.settings) return `${line}${wait}${loweredClause(m.niceness)}`;
+  if (!m.settings) return `${line}${wait}${loweredClause(m.niceness, canRunPump)}`;
   const { builds, grooms, land, pool } = m.settings;
   // DH-2148: an Economy pump runs by the agent pool's places, named as its start line names them.
   const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
-  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${wait}${loweredClause(m.niceness)}`;
+  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${wait}${loweredClause(m.niceness, canRunPump)}`;
 }
 
 // --- the brief ---
@@ -1090,7 +1090,7 @@ export function briefText(result, now = new Date().toISOString()) {
     ? result.nextMoves.filter((m) => !m.command?.startsWith('hb pump ')) : result.nextMoves;
   if (moves && !(reader && moves.length === 0)) lines.push(...movesLines(moves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);
-  if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor, canRunPump ? result.pumpStart : null));
+  if (result.monitor) lines.push(monitorLine(result.monitor), pumpLine(result.monitor, result.pumpStart, canRunPump));
   if (result.landingOverhead) lines.push(result.landingOverhead);
   if (result.privatePump) lines.push(canRunPump ? privatePumpLine(result.privatePump)
     : `pump on the private route ${result.privatePump.route}: the coordinator handles builds, refinement and landing`);

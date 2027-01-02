@@ -261,9 +261,13 @@ test('a first refinement has one next action and the goals the coordinator wrote
   const { project } = makeProject();
   const as = 'claude:coord';
   task(project, ['init', '--prefix', 'DH'], { as });
+  task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as });
   task(project, ['new', 'Show a price'], { as });
-  refine(project, 'DH-1', as);
   installSkills(project);
+  const idea = briefText(brief(project, { fetch: false, archon: emptyArchon, as }));
+  assert.match(idea, /next, for DH-1: hb task goal-fit/);
+  assert.doesNotMatch(idea, /^next\n  none$/m);
+  refine(project, 'DH-1', as);
   fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
   const doc = path.join(project, 'docs/goals.md');
   fs.writeFileSync(doc, '# Goals\n\n1. Show the total before payment.\n');

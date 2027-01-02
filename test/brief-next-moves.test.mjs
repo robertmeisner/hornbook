@@ -354,6 +354,13 @@ test('a stopped pump is visible to an owner without asking them to start it', ()
   const page = display({ owner: 1 });
   assert.match(page, /^pump: stopped \(no pump has run\)$/m);
   assert.doesNotMatch(page, /hb pump --as|Best next moves: none/);
+  for (const settings of [null, { builds: 2, grooms: 0, land: true }]) {
+    const running = { monitor: { monitor: { state: 'not running' }, pump: { state: 'working', reason: 'checking' }, niceness: 10, settings } };
+    const owner = display({ owner: 1 }, running);
+    assert.match(owner, /pump: working .*niceness 10/);
+    assert.doesNotMatch(owner, /stop it and start it again/);
+    assert.match(display({ coordinator: 1 }, running), /stop it and start it again/);
+  }
   const own = display({ defaults: ['owner'] }, { privatePump: { route: 'inside', command: cmd, once: cmd, landing: [] }, nextMoves: { unavailable: 'offline' } });
   assert.doesNotMatch(own, /hb pump --as/);
   assert.match(own, /private route inside/);

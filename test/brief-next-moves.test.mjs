@@ -337,3 +337,28 @@ test('a concrete next step needs no empty list of other moves', () => {
   assert.match(page, /next, for DH-1: hb deliver DH-1/);
   assert.doesNotMatch(page, /Best next moves: none/);
 });
+
+test('a stopped pump is visible to an owner without asking them to start it', () => {
+  const cmd = 'hb pump --as human:alex --land --continuous --detach';
+  const display = (roles, extra = {}) => {
+    const data = stub({
+      you: roles && { actor: 'human:alex', roles, missingSkills: [], required: ['hb-guide'] },
+      monitor: { monitor: { state: 'not running' }, pump: { state: 'stopped', reason: 'no pump has run' } },
+      pumpStart: cmd, nextMoves: [{ command: cmd, action: 'start the pump', reason: 'a task is waiting' }], ...extra,
+    });
+    const copy = structuredClone(data);
+    const text = briefText(data, NOW);
+    assert.deepEqual(data, copy);
+    return text;
+  };
+  const page = display({ owner: 1 });
+  assert.match(page, /^pump: stopped \(no pump has run\)$/m);
+  assert.doesNotMatch(page, /hb pump --as|Best next moves: none/);
+  const own = display({ defaults: ['owner'] }, { privatePump: { route: 'inside', command: cmd, once: cmd, landing: [] }, nextMoves: { unavailable: 'offline' } });
+  assert.doesNotMatch(own, /hb pump --as/);
+  assert.match(own, /private route inside/);
+  assert.match(own, /Best next moves: unavailable: offline/);
+  for (const roles of [null, { coordinator: 1 }, { defaults: ['po'] }, { owner: 1, delegations: ['coordinator'] }]) {
+    assert.match(display(roles), /start it with hb pump --as/);
+  }
+});

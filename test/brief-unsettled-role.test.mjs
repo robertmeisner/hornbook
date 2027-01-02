@@ -256,3 +256,24 @@ test('takeover, landing: one line says who may land, or that nobody of the new r
   allow('codex:old', as);
   assert.match(landing(project, as), /main: you may, .*and so may codex:old/);
 });
+
+test('a first refinement has one next action and the goals the coordinator wrote', () => {
+  const { project } = makeProject();
+  const as = 'claude:coord';
+  task(project, ['init', '--prefix', 'DH'], { as });
+  task(project, ['new', 'Show a price'], { as });
+  refine(project, 'DH-1', as);
+  installSkills(project);
+  fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
+  const doc = path.join(project, 'docs/goals.md');
+  fs.writeFileSync(doc, '# Goals\n\n1. Show the total before payment.\n');
+  const start = startScreen(project, as).join('\n');
+  assert.match(start, /^goals: Show the total before payment$/m);
+  assert.doesNotMatch(start, /goal: none/);
+  const page = briefText(brief(project, { fetch: false, archon: emptyArchon, as }));
+  assert.match(page, /next, for DH-1/);
+  assert.doesNotMatch(page, /^next\n  none$/m);
+  assert.match(page, /refine DH-1/);
+  fs.writeFileSync(doc, '# Goals\n\nMake prices clear.\n\n1. Show the total before payment.\n');
+  assert.match(startScreen(project, as).join('\n'), /goal: Make prices clear\ngoals: Show the total/);
+});

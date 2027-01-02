@@ -170,7 +170,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   // read at the same time (DH-1386).
   const script = statePath(project, 'bin/task.mjs');
   let data = null, ledgerError = null;
-  const ledgerEnv = { ...env, HB_ACTOR: '', HB_SESSION: '' };
+  const ledgerEnv = { ...env, HB_ACTOR: '', HB_SESSION: '', HB_TASK_CACHE: 'read', HB_REPORT_VIEW: '1' };
   const queue = pumpQueue(project), args = ['report', '--json', '--no-fetch', '--now', now, '--since', since];
   const batchRead = queue.reads.length && sharedReport(script);
   const ledgerRead = !batchRead && fs.existsSync(script)
@@ -182,7 +182,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   else {
     let res;
     if (batchRead) {
-      const batch = taskReads(project, [args], { env: { ...ledgerEnv, HB_TASK_CACHE: 'read' }, batchOnly: queue.reads });
+      const batch = taskReads(project, [args], { env: ledgerEnv, batchOnly: queue.reads });
       [res] = batch;
       queue.reads.forEach((key, i) => { if (batch[i + 1]?.status === 0) answers.set(key, batch[i + 1].stdout); });
     } else res = await ledgerRead;
@@ -351,7 +351,19 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
     numbers.push({ id: 'Releases', outcome: String(ids.length), result: [...ids.slice(0, 3), ...(ids.length > 3 ? [`+${ids.length - 3} more`] : [])].join(', ') });
   }
 
-  const status = statusOf({ needsYou, done, running, next, numbers });
+  let status = statusOf({ needsYou, done, running, next, numbers });
+  const refining = (data?.refining ?? []).filter((task) => !needsYou.some((item) => item.id === task.id));
+  const recent = verdict('blocked');
+  // One otherwise quiet project may still need a coordinator. Keep the existing numbers for a busy one.
+  const idle = status.startsWith('All quiet') || status === '0 running · 0 need you · 0 ready';
+  if (idle && refining.length) {
+    const { id, coordinator } = refining[0];
+    numbers.splice(-1, 0, { id: 'Refinement', outcome: String(refining.length), result: `${id} with ${coordinator || 'no coordinator assigned'}. Inspect with hb task status ${id}` });
+  }
+  if (idle) {
+    const activity = [refining.length && `${refining.length} in refinement`, recent && `${recent} recent block${recent === 1 ? '' : 's'}`].filter(Boolean);
+    if (activity.length) status = ['0 running · 0 need you · 0 ready', ...activity].join(' · ');
+  }
   return { ledger, now, since, status, needsYou, ...(waiting.length && { waiting }), done, running, next, numbers, uiState: await ui(project) };
 }
 

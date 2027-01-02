@@ -817,7 +817,8 @@ test('the coordinator of an agent set-up is told the one owner question and how 
   assert.deepEqual(next('new', 'The first'), [fit, deliver]);
   const step = next('next-step', 'DH-1');
   assert.deepEqual([step.slice(0, 2), step.length], [[fit, deliver], 4], 'asked for the next step, the way to close the task stays');
-  assert.equal(next('goal-fit', 'DH-1', 'yes', 'G1')[0], deliver);
+  assert.deepEqual(next('goal-fit', 'DH-1', 'yes', 'G1'), [deliver]);
+  assert.match(run(project, ['next-step', 'DH-1'], { as: 'claude:coord' }).stdout, /^alternative: hb task close DH-1/m);
   // With declared admission every launch needs a typed decision, so today's separate steps stay, here and on the start screen.
   task(project, ['set', 'admission', 'declared', '--channel', 'chat: "require a declaration"'], { as: 'human:ann' });
   assert.equal(next('new', 'The second')[1], 'hb run hornbook-groom --task DH-2 --as claude:coord');

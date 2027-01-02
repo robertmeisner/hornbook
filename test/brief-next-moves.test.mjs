@@ -329,3 +329,11 @@ test('the first line for a finished task is the pump: how to start a stopped one
   // hb start prints the same line.
   assert.equal(await startWithPump(project, 'next, for DH-1 at VERIFY:\n  hb lane prep DH-1\n  hb lane check\n', 'claude:coord'), `next, for DH-1 at VERIFY:\n  ${again}\n`);
 });
+
+test('a concrete next step needs no empty list of other moves', () => {
+  const you = { actor: 'claude:coord', roles: { coordinator: 1 }, missingSkills: [], required: ['hb-guide'],
+    next: { task: 'DH-1', stage: 'REFINING', lines: ['hb deliver DH-1 --as claude:coord'] } };
+  const page = briefText(stub({ you, nextMoves: [] }), NOW);
+  assert.match(page, /next, for DH-1: hb deliver DH-1/);
+  assert.doesNotMatch(page, /Best next moves: none/);
+});

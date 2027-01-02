@@ -90,7 +90,8 @@ export const ledgerHistory = (p) => ['history', '--ref', p.ledger, '--no-fetch']
 
 export function flowLines(f) {
   const [n, unit] = f.estimate.hours ? [f.estimate.hours, 'hour'] : [f.estimate.days, 'day'];
-  const estimate = f.estimate.none ? `none (${f.estimate.none})`
+  const why = f.estimate.none === 'no open tasks' ? 'no tasks from READY through VERIFY' : f.estimate.none;
+  const estimate = why ? `none (${why})`
     : `about ${n} ${unit}${n === 1 ? '' : 's'} for ${f.estimate.open} open task${f.estimate.open === 1 ? '' : 's'} at ${f.estimate.perDay}/day`;
   const warning = f.behind ? `; last 24 hours: ${f.landed.windows[0]} landed, ${f.started.windows[0]} started, landing is behind` : '';
   return [`flow (last ${f.days} days): started ${f.started.perDay}/day, landed ${f.landed.perDay}/day; VERIFY ${f.verify}${warning}; estimate: ${estimate}`,

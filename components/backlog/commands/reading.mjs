@@ -16,7 +16,7 @@ import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, failedMergeText, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
-import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, stepText, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceCheck, acceptanceWait } from '../task.mjs';
@@ -669,8 +669,9 @@ export default {
     if (!opts._.length) throw new Error('usage: next-step <id>... [--as <host>:<name>]');
     const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
     const model = load(opts);
-    const steps = opts._.map((id) => ({ id, ...nextStep(stepView(model, id, actor)) }));
-    print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s) => s.lines.map((l) => `next: ${l}`)).join('\n'));
+    const views = opts._.map((id) => stepView(model, id, actor));
+    const steps = views.map((view) => ({ id: view.id, ...nextStep(view) }));
+    print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s, i) => stepText(views[i], s.lines)).join('\n'));
   },
 
   list(opts) {
@@ -737,7 +738,10 @@ export default {
 
   // Read only: the ledger's half of `hb report`, from the last fetched ledger in one load. It writes nothing.
   report(opts) {
-    const model = loadLocal(opts);
+    // The front end can reuse brief's validated view. Never save a cache or fetch for a report.
+    const summary = call.env.HB_REPORT_VIEW === '1' && call.env.HB_TASK_CACHE === 'read';
+    const model = summary ? endedStore(cache({ readOnly: true }), { readOnly: true }).view(load({ ...opts, noFetch: true, readOnly: true })) : loadLocal(opts);
+    const refining = [];
     const now = opts.now ?? new Date().toISOString();
     const since = opts.since ?? new Date(Date.parse(now) - 86400000).toISOString();
     const sinceMs = Date.parse(since);
@@ -763,6 +767,7 @@ export default {
       for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
+        if (summary) refining.push({ id: t.id, coordinator: roles.coordinator.holder });
         if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
       // DH-2984: nobody can do anything before a timed check after the landing is due, so its task asks nobody until then.
@@ -820,6 +825,7 @@ export default {
     }
     if (tests) delete tests.order;
     const data = { ledger: model.commit, now, since, needsYou, waiting, finished, done, claims, next, tests };
+    if (summary) data.refining = refining;
     const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
     const check = (i) => (i.check || i.until ? ` (${checkText(i.check ?? i)})` : '');
     const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}${check(i)}`);

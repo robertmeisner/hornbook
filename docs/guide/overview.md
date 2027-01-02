@@ -2,6 +2,8 @@
 
 This page says what Hornbook is, why it is worth having and how it works.
 
+Use `hb brief --as <host>:<name>` to see your next action. An owner who only accepts work can follow the pump’s status without being asked to start it. Use `hb report` to see who is refining a task and `hb task evidence <id>` to list the evidence saved for it.
+
 Before installing the project files, run `hb guide` for a short introduction or `hb guide getting-started` for the full steps. Both `hb task new --help` and `hb help task new` show an example. Once installed, the project supplies its own task help and `hb guide` shows the rules of the active release. At a terminal, `hb start --as human:<name>` shows your role, next step and planned models. An agent also gets its role instructions. Use `hb report` for a summary or `hb brief` for the next steps.
 
 ## User store

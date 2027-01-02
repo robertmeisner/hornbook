@@ -379,7 +379,8 @@ export function briefOf(base, { ended } = {}) {
     'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
     ...(direct.length ? [`direct ${direct.length}, delivered outside the workflows; still open: ${ids(directOpen)}`] : []),
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
-    'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
+    ...(next.length ? ['next', ...next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`)]
+      : open.size ? [] : ['next', '  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
     ...(buildSplit.length ? ['builds stopped', ...buildSplit.map((g) => `  ${splitText(g)}`)] : []),
@@ -578,6 +579,7 @@ function personText(s) {
   if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
   else if (s.noneNamed) lines.push('next: agree with your agent who will coordinate the project. See hb guide getting-started.');
   else if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor, s.admission));
+  else if (s.openTasks && s.roles.owner && !s.unsettled) lines.push('next: nothing waits on you now. See hb report or open hb ui.');
   else if (!s.unsettled) lines.push('next: review the project with hb report or open hb ui.');
   if (s.also.length) lines.push(`also yours: ${s.also.map((a) => `${a.task} ${a.stage}`).join(', ')}`);
   if (!s.ownerNamed && !s.noneNamed) lines.push('The project still needs an owner. Agree on one with the coordinator.');
@@ -590,7 +592,7 @@ function personText(s) {
 
 function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
-    `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
+    ...(s.project.goals.length && !s.project.goal ? [] : [`goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`]),
     ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : []), ...(s.keepsQuotes ? [] : [SUMMARISE])];
   const roleless = !s.actor || s.required.length + s.missingSkills.length === 1;
   const me = s.actor ?? '<host>:<name>';

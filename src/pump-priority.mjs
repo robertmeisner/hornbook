@@ -15,8 +15,10 @@ export function currentNiceness() {
 const lowered = (niceness) => typeof niceness === 'number' && niceness > 0;
 
 // The brief's pump-line clause for a lowered pump, or '' for a niceness of 0 or below, null or none.
-export function loweredClause(niceness) {
-  return lowered(niceness) ? `; runs lowered at niceness ${niceness}, so its landing checks run slowly: ${RESTART}` : '';
+export function loweredClause(niceness, suggestRestart = true) {
+  if (!lowered(niceness)) return '';
+  const status = `; runs lowered at niceness ${niceness}, so its landing checks run slowly`;
+  return suggestRestart ? `${status}: ${RESTART}` : status;
 }
 
 // The doctor's warning for a pump that has not ended, is alive and runs lowered, or null.

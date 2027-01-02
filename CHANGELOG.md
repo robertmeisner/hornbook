@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.909] - 2027-01-02
+## [0.12.910] - 2027-01-02
 
 ### Let two renders share a machine with one build
 
@@ -15,6 +15,8 @@ Give each tool its own limit in `hornbook.json`. With `"slots": { "engine": 2, "
 Use `hb slot --pool engine -- node render.mjs` at the project root or in a project check. Use the same names and limits in every checkout sharing the hb store. The [machine limit](docs/guide/checks.md) still applies. Existing commands need no changes.
 
 ### See who acts next
+
+An owner who only accepts work can see the pump’s status in `hb brief` without instructions to run it. A coordinator sees the next step for a new idea or a task in refinement without an empty list of next steps below it. `hb start` recognizes numbered project goals even without an introductory paragraph.
 
 An otherwise quiet `hb report` now shows the first task in refinement and its coordinator. It counts recent blocks separately from decisions waiting on you. The report can reuse task history already checked by `hb brief`. In Live, expand repeated failures to reach each run. A single card in Links has more room for its title and next step.
 

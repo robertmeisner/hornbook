@@ -379,6 +379,12 @@ test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor outp
   const claudeHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [], onPath: (cmd) => cmd !== 'rtk' }));
   assert.deepEqual(ids(claudeHook), ['claude-rtk-hook']);
   assert.equal(claudeHook.nextSteps[0].actor, 'person');
+  const short = shortDoctorLines({ ...claudeHook, nextSteps: [...claudeHook.nextSteps, { id: 'claude-trust-work', actor: 'person', step: 'trust profile' }, { id: 'codex-login', actor: 'person', step: 'codex login' }] });
+  assert.ok(short.includes('you: codex login'));
+  assert.ok(short.includes('Claude Code setup:'));
+  assert.ok(short.indexOf('you: trust profile') > short.indexOf('Claude Code setup:'));
+  assert.ok(short.indexOf('you: codex login') < short.indexOf('Claude Code setup:'));
+  assert.ok(short.includes(`you: ${claudeHook.nextSteps[0].step}`));
   assert.equal(claudeHook.nextSteps[0].step, `"${toolPath('rtk', rtkTool, ENV)}" init -g --auto-patch`);
   assert.ok(claudeHook.nextSteps[0].check.includes('claude: no hook'));
   const onPathHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [] }));

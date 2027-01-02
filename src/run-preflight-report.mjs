@@ -109,13 +109,21 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   for (const provider of ['claude', 'codex']) if (unasked[provider]) authState[provider] = true;
   const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
   if (selection) lines.push(profileLine({ id: selection.id, variant: selection.variant, accounts: selection.accounts }));
-  const needs = new Map();
+  const needs = new Map(), missing = new Map();
   for (const step of steps) {
     if (step.provider === 'unknown') { lines.push(`step ${step.node}: ${step.provider}/${step.model}; neither the step nor its workflow names a provider, so hb cannot check its sign-in`); continue; }
     const need = stepNeed(step, authState, effective.env, effective.named, effective.removed);
     if (!need) { lines.push(`step ${step.node}: ${step.provider}/${step.model}; no key needed`); continue; }
     needs.set(need.id, need);
-    lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${unasked[need.id] ? 'not asked about (hb guide short-answers#sign-in-first)' : need.present ? 'present' : need.missing ?? 'missing'}`);
+    const detail = `${step.provider}/${step.model}; ${need.label} ${unasked[need.id] ? 'not asked about (hb guide short-answers#sign-in-first)' : need.present ? 'present' : need.missing ?? 'missing'}`;
+    const group = missing.get(detail);
+    if (group) {
+      group.nodes.push(step.node);
+      lines[group.at] = `steps ${group.nodes.join(', ')}: ${detail}`;
+    } else {
+      if (!need.present && ['claude', 'codex'].includes(need.id)) missing.set(detail, { at: lines.length, nodes: [step.node] });
+      lines.push(`step ${step.node}: ${detail}`);
+    }
   }
   if (codexLogin) {
     const state = refusal ? 'unknown' : codexState(project, effective.env);
@@ -141,10 +149,12 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   }
   const deepseek = selection ? selection.deepseek : steps.some(onDeepseek);
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
+  const repairsAt = lines.length;
   if (refusal) lines.push(`unmet: ${refusal}`);
   const signIn = !refusal && signInStop(steps, { project, env: launch, profile: !!selection, folder: effective.named, signedOut: authState.signedOut ?? [] });
   if (signIn) lines.push(`unmet: ${signIn.message}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude') && !(signIn && authState.signedOut.includes(need.id))) lines.push(`unmet: ${need.label} is ${need.missing ?? 'missing'}; ${need.how}`);
+  lines.splice(1, 0, ...lines.splice(repairsAt));
   lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(shown), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));

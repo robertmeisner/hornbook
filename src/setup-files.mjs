@@ -46,9 +46,9 @@ function ignoredOwned(project, owned) {
 }
 
 // The active release payload is ignored by the state folder's .gitignore, so it is outstanding until force-added and committed.
-function payloadChanged(project, rel, changed) {
+function payloadChanges(project, rel, changed) {
   const tracked = new Set(git(project, 'ls-files', '-z', '--', `:(literal)${rel}`).stdout.split('\0').filter(Boolean));
-  return walk(path.join(project, rel)).some((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`));
+  return walk(path.join(project, rel)).filter((f) => !tracked.has(`${rel}/${f}`) || changed.has(`${rel}/${f}`)).length;
 }
 
 // The release folders Git still tracks under the state folder's releases/, the active one aside: a payload is generated
@@ -86,10 +86,13 @@ export function setupFiles(project, changed = changedPaths(project)) {
     removals.add(rel);
   }
   const payload = id && stateRel(project, `releases/${id}`);
-  const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
+  const releaseCount = payload && exists(path.join(project, payload)) ? payloadChanges(project, payload, changed) : 0;
+  // git rm --cached has already taken these older files out of ls-files. They still count until commit.
+  const retired = [...changed].filter(([file, status]) => status === 'D ' && file.startsWith(`${stateRel(project, 'releases')}/`) && !file.startsWith(`${payload}/`)).length;
+  const release = releaseCount ? payload : null;
   const sorted = [...paths].sort();
   // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
   // path needs -f, so the plain command never names it.
   const addable = sorted.filter((rel) => !ignored.has(rel) && !(removals.has(rel) && changed.get(rel) === 'D '));
-  return { owned, paths: sorted, addable, removals: [...removals].sort(), ignored: [...ignored].sort(), release, olderReleases: olderReleases(project, id) };
+  return { owned, paths: sorted, addable, removals: [...removals].sort(), ignored: [...ignored].sort(), release, releaseCount, retired, olderReleases: olderReleases(project, id) };
 }

@@ -1017,3 +1017,13 @@ test('recheck CLI preflight validates subjects and code heads without launching 
   assert.equal(fs.existsSync(log), false, 'no network fetch');
   assert.equal(fs.existsSync(path.join(w.project, '.harness/runs.jsonl')), false);
 });
+
+test('a repeated login problem gives one repair first, then names every affected step', () => {
+  const w = world({ yaml: UNMAPPED + '  - id: two\n    prompt: second\n  - id: three\n    prompt: third\n' });
+  const result = preflightReport(w.project, 'demo', { env: { CODEX_HOME: w.home }, auth: () => ({ codex: false }) });
+  assert.equal(result.ok, false);
+  assert.match(result.lines[1], /^unmet: .*run codex login/);
+  assert.equal(result.lines.filter((l) => l.includes('run codex login')).length, 1);
+  assert.equal(result.lines.filter((l) => l.includes('local Codex login missing')).length, 1);
+  assert.ok(result.lines.some((l) => l.startsWith('steps only, two, three: codex/gpt-5-codex;')));
+});

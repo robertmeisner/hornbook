@@ -54,7 +54,9 @@ test('AC 3: hb init prints one stderr line with the limits and how to raise them
   const lines = (r) => r.stderr.split('\n').filter((l) => l.startsWith('spend limits:'));
   const first = init();
   assert.equal(first.status, 0, first.stderr);
-  assert.deepEqual(lines(first), [`spend limits: $10 a run, $5 a step, $25 a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`]);
+  assert.equal(lines(first).length, 1);
+  assert.match(lines(first)[0], /Claude.*Codex.*tokens.*estimates.*countEstimates/);
+  assert.ok(lines(first)[0].startsWith(`spend limits: $10 a run, $5 a step, $25 a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply`));
   assert.deepEqual(lines(init()), []);
 });
 

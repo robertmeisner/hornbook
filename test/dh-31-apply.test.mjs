@@ -400,6 +400,8 @@ test('apply names the setup files to stage, with removals and the ignored releas
   stage(dir, first.setup.commands);
   const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
   assert.ok(staged.includes('.agents/skills/spa ce $x/SKILL.md'));
+  assert.ok(firstText.includes(`Git total: ${staged.length} paths`), firstText);
+  assert.equal(Object.keys(first.setup).includes('gitTotal'), false);
   assert.ok(staged.includes('.agents/skills/-dash/SKILL.md'));
   assert.ok(staged.includes(`.hornbook/releases/${id}/release.json`));
   for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
@@ -485,6 +487,8 @@ test('an activation takes the older release folders out of Git and keeps their f
 
   // The printed commands are the whole setup: after running them and committing, only the active folder is tracked.
   stage(dir, next.setup.commands);
+  const counted = git(dir, 'diff', '--cached', '--no-renames', '--name-only', '-z').split('\0').filter(Boolean);
+  assert.ok(text.includes(`Git total: ${counted.length} paths`), text);
   git(dir, 'commit', '-qm', 'only the active release in Git');
   const tracked = git(dir, 'ls-files', '-z', '.hornbook/releases').split('\0').filter(Boolean);
   assert.ok(tracked.length > 0);

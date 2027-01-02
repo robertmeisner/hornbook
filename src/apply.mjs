@@ -73,12 +73,12 @@ function stagingCommands(project, paths, ignored, release, older = [], version =
 // What a fresh worktree needs from this checkout (src/setup-files.mjs), with the commands that stage it.
 // `platform` and `version` choose the printed quoting and the Git 2.26 split; they default to this machine's.
 export function applySetup(project, { platform = process.platform, version = gitVersion() } = {}) {
-  const { owned, paths, addable, removals, ignored, release, olderReleases } = setupFiles(project);
+  const { owned, paths, addable, removals, ignored, release, releaseCount, olderReleases } = setupFiles(project);
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   // Owned files Git does not track yet, the project's ignored ones too: `git add -u` leaves them out of a commit.
   const indexed = new Set(git(project, 'ls-files', '-z').stdout.split('\0'));
   const untracked = [...owned].filter((rel) => exists(path.join(project, rel)) && !indexed.has(rel)).sort();
-  return {
+  const setup = {
     branch: branch.ok ? branch.stdout.trim() : null,
     detached: !branch.ok,
     paths,
@@ -89,6 +89,10 @@ export function applySetup(project, { platform = process.platform, version = git
     olderReleases,
     ...stagingCommands(project, addable, ignored, release, olderReleases, version, platform),
   };
+  // The text counts paths, including generated files. Keep the public setup JSON unchanged.
+  const retired = olderReleases.length ? [...indexed].filter((file) => olderReleases.some((dir) => file.startsWith(`${dir}/`))).length : 0;
+  Object.defineProperty(setup, 'gitTotal', { value: paths.length + releaseCount + retired });
+  return setup;
 }
 
 // Runs the setup's staging commands with Git directly, never through a shell (DH-2225), in the order hb release runs
@@ -378,11 +382,13 @@ export function setupLines(setup, listedBy = 'hb apply --json lists them') {
   const past = older.length ? `, and ${older.length} older release folder(s) to remove from Git (their files stay on disk)` : '';
   const names = setup.untracked ?? [];
   const first = `Setup files to save (${where}): ${setup.paths.length} path(s)${removals}${ignored}${release}${past}; ${listedBy}.`;
+  const count = setup.gitTotal == null ? [] : [`Git total: ${setup.gitTotal} paths, including release files and removals.`];
   const staged = setup.staged;
   if (staged?.ok) {
-    return [first, `The setup is staged: ${setup.paths.length} path(s), ${names.length} release file(s) new to Git; a plain \`git commit\` now includes it.`];
+    return [...count, first, `The setup is staged: ${setup.paths.length} path(s), ${names.length} release file(s) new to Git; a plain \`git commit\` now includes it.`];
   }
   const lines = [
+    ...count,
     `${first} Stage them with:`,
     ...setup.commands.map((command) => `  ${command}`),
     ...(names.length ? [`New files Git does not track yet (${names.length}): ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}; \`git add -u\` alone leaves them out.`] : []),

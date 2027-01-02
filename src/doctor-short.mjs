@@ -65,6 +65,8 @@ function verdict(r) {
 
 export function shortDoctorLines(r) {
   const mine = (r.nextSteps ?? []).filter((i) => i.actor === 'person');
+  const claudeSetup = (i) => ['claude-trust', 'claude-rtk-hook', 'claude-rtk-version'].includes(i.id);
+  const extra = mine.filter(claudeSetup);
   return [
     verdict(r),
     ...warningLines(r).map((line) => shown(r, line)),
@@ -78,7 +80,8 @@ export function shortDoctorLines(r) {
     ...(r.release?.next && !r.release.setup && !r.release.short ? [comparisonLine(r.release)] : []),
     // Before the steps: the last line of hb doctor is what to do next.
     'every row, with the reason and the check of each step: hb doctor --all',
-    ...mine.map((i) => `you: ${i.step}`),
+    ...mine.filter((i) => !claudeSetup(i)).map((i) => `you: ${i.step}`),
+    ...(extra.length ? ['Claude Code setup:', ...extra.map((i) => `you: ${i.step}`)] : []),
     ...doctorNext(r).map((line) => `next: ${line}`),
   ];
 }

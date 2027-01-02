@@ -1,7 +1,8 @@
 // DH-3098: what a visitor can see of a page is in the pictures a first look gets of it, or it is named as left out. Each page here
 // holds strips of one colour, 100 pixels high, at the places a way to draw pages loses, and the test asks which strips are whole.
 import assert from 'node:assert/strict';
-import http from 'node:http';
+import { once } from 'node:events';
+import net from 'node:net';
 import { describe, test } from 'node:test';
 import { KEY } from '../components/workflows/.shared/first-look-in-page.mjs';
 import { lookAt, noBrowser } from './first-look-kit.mjs';
@@ -94,12 +95,14 @@ drawn('a page is shown once it stands still, and one that grows while it is look
   assert.deepEqual(labels.filter((label) => /lower end/.test(label)), []);
 });
 
-drawn('a page that sends its visitors on is followed, 3D is drawn, and files elsewhere that do not load are counted', async () => {
-  // Nobody listens at this address any more.
-  const gone = http.createServer();
-  await new Promise((resolve) => gone.listen(0, '127.0.0.1', resolve));
+drawn('a page that sends its visitors on is followed, 3D is drawn, and files elsewhere that do not load are counted', async (t) => {
+  // Keep the port until both views finish so the page server cannot reuse it.
+  // Drop each connection to make the browser report a network failure.
+  const gone = net.createServer((socket) => socket.destroy());
+  gone.listen(0, '127.0.0.1');
+  await once(gone, 'listening');
+  t.after(() => new Promise((resolve) => gone.close(resolve)));
   const { port } = gone.address();
-  await new Promise((resolve) => gone.close(resolve));
   const { whole, answer } = await lookAt({
     'index.html': '<!doctype html><meta http-equiv="refresh" content="0; url=start/"><p>One moment',
     'start/index.html': page(`${strip('green', '50px')}<canvas width="300" height="100" style="position:absolute;top:200px"></canvas><img src="/gone.png">

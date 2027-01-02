@@ -2221,7 +2221,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
           // Some or all receipts may already be on the ledger. A task past VERIFY
           // then says nothing about whether an unpushed landing ought to be dropped.
           let current;
-          try { current = await io.lane('status'); } catch { /* leave the original refusal open */ }
+          try { current = await io.lane('status', [], { afterRefusal: true }); } catch { /* leave the original refusal open */ }
           if (!current?.lane || !ordinaryPumpLane(current) || laneIdentity(current) !== expected) {
             memo.refusedLane = { lane: l.lane, merges: expected, yes, reasons };
             return { error, leave: true };

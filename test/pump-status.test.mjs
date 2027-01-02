@@ -175,10 +175,13 @@ test('landing and handoff: a moved-origin land keeps landingSince, and the hando
   const dir = repo();
   let refreshCalled, refreshDone;
   const refreshing = new Promise((r) => { refreshCalled = r; });
-  let lands = 0;
+  let lands = 0, current = { lane: null, steps: [] };
   const lane = async (sub, tasks = []) => {
-    if (sub === 'status') return { lane: null, steps: [] };
-    if (sub === 'prep') return { ok: true, steps: tasks.map((task) => ({ task, reviewedHead: `${task}-head` })), missing: [], lines: [] };
+    if (sub === 'status') return current;
+    if (sub === 'prep') {
+      current = { lane: 'lane-1', preparedBy: 'pump', steps: tasks.map((task) => ({ task, reviewedHead: `${task}-head` })) };
+      return { ok: true, ...current, missing: [], lines: [] };
+    }
     if (sub === 'check') return { ok: true, lines: [] };
     if (sub === 'land' && lands++ === 0) throw moved();
     if (sub === 'land') return { ok: true, tasks: ['DH-3'], integration: 'main', integrated: LANDED, lines: [] };
@@ -192,7 +195,8 @@ test('landing and handoff: a moved-origin land keeps landingSince, and the hando
     if (sleeps++ === 0) { await refreshing; return; }
     // Cycle 2 ran while the refresh was pending: the landing is still in flight.
     seen.push(read(dir));
-    refreshDone({ ok: true, steps: [{ task: 'DH-3', reviewedHead: 'DH-3-head' }], lines: [] });
+    current = { ...current, lane: 'lane-2' };
+    refreshDone({ ok: true, ...current, lines: [] });
   };
   let drifts = 0;
   const drift = () => ({ release: drifts++ < 2 ? 'hornbook-0.0.1' : 'hornbook-0.0.2', fingerprint: 'x' });

@@ -10,7 +10,7 @@ import { nextSteps } from './ui-next.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
-const W = 230, H = 96, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34, EH = 48;
+const W = 230, H = 108, GAP_X = 90, GAP_Y = 14, HEAD = 34, LINE = 34, EH = 48;
 const MARK = { DONE: '✓', CLOSED: '✕' };
 const RUN = { running: 'run in progress', waiting: 'waits on a decision' };
 const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / blocks'], ['related', 'Related (references)']];
@@ -119,9 +119,9 @@ function node(link, t, run, x, y, kinds, step) {
     + `<rect class="node-box" width="${W}" height="${H}" rx="10"/><rect class="node-mark" width="4" height="${H}" rx="2"/>`
     + `<text class="node-id" x="14" y="21">${esc(t.id)}</text>`
     + (runText ? `<text class="node-run" x="${W - 12}" y="21" text-anchor="end">${esc(runText)}</text>` : '')
-    + wrap(t.title ?? '').map((line, i) => `<text class="node-title" x="14" y="${43 + i * 16}">${esc(line)}</text>`).join('')
-    + (next ? `<g class="node-next"><title>${esc(next)}</title>${lines.map((line, i) => `<text class="node-condition"${roomAttr(kinds)} x="14" y="${lines.length === 1 ? 80 : 74 + i * 14}">${esc(line)}</text>`).join('')}</g>` : '')
-    + mediaIcons(kinds, 68) + '</a>';
+    + wrap(t.title ?? '').map((line, i) => `<text class="node-title" x="14" y="${43 + i * 18}">${esc(line)}</text>`).join('')
+    + (next ? `<g class="node-next"><title>${esc(next)}</title>${lines.map((line, i) => `<text class="node-condition"${roomAttr(kinds)} x="14" y="${lines.length === 1 ? 87 : 80 + i * 18}">${esc(line)}</text>`).join('')}</g>` : '')
+    + mediaIcons(kinds, 75) + '</a>';
 }
 
 // DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
@@ -321,7 +321,8 @@ function pan(box, dx, dy, scale) {
     return w > inner ? [0, 0, w * u, Number(svg.getAttribute('height')) * u] : null;
   };
   // DH-1481: the box reaches the window's bottom less a 16-pixel margin, at least 320 pixels high.
-  const fill = () => { scroll.style.height = Math.max(320, innerHeight - scroll.getBoundingClientRect().top - scrollY - 16) + 'px'; };
+  const compact = !q('.conn-legend') && !svg.getAttribute('data-selected');
+  const fill = () => { scroll.style.height = (compact ? 320 : Math.max(320, innerHeight - scroll.getBoundingClientRect().top - scrollY - 16)) + 'px'; };
   // Diagram units per pixel, and the diagram point under a client point, as the default xMidYMid meet maps them.
   const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
   const zoom = (factor, x, y) => {
@@ -497,9 +498,10 @@ export function linksDiagram(project, { tasks, runs, media, allDone = false, sel
   // DH-1481: the hidden finished tasks are named on one muted line.
   const notes = left ? [`${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.`] : [];
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
+  const single = graph.nodes.length === 1 && !graph.ended.length && !graph.edges.length;
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length || graph.ended.length ? `<div class="conn-toolbar" id="links-diagram">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length || graph.ended.length ? `<div class="conn-toolbar" id="links-diagram">${single ? '' : legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

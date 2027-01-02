@@ -397,7 +397,7 @@ export function tasksView(project, { read, agents, selected, ctx, find, allDone 
   const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live, journal, media, tasks, close: find && selected })
     : loading ? `<p class="empty">${LOADING_WAITING}</p>`
       : agents.length ? '<p class="empty">Choose a task in the list to see its detail.</p>'
-      : '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>';
+      : '<p class="empty">Choose a task in the list to see its details.</p>';
   return taskList(project, { tasks, id, selected, allDone, href, media, next, waits, pane });
 }
 

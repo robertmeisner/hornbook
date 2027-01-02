@@ -579,7 +579,7 @@ function onScreen(box, x, y, r) {
   return [r.left + r.width / 2 + (x - box[0] - box[2] / 2) / s, r.top + r.height / 2 + (y - box[1] - box[3] / 2) / s];
 }
 const placeOf = (n) => n.getAttribute('transform').match(/-?[\d.]+/g).map(Number);
-const [NODE_W, NODE_H, MARGIN] = [230, 96, 40];
+const [NODE_W, NODE_H, MARGIN] = [230, 108, 40];
 
 // The lit nodes' box with the margin, in diagram units.
 function litBox(svg) {
@@ -1317,4 +1317,17 @@ test('DH-2462: Read reaches visible cards panned below a short SVG without selec
   nearAll(at(box(), view.left + view.width / 2, view.top + view.height / 2, r),
     [x + NODE_W / 2, y + NODE_H / 2], 'middle card centred in the scroll viewport');
   assert.equal(svg.classList.contains('has-selection'), false);
+});
+
+test('a lone refinement keeps the title, stage and next actor without a link legend', () => {
+  const { body } = render([{ id: 'DH-1', title: 'Show the total price before payment', stage: 'REFINING', coordinator: 'codex:builder' }]);
+  assert.match(body, /Show the total price before payment/);
+  assert.match(body, /data-stage="REFINING"/);
+  assert.match(body, /codex:builder/);
+  assert.doesNotMatch(body, /class="conn-legend"/);
+  assert.match(body, /class="conn-zoom"/);
+  const titleAndNext = [...body.matchAll(/<text class="node-(?:title|condition)"[^>]* y="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.equal(titleAndNext.length, 4);
+  for (let i = 1; i < titleAndNext.length; i++) assert.ok(titleAndNext[i] - titleAndNext[i - 1] >= 18);
+  assert.ok(titleAndNext.at(-1) + 5 <= 108);
 });

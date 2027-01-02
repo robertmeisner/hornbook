@@ -130,6 +130,13 @@ test('a command gets no variable of the run and no key of an agent, and its outp
   });
   await look(shop.art, 1, 'claude', 'm', { source: shop.dir, env: programs(agent, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
   assert.equal(/^got .*/m.exec(claudeText(agent.calls()[1]))[0], 'got SHOP_MAPS_API_KEY.');
+  const linked = scratch('linked');
+  git(shop.dir, 'worktree', 'add', '-q', '--detach', linked, 'HEAD');
+  fs.rmSync(path.join(linked, '.hornbook/releases/shop-1'), { recursive: true });
+  const reviewer = standIn({ answer: 'x' });
+  await look(shop.art, 1, 'claude', 'm', { source: linked, env: programs(reviewer, Object.fromEntries(names.map((name) => [name, 'made-up']))), ...quiet });
+  assert.equal(reviewer.calls().length, 1, await read(shop.art, 1));
+  assert.equal(/^got .*/m.exec(claudeText(reviewer.calls()[0]))[0], 'got SHOP_MAPS_API_KEY.');
   // DH-3189: without the record nobody knows the shared keys, so the command does not run and the look names what is missing.
   for (const [gone, missing] of [['.hornbook/releases/shop-1', 'release.json'], ['.hornbook/active.json', 'active.json']]) {
     fs.renameSync(path.join(shop.dir, gone), path.join(shop.dir, 'away'));

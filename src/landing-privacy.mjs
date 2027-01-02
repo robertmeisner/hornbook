@@ -3,7 +3,7 @@
 // address, home-folder path or host name. A refusal names the commit and rule, or the file, line and rule, never the
 // value. A project that lists no address is not checked.
 import os from 'node:os';
-import { MANIFEST_NAMES } from './names.mjs';
+import { MANIFEST_NAMES, STATE_DIRS } from './names.mjs';
 import { hostMatcher, scanText } from './private-material.mjs';
 import { git } from './util.mjs';
 
@@ -53,8 +53,12 @@ export function landingPrivacy(project, settingsAt, base, head, { host = os.host
   const range = `${base}..${head}`;
   // -z ends each record with a NUL, which no commit message can hold, so every commit is exactly five fields.
   const log = git(project, 'log', '-z', '--format=%h%x00%ae%x00%ce%x00%ct%x00%B', range);
-  const diff = git(project, '-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', base, head);
-  if (!log.ok || !diff.ok) return { ok: false, lines: [`cannot read the commits and changes of ${base.slice(0, 12)}..${head.slice(0, 12)} for the privacy check`] };
+  // A release has -diff for a person's review, but its added lines still need the same privacy check.
+  const releases = STATE_DIRS.map((dir) => `${dir}/releases`);
+  const changes = (options, paths) => git(project, '-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', ...options, base, head, '--', ...paths);
+  const diff = changes([], releases.map((dir) => `:(exclude)${dir}`));
+  const saved = changes(['--text'], releases);
+  if (!log.ok || !diff.ok || !saved.ok) return { ok: false, lines: [`cannot read the commits and changes of ${base.slice(0, 12)}..${head.slice(0, 12)} for the privacy check`] };
   const fields = log.stdout.split('\0');
   const commits = [];
   for (let i = 0; i + 5 <= fields.length; i += 5) commits.push(fields.slice(i, i + 5));
@@ -67,7 +71,7 @@ export function landingPrivacy(project, settingsAt, base, head, { host = os.host
     const rules = new Set(scanText(message, undefined, isHost, (a) => NO_REPLY.test(a) || emailAllowed(allowed, a)).map((f) => f.category));
     if (rules.size) messages.push(`commit ${hash}: its message holds private material: ${[...rules].join(', ')}`);
   }
-  const { files, found } = addedFindings(diff.stdout, isHost, (a) => emailAllowed(allowed, a));
+  const { files, found } = addedFindings(diff.stdout + saved.stdout, isHost, (a) => emailAllowed(allowed, a));
   const lines = [...unlisted, ...messages, ...found];
   if (unlisted.length) lines.push('next: the coordinator decides how each named commit is made again under an address integration.commitEmails lists, on its task branch (for example a rebase with --reset-author, after which the changed head is reviewed again), or adds the address to integration.commitEmails through a task');
   if (messages.length) lines.push('next: the coordinator decides how the message of each named commit is written again on its task branch (for example a rebase that rewords it), after which the changed head is reviewed again');

@@ -222,8 +222,13 @@ test('before the first commit of the setup the step for a damaged release works 
     if (state === 'staged') git(dir, 'add', '-f', RELEASE);
     const lines = says(dir);
     assert.match(lines[0], /the active release is damaged/, state);
-    follow(dir, lines);
+    const step = lines.find((line) => line.startsWith('next: ') && line.includes(RELEASE));
+    assert.match(step, /keep .*restore .*original .*move .*aside.*then hb doctor again/i);
+    assert.doesNotMatch(step, /git clean|git rm/);
+    const aside = path.join(path.dirname(dir), 'aside');
+    fs.renameSync(releaseDir(dir), aside);
     hb(dir, 'doctor');
+    assert.equal(fs.readFileSync(path.join(aside, 'notes.txt'), 'utf8'), 'mine\n');
     assert.equal(says(dir)[0], before, `${state}: the project reads as before the damage`);
     assert.equal(fs.existsSync(path.join(releaseDir(dir), 'notes.txt')), false);
   }

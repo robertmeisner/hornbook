@@ -6,7 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { task } from './backlog-helpers.mjs';
 import { applyNext, applyProject, printApply, setupLines } from '../src/apply.mjs';
-import { builderIdentity } from '../src/build.mjs';
+import { buildRelease, builderIdentity, dryRunBuild } from '../src/build.mjs';
 import { printedArg, uninstall } from '../src/project.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -678,4 +678,37 @@ test('apply tells a person to restart any running Archon UI server when it regis
   const warnings = errors.filter((line) => !line.includes('# hb:about'));
   assert.equal(warnings.length, 1, errors.join('\n'));
   assert.match(warnings[0], /^Restart any running Archon UI server \(hb ui, archon serve or a service\) for .* to load newly registered providers \(codex\)/);
+});
+
+test('activation keeps the owner attributes and uninstall takes out just the hb rule', async () => {
+  const dir = stagingFixture('with-attributes');
+  const file = statePath(dir, '.gitattributes');
+  const mine = '*.txt text\r\n# end\r\n', rule = 'releases/** linguist-generated=true -diff';
+  writeFile(file, mine);
+  for (const version of ['1.0.0', '1.0.1']) {
+    const manifest = path.join(dir, 'harness.json');
+    writeJson(manifest, { ...readJson(manifest), version });
+    const preview = await dryRunBuild(dir);
+    await applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:setup' });
+    const text = fs.readFileSync(file, 'utf8');
+    assert.equal(text.replaceAll('\r\n', '\n'), mine.replaceAll('\r\n', '\n') + rule + '\n');
+    assert.ok(text.startsWith(mine));
+    const change = preview.setup.files.find(({ rel }) => rel.endsWith('/.gitattributes'));
+    assert.equal(change?.bytes, Buffer.byteLength(text));
+    writeFile(file, mine + rule + '\r\n' + rule + '\n');
+  }
+  uninstall(dir);
+  assert.equal(fs.readFileSync(file, 'utf8'), mine);
+});
+
+test('building alone leaves a clean project without a new attributes file', async () => {
+  const dir = stagingFixture('only-build');
+  await buildRelease(dir);
+  const file = statePath(dir, '.gitattributes');
+  fs.rmSync(file, { force: true });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'inputs and ignore rules');
+  fs.rmSync(statePath(dir, 'build'), { recursive: true });
+  await buildRelease(dir);
+  assert.equal(git(dir, 'status', '--porcelain'), '');
 });

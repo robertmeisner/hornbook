@@ -17,7 +17,33 @@ export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-d
 
 // The files hb writes into the state folder for Git. A review or a diff shows the release copy as generated (DH-3189).
 export const STATE_GIT_FILES = { '.gitignore': HARNESS_GITIGNORE, '.gitattributes': 'releases/** linguist-generated=true -diff\n' };
-export const writeStateGitFiles = (dir) => { for (const [name, text] of Object.entries(STATE_GIT_FILES)) writeFile(path.join(dir, name), text); };
+// Preserve the other lines byte for byte, including a last line without a newline. A link is somebody else's file.
+export function releaseAttributes(dir, add) {
+  const file = path.join(dir, '.gitattributes');
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) {
+    if (!add) return null;
+    throw new Error(`${file} is not a regular file; move it aside before activation`);
+  }
+  const text = stat ? fs.readFileSync(file, 'latin1') : '';
+  const rule = STATE_GIT_FILES['.gitattributes'].trimEnd();
+  let present = false;
+  const kept = text.split(/(?<=\n)/).filter((line) => {
+    if (line.replace(/\r?\n$/, '') !== rule) return true;
+    if (!add || present) return false;
+    present = true;
+    return true;
+  }).join('');
+  const line = rule + (text.includes('\r\n') ? '\r\n' : '\n');
+  const result = !add || present ? kept : kept && !kept.endsWith('\n') ? line + kept : kept + line;
+  return Buffer.from(result, 'latin1');
+}
+
+export function writeStateGitFiles(dir) {
+  const attributes = releaseAttributes(dir, true);
+  writeFile(path.join(dir, '.gitignore'), HARNESS_GITIGNORE);
+  writeFile(path.join(dir, '.gitattributes'), attributes);
+}
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 

@@ -273,10 +273,18 @@ test('without its release in the main checkout a gate reads the record of the cl
   assert.match(unpinned.stderr, /release r1/);
   assert.doesNotMatch(unpinned.stderr, /set checks in/);
   writeIn(r.out, 'provenance.json', { run: 'run', claimBaseline });
+  r.writeIn('.harness/runs.jsonl', `${JSON.stringify({ run: 'run', workflow: 'hornbook-task', deliveryLaunch: { claimBaseline: r.git('rev-parse', 'HEAD~1') } })}\n`);
+  assert.match(verify().stderr, /release r1/);
   r.writeIn('.harness/runs.jsonl', `${JSON.stringify({ run: 'run', workflow: 'hornbook-task', deliveryLaunch: { claimBaseline } })}\n`);
   const pinned = verify();
   assert.equal(pinned.status, 0, pinned.stderr);
   assert.deepEqual(r.record('checks-not-applicable.json').declaration, { file: 'hornbook.json', line: 'checks: none' });
+  r.git('add', '-u');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fix');
+  writeIn(r.out, 'fixes/01.json', { n: 1, reviewed: claimBaseline, head: r.git('rev-parse', 'HEAD'), tree: r.git('rev-parse', 'HEAD^{tree}') });
+  const post = r.gate(['post-fix', r.out, '1', '1'], { WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'fix-check-r1' }) });
+  assert.equal(post.status, 0, post.stderr);
+  assert.equal(r.record('post-fix/1/checks-not-applicable.json').state, 'not-applicable');
 });
 
 test('the implement stop check records checks not-applicable and starts no suite', () => {
@@ -354,6 +362,13 @@ test('a task cannot record or claim check evidence, and the fast lane is not off
   }
   assert.equal(ledgerTip(), before, 'a refused receipt writes nothing');
   writeJson(path.join(p.project, '.harness/active.json'), { release: 'graded-1.0.0' });
+  const declaration = path.join(p.project, '.harness/releases/graded-1.0.0/archon/hornbook/.shared/checks-declaration.json');
+  fs.renameSync(declaration, declaration + '.aside');
+  const reasons = [['record', 'DH-1', 'verify', '--file', batch], ['record-batch', '--file', batch], ['direct', '--preflight', 'DH-1']]
+    .map((args) => task(p.project, args, { as: 'human:robert', fail: true }));
+  for (const reason of reasons) assert.match(reason, /graded-1\.0\.0.*checks: none.*checks-declaration\.json.*update this checkout.*integration branch/);
+  assert.equal(ledgerTip(), before);
+  fs.renameSync(declaration + '.aside', declaration);
   // The full route is still selectable, and it selects no fast lane.
   assert.match(task(p.project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' }), /Full route selected/);
   makeReady(p.project, 'DH-1');
@@ -418,3 +433,31 @@ test('a lane without checks names the next step', () => {
   assert.match(refusal, NEXT_STEP);
   assert.match(refusal, /the finished build is kept/);
 });
+
+for (const trick of ['a path as release id', 'a replacement for the claim commit']) {
+  test(`the project check still runs with ${trick}`, () => {
+    const r = gateRepo();
+    r.writeIn(`${SHARED}/checks.json`, { test: 'node -e "process.exit(1)"' });
+    if (trick.startsWith('a path')) {
+      r.writeIn(`${SHARED}/identity.json`, { release: '../releases/r1' });
+    } else {
+      const save = () => {
+        r.git('add', '-f', '.harness/releases/r1');
+        r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'release');
+        return r.git('rev-parse', 'HEAD');
+      };
+      const replacement = save();
+      r.writeIn('.harness/releases/r1/release.json', { id: 'r1' });
+      const claimBaseline = save();
+      fs.rmSync(path.join(r.repo, '.harness/releases/r1'), { recursive: true });
+      r.git('replace', claimBaseline, replacement);
+      writeIn(r.out, 'provenance.json', { run: 'run', claimBaseline });
+      r.writeIn('.harness/runs.jsonl', `${JSON.stringify({ run: 'run', workflow: 'hornbook-task', deliveryLaunch: { claimBaseline } })}\n`);
+    }
+    const result = r.gate(['checks', r.out, 'verify'], { WORKFLOW_ID: 'run' });
+    assert.equal(result.status, 1, result.stdout);
+    assert.deepEqual(r.ran(), ['setup']);
+    assert.equal(r.record('checks.json')[0].exitCode, 1);
+    assert.ok(!fs.existsSync(r.outFile('checks-not-applicable.json')));
+  });
+}

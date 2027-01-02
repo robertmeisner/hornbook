@@ -32,7 +32,9 @@ Do what the last `next:` line says, then run `hb doctor` again, until the first 
 
 The release folder, such as `.hornbook/releases/shop-1.0.0`, never changes after it was built, and hb reads your project's rules there.
 
-**When files are missing**, hb puts them back by itself: from the history of your integration branch, or else by building the release again. It adds only the missing files and writes over none. `hb doctor` does it, and so does every command that starts, checks or lands work, before it reads a limit or a check.
+**When the folder is missing or its content check finds missing files**, hb tries the history of your integration branch, then a rebuild. It adds only the missing files and writes over none. `hb doctor` does this, and so does every command that starts, checks or lands work, before it reads a limit or a check. If neither source works and the folder is still there, follow the repair step below. For a missing folder, see [restoring a missing rollback payload](updating.md#restoring-a-missing-rollback-payload).
+
+If only the lock, licence texts or built-in guide are missing, the content check still passes. Run `hb doctor` to compare with the saved copy and follow its repair step. With no saved copy, hb may have no way to detect such a loss.
 
 **When a file was changed or added**, hb leaves the folder alone, and such a command stops. One `next:` line repairs the folder, whether the damage is only there, staged or already committed:
 
@@ -43,7 +45,7 @@ next: move notes.txt out of .hornbook/releases/shop-1.0.0 if you want to keep it
 
 - hb takes the copy that your branch shares with the branch runs start from, or else the oldest undamaged one in the history of your branch. If the damage was committed, the line goes on with the commit that saves the repair and the push.
 - `git clean` deletes the added files for good, so move out first what you want to keep.
-- If Git holds no undamaged copy, as before the first commit of the setup, the line removes the folder, and the next `hb doctor` builds it again.
+- If Git has no usable copy, keep all remaining files and any staged edits. Restore the original manifest, lock and component sources, or find a good copy of this release. Move the damaged folder aside before putting that copy in its place or asking `hb doctor` to try a rebuild. Keep the old folder until you have checked the result.
 
 You run these commands yourself, because they undo a change somebody made.
 

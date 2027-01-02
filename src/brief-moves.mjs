@@ -59,17 +59,27 @@ const waitsToHandOver = ({ deadline, unmet }) => `the pump waits until ${deadlin
 // reviewed commit was taken back: in place of it stands the command that gives the yes again (DH-3193).
 export const LAND_NOW = 'for a task that has to land now:';
 export function pumpFirst(lines, { read, yes = false, size, manifest, requests = [], lanes = {}, verifying = () => [], privateRoute, as }) {
-  const ids = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(lines[0])?.[1].trim().split(' ');
+  // New task scripts name the missing yes first, then the lane of its peers.
+  // Older scripts still include this task in the landing command.
+  const backId = /^the yes was taken back \(.*\): hb task land-yes ([\w-]+-\d+(?:\.\d+)*)@/.exec(lines[0])?.[1];
+  const landingLines = backId ? lines.slice(1) : lines;
+  const peers = /^hb (?:lane prep|deliver)((?: [\w-]+-\d+(?:\.\d+)*)+)/.exec(landingLines[0])?.[1].trim().split(' ');
+  const ids = backId ? [backId, ...(peers ?? [])] : peers;
   if (!ids) return lines;
   const named = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]);
-  const doubted = (of) => verifying().filter((t) => of.includes(t.id) && takenBack(t));
+  let rows;
+  const tasks = () => rows ??= verifying();
+  const doubted = (of) => tasks().filter((t) => of.includes(t.id) && takenBack(t));
+  // Without a matching ledger read keep the explicit instruction from the task script.
+  if (backId && (!doubted(ids).some((t) => t.id === backId) || yes === null)) return [lines[0]];
   // `start` is the pump command that stands first where no pump runs.
   const byHand = (start) => {
     const back = doubted(ids), others = ids.filter((id) => !back.some((t) => t.id === id));
     if (!back.length) return start ? [start, LAND_NOW, ...lines] : lines;
-    const landing = [`hb lane prep ${others.join(' ')}`, ...lines.slice(1)].join(', then ');
+    const landing = [`hb lane prep ${others.join(' ')}`, ...landingLines.slice(1)].join(', then ');
+    const awaiting = start && yes === true && tasks().some((t) => others.includes(t.id) && t.landYes?.commit !== t.reviewedHead);
     return [[`the yes to landing ${named(back.map((t) => t.id))} was taken back, so ${back.length > 1 ? 'they are' : 'it is'} not to land until that is given again: ${yesCommand(back)}`,
-      ...(others.length ? [`${named(others)} can land: ${start ? `${start}; ${LAND_NOW} ` : ''}${landing}`] : [])].join('; ')];
+      ...(others.length ? [`${named(others)} can land${awaiting ? " after the coordinator's yes" : ''}: ${start ? `${start}; ${LAND_NOW} ` : ''}${landing}`] : [])].join('; ')];
   };
   if (privateRoute) return byHand();
   const state = read?.pump?.state;

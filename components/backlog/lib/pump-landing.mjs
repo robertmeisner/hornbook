@@ -21,6 +21,14 @@ export function laneHolding(main, id, reviewedHead) {
   return [...lane.steps, ...(lane.contained ?? [])].some((s) => s.task === id && s.reviewedHead === reviewedHead) ? lane : null;
 }
 
+// A take-back belongs to one reviewed commit. Keep its reason on the same line
+// even when the coordinator gave several lines of explanation.
+export function takenBackStep(id, d) {
+  const back = d.landYesTakenBack;
+  if (!d.reviewedHead || back?.commit !== d.reviewedHead) return null;
+  return `the yes was taken back (${back.reason.replace(/\s+/g, ' ')}): hb task land-yes ${id}@${d.reviewedHead} --as ${d.roles?.coordinator?.holder || '<coordinator>'}`;
+}
+
 export const reachedOrigin = (lane) => !!(lane.pushed || lane.partial || lane.recorded);
 // A lane the pump prepared after each yes. Its landing step reads the yes again only to see whether it was taken back.
 export const ordinaryPumpLane = (lane) => lane.preparedBy === 'pump' && !lane.beforeYes && !reachedOrigin(lane);

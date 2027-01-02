@@ -243,6 +243,15 @@ test('hb start begins a finished task with the pump, and names its command once 
   task(project, ['land-yes', `DH-1@${reviewed}`], { as: 'claude:coord' });
   task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: 'claude:coord' });
   assert.deepEqual(await running({ land: true }), [`the yes to landing DH-1 was taken back, so the pump leaves it out until that is given again: hb task land-yes DH-1@${reviewed} --as claude:coord; the pump lands DH-2`]);
+  const checkDoubt = (output) => {
+    assert.ok(output.includes(`hb task land-yes DH-1@${reviewed} --as claude:coord`), output);
+    assert.match(output, /a doubt/);
+    assert.doesNotMatch(output, /hb lane prep DH-1/);
+  };
+  checkDoubt(start(project, '--as', 'claude:coord', '--json').stdout);
+  writeFile(path.join(project, 'harness.json'), '<<<<<<< HEAD\n');
+  checkDoubt(start(project, '--as', 'claude:coord').stdout);
+  fs.rmSync(path.join(project, 'harness.json'));
   const current = statePath(project, 'integration/lane/current.json');
   writeJson(current, { v: 1, id: 'lane-1-ab', integration: 'main', base: 'b'.repeat(40), worktree: `${project}-lane`, steps: [{ task: 'DH-1', merge: 'a'.repeat(40) }], conflicts: [], result: null, pushed: null, at: asked.at });
   assert.deepEqual(next(start(project, '--as', 'claude:coord').stdout), ['hb lane check']);

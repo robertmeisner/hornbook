@@ -1,5 +1,6 @@
 // hb task commands for reading the backlog: brief, start, next-step, list, sizes, report, show, status, who and history (DH-2298).
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
+import { takenBackStep } from '../lib/pump-landing.mjs';
 import { roleSources } from '../lib/role-sources.mjs';
 import { declinesOf } from '../lib/declines.mjs';
 import { authorizationForm } from '../lib/handover.mjs';
@@ -168,6 +169,8 @@ function nextAction(model, t, d, wait) {
     return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
   }
   if (d.historyFetch) return `waits: ${historyFetchText(d.historyFetch)}`;
+  const back = d.stage === 'VERIFY' && takenBackStep(id, d);
+  if (back) return back;
   if (d.stage === 'VERIFY' && checksNoneDeclaration()) return NO_CHECK_FINISHED;
   // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
   if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;

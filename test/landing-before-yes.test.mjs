@@ -109,10 +109,12 @@ function world({ rows = [row('DH-1'), row('DH-2')], apart = [], clash = {}, stuc
     },
     refresh() {
       if (w.cannotRebuild) throw new Error("main moved by commits that change files of the lane's tasks");
-      const { id, integration, base, steps, contained, preparedBy, beforeYes } = w.lane;
+      const { id, integration, base, steps, contained, preparedBy, beforeYes, conflicts } = w.lane;
       if (base === tip(integration)) return { ok: true, lane: id, integration, steps, contained, lines: ['nothing is refreshed'] };
       close({ outcome: 'dropped' });
-      return build(steps.map((s) => s.task), { preparedBy, beforeYes });
+      const prep = build(steps.map((s) => s.task), { preparedBy, beforeYes });
+      if (beforeYes || preparedBy === 'pump') w.lane.conflicts = [...w.lane.conflicts, ...conflicts];
+      return prep;
     },
     drop(_, { beforeYes } = {}) {
       if (w.refuseDrops && w.refuseDrops--) throw new Error("origin's main cannot be read");
@@ -1022,5 +1024,82 @@ setInterval(() => {}, 1e6);
     for (const pump of [killed, next, w]) pump.io.lane = () => { throw new Error('the test is over'); };
     const end = setInterval(() => { for (const pid of started()) if (runs(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* it ended since the question */ } } }, 100);
     try { await Promise.all(landings); } finally { clearInterval(end); }
+  }
+});
+
+const ordinary = (options = {}) => {
+  const w = world({ rows: ['DH-1', 'DH-2'].map((id) => row(id, agreedAt(id))), ...options });
+  w.io.landAfterYes = () => false;
+  return w;
+};
+
+test('a yes given again cannot authorize merges added to a refused lane', async () => {
+  for (const extend of [true, false]) {
+    const w = ordinary();
+    w.during = () => w.back('DH-1', 30);
+    w.refuseDrops = 1;
+    await w.cycle(30);
+    w.yes('DH-1', 31);
+    if (extend) {
+      w.rows.push(row('DH-3', agreedAt('DH-3')));
+      w.lane.steps.push({ task: 'DH-3', reviewedHead: head('DH-3'), merge: 'third' });
+    } else w.lane.steps[1].merge = 'another merge';
+    await w.cycle(31);
+    assert.deepEqual(w.landed, [], text(w));
+    assert.ok(w.requests.some((r) => r.key === 'land:lane:lane-1'), text(w));
+  }
+});
+
+test('a refreshed landing loses its yes during the second check and its left-out task gets another turn', async () => {
+  for (const refuseDrops of [0, 1]) {
+    const w = ordinary({ rows: ['DH-1', 'DH-2', 'DH-3'].map((id) => row(id, agreedAt(id))), clash: { 'DH-3': 'DH-1' } });
+    w.refuseDrops = refuseDrops;
+    w.during = () => {
+      w.main = 'a'.repeat(40);
+      w.during = () => { w.during = null; w.back('DH-1', 30); };
+    };
+    await w.cycle(30);
+    assert.deepEqual(w.calls.slice(1, 7), ['check', 'land', 'refresh', 'check', 'land', 'drop'], text(w));
+    if (refuseDrops) await w.cycle(31);
+    assert.deepEqual(w.landed, [['DH-2', 'DH-3']], text(w));
+  }
+});
+
+test('a refusal in a later cycle still names the first reason', async () => {
+  const w = ordinary();
+  w.refusals = ['first reason', 'later reason'];
+  await w.cycle(30);
+  w.yes('DH-1', 31);
+  await w.cycle(31);
+  assert.ok(w.requests.some((r) => /first reason.*later reason/.test(r.text)), text(w));
+});
+
+test('a lane due to be dropped loses the request to handle it by hand', async () => {
+  const w = ordinary();
+  await w.io.lane('prep', ['DH-1', 'DH-2']);
+  w.lane.checks = 'passed';
+  const asked = () => w.requests.some((r) => r.key.startsWith('land:lane:'));
+  await w.cycle(30);
+  assert.ok(asked(), text(w));
+  w.back('DH-1', 31);
+  w.lane.checks = 'checking';
+  await w.cycle(31);
+  assert.ok(!asked(), text(w));
+});
+
+test('an unreadable or pushed lane is never refreshed after a refusal, even if main moved', async () => {
+  for (const pushed of [false, true]) {
+    const w = ordinary(), lane = w.io.lane;
+    w.refusesPush = true;
+    w.io.lane = async (sub, ...args) => {
+      if (sub === 'status' && w.lane) {
+        if (!pushed) throw new Error('status unavailable');
+        w.lane.pushed = w.main;
+      }
+      return lane(sub, ...args);
+    };
+    await w.cycle(30);
+    assert.deepEqual(w.calls, ['prep DH-1 DH-2', 'check', 'land'], text(w));
+    assert.ok(w.requests.some((r) => r.key.startsWith('land:land:')), text(w));
   }
 });

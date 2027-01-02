@@ -24,7 +24,7 @@ import { landingOrder, renumberMerge, sequencesAt } from './lane-numbers.mjs';
 import { reusedSelection, selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { landedTasks } from './metrics-landings.mjs';
-import { earlyTasks, yesCommand, yesMissing } from './pump-gather.mjs';
+import { earlyTasks, landingOver, yesCommand, yesMissing } from './pump-gather.mjs';
 import { activeDrift } from './host.mjs';
 import { ownSetup } from './lfs-setup.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -1378,7 +1378,7 @@ export function laneLand(project, { actor }) {
       let owed, left = [], again = steps.map((_, i) => i), round = 0, lost = 0, pushing = false;
       for (;;) {
         owed = steps.map((s, i) => ({ s, i, show: shows[i] })).filter(({ i }) => !held[i]);
-        const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY`
+        const faults = owed.map(({ s, show, show: { derived: d } }) => (d.stage !== 'VERIFY' ? `${s.task} is at ${d.stage}, not VERIFY${!pushed && ordinaryPumpLane(lane) ? '; remove the lane with hb lane drop and build it again' : ''}`
           : integrationOf(show) !== lane.integration ? `${s.task} integrates into ${integrationOf(show)}, not ${lane.integration}`
             : d.reviewedHead !== s.reviewedHead ? `${s.task}: its reviewed head is now ${short(d.reviewedHead)}, the lane merged ${short(s.reviewedHead)}${pushed ? '' : '; remove the lane with hb lane drop and build it again'}`
               : d.fastLane && !d.fastLane.eligible ? `${s.task}: ${fastLaneWhy(d.fastLane)}`
@@ -1476,6 +1476,7 @@ export function laneLand(project, { actor }) {
       }
       // Recorded before the cleanup: from here nothing asks for another land.
       lane.landedSteps = merges.length;
+      if (process.env.HB_TEST_LANE_FAIL === 'after-receipts') throw new Error('stopped by HB_TEST_LANE_FAIL');
       lane.recorded = now();
       save(project, lane);
       return landed(project, lane, lines, actor);
@@ -1508,8 +1509,8 @@ function recheckLine(project, lane, s) {
 
 // What the lane holds, the next step and the stage hb brief names, since when: laneStatus's object without its lines.
 // It reads the state only and starts no process. `rows` are the project's task rows, for the yes an early landing (DH-2999) still lacks;
-// `back` are the rows of takenBackIn.
-function stateOf(lane, clock = Date.now(), rows = null, back = []) {
+// The last argument gives the tasks holding up a checked pump lane.
+function stateOf(lane, clock = Date.now(), rows = null, { back = [], moved } = {}) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
@@ -1524,6 +1525,7 @@ function stateOf(lane, clock = Date.now(), rows = null, back = []) {
         : !holdsTask(lane) ? (conflicts.length ? conflictRoute(lane) : takesNoOther(lane) ? 'hb lane drop once no hb lane prep is running (no task joined the lane, and it takes no other task)' : 'hb lane prep <task>... (if no other task is to join it, remove it with hb lane drop)')
           : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}, with hb watch --as <you>; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
+          : moved ? `hb lane drop (${moved.why}, so this landing cannot land)`
           : checks === 'passed' ? (back.length ? `${takenBackText(back)}: ${takenBackWays(yesCommand(back))}` : 'hb lane land --as <coordinator>')
           : checks === 'failed' && r.timedOut ? timeLimitNext(lane, r)
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
@@ -1547,8 +1549,13 @@ const takenBackText = (rows) => `the yes was taken back for ${rows.map((r) => `$
 // Those of an ordinary landing of the pump whose check has passed, for its next step. Where the ledger cannot be read
 // there are none: hb lane land reads it again itself and pushes nothing then.
 function takenBackIn(project, lane) {
-  if (!ordinaryPumpLane(lane) || !holdsTask(lane) || stateOf(lane).checks !== 'passed') return [];
-  try { return takenBackOf([...lane.steps, ...containedOf(lane)].map((s) => ({ s, d: taskScript(project, ['status', s.task, '--json', '--no-fetch']) }))); } catch { return []; }
+  if (!ordinaryPumpLane(lane) || !holdsTask(lane) || stateOf(lane).checks !== 'passed') return {};
+  try {
+    const steps = [...lane.steps, ...containedOf(lane)];
+    const read = steps.map((s) => ({ s, d: taskScript(project, ['status', s.task, '--json', '--no-fetch']) }));
+    const verifying = read.filter(({ d }) => d.stage === 'VERIFY').map(({ s, d }) => ({ id: s.task, reviewedHead: d.reviewedHead }));
+    return { moved: landingOver(steps, verifying)[0], back: takenBackOf(read) };
+  } catch { return {}; }
 }
 
 // The next step of an early landing whose check runs or has passed; null once every task has its yes, as for any lane then.
@@ -1839,7 +1846,7 @@ export function laneRefresh(project) {
     const dropped = drop(project, lane, { droppedBy: 'refresh' });
     // The new lane starts at the tip checked above; a commit origin gains meanwhile makes land refuse again.
     const prep = prepare(project, ids, lane.steps, tip, null, marksOf(lane));
-    if (lane.beforeYes) carryConflicts(project, lane); // the pump lands it from its state, cycles later
+    if (lane.beforeYes || ordinaryPumpLane(lane)) carryConflicts(project, lane); // the pump lands it from its state, cycles later
     return { ...prep, lines: [...pre, `${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change no file of the lane's tasks; the lane is built again on it`, ...dropped.lines, ...prep.lines] };
   });
 }

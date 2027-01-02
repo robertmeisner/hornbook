@@ -178,9 +178,9 @@ test('the first line for a finished task is the pump: how to start a stopped one
   let runs = [];
   const archon = { runs: () => ({ runs }), get: () => ({}) };
   const now = new Date().toISOString();
-  const first = (project, state, settings = { builds: 2, grooms: 1, land: true }) => briefText(
-    brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: state.pump ? state : { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now)
-    .split('\n').find((l) => l.startsWith('  next, for ')).slice('  next, for '.length);
+  const report = (project, state, settings = { builds: 2, grooms: 1, land: true }) => briefText(
+    brief(project, { fetch: false, now, archon, as: 'claude:coord', monitor: state.pump ? state : { monitor: { state: 'stopped', reason: 'test' }, pump: { state, reason: 'test' }, settings } }), now);
+  const first = (...args) => report(...args).split('\n').find((l) => l.startsWith('  next, for ')).slice('  next, for '.length);
   const one = fixtures.at('VERIFY');
   const { project: two } = snapshot('two tasks at VERIFY', () => {
     const p = fixtures.tasks(2);
@@ -283,6 +283,15 @@ test('the first line for a finished task is the pump: how to start a stopped one
     requests();
     writeJsonFile(project, 'harness.json', { pump: { landAfterYes: true } });
     assert.match(first(project, 'idle'), /the pump lands DH-1 and DH-2 after the coordinator's yes/);
+    assert.match(first(project, 'stopped'), /DH-2 can land after the coordinator's yes/);
+    const checkList = (dir) => {
+      const printed = report(dir, 'stopped');
+      assert.match(printed, /DH-1 VERIFY .*a doubt.*hb task land-yes DH-1@/);
+      assert.doesNotMatch(printed, /DH-1 VERIFY verify: integrate|hb (?:lane prep|deliver)[^,;\n]* DH-1\b/);
+    };
+    checkList(project);
+    advance(project, 'DH-2', 'ACCEPTANCE');
+    checkList(project);
   }
   assert.deepEqual(pumpFirst(['hb lane prep DH-1.1 DH-2'], { read: { pump: { state: 'idle' }, settings: { land: true } } }), ['the pump lands DH-1.1 and DH-2; nothing to do by hand']);
   // DH-3193: wherever this line named the landing by hand, a task whose yes was taken back gets the command that gives it again.
@@ -293,12 +302,12 @@ test('the first line for a finished task is the pump: how to start a stopped one
     ['a pump at its usage limit', 'quota-held', landing], ['a pump that cannot be read', 'unavailable', landing], ['a setting the pump refuses', 'idle', landing, { yes: 'yes' }],
     ['the pump of another coordinator', 'idle', landing, { requests: [{ key: 'roles:DH-1:claude:other', tasks: ['DH-1'] }] }], ['a private route', 'idle', landing, { privateRoute: true }]]) {
     const facts = { read: { pump: { state }, settings }, as: 'claude:coord', verifying: () => rows, ...more };
-    for (const lines of [both, ['hb deliver DH-1 --as claude:coord']]) {
+    for (const lines of [both, ['hb deliver DH-1 --as claude:coord'], [`the yes was taken back (a doubt): ${yesAgain}`, 'hb lane prep DH-2', ...both.slice(1)]]) {
       const said = pumpFirst(lines, facts);
       assert.equal(said.length, 1, name);
       assert.ok(said[0].includes(yesAgain), `${name}: ${said[0]}`);
       assert.doesNotMatch(said[0], /hb (?:lane prep|deliver)[^,;]* DH-1\b/, name);
-      assert.equal(said[0].includes('hb lane prep DH-2, then hb lane check, then hb lane land --as claude:coord'), lines === both, `${name}: ${said[0]}`);
+      assert.equal(said[0].includes('hb lane prep DH-2, then hb lane check, then hb lane land --as claude:coord'), lines.length > 1, `${name}: ${said[0]}`);
     }
   }
   // A lane that is open already keeps its own next step.
@@ -314,6 +323,9 @@ test('the first line for a finished task is the pump: how to start a stopped one
   task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: 'claude:coord' });
   const again = `the yes to landing DH-1 was taken back, so it is not to land until that is given again: hb task land-yes DH-1@${at1} --as claude:coord`;
   for (const state of ['stopped', 'idle']) assert.equal(first(project, state), `DH-1: ${again}`, state);
+  const listed = report(project, 'stopped');
+  assert.match(listed, /DH-1 VERIFY .*a doubt.*hb task land-yes DH-1@/);
+  assert.doesNotMatch(listed, /DH-1 VERIFY verify: integrate|hb lane prep DH-1/);
   // hb start prints the same line.
   assert.equal(await startWithPump(project, 'next, for DH-1 at VERIFY:\n  hb lane prep DH-1\n  hb lane check\n', 'claude:coord'), `next, for DH-1 at VERIFY:\n  ${again}\n`);
 });

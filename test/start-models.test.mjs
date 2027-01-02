@@ -272,3 +272,15 @@ test('hb start begins a finished task with the pump, and names its command once 
   task(one.project, ['list']); // fetches the private remote
   assert.deepEqual(next(start(one.project, '--as', 'claude:coord').stdout), byHand('DH-1'));
 });
+
+test('a human at the terminal gets the model plan without the agent talking points', () => {
+  const project = released({ models: MIXED });
+  const result = start(project, '--as', 'human:pat');
+  assert.match(result.stdout, /^you: human:pat:/m);
+  assert.match(result.stdout, /^model plan/m);
+  assert.doesNotMatch(result.stdout, /role card:|tell the person|ask the person|^load:|^never:/m);
+  assert.match(result.stdout.split('\n').slice(0, 6).join('\n'), /^next: .*hb report/m);
+  const old = released();
+  assert.doesNotMatch(start(old, '--as', 'human:pat').stdout, /tell the person|ask the person/);
+  assert.match(start(old, '--as', 'claude:coord').stdout, /tell the person the planned models are unknown/);
+});

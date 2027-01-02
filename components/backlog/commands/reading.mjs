@@ -570,6 +570,24 @@ function unsettledText(s) {
 // Before any command, since some forms below ask for words (DH-2871).
 const SUMMARISE = "this project keeps no quotations: write a person's decision down as a summary in your own words, with who decided, when and where, in free text such as --channel or a note and wherever hb takes a summary";
 
+// Only the interactive hb front end requests this view. The ledger, JSON and agent instructions stay the same.
+function personText(s) {
+  const lines = [`hb start: ${s.project.name}, release ${s.project.release}`];
+  if (s.unsettled) lines.push(...unsettledText(s));
+  else lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
+  if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
+  else if (s.noneNamed) lines.push('next: agree with your agent who will coordinate the project. See hb guide getting-started.');
+  else if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor, s.admission));
+  else if (!s.unsettled) lines.push('next: review the project with hb report or open hb ui.');
+  if (s.also.length) lines.push(`also yours: ${s.also.map((a) => `${a.task} ${a.stage}`).join(', ')}`);
+  if (!s.ownerNamed && !s.noneNamed) lines.push('The project still needs an owner. Agree on one with the coordinator.');
+  if (s.project.goal) lines.push(`goal: ${s.project.goal}`);
+  if (s.project.goals.length) lines.push(`goals: ${s.project.goals.join('; ')}`);
+  if (!s.keepsQuotes) lines.push(SUMMARISE);
+  if (s.missingSkills.length) lines.push(`Missing skills: ${s.missingSkills.join(', ')}. Ask the coordinator about hb upgrade --bump patch.`);
+  return lines.join('\n');
+}
+
 function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
@@ -643,7 +661,7 @@ export default {
   start(opts) {
     const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
     const data = startOf(load(opts), actor, endedStore(cache(), { readOnly: !!opts.readOnly }));
-    print(opts, data, () => startText(data));
+    print(opts, data, () => data.actor?.startsWith('human:') && call.env.HB_START_PERSON === data.actor ? personText(data) : startText(data));
   },
 
   // Read only: the next step of each named task for the actor who asks, worded as every write prints it.

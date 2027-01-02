@@ -118,7 +118,7 @@ async function knowsPreflight(projectDir) {
 }
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
-export async function forwardTask(taskAt) {
+export async function forwardTask(taskAt, taskIntro) {
   // Every way out of here ends the process, so the answers last for this one command.
   openRemoteMemo();
   // --project may come before or after `task`; it is hb's option, so it is not passed on.
@@ -142,6 +142,11 @@ export async function forwardTask(taskAt) {
   }
   if (staged) guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
   if (!hasScript) {
+    const words = process.argv.slice(taskAt + 1);
+    if (asksHelp(words) && !exists(statePath(projectDir, 'active.json'))) {
+      console.log(taskIntro(words[0] === 'help' ? words[1] : words[0]));
+      process.exit(0);
+    }
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error(`hb: ${noTaskScript(projectDir)}`); process.exit(1);
   }

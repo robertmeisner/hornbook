@@ -14,6 +14,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refinementLeft, refuse, runningGrooms, runningTasks } from './lib/groom.mjs';
 import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, failedMergeText, guardInput, landed, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { takenBackStep } from './lib/pump-landing.mjs';
 import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
@@ -897,7 +898,7 @@ export function stepView(model, id, actor) {
   const landable = (x) => x.stage === 'VERIFY' && !x.historyFetch;
   const peers = landable(d) && lead
     ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
-      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && landable(model.derived(o.id))).map((o) => o.id) : [];
+      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && landable(model.derived(o.id)) && !takenBackStep(o.id, model.derived(o.id))).map((o) => o.id) : [];
   const nextReady = d.stage === 'DONE' && !model.children.has(id) ? nextBuild(model, actor) : null;
   return {
     actorKind: model.actorKind,
@@ -908,7 +909,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0, takeOver: confirmationDue(d), repair: repairNext(d), failedMerge: d.repairOwed ? failedMergeText(d.repairOwed) : null, undelivered: d.repairOwed?.build?.retry ? d.repairOwed.build.run : null,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === NO_APPROVAL,
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, ...(['IDEA', 'REFINING'].includes(d.stage) && refiningFacts(model, t, d, gate('READY')?.reasons ?? [])), groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, takenBack: d.stage === 'VERIFY' && takenBackStep(id, d), checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), form: quotesForm(model), nextReady, ...(['IDEA', 'REFINING'].includes(d.stage) && refiningFacts(model, t, d, gate('READY')?.reasons ?? [])), groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
         stage: d.stage, taskHead: d.inputs.taskBranch }) : null,

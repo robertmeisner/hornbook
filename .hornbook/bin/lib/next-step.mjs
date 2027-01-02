@@ -24,6 +24,7 @@
 //   repair: whether a REVIEW task waits for a repair build, claimed or not (state.mjs repairNext): of its accepted findings,
 //   or of a repaired merge that still fails a check, which failedMerge then names (state.mjs failedMergeText); undelivered:
 //   the passed build of that merge whose refused delivery is tried again before a new build, or null,
+//   takenBack: the command to renew a withdrawn yes, with its reason,
 //   checksNone: whether the active release runs no check, so a task at VERIFY cannot land,
 //   file: the task's path in the checkout }
 // Returns { mine, lines, held }: mine is true when the actor is the one who acts; held is true when the lines only name a
@@ -313,6 +314,11 @@ function stepFor(v) {
       // The work has landed as far as the ledger knows, so nobody lands it again (DH-2740). One sentence, not a command line:
       // hb brief prints a step's first line that starts with one.
       if (v.historyFetch) return { mine: has('coordinator', 'po', 'owner', 'claimant'), lines: [`${id} waits: ${historyFetchText(v.historyFetch)}`] };
+      if (v.takenBack) {
+        if (!has('coordinator', 'po') || !v.lead) return wait(`${id} waits: ${v.takenBack}`);
+        if (!v.peers?.length || v.checksNone) return mine(v.takenBack);
+        return mine(v.takenBack, `hb lane prep ${v.peers.join(' ')}`, 'hb lane check', `hb lane land --as ${as}`);
+      }
       // Every landing command would refuse; a sentence, since adding a check is work on the project (DH-2874).
       if (v.checksNone) return has('coordinator', 'po') ? mine(`${id}: ${NO_CHECK_FINISHED}`) : wait(`${id} waits for its coordinator (${v.coordinator || 'none'}): ${NO_CHECK_FINISHED}`);
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);

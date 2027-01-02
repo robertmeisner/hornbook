@@ -221,12 +221,13 @@ export function observePump(project, actor, options = {}) {
   if (io.lane) {
     // A landing begins with prep and ends when prep is refused, drop settles or land answers; a land that throws keeps
     // it, since refresh and a second land may follow. The pump begins a landing only after the last one ended, and each
-    // begins with status, so status clears a landing left to the coordinator. A land whose release may follow (the io
+    // begins with status. Only that read clears a landing left to the coordinator. A status read after a refusal
+    // is still part of the current attempt. A land whose release may follow (the io
     // has release and releaseOn) keeps it until releaseOn says no or the release settles.
     const clear = () => landing(null);
     const releaseMayFollow = typeof io.release === 'function' && typeof io.releaseOn === 'function';
     wrapped.lane = (sub, ...rest) => {
-      if (sub === 'status') clear();
+      if (sub === 'status' && !rest[1]?.afterRefusal) clear();
       if (sub === 'prep') landing(now());
       else if (sub === 'check' && !status?.landingSince) landing(now()); // an early landing checked again (DH-2999)
       const [ok, fail] = {

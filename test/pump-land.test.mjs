@@ -74,10 +74,10 @@ function project({ stepBase, priorities = {}, verify = ['DH-1'], lane = null, ro
     }),
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
-      if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
+      if (sub === 'status') return { lane: current?.id ?? null, preparedBy: current?.preparedBy, steps: current?.steps ?? [], contained: current?.contained ?? [] };
       // DH-2199: an answer with contained tasks opens the lane, as hb lane prep does.
       if (sub === 'prep' && preps.length) { const next = preps.shift(); if (next instanceof Error) throw next; if (next?.contained?.length) current = { id: 'lane-1', steps: next.steps ?? [], contained: next.contained }; return next; }
-      if (sub === 'prep') { const base = stepBase?.(); current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(base && { base }), ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
+      if (sub === 'prep') { const base = stepBase?.(); current = { id: 'lane-1', preparedBy: 'pump', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(base && { base }), ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, lane: current.id, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') {
         for (const settle of rechecks.splice(0)) settle();
@@ -89,7 +89,7 @@ function project({ stepBase, priorities = {}, verify = ['DH-1'], lane = null, ro
         if (owed) throw new Error(`${owed.task}: the integrated change differs from the reviewed one and has no recheck`);
       }
       if (sub === 'land' && lands.length) throw lands.shift();
-      if (sub === 'refresh') { if (refresh) throw refresh; return { ok: true, steps: current.steps, lines: ['lane head rebuilt; next: hb lane check'] }; }
+      if (sub === 'refresh') { if (refresh) throw refresh; return { ok: true, lane: current.id, steps: current.steps, lines: ['lane head rebuilt; next: hb lane check'] }; }
       if (sub === 'land') { const ids = [...current.steps, ...(current.contained ?? [])].map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);

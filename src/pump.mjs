@@ -60,7 +60,7 @@ import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
 import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { endLeftCheck } from './left-check.mjs';
-import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, failsAlone, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
+import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, closedLanes, failsAlone, laneIdentity, laneState, MOVED_ORIGIN, openLaneConflicts, timeLimitLine, unsteadyLine } from './lane.mjs';
 import { brokenLines } from './rerun-alone.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
@@ -1902,6 +1902,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let lane, prep, rebuilt, verifying, unfinished;
     const stepsOf = (l) => [...(l?.steps ?? []), ...(l?.contained ?? [])];
     const laneTasks = (l) => stepsOf(l).map((s) => s.task);
+    // A person can extend a lane in place. Its id alone does not identify the merges we tried.
+    const expectedLane = (l) => ({ expectLane: laneIdentity(l) });
     try {
       lane = await io.lane('status');
       ({ verifying, unfinished } = landingTasksNow());
@@ -1923,7 +1925,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       await repairConflicts();
     };
     const drop = async (what, retried = early) => {
-      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop')); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; ${retried ? 'this pump tries again in its next cycles' : 'this pump leaves the lane to you'}`); return false; }
+      try { await (early ? io.lane('drop', [], { beforeYes: true }) : io.lane('drop', [], expectedLane(rebuilt ?? prep ?? lane))); } catch (e) { needOnce(laneTasks(prep ?? lane), `land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; ${retried ? 'this pump tries again in its next cycles' : 'this pump leaves the lane to you'}`); return false; }
       if (!early && laneTasks(prep ?? lane).length) await letGo();
       return true;
     };
@@ -1942,11 +1944,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // dropped, once, and the tasks at VERIFY are prepared again; every other open lane is left as it is. An early one, whose
     // check the pump may have stopped itself, is dropped again each cycle until that works (DH-2999).
     let early = !!lane?.lane && !!lane.beforeYes && !lane.pushed && !lane.partial && !lane.recorded;
-    const over = lane?.lane && ordinaryPumpLane(lane) ? overFor(lane, verifying) : [];
+    const before = lane?.lane && memo.refusedLane?.lane === lane.lane ? memo.refusedLane : null;
+    const extended = before && before.merges !== laneIdentity(lane);
+    const over = lane?.lane && ordinaryPumpLane(lane) && !extended ? overFor(lane, verifying) : [];
     if (over.length) {
+      requests.settle(['land:lane:']);
       if (lane.checks === 'checking') {
         io.gathering?.(null);
-        requests.settle(['land:lane:']);
         const what = overLine(lane, over);
         tell(`land:over:${lane.lane}:${what}`, `${what}; this pump drops it once its check has ended and prepares the other tasks again`);
         return;
@@ -1954,7 +1958,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (!(await dropOver(lane, over))) return;
       lane = null;
     }
-    if (lane?.lane && lane.preparedBy === 'pump' && !lane.pushed && lane.checks === 'interrupted' && memo.stoppedCheck !== lane.lane) {
+    if (!extended && lane?.lane && lane.preparedBy === 'pump' && !lane.pushed && lane.checks === 'interrupted' && memo.stoppedCheck !== lane.lane) {
       const what = `the check of lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) was interrupted before anything was pushed`;
       if ((!early && !once(`land:interrupted:${lane.lane}`)) || !(await drop(what))) return;
       say(`${what}; this pump dropped it and prepares a new lane`);
@@ -1964,8 +1968,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // DH-3193: the landing that was refused to this pump and could not be settled then lands now, without a second check, once
     // its yes was given again. Any other open lane is left alone.
     const yeses = (l, rows) => laneTasks(l).map((id) => rows.find((r) => r.id === id)?.landYes?.at).join(' ');
-    const before = memo.refusedLane?.lane === lane?.lane ? memo.refusedLane : null;
-    const again = !!before && !!lane?.lane && ordinaryPumpLane(lane) && lane.checks === 'passed' && before.yes !== yeses(lane, verifying)
+    const again = !!before && !!lane?.lane && ordinaryPumpLane(lane) && !extended && lane.checks === 'passed' && before.yes !== yeses(lane, verifying)
       && stepsOf(lane).every((s) => verifying.some((r) => r.id === s.task && r.condition !== 'PAUSED' && (!needsYes || r.landYes?.commit === s.reviewedHead)));
     if (lane?.lane && !early && !again) {
       io.gathering?.(null);
@@ -2210,26 +2213,35 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // not be read, or the drop is refused, the next cycle decides from what refusedLane keeps.
     let yes = yeses(prep, verifying);
     const land = async (l) => {
+      const expected = laneIdentity(l);
       for (let first = true; ; first = false) {
-        try { return { landed: await io.lane('land') }; } catch (error) {
+        try { return { landed: await (early ? io.lane('land') : io.lane('land', [], { expectLane: expected })) }; } catch (error) {
           if (!reasons.includes(error.message)) reasons.push(error.message);
           if (early) return { error };
+          // Some or all receipts may already be on the ledger. A task past VERIFY
+          // then says nothing about whether an unpushed landing ought to be dropped.
+          let current;
+          try { current = await io.lane('status', [], { afterRefusal: true }); } catch { /* leave the original refusal open */ }
+          if (!current?.lane || !ordinaryPumpLane(current) || laneIdentity(current) !== expected) {
+            memo.refusedLane = { lane: l.lane, merges: expected, yes, reasons };
+            return { error, leave: true };
+          }
           const rows = rowsNow(), over = rows ? overFor(l, rows) : [];
-          memo.refusedLane = { lane: l.lane, yes: over.length ? null : yes, reasons };
+          memo.refusedLane = { lane: l.lane, merges: expected, yes: over.length ? null : yes, reasons };
           if (over.length) return { over };
           if (!first || !rows || yeses(l, rows) === yes) return { error };
           yes = yeses(l, rows);
         }
       }
     };
-    let { landed, over: ended, error } = await land(prep);
+    let { landed, over: ended, error, leave } = await land(prep);
     if (ended) return dropOver(prep, ended);
     if (error) {
       // A refresh that has just rebuilt nothing would do so again; the next cycle looks afresh.
-      if (!MOVED_ORIGIN.test(error.message) || (early && same)) { refused(); return; }
+      if (leave || !MOVED_ORIGIN.test(error.message) || (early && same)) { refused(); return; }
       if (early) { seen.moved = true; return true; }
       // The integration branch moved after the lane started: once per landing the lane is rebuilt on it, checked and landed.
-      try { rebuilt = await io.lane('refresh'); } catch (r) { needOnce([...ids], `land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${why()}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
+      try { rebuilt = await io.lane('refresh', [], expectedLane(prep)); } catch (r) { needOnce([...ids], `land:refresh:${r.message}`, `hb lane land of ${ids.join(' ')} was refused because the integration branch moved (${why()}), and hb lane refresh was refused: ${quote(r)}; the lane stays for you`); return; }
       say(`the integration branch moved after the lane of ${ids.join(' ')} started; hb lane refresh rebuilt the lane on it and the checks run again`);
       if (!(await stillAgreed(rebuilt)) || !(await checked(rebuilt))) return;
       ({ landed, over: ended, error } = await land(rebuilt));
@@ -2692,10 +2704,10 @@ export function projectIo(project, actor, economy) {
     openConflicts: () => openLaneConflicts(project),
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
     // the pump's cycles go on beside it, and a refusal rejects with its reason.
-    async lane(sub, tasks = [], { beforeYes, signal } = {}) {
+    async lane(sub, tasks = [], { beforeYes, signal, expectLane } = {}) {
       let stopped;
       // Only an early landing's check has a signal; the mark lets a later pump end it. A variable, as an older release refuses an unknown option.
-      const env = signal ? { ...process.env, HB_EARLY_CHECK: '1' } : process.env;
+      const env = signal ? { ...process.env, HB_EARLY_CHECK: '1' } : expectLane ? { ...process.env, HB_PUMP_EXPECT_LANE: expectLane } : process.env;
       const onSpawn = (_, child) => signal?.addEventListener('abort', () => { stopped = endTree(child); }, { once: true });
       const r = await runAsync(process.execPath, [HB, ...laneArgs(sub, tasks, actor, project, { beforeYes })], { cwd: project, onSpawn, env, ...startEnv(env) });
       await stopped; // a stopped check has ended with every process it started

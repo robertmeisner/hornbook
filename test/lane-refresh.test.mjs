@@ -82,3 +82,12 @@ test('a commit touching a lane file refuses the refresh', () => {
   assert.match(message(() => refresh(p.project)), /holds commits of the lane; nothing is refreshed/);
   assert.deepEqual(fs.readFileSync(stateFile(p)), before);
 });
+
+test('refresh preserves the tasks an ordinary pump lane left out', () => {
+  const p = fixture({ file: 'app.mjs' });
+  const prep = lane.lanePrep(p.project, ['DH-1', 'DH-2'], { byPump: true });
+  assert.deepEqual(prep.conflicts.map((c) => c.task), ['DH-2']);
+  moveOrigin(p, 'other.txt');
+  assert.ok(refresh(p.project).ok);
+  assert.deepEqual(laneStatus(p.project).conflicts, prep.conflicts);
+});

@@ -1088,3 +1088,15 @@ test('hb start in a folder with no harness prints the setup route', () => {
   // The import writes people into roles, so the person runs it as themselves.
   assert.match(res.stdout, /the person then imports a Markdown task list one time, as themselves, .*\(an agent shows them the line\): hb task migrate .* --as human:<name>\n/);
 });
+
+test('a take-back names the reviewed commit and reason and keeps that task out of other landing commands', () => {
+  const { project } = twoAtVerify(), as = 'claude:coord';
+  const head = task(project, ['status', 'DH-1', '--json']).reviewedHead;
+  task(project, ['land-yes', `DH-1@${head}`], { as });
+  task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as });
+  const own = task(project, ['next-step', 'DH-1'], { as }), other = task(project, ['next-step', 'DH-2'], { as });
+  assert.match(own, /taken back.*a doubt/);
+  assert.ok(own.includes(`hb task land-yes DH-1@${head} --as ${as}`), own);
+  assert.doesNotMatch(own, /hb lane prep DH-1/);
+  assert.match(other, /^next: hb lane prep DH-2$/m);
+});

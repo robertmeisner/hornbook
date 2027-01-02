@@ -75,6 +75,10 @@ const briefAction = (project) => task(project, ['brief', '--json']).next.find((n
 test('the brief names the diff attestation a reviewed fast-lane task at VERIFY waits for', () => {
   const { project } = fastLaneTask(['docs/change.md']);
   assert.equal(briefAction(project), `attest: inspect the diff and attest it with ${ATTEST}`);
+  const as = 'claude:coord', head = task(project, ['status', 'DH-1', '--json']).reviewedHead;
+  task(project, ['land-yes', `DH-1@${head}`], { as });
+  task(project, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as });
+  assert.match(briefAction(project), /a doubt.*hb task land-yes DH-1@/);
 });
 
 test('the brief shows the usual verify line once the diff is attested', () => {

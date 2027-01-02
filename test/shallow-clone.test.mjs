@@ -63,6 +63,9 @@ test('a landed task in a shallow clone names the fetch, and is at ACCEPTANCE aft
 test('start and brief in a shallow clone propose the fetch, not a lane', () => {
   const { root, remote } = landedPair();
   const dir = shallow(root, remote);
+  const head = task(dir, ['status', 'DH-1', '--json']).reviewedHead;
+  task(dir, ['land-yes', `DH-1@${head}`], { as: COORD });
+  task(dir, ['land-yes', 'DH-1', '--take-back', '--reason', 'a doubt'], { as: COORD });
   const step = (id, as) => task(dir, ['next-step', id], { as });
   const start = task(dir, ['start'], { as: COORD });
   const own = start.slice(start.indexOf('next, for DH-1 at VERIFY:'));
@@ -70,7 +73,7 @@ test('start and brief in a shallow clone propose the fetch, not a lane', () => {
   assert.doesNotMatch(start, /hb lane prep/);
   const text = task(dir, ['brief']);
   assert.match(text, new RegExp(`DH-1 VERIFY .*${FETCH}`));
-  assert.doesNotMatch(text, /DH-1 VERIFY verify: integrate/);
+  assert.doesNotMatch(text, /DH-1 VERIFY verify: integrate|hb task land-yes DH-1/);
   for (const as of [COORD, CLAIMANT, 'human:robert', 'claude:reviewer']) {
     assert.match(step('DH-1', as), new RegExp(FETCH), as);
     assert.doesNotMatch(step('DH-1', as), /hb lane|hb deliver|integrate it/, as);

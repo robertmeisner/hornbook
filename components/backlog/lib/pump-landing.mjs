@@ -31,7 +31,7 @@ export function takenBackStep(id, d) {
 
 export const reachedOrigin = (lane) => !!(lane.pushed || lane.partial || lane.recorded);
 // A lane the pump prepared after each yes. Its landing step reads the yes again only to see whether it was taken back.
-export const ordinaryPumpLane = (lane) => lane.preparedBy === 'pump' && !lane.beforeYes && !reachedOrigin(lane);
+export const ordinaryPumpLane = (lane) => lane.preparedBy === 'pump' && !lane.beforeYes && !lane.hasReceipts && !reachedOrigin(lane);
 
 // What becomes of an ordinary pump lane whose yes was taken back (DH-3170): a running pump settles it alone; the two lane
 // commands are for a person without one. `yes` is the command that gives the yes again; `lane` is named while its check may run.

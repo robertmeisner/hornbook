@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
-import { closedLanes, laneCheck, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
+import { closedLanes, laneCheck, laneIdentity, laneLand, lanePrep, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import * as gather from '../src/pump-gather.mjs';
 import { projectIo, pump, pumpCycle } from '../src/pump.mjs';
 import { report } from '../src/report.mjs';
@@ -1034,17 +1034,28 @@ const ordinary = (options = {}) => {
 };
 
 test('a yes given again cannot authorize merges added to a refused lane', async () => {
-  for (const extend of [true, false]) {
+  for (const change of ['extend', 'replace', 'still withdrawn', 'during retry']) {
     const w = ordinary();
     w.during = () => w.back('DH-1', 30);
     w.refuseDrops = 1;
     await w.cycle(30);
-    w.yes('DH-1', 31);
-    if (extend) {
+    if (change !== 'still withdrawn') w.yes('DH-1', 31);
+    const extend = () => {
       w.rows.push(row('DH-3', agreedAt('DH-3')));
-      w.lane.steps.push({ task: 'DH-3', reviewedHead: head('DH-3'), merge: 'third' });
-    } else w.lane.steps[1].merge = 'another merge';
+      w.lane.steps = [...w.lane.steps, { task: 'DH-3', reviewedHead: head('DH-3'), merge: 'third' }];
+    };
+    if (change === 'replace') w.lane.steps[1].merge = 'another merge';
+    else if (change === 'during retry') {
+      const read = w.io.landingTasks, invoke = w.io.lane;
+      w.io.landingTasks = () => { w.io.landingTasks = read; extend(); return read(); };
+      w.io.lane = (sub, ids, opts) => {
+        if (sub === 'land' && opts?.expectLane && opts.expectLane !== laneIdentity(w.lane)) throw new Error('the lane changed');
+        return invoke(sub, ids, opts);
+      };
+    } else extend();
     await w.cycle(31);
+    await w.cycle(32);
+    assert.equal(w.lane?.steps.length, change === 'replace' ? 2 : 3, text(w));
     assert.deepEqual(w.landed, [], text(w));
     assert.ok(w.requests.some((r) => r.key === 'land:lane:lane-1'), text(w));
   }

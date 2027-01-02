@@ -489,6 +489,8 @@ test('an activation takes the older release folders out of Git and keeps their f
   stage(dir, next.setup.commands);
   const counted = git(dir, 'diff', '--cached', '--no-renames', '--name-only', '-z').split('\0').filter(Boolean);
   assert.ok(text.includes(`Git total: ${counted.length} paths`), text);
+  const again = applyLines(await applyProject(dir, options));
+  assert.ok(again.includes(`Git total: ${counted.length} paths`), again);
   git(dir, 'commit', '-qm', 'only the active release in Git');
   const tracked = git(dir, 'ls-files', '-z', '.hornbook/releases').split('\0').filter(Boolean);
   assert.ok(tracked.length > 0);

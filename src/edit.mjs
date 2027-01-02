@@ -231,7 +231,7 @@ export const NEW_PROJECT_LIMITS = { runUsd: 10, stepUsd: 5, dayUsd: 25 };
 
 export function newProjectLimitsLine(dir) {
   const { runUsd, stepUsd, dayUsd } = NEW_PROJECT_LIMITS;
-  return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply. The step cap covers eligible Claude prompts. Codex uses tokens. Claude subscription estimates count towards money limits only with limits.countEstimates enabled. See hb guide models#spend-limits.`;
+  return `spend limits: $${runUsd} a run, $${stepUsd} a step, $${dayUsd} a day; to raise them, edit limits in ${manifestName(dir)}, then run hb build --bump patch and hb apply. Money limits count charges with known prices. The step cap covers eligible Claude prompts. Codex reports tokens only (set limits.runTokens and limits.dayTokens). Claude subscription estimates count only with limits.countEstimates enabled. See hb guide models#spend-limits.`;
 }
 
 // DH-2912: a new project with Git LFS files starts with none of them in its runs, and says so in one line.

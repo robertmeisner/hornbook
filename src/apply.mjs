@@ -73,7 +73,7 @@ function stagingCommands(project, paths, ignored, release, older = [], version =
 // What a fresh worktree needs from this checkout (src/setup-files.mjs), with the commands that stage it.
 // `platform` and `version` choose the printed quoting and the Git 2.26 split; they default to this machine's.
 export function applySetup(project, { platform = process.platform, version = gitVersion() } = {}) {
-  const { owned, paths, addable, removals, ignored, release, releaseCount, olderReleases } = setupFiles(project);
+  const { owned, paths, addable, removals, ignored, release, releaseCount, retired: stagedRemovals, olderReleases } = setupFiles(project);
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   // Owned files Git does not track yet, the project's ignored ones too: `git add -u` leaves them out of a commit.
   const indexed = new Set(git(project, 'ls-files', '-z').stdout.split('\0'));
@@ -91,7 +91,7 @@ export function applySetup(project, { platform = process.platform, version = git
   };
   // The text counts paths, including generated files. Keep the public setup JSON unchanged.
   const retired = olderReleases.length ? [...indexed].filter((file) => olderReleases.some((dir) => file.startsWith(`${dir}/`))).length : 0;
-  Object.defineProperty(setup, 'gitTotal', { value: paths.length + releaseCount + retired });
+  Object.defineProperty(setup, 'gitTotal', { value: paths.length + releaseCount + retired + stagedRemovals });
   return setup;
 }
 

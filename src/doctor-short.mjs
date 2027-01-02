@@ -65,7 +65,7 @@ function verdict(r) {
 
 export function shortDoctorLines(r) {
   const mine = (r.nextSteps ?? []).filter((i) => i.actor === 'person');
-  const claudeSetup = (i) => ['claude-trust', 'claude-rtk-hook', 'claude-rtk-version'].includes(i.id);
+  const claudeSetup = (i) => ['claude-trust', 'claude-rtk-hook', 'claude-rtk-version'].includes(i.id) || i.id?.startsWith('claude-trust-');
   const extra = mine.filter(claudeSetup);
   return [
     verdict(r),

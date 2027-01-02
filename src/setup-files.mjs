@@ -87,10 +87,12 @@ export function setupFiles(project, changed = changedPaths(project)) {
   }
   const payload = id && stateRel(project, `releases/${id}`);
   const releaseCount = payload && exists(path.join(project, payload)) ? payloadChanges(project, payload, changed) : 0;
+  // git rm --cached has already taken these older files out of ls-files. They still count until commit.
+  const retired = [...changed].filter(([file, status]) => status === 'D ' && file.startsWith(`${stateRel(project, 'releases')}/`) && !file.startsWith(`${payload}/`)).length;
   const release = releaseCount ? payload : null;
   const sorted = [...paths].sort();
   // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
   // path needs -f, so the plain command never names it.
   const addable = sorted.filter((rel) => !ignored.has(rel) && !(removals.has(rel) && changed.get(rel) === 'D '));
-  return { owned, paths: sorted, addable, removals: [...removals].sort(), ignored: [...ignored].sort(), release, releaseCount, olderReleases: olderReleases(project, id) };
+  return { owned, paths: sorted, addable, removals: [...removals].sort(), ignored: [...ignored].sort(), release, releaseCount, retired, olderReleases: olderReleases(project, id) };
 }

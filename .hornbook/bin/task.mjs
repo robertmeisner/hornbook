@@ -999,7 +999,9 @@ function defaultBuilder() {
 // has none. On such a release a receipt can neither record nor claim check evidence.
 export function checksNoneDeclaration() {
   if (!call) return null; // briefOf called in-process has no project to read
-  const { id, release, declaration } = checksNoneSources();
+  return declarationOf(checksNoneSources());
+}
+function declarationOf({ id, release, declaration }) {
   if (!id) return null;
   try {
     if (JSON.parse(release).checks !== 'none') return null;
@@ -1015,8 +1017,15 @@ function checksNoneSources() {
 }
 // Why no check evidence can be recorded here, or null: the release declares `checks: none`, or nobody can tell whether it does.
 export function checkEvidenceRefusal() {
-  const declared = checksNoneDeclaration(), { id, dir } = workingRelease();
+  const sources = checksNoneSources(), { id, dir } = workingRelease();
+  const declared = declarationOf(sources);
   if (declared) return checksNoneRefusal(declared);
+  if (dir) {
+    const update = 'no check evidence can be recorded or claimed; update this checkout from the integration branch';
+    try {
+      if (JSON.parse(sources.release).checks === 'none') return `release ${id} declares checks: none but checks-declaration.json is missing or invalid; ${update}`;
+    } catch { return `release ${id} has an unreadable release.json; ${update}`; }
+  }
   return id && !dir ? `${releaseNowhere(id)}, so hb cannot tell whether the project has checks and records no check evidence; run hb doctor in the main checkout, or update this checkout` : null;
 }
 const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed; ${NO_CHECK}`;

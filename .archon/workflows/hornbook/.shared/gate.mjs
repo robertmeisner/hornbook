@@ -1484,7 +1484,7 @@ function pinnedClaim(root) {
     for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
       try { const row = JSON.parse(line); if (row.run === run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
     }
-    if (!(pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0)) return null;
+    if (!(pinned === base && git('--no-replace-objects', 'cat-file', '-t', base).stdout.trim() === 'commit' && git('--no-replace-objects', 'merge-base', '--is-ancestor', base, 'HEAD').status === 0)) return null;
     return base;
   } catch { return null; }
 }
@@ -1519,19 +1519,24 @@ function integrationBase(base) {
 // The id of the release this run started on, null outside a built release.
 const runRelease = () => (fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null);
 
+const releaseName = (id) => typeof id === 'string' && /^[\w+-][\w.+-]*$/.test(id);
+
 // Whether the run's release declares that no internal check runs: { declaration }, null in it when it declares none, or null
 // when no trusted copy is left to tell. A run step can write the worktree copy, so that is never the authority: the main
 // checkout's copy is, and once an update took a file out there, the commit the run was claimed on, where the launch record
 // names the same one (DH-3189). `root` is the run's artifacts folder.
 function checksRecord(root) {
-  const release = runRelease(), project = release && projectCheckout();
+  const release = runRelease();
+  // As in readRelease, a run's value can only name a direct child of releases.
+  if (!releaseName(release)) return null;
+  const project = projectCheckout();
   if (!project) return null;
   const read = (name) => {
     const file = path.join(statePath(project, 'releases', release), name);
     if (fs.existsSync(file)) return readJson(file);
     const claim = pinnedClaim(root);
     if (!claim) throw new Error(`no trusted copy of ${name}`);
-    return JSON.parse(showState((spec) => git('show', spec), claim, `releases/${release}/${name}`).stdout);
+    return JSON.parse(showState((spec) => git('--no-replace-objects', 'show', spec), claim, `releases/${release}/${name}`).stdout);
   };
   try {
     return { declaration: read('release.json').checks === 'none' ? read('archon/hornbook/.shared/checks-declaration.json') : null };
@@ -1545,9 +1550,19 @@ function declaredNone(root) {
 }
 
 // What a gate says that has no check to run: `text`, or that nobody can tell whether the project wants none.
-const noCheckSet = (root, text) => (runRelease() && !checksRecord(root)
-  ? `release ${runRelease()}, which this run started on, is not whole in the main checkout nor in the commit the run was claimed on, so the gate cannot tell whether the project declares no checks; run hb doctor in the main checkout, then continue the run`
-  : text);
+function noCheckSet(root, text) {
+  const release = runRelease();
+  if (!release || checksRecord(root)) return text;
+  const project = projectCheckout();
+  let step = 'run hb doctor';
+  try {
+    if (readJson(statePath(project, 'active.json')).release !== release && releaseName(release)) {
+      const partial = fs.lstatSync(statePath(project, 'releases', release), { throwIfNoEntry: false });
+      step = `${partial ? 'move the incomplete release folder aside, then ' : ''}run hb run --check ${runIdOf(root)}`;
+    }
+  } catch { /* doctor can tell what is wrong with the active record */ }
+  return `release ${release}, which this run started on, is not whole in the main checkout nor in the commit the run was claimed on, so the gate cannot tell whether the project declares no checks; ${step} in the main checkout, then continue the run`;
+}
 
 // A check gate on a declared `checks: none` release records itself not applicable and runs nothing: no check command, no
 // check setup, no heavy-check slot and no pass. Returns the record when that is the case, null otherwise.

@@ -794,6 +794,47 @@ function openDirectory(context) {
   }
 }
 
+// Named commands need both places at once. Keep the two orphan watches across polls. Never join
+// the machine queue while a pool is full, or keep a pool slot while a check holding the machine needs it.
+export function poolAttempt({ project, env, dir, limit, inherited }) {
+  const options = { project, env, run: `slot-${process.pid}`, kind: 'test-command' };
+  const shared = settingsOf(options), pool = { ...shared, pending: new Map(), reports: new Map() };
+  const me = myIdentity(options);
+  const machine = inherited ? 0 : topSlot(shared.settings.limit, false);
+  const groups = [{ context: pool, dir, top: limit }];
+  if (machine) groups.push({ context: shared, dir: lockDirectory(env), top: machine });
+  return () => {
+    me.at = new Date().toISOString();
+    const held = [];
+    let admitted = false;
+    try {
+      for (const { context, dir, top } of groups) {
+        let mine;
+        try {
+          mine = arrive(dir, me, top, null);
+          const { got } = admit(dir, mine, me, top, null, context);
+          if (!got) {
+            const holders = [];
+            for (let n = 1; n <= top; n++) {
+              const state = stateOf(path.join(dir, slotName(n)), n, env);
+              if (state.state === 'unverifiable') return { busy: 'uncertain', holders: [] };
+              if (state.meta) holders.push({ pid: state.meta.pid, at: state.meta.at });
+            }
+            return { busy: context === pool ? 'pool' : 'machine', holders };
+          }
+          held.push(got);
+        } finally { finishWait(mine, context); }
+      }
+      const places = held.map((got) => holderFor({ ...got, meta: me, env, log: shared.log, stopWaitMs: shared.stopWaitMs }));
+      admitted = true;
+      return { places, machine: machine ? shared.settings.limit : 0 };
+    } finally {
+      // No program has started and this process is still the live holder of every provisional lock.
+      if (!admitted) for (const got of held) remove(got.file);
+    }
+  };
+}
+
 export async function acquireHeavyCheck(options = {}) {
   const context = settingsOf(options);
   const { env, log, settings, waitLimitMs, stopWaitMs, pollMs } = context;

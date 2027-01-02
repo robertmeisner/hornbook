@@ -12,6 +12,7 @@ import { MANIFEST_NAMES, baseManifestPath, lockPath, manifestName, manifestPath 
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
 import { builderRoot } from './identity.mjs';
 import { toolBinPath } from './tools.mjs';
+import { slotsProblem } from './slot-pools.mjs';
 import { agentPoolProblem } from './agent-pool.mjs';
 import { validateHostCheckOmitEnv } from './host-check-env.mjs';
 
@@ -590,6 +591,8 @@ export function validate(m, MANIFEST = 'the manifest') {
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');
   // DH-1670: this project's heavy-check slot limit; HB_HEAVY_CHECKS=0 stays the only way to turn the limit off.
   if (m.heavyChecks !== undefined && !(Number.isInteger(m.heavyChecks) && m.heavyChecks > 0)) fail('heavyChecks must be a positive integer');
+  const slots = slotsProblem(m.slots);
+  if (slots) fail(slots);
   // DH-2142: the agent pool's places and role caps.
   const pool = agentPoolProblem(m.agentPool);
   if (pool) fail(pool);

@@ -519,6 +519,27 @@ const subscriptionDoctor = (name) => ({ ...doctorOf(name), profiles: { status: '
   { id: 'claude-subscription', default: false, routes: [{ provider: 'claude', mode: 'config-dir', reference: '/home/x/.claude-work', state: 'ready', detail: 'signed in', reset: null }] },
 ] } });
 
+test('a signed-in account without an identity needs a profile check, not another login', async (t) => {
+  const shop = project('shop', { release: RELEASES.shop });
+  writeJson(statePath(shop, 'releases', RELEASES.shop.id, 'provider-profiles.json'), PROVIDER_PROFILES);
+  fs.writeFileSync(statePath(shop, 'runs.jsonl'), JSON.stringify({ run: 'r1', workflow: 'hornbook-task', profile: { id: 'claude-subscription' } }) + '\n');
+  const doctor = async (p) => {
+    const report = subscriptionDoctor(p.name);
+    Object.assign(report.profiles.profiles[1].routes[0], { state: 'unavailable', detail: 'signed in, but hb cannot confirm the account' });
+    return report;
+  };
+  await withPage(t, [shop], async ({ at }) => {
+    const body = main((await settled(at('/p/shop/setup'))).body);
+    const row = text(rowOf(partOf(body, 'profiles'), '/home/x/.claude-work'));
+    assert.match(row, /cannot confirm the account/);
+    assert.doesNotMatch(row, /signed out/);
+    const repairs = topOf(body).entries.join(' ');
+    assert.match(repairs, /cannot confirm.*preflight/);
+    assert.doesNotMatch(repairs, /signed out|claude auth login/);
+    assert.match(text(rowOf(partOf(body, 'work'), '<strong>Building</strong>')), /problem/);
+  }, { doctor });
+});
+
 test('problems case: the list at the top names the default that cannot run with its key, says runs use claude-subscription and shows each job on it', async (t) => {
   const shop = project('shop', { release: RELEASES.shop });
   writeJson(statePath(shop, 'releases', RELEASES.shop.id, 'provider-profiles.json'), PROVIDER_PROFILES);

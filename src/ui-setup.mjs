@@ -37,6 +37,7 @@ import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-componen
 import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
 import { RENEW_SPACE, worktreeSpace } from './ui-work-facts.mjs';
+import { accountProblem } from './profile-status.mjs';
 import { howWorkRuns, needOf, pickOf, readiness, routeNeed } from './ui-setup-jobs.mjs';
 import { faultsOf, repairsOf, verdictOf } from './ui-setup-repairs.mjs';
 import { skillDescription } from './skill-condition.mjs';
@@ -531,7 +532,7 @@ const READY_TEXT = {
 function routeCells(r, env, quiet) {
   const notes = [];
   const kind = r.mode === 'api-key' || r.mode === 'keyless' ? r.mode : 'cli';
-  const ready = READY_TEXT[kind][readiness(r, env)];
+  const ready = accountProblem(r) ? 'unavailable' : READY_TEXT[kind][readiness(r, env)];
   const type = { 'api-key': 'API key', keyless: 'Keyless', cli: 'CLI sign-in' }[kind];
   if (kind === 'api-key' && r.provider === 'pi') notes.push('Pi runtime not probed');
   // DH-1930: the hover on a key's label says where hb ui looked and what it means for runs.

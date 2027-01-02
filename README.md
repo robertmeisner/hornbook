@@ -1,89 +1,105 @@
-<img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="88" align="right">
-
 # Your agent says it's done. Get a second opinion.
 
-“Done” only tells you that the agent has stopped.
+<img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="56" align="right">
 
-With **Hornbook**, one agent builds what you asked for. Another one, which did not build it, looks for faults. Then your project's own checks run. What passes goes into your project. Then you accept it, or send it back for repair.
+With **Hornbook**, one agent builds your change in Git. Another one, which did not build it, looks for mistakes. Hornbook runs your checks and blocks the merge if they fail.
 
-Hornbook is a free, open-source tool for Claude Code and Codex. It works on code and on writing, in any project you keep in Git.
+**Claude Code** · **Codex** · [MIT](LICENSE) · [★ Star Hornbook](https://github.com/robertmeisner/hornbook)
 
-▶ **[Watch how Hornbook works](https://youtu.be/FYKSKWNPIpE)** (5 minutes) or **[start with one message](#quickstart)**
+▶ **[Watch the demo](https://youtu.be/FYKSKWNPIpE)** (5 minutes) or **[try it now](#quickstart)**
 
-## How hard can a download button be?
+## One button. Two mistakes. The first was ours.
 
-Our demo project makes postcards. We asked for this:
+One rule in our editor says **never crop a postcard**. A reviewer spotted a problem with our request before anyone wrote code. Can you see it?
 
 > “Add a Download button to the editor. It saves the card as a square picture for chats, 1080 by 1080 pixels, filled edge to edge.”
 
-Two mistakes were made. One was the agent's. The other was ours. [From the record](docs/site/sources.md#one-task-line-by-line), shortened:
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-postcard.png">
+  <img src="docs/assets/readme-postcard.gif" alt="A square crop cuts off the lighthouse. Extending the sky instead keeps the whole postcard in the square.">
+</picture>
 
-| After | What happened |
+**The second mistake was the builder’s.** The download worked. On a laptop, it looked like nothing had happened.
+
+| Elapsed | [From the demo project’s task history](docs/site/sources.md#one-task-line-by-line) |
 |:--|:--|
-| 0 min | An agent writes our wish down as a task. |
-| 8 min | **Our mistake.** Before anything is built, another agent objects: a card is not square. Filling the square would cut it, and a rule of the project forbids that. |
-| 16 min | The builder starts, now with the rule. The whole card fits in the square, and the sky of its picture fills the rest. |
-| 32 min | **The agent's mistake.** A reviewer that did not build it stops the change: in a small laptop window, a click on Download seems to do nothing, because the message is off the screen. |
-| 1 h 51 min | Repaired, reviewed again, tests passed. The button goes into the project. |
-| Then | **Your turn.** Accept it, or send it back. |
+| 0 min | The coordinator turns our message into a task. |
+| 8 min | **Task review.** Filling the square would crop the postcard. A project rule forbids that. |
+| 16 min | The builder keeps the whole card and extends the sky to fill the square. |
+| 32 min | **Code review.** The confirmation is below the visible edge of a laptop window. The reviewer blocks the merge. |
+| 1 h 51 min | The fix passes review. `npm test` passes on the merged result. The change lands on `main`. |
+| Then | **Your turn.** Accept the result or send it back for repair. |
 
-Almost two hours for a button, 76 minutes of them for the repair and its review: second opinions take their time. With one agent alone, finding both mistakes would have been your job.
+The repair and second review took 76 minutes. We’d skip that for a typo. We use Hornbook when a mistake could pass the tests and still trip up a user.
 
 ## How a task gets done
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/readme-how-it-works-narrow.svg">
-  <img src="docs/assets/readme-how-it-works.svg" alt="How a task gets done in four steps: an idea becomes a small task that another agent checks, an AI agent builds it on its own branch, an independent reviewer and your own checks test it, and once it is in, a person accepts the result or sends it back">
+  <img src="docs/assets/readme-how-it-works.svg" alt="An agent checks the task, another builds on a branch, a reviewer and your checks test the result, and you decide after the merge.">
 </picture>
 
-Texts work the same way. Say your website is in Git and a client changes its name. [Write the rule down once](docs/guide/customising.md#making-it-yours): “Never use the old name.” The agent that writes gets it, and so does the one that checks.
-
-## Can't I just ask another agent to check?
-
-You can, even automatically, with a review command or a bot. Hornbook adds:
-
-- **Your request is checked too,** before anybody builds the wrong thing.
-- **It never forgets the review.** Hornbook merges nothing that is unreviewed or fails your checks.
-- **The reasons stay.** Tasks, reviews and decisions are kept in your Git. The next agent finds them there, and so does the colleague who asks why.
+- **Before the build**, a reviewer checks the request against [your project rules](docs/guide/customising.md#making-it-yours). This works for writing too. Change a client’s name once in the rules and both writer and reviewer get the memo.
+- **Before the merge**, Hornbook requires an independent review and passing checks. A blocking finding stops the change.
+- **After the chat closes**, the task, review and decisions stay in Git. The next agent can find out why a square postcard needs more sky.
 
 ## What you do
 
-Say what you want, in the chat you already use. Answer a few questions. At the end, accept the result or send it back.
-
-The agent in your chat, the coordinator, writes the tasks, approves them ([or you do](docs/guide/tasks.md#everyday-use)) and directs the others. Close the chat if you like: a build that has started carries on while the computer is on.
+Describe the change in your usual coding chat. The agent there coordinates the work and [you choose who approves tasks](docs/guide/tasks.md#everyday-use). Once a build starts, you can close the chat and leave your computer running.
 
 <picture>
   <source media="(max-width: 700px)" srcset="site/img/live-small-dark.webp">
-  <img src="site/img/live-dark.webp" alt="The Live page of the Hornbook app. Its headline says that 3 agents are at work and 1 thing waits for a person. Below it stand the finished task that waits for an answer and, under the heading From idea to done, the number of tasks at each place; on a wide window also a card for each agent at work, one of them on the download button">
+  <img src="site/img/live-dark.webp" alt="The Live dashboard shows three agents working, one task waiting for a person and the progress of the other tasks.">
 </picture>
 
-*Hornbook's own page on your computer, filled with example tasks. “1 thing waits for a person”: that is you.*
+*The local dashboard (`hb ui`) with example tasks. Three agents are working. One decision needs you.*
+
+### What happens when a change lands?
+
+In [one of six optional 3D worlds](docs/guide/ui-fun-mode.md#watch-it-as-a-3d-world), a whale carries the change. Each light is a test file. When the change lands, the whale jumps.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-reef.png">
+    <img src="docs/assets/readme-reef.gif" alt="A whale lit by test progress breaches the surface and splashes back into the glowing reef in Hornbook’s 3D view.">
+  </picture>
+</p>
 
 ## The small print, in large print
 
-- **It costs more than one agent alone.** Hornbook is free, the AI work is not: [about 13 dollars](docs/site/sources.md#what-a-task-costs) for a task of ours that is refined first, at list prices. On a subscription, it uses up your allowance first. [A shorter route](docs/guide/overview.md#fast-lane-for-small-changes) for small changes costs about 3, once you switch it on, but there nobody checks your request. For a typo, ask your agent alone: not every comma needs a second opinion.
-- **The spending limit may not cover you.** It starts at 10 dollars a run and 25 a day, but by default it does not count work on a subscription, and it never counts work on Codex. [Set a limit in tokens](docs/guide/models.md#spend-limits) for those: the first task alone can use millions.
-- **The agents can do what you can do on this computer.** They run commands without asking you. They work in a copy of the project, but it is no sandbox: your other files are within their reach.
-- **Finished work goes in before your yes.** What you send back stays in until it is repaired. If your website or app is published from the main branch, [choose another](docs/guide/overview.md#where-work-goes-branches-and-releases) first.
-- **It misses things.** The reviewer is an agent too, often the same model, with the same blind spots.
-- **It adds several hundred files,** nearly all in four folders of its own, and leaves yours alone. Its rules reach every Claude Code chat in the project, so tell your colleagues first. [Taking it out](docs/guide/uninstall.md#removing-it) keeps old releases and records until you remove those as well.
+We build Hornbook with Hornbook. We had [2,463 finished tasks](docs/site/sources.md#how-the-2463-finished-tasks-were-counted) by 29 December 2026. Here’s a [December 2026 sample](docs/site/sources.md#what-a-task-costs) at AI list prices.
 
-We build Hornbook with Hornbook: [2,463 finished tasks](docs/site/sources.md#how-the-2463-finished-tasks-were-counted) by 29 December 2026. That proves we use it, not that it suits you. Try one small task, where a mistake costs little.
+| Route | Tasks sampled | Median per task |
+|:--|--:|--:|
+| Review the request, then build and review the change | 149 | $12.73 |
+| [Optional fast lane](docs/guide/overview.md#fast-lane-for-small-changes) for small changes, skipping request review | 287 | $3.08 |
+
+Hornbook is free and open source. The extra AI work uses your subscription allowance or costs money. The fast lane also handles smaller tasks, so the gap includes more than the cost of review.
+
+- **Budget.** The limits start at 10 dollars per run and 25 per day. They skip subscription work by default and never count Codex. [Set token limits](docs/guide/models.md#spend-limits). Even one task can use millions of tokens.
+- **Access.** Agents run commands without asking. Their working copy is no sandbox. They can reach other files on your computer.
+- **Deployment.** Changes merge **before you accept**. Work you send back stays in the project until repaired. If `main` deploys automatically, [choose another branch](docs/guide/overview.md#where-work-goes-branches-and-releases) first.
+- **Blind spots.** The reviewer is often the same model as the builder. Both can miss the same bug.
+- **Your team.** Setup adds several hundred files, mostly in four folders. Its rules reach every Claude Code chat in the project. Tell teammates first. [Uninstalling](docs/guide/uninstall.md#removing-it) leaves past releases and records until you remove them.
 
 ## Quickstart
 
-You need Windows, Linux or a Mac with Apple silicon, and a project in Git with one check, such as your tests. For texts, a link check is enough. Your agent looks after the rest.
+Start with a low-risk project on Windows, Linux or an Apple silicon Mac. You need a Git repository and one check that can fail, such as a test suite or a link checker.
 
 > [!IMPORTANT]
-> **Your unfinished work first.** Put uncommitted changes away before you start, for example with `git stash`. If you allow it, the agent pushes the branch Hornbook merges into, with every commit on it that you have not pushed. Check that Git ignores files with passwords. Not sure how? Ask your agent before you paste.
+> **Save your work first.** Commit or stash local edits. Check that Git ignores secrets and that no commit contains them. If you approve a push, it sends **every outgoing commit** on the integration branch. Tasks and decisions go to your Git remote. [Use a private remote](docs/guide/getting-started.md#a-private-workflow-remote) if needed.
 
-Open Claude Code or Codex in your project's folder and paste:
+Open Claude Code or Codex in your local project folder. Copy this message into the chat.
 
 ```text
 Set up Hornbook in this project from https://github.com/robertmeisner/hornbook. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before the first AI run and before anything costs money.
 ```
 
-The agent asks you three questions, tells you its plan and installs nothing before you say yes. In [our trial](docs/site/sources.md#what-it-needs), the installation took nine minutes.
+The agent asks three questions and waits for your approval before installing. Setup took [nine minutes in our trial](docs/site/sources.md#what-it-needs).
+
+**Pick a first task you can check yourself.** In the postcard editor, we'd ask for this.
+
+> When I click Download, show me that the download started without making me scroll. Try it in a laptop window 695 pixels tall.
 
 <details>
 <summary><b>What the agent does next, and what changes in your project</b></summary>
@@ -164,13 +180,9 @@ After that, see [which workflow for which job](docs/guide/runs.md#which-workflow
 
 ## Read on
 
-[![ci](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml/badge.svg)](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/robertmeisner/hornbook)](https://github.com/robertmeisner/hornbook/releases/latest)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[The guide](docs/guide.md) · [Every feature](docs/guide/features.md) · [Supported platforms and limits](docs/capabilities.md) · [Report a bug or an idea](https://github.com/robertmeisner/hornbook/issues) · [Security](SECURITY.md)
 
-[The guide](docs/guide.md) · [Every feature](docs/guide/features.md) · [What works and what does not](docs/capabilities.md) · [Report a bug or an idea](https://github.com/robertmeisner/hornbook/issues) · [Security](SECURITY.md)
-
-If it catches a mistake of yours, a star helps others find Hornbook.
+[Latest release](https://github.com/robertmeisner/hornbook/releases/latest) · [MIT license](LICENSE) · [Test runs](https://github.com/robertmeisner/hornbook/actions/workflows/ci.yml)
 
 > [!NOTE]
 > **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act.

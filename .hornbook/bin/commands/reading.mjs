@@ -16,7 +16,7 @@ import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, admissionSetting, countedReceipts, effectiveRoles, ended, failedMergeText, historyFetchText, keepQuotesSetting, liveBranch, makeActor, matchesResponsibility, noOwner, projectOwner, pumpConfirmSetting, quotesForm, repairDue, repairNext, roleDefaults, taskDecisions, continuingVersions, withOwner, dependencyWaits } from '../lib/state.mjs';
-import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
+import { APART, CHANNEL_SUMMARY, COMBINE, DEFAULT, LANE_QUESTION, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, stepText, ownerLines, resumePerson, resumersText, startHoldLine, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceCheck, acceptanceWait } from '../task.mjs';
@@ -570,6 +570,24 @@ function unsettledText(s) {
 // Before any command, since some forms below ask for words (DH-2871).
 const SUMMARISE = "this project keeps no quotations: write a person's decision down as a summary in your own words, with who decided, when and where, in free text such as --channel or a note and wherever hb takes a summary";
 
+// Only the interactive hb front end requests this view. The ledger, JSON and agent instructions stay the same.
+function personText(s) {
+  const lines = [`hb start: ${s.project.name}, release ${s.project.release}`];
+  if (s.unsettled) lines.push(...unsettledText(s));
+  else lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
+  if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
+  else if (s.noneNamed) lines.push('next: agree with your agent who will coordinate the project. See hb guide getting-started.');
+  else if (!s.openTasks && (s.roles.coordinator || s.roles.defaults.includes('coordinator'))) lines.push(...firstTask(s.actor, s.admission));
+  else if (!s.unsettled) lines.push('next: review the project with hb report or open hb ui.');
+  if (s.also.length) lines.push(`also yours: ${s.also.map((a) => `${a.task} ${a.stage}`).join(', ')}`);
+  if (!s.ownerNamed && !s.noneNamed) lines.push('The project still needs an owner. Agree on one with the coordinator.');
+  if (s.project.goal) lines.push(`goal: ${s.project.goal}`);
+  if (s.project.goals.length) lines.push(`goals: ${s.project.goals.join('; ')}`);
+  if (!s.keepsQuotes) lines.push(SUMMARISE);
+  if (s.missingSkills.length) lines.push(`Missing skills: ${s.missingSkills.join(', ')}. Ask the coordinator about hb upgrade --bump patch.`);
+  return lines.join('\n');
+}
+
 function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
@@ -643,7 +661,7 @@ export default {
   start(opts) {
     const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
     const data = startOf(load(opts), actor, endedStore(cache(), { readOnly: !!opts.readOnly }));
-    print(opts, data, () => startText(data));
+    print(opts, data, () => data.actor?.startsWith('human:') && call.env.HB_START_PERSON === data.actor ? personText(data) : startText(data));
   },
 
   // Read only: the next step of each named task for the actor who asks, worded as every write prints it.
@@ -651,8 +669,9 @@ export default {
     if (!opts._.length) throw new Error('usage: next-step <id>... [--as <host>:<name>]');
     const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
     const model = load(opts);
-    const steps = opts._.map((id) => ({ id, ...nextStep(stepView(model, id, actor)) }));
-    print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s) => s.lines.map((l) => `next: ${l}`)).join('\n'));
+    const views = opts._.map((id) => stepView(model, id, actor));
+    const steps = views.map((view) => ({ id: view.id, ...nextStep(view) }));
+    print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s, i) => stepText(views[i], s.lines)).join('\n'));
   },
 
   list(opts) {
@@ -719,7 +738,10 @@ export default {
 
   // Read only: the ledger's half of `hb report`, from the last fetched ledger in one load. It writes nothing.
   report(opts) {
-    const model = loadLocal(opts);
+    // The front end can reuse brief's validated view. Never save a cache or fetch for a report.
+    const summary = call.env.HB_REPORT_VIEW === '1' && call.env.HB_TASK_CACHE === 'read';
+    const model = summary ? endedStore(cache({ readOnly: true }), { readOnly: true }).view(load({ ...opts, noFetch: true, readOnly: true })) : loadLocal(opts);
+    const refining = [];
     const now = opts.now ?? new Date().toISOString();
     const since = opts.since ?? new Date(Date.parse(now) - 86400000).toISOString();
     const sinceMs = Date.parse(since);
@@ -745,6 +767,7 @@ export default {
       for (const q of openQuestions(t).filter((x) => x.material)) item('Decision', `${material(q.text)} — ${settleLine(t.id)}`, roles.owner.holder);
       if (d.stage === 'REFINING') {
         const ready = d.gates.find((g) => g.into === 'READY');
+        if (summary) refining.push({ id: t.id, coordinator: roles.coordinator.holder });
         if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') item('PO approval', t.meta.title, roles.po.holder);
       }
       // DH-2984: nobody can do anything before a timed check after the landing is due, so its task asks nobody until then.
@@ -802,6 +825,7 @@ export default {
     }
     if (tests) delete tests.order;
     const data = { ledger: model.commit, now, since, needsYou, waiting, finished, done, claims, next, tests };
+    if (summary) data.refining = refining;
     const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
     const check = (i) => (i.check || i.until ? ` (${checkText(i.check ?? i)})` : '');
     const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}${check(i)}`);

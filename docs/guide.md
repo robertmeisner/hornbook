@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.908.
+Applies to builder 0.12.909.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title, the [how-it-works picture](assets/readme-how-it-works.svg) under "How a task gets done" and the [Live page of hb ui](../site/img/live-dark.webp) under "What you do". Each of the last two is a `<picture>` element that shows a narrow version on a window up to 700 px wide, so its text reads on a phone without zoom, such as the narrow [how-it-works](assets/readme-how-it-works-narrow.svg) drawing. The pictures of hb ui are the website's, taken from the real app over a made-up project by `node scripts/product-pictures.mjs`; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all four diagrams, the three wide ones and the narrow one; the [hero](assets/hero.png), the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository. A project holds this index with commands in their place: `hb guide <page>` prints a page of the guide, from the hb you call.
 
@@ -83,7 +83,7 @@ The guide is this index and the topic pages. `hb guide <page>` prints a page, `h
   - [Checks judged outside the harness](guide/checks.md#checks-judged-outside-the-harness)
   - [Searches the read guard refuses](guide/checks.md#searches-the-read-guard-refuses)
     - [The same refusal without the plugin](guide/checks.md#the-same-refusal-without-the-plugin)
-- [`guide/tasks.md`](guide/tasks.md): This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
+- [`guide/tasks.md`](guide/tasks.md): A task in refinement can be waiting on its coordinator even when nothing is READY. Check `hb report` for the first such task and `hb task status <id>` for details. The flow estimate covers READY through VERIFY. A recent blocked run is history, separate from a decision waiting on a person.
   - [Everyday use](guide/tasks.md#everyday-use)
     - [Private workflow remote](guide/tasks.md#private-workflow-remote)
     - [Where a new task will land](guide/tasks.md#where-a-new-task-will-land)

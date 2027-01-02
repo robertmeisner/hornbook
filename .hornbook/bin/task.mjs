@@ -15,7 +15,7 @@ import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.
 import { byOrdinal, expectedChildren, groomFailed, journalRuns, leaseOf, parallelSettings, pausedRuns, proposeSet, refinementLeft, refuse, runningGrooms, runningTasks } from './lib/groom.mjs';
 import { admissionSetting, asker, buildModel, confirmationDue, countedReceipts, delegated, dependencyWaits, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, failedMergeText, guardInput, landed, liveBranch, makeActor, noOwner, ownerOf, quotesForm, quotesProblem, repairNext, snapshotFile, stageGuard, storedType, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { takenBackStep } from './lib/pump-landing.mjs';
-import { CHANNEL_SUMMARY, nextStep } from './lib/next-step.mjs';
+import { CHANNEL_SUMMARY, nextStep, stepText } from './lib/next-step.mjs';
 import { afterLandingWait, openCheck } from './lib/after-landing-wait.mjs';
 import { NO_CHECK } from './lib/no-checks.mjs';
 import { nearest, noteCommand, rightId } from './lib/nearest.mjs';
@@ -923,9 +923,12 @@ export function printNext(opts, ids, actor, model, how) {
   let lines;
   try {
     const m = model ?? load({ ...opts, noFetch: true });
-    lines = ids.flatMap((id) => nextStep(stepView(m, id, actor), how).lines);
-  } catch { lines = ids.map((id) => `hb task status ${id} names what ${id} needs`); }
-  for (const line of lines) out('stdout', `next: ${line}\n`);
+    lines = ids.flatMap((id) => {
+      const view = stepView(m, id, actor);
+      return stepText(view, nextStep(view, how).lines);
+    });
+  } catch { lines = ids.map((id) => `next: hb task status ${id} names what ${id} needs`); }
+  for (const line of lines) out('stdout', `${line}\n`);
 }
 
 // The owner field on every task-file write by an actor that is not a person (new, save, split children, migrate): the

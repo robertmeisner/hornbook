@@ -169,6 +169,13 @@ const adjudicate = (id, subject, as) => [`hb run hornbook-adjudicate --task ${id
 const closeLines = (id, as) => ['or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
   `hb task close ${id} --kind declined --reason "<one sentence>" --as ${as}`];
 
+// Label the optional PO action separately after a goal fit. Keep the structured steps unchanged.
+export function stepText(view, lines) {
+  const alternate = view.goalFit && ['IDEA', 'REFINING'].includes(view.stage);
+  return lines.map((line) => alternate && (line.startsWith('or, if the project will not do it,') || line.startsWith('hb task close '))
+    ? `alternative: ${line.replace(/^or, if/, 'if')}` : `next: ${line}`);
+}
+
 // A task with no role yet (a ledger made without hb apply --as): the default, recorded by the agent that sets the
 // harness up for the tasks to come, and filled into this task under its own name; the owner stays for the person.
 const noRoles = (v, as) => [

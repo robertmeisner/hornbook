@@ -102,7 +102,8 @@ test('metrics options are rejected before other commands dispatch', () => {
 });
 
 test('before setup the short guide and task help work without creating project files', () => {
-  const prior = fs.readdirSync(TEST_TMP);
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'fresh-'));
+  const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', windowsHide: true });
   const guide = run('guide');
   assert.equal(guide.status, 0, guide.stderr);
   assert.match(guide.stdout, /hb init/);
@@ -118,5 +119,5 @@ test('before setup the short guide and task help work without creating project f
   assert.equal(status.status, 2);
   assert.match(status.stderr, /hb report.*hb brief/);
   assert.doesNotMatch(status.stderr, /startup/);
-  assert.deepEqual(fs.readdirSync(TEST_TMP), prior);
+  assert.deepEqual(fs.readdirSync(cwd), []);
 });

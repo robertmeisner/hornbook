@@ -1613,7 +1613,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           '1. Run hb init to propose checks, or hb init --local-remote if there is no remote.',
           '2. Review the checks, model costs and integration branch in hornbook.json.',
           '3. Run hb apply --as <host>:<name>, then hb doctor.',
-          'Full setup instructions: hb guide getting-started. After setup, hb guide shows the project rules.',
+          'Full setup instructions: hb guide getting-started. After setup, read the project rules with hb guide.',
         ].join('\n'));
         return;
       }
@@ -1748,8 +1748,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
       const script = statePath(project, 'bin/task.mjs');
       if (!exists(script)) throw new Error(noTaskScript(project));
+      const person = opts.as?.startsWith('human:') && !agentSession();
+      const env = { ...process.env, HB_PROJECT: project, HB_START_PERSON: person && !opts.json ? opts.as : '' };
       const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
-        { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true });
+        { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
       // An agent's start that no session can be recorded for says so first and ends as a failure (DH-2960).
       const cut = opts.as && cutOffFromChat(agentSession())
         ? `hb: nothing was recorded: this command runs cut off from the chat that its environment names, so hb finds no agent session to record; run hb start --as ${opts.as} in the chat itself, not from a script or a detached background command` : null;
@@ -1766,7 +1768,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const origin = hbOrigin(project);
         if (cut) { (opts.json ? toStderr : console.log)(cut); process.exitCode = 1; }
         if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
-        else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}\n${modelPlanLines(project).join('\n')}`);
+        else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}\n${modelPlanLines(project, { person }).join('\n')}`);
         if (opts.as) {
           const session = agentSession();
           if (markable(session)) {
@@ -1817,7 +1819,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const namesSkills = source.includes('missingSkills') || (source.includes("from './commands/reading.mjs'") && fs.existsSync(reading) && fs.readFileSync(reading, 'utf8').includes('missingSkills'));
       if (!opts.json && res.status === 0 && !namesSkills) say(OLDER_RELEASE);
       // The planned models, on the plain screen only: the JSON of the start screen stays the task script's own.
-      if (!opts.json && res.status === 0) say(modelPlanLines(project, { person: opts.as?.startsWith('human:') && !mark?.session }).join('\n'));
+      if (!opts.json && res.status === 0) say(modelPlanLines(project, { person }).join('\n'));
       process.stderr.write(res.stderr ?? '');
       if (res.status !== 0) process.exitCode = res.status ?? 1;
       if (!opts.as) return;

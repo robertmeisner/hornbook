@@ -59,9 +59,8 @@ function writtenModels(dir) {
   return Object.values(models).some((steps) => Object.values(steps).some((pick) => pick.provider && pick.model)) ? models : null;
 }
 
-const unavailable = (why) => [`model plan: unavailable (${why}); tell the person the planned models are unknown`];
-
 export function modelPlanLines(project, { person = false } = {}) {
+  const unavailable = (why) => [`model plan: unavailable (${why})${person ? '' : '; tell the person the planned models are unknown'}`];
   let found, id;
   try {
     id = readActive(project).release;

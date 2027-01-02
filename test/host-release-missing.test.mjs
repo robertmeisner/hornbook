@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { runRoute } from '../src/release-target.mjs';
 import { removeFolder } from './remove-folder.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
@@ -89,7 +91,7 @@ function hbRun(project, flag, status, record) {
     working_path: project, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: record.baseline } }] });
   const shim = path.join(root, 'shim.cjs');
   fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID: RUN, HELLO_GRANDCHILD: '' }));
-  const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', flag, RUN, '--as', 'claude:check', '--project', project], {
+  const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', flag, RUN, ...(flag === '--retire' ? ['--reason', 'cannot check the old build'] : []), '--as', 'claude:check', '--project', project], {
     encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` } });
   return { ...cli, artifacts };
 }
@@ -156,7 +158,14 @@ function pulled(name, { tracked = true } = {}) {
   assert.equal(fs.existsSync(folder), false, 'the pull removed the older release');
   assert.equal(at(laptop, 'status', '--porcelain'), '');
   const { release: id, lockFingerprint: lock } = first;
-  return { project: laptop, folder, status: () => at(laptop, 'status', '--porcelain'), provenance: { release: id, lockFingerprint: lock, builder, baseline: start } };
+  at(desk, 'checkout', '-q', '--orphan', 'hb/backlog');
+  at(desk, 'rm', '-q', '-rf', '--cached', '.');
+  fs.writeFileSync(path.join(desk, 'hb.json'), JSON.stringify({ integration: 'main' }));
+  at(desk, 'add', '-f', 'hb.json');
+  at(desk, 'commit', '-qm', 'the integration branch');
+  at(desk, 'push', '-q', 'origin', 'hb/backlog');
+  at(laptop, 'fetch', '-q', 'origin', 'hb/backlog');
+  return { project: laptop, folder, at, remote, dir, git: (...args) => at(laptop, ...args), status: () => at(laptop, 'status', '--porcelain'), provenance: { release: id, lockFingerprint: lock, builder, baseline: start } };
 }
 
 for (const flag of ['--check', '--wait']) {
@@ -179,4 +188,90 @@ test('hb run --check keeps its refusal when only a task branch, not the integrat
   assert.match(cli.stderr, /^(?:hb: )?release first is missing; restore the recorded release and its baseline before retrying$/m);
   assert.doesNotMatch(cli.stderr, /brought back/);
   assert.equal(fs.existsSync(f.folder), false);
+});
+
+const bind = (f) => hostRelease(f.project, { provenance: f.provenance, baseline: f.provenance.baseline });
+
+test('the run follows the ledger from a local branch and a detached checkout', () => {
+  const f = pulled('side');
+  f.git('checkout', '-qb', 'feature');
+  const cli = hbRun(f.project, '--check', 'paused', f.provenance);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stderr, /release first.*brought back/);
+  fs.rmSync(f.folder, { recursive: true });
+  f.git('checkout', '-q', '--detach');
+  assert.equal(bind(f).release.id, 'first');
+  assert.equal(f.status(), '');
+});
+
+test('a checked-out and pushed task never supplies a run release instead of the ledger branch', () => {
+  const f = pulled('pushed-task', { tracked: false });
+  f.git('checkout', '-q', 'task');
+  f.git('push', '-q', 'origin', 'task');
+  fs.rmSync(f.folder, { recursive: true });
+  assert.throws(() => bind(f), /^Error: release first is missing; restore the recorded release and its baseline before retrying$/);
+  assert.ok(!fs.existsSync(f.folder));
+});
+
+test('a private route tries its ordinary ref, and a complete negative answer beats an absent ref', () => {
+  const f = pulled('private');
+  f.git('remote', 'rename', 'origin', 'hb-private');
+  f.at(f.dir, 'init', '-q', '--bare', '-b', 'main', 'public.git');
+  f.git('remote', 'add', 'origin', path.join(f.dir, 'public.git'));
+  fs.writeFileSync(path.join(f.project, 'hornbook.json'), JSON.stringify({ workflowRemote: 'hb-private' }));
+  const route = runRoute(f.project);
+  f.git('update-ref', route.ref('hb/backlog'), 'refs/remotes/hb-private/hb/backlog');
+  f.git('checkout', '-qb', 'side');
+  assert.equal(bind(f).release.id, 'first');
+  fs.rmSync(f.folder, { recursive: true });
+  f.git('update-ref', route.ref('main'), route.ref('hb/backlog'));
+  f.git('update-ref', '-d', 'refs/remotes/hb-private/main');
+  assert.throws(() => bind(f), /^Error: release first is missing; restore the recorded release and its baseline before retrying$/);
+});
+
+test('the missing ref names the fetch and an unwritable releases folder gives the system error', () => {
+  const f = pulled('no-ref');
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    const parent = path.dirname(f.folder);
+    fs.chmodSync(parent, 0o555);
+    try { assert.throws(() => bind(f), /EACCES|EPERM/); } finally { fs.chmodSync(parent, 0o755); }
+  }
+  f.git('remote', 'remove', 'origin');
+  assert.throws(() => bind(f), /refs\/remotes\/origin\/main.*git fetch origin/);
+});
+
+function limited(f, ...options) {
+  const project = path.join(f.dir, 'limited');
+  f.at(f.remote, 'config', 'uploadpack.allowFilter', 'true');
+  f.at(f.dir, 'clone', '-q', ...options, pathToFileURL(f.remote).href, project);
+  return { ...f, project, git: (...args) => f.at(project, ...args) };
+}
+
+test('retirement records a shallow boundary even when the baseline is here', () => {
+  const f = limited(pulled('shallow'), '--depth=1');
+  f.git('fetch', '-q', '--depth=1', 'origin', f.provenance.baseline);
+  assert.throws(() => bind(f), /git fetch --unshallow origin/);
+  const cli = hbRun(f.project, '--retire', 'failed', f.provenance);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(fs.readFileSync(path.join(f.project, '.harness/runs.jsonl'), 'utf8'), /history is cut off/);
+});
+
+test('absent ledger and release blobs in a partial clone are never fetched or mistaken for absent history', () => {
+  const f = limited(pulled('partial'), '--filter=blob:none');
+  for (const file of ['active', 'ledger']) f.git('show', f.provenance.baseline + ':.harness/' + file + '.json');
+  const missing = () => f.git('rev-list', '--objects', '--all', '--missing=print').split('\n').filter((s) => s.startsWith('?')).sort();
+  const before = missing();
+  assert.ok(before.length >= 2);
+  assert.throws(() => bind(f), /ledger.*git fetch --refetch --no-filter origin/);
+  assert.deepEqual(missing(), before);
+  f.git('show', 'origin/hb/backlog:hb.json');
+  const rest = missing();
+  for (const flag of ['--check', '--retire']) {
+    const cli = hbRun(f.project, flag, 'failed', f.provenance);
+    assert.equal(cli.status, 1, cli.stderr + cli.stdout);
+    assert.match(cli.stderr, /files.*git fetch --refetch --no-filter origin/);
+    assert.doesNotMatch(cli.stderr, /no commit|hb run --retire/);
+    assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
+    assert.deepEqual(missing(), rest);
+  }
 });

@@ -567,7 +567,12 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
   // A folder another checkout's activation untracked is restored from the integration ref, never from the run's commits (DH-1957).
   const found = runReleaseCopy(project, id);
-  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`, ...(found.reason ? [found.reason] : [])]);
+  if (found.missing) {
+    const problem = `release ${id} named in provenance.json is not installed in ${stateRel(project, 'releases')}; not verified against another release`;
+    const result = blocked(found.reason ? [problem, found.reason] : [problem]);
+    if (found.incomplete) result.incomplete = true;
+    return result;
+  }
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
   if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
   if (holds.length) return blocked(holds);

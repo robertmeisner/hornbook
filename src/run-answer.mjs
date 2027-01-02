@@ -9,7 +9,7 @@ import { STOP_SIGNALS } from '../components/backlog/lib/process-tree.mjs';
 import { recordedFolderEnv } from './claude-config.mjs';
 import { continuationProfile } from './provider-profiles.mjs';
 import { releasePath } from './project.mjs';
-import { runReleaseCopy } from './release-restore.mjs';
+import { restoreDetail, runReleaseCopy } from './release-restore.mjs';
 import { exists, readJson, run, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { currentWorkflow } from './names.mjs';
@@ -81,7 +81,7 @@ async function answerRunInHome(project, runId, actor, {
   // in the integration branch's history, or that is altered, is refused with the route that restores it.
   const found = runReleaseCopy(project, provenance.release, console.error);
   if (found.missing || found.mismatch) {
-    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (hb guide updating#restoring-a-missing-rollback-payload) or start over with a fresh run; nothing recorded`);
+    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}${restoreDetail(found)}; restore the payload from a commit (hb guide updating#restoring-a-missing-rollback-payload) or start over with a fresh run; nothing recorded`);
   }
   const current = found.release;
   if (provenance.builder?.fingerprint && current.builder?.fingerprint && provenance.builder.fingerprint !== current.builder.fingerprint) {

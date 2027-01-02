@@ -16,7 +16,7 @@ import { copyFile, git, hashFile, storeDir, treeHash, walk } from './util.mjs';
 import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
 import { committedState } from './committed-state.mjs';
 import { builderIdentity, builderRoot } from './identity.mjs';
-import { runReleaseCopy } from './release-restore.mjs';
+import { restoreDetail, runReleaseCopy } from './release-restore.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -344,7 +344,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   if (found.missing) {
     const { entries } = found;
     const held = entries && (entries.length ? `it holds ${entries.slice(0, 10).join(', ')}${entries.length > 10 ? ` and ${entries.length - 10} more` : ''}` : 'it is empty');
-    refuse(entries ? `release ${active.release} folder ${stateRel(project, `releases/${active.release}`)} has no release.json (${held})` : `release ${active.release} is missing`, true);
+    refuse(entries ? `release ${active.release} folder ${stateRel(project, `releases/${active.release}`)} has no release.json (${held})` : `release ${active.release} is missing${restoreDetail(found)}`, !found.incomplete);
   }
   if (found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is altered`);
   const problems = ledgerProblems(found.release, found.dir, ledger, project);

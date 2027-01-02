@@ -2,24 +2,28 @@
 
 <img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="56" align="right">
 
-With **Hornbook**, one agent builds your change in Git. Another one, which did not build it, looks for mistakes. Hornbook runs your checks and blocks the merge if they fail.
+With **Hornbook**, one agent builds your change in Git. Another one, which did not build it, looks for mistakes. By default, the first review happens before anyone writes code.
 
 **Claude Code** · **Codex** · [MIT](LICENSE) · [★ Star Hornbook](https://github.com/robertmeisner/hornbook)
 
 ▶ **[Watch the demo](https://youtu.be/FYKSKWNPIpE)** (5 minutes) or **[try it now](#quickstart)**
 
+<a href="https://youtu.be/FYKSKWNPIpE">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-postcard.png">
+    <img src="docs/assets/readme-postcard.gif" alt="Watch the five-minute demo. A square crop cuts off the lighthouse. Extending the sky instead keeps the whole postcard in the square.">
+  </picture>
+</a>
+
 ## One button. Two mistakes. The first was ours.
 
-One rule in our editor says **never crop a postcard**. A reviewer spotted a problem with our request before anyone wrote code. Can you see it?
+We gave our agent one job in a postcard editor.
 
 > “Add a Download button to the editor. It saves the card as a square picture for chats, 1080 by 1080 pixels, filled edge to edge.”
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme-postcard.png">
-  <img src="docs/assets/readme-postcard.gif" alt="A square crop cuts off the lighthouse. Extending the sky instead keeps the whole postcard in the square.">
-</picture>
+**We forgot our own rule.** The whole card has to stay visible. A reviewer caught the conflict before the build.
 
-**The second mistake was the builder’s.** The download worked. On a laptop, it looked like nothing had happened.
+**The builder missed something too.** The download worked. On a laptop, it looked like nothing had happened.
 
 | Elapsed | [From the demo project’s task history](docs/site/sources.md#one-task-line-by-line) |
 |:--|:--|
